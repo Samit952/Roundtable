@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { RunResult } from "../system/which.js";
-import { FIX, detectAll, parseClaudeLoggedIn, parseVersion, type Probe } from "./detect.js";
+import { FIX, detectAll, parseAgySignedIn, parseClaudeLoggedIn, parseVersion, type Probe } from "./detect.js";
 
 type FakeProgram = { path: string; run: (args: readonly string[]) => Partial<RunResult> };
 
@@ -58,7 +58,10 @@ describe("detectAll", () => {
             path: "C:\\c\\claude.exe",
             run: (a) => (a[0] === "auth" ? { stdout: '{"loggedIn":true}' } : { stdout: "2.1.341 (Claude Code)" }),
           },
-          agy: { path: "C:\\npm\\agy.cmd", run: () => ({ stdout: "1.0.0" }) },
+          agy: {
+            path: "C:\\agy\\agy.exe",
+            run: (a) => (a[0] === "usage" ? { stdout: '{"status":"SUCCESS","response":"..."}' } : { stdout: "1.5.27" }),
+          },
         },
         [app],
       ),
@@ -68,8 +71,8 @@ describe("detectAll", () => {
     expect(byId.gh).toMatchObject({ status: "ok", version: "2.63.0" });
     expect(byId.claude).toMatchObject({ status: "ok", version: "2.1.341" });
     expect(byId.claude?.fix).toBeUndefined();
-    // No known sign-in check for agy: honest "unknown" with a hint.
-    expect(byId.agy).toMatchObject({ status: "unknown", fix: FIX.agySignIn });
+    expect(byId.agy).toMatchObject({ status: "ok", version: "1.5.27" });
+    expect(byId.agy?.fix).toBeUndefined();
     expect(byId["agy-app"]?.status).toBe("ok");
   });
 
@@ -94,5 +97,21 @@ describe("detectAll", () => {
       fakeProbe({ gh: { path: "C:\\gh\\gh.exe", run: (a) => (a[0] === "auth" ? { code: null, timedOut: true } : { stdout: "gh version 2.63.0" }) } }),
     );
     expect(checks.find((c) => c.id === "gh")?.status).toBe("unknown");
+  });
+});
+
+describe("agy sign-in via agy usage --json", () => {
+  const base = { code: 0, stdout: "", stderr: "", timedOut: false };
+  it("SUCCESS means signed in", () => {
+    expect(parseAgySignedIn({ ...base, stdout: '{"status":"SUCCESS","command":{"name":"usage"}}' })).toBe(true);
+  });
+  it("a failure that talks about signing in means signed out", () => {
+    expect(parseAgySignedIn({ ...base, code: 1, stderr: "Error: not signed in. Run agy to log in." })).toBe(false);
+    expect(parseAgySignedIn({ ...base, stdout: '{"status":"ERROR","error":"authentication required"}' })).toBe(false);
+  });
+  it("network errors and timeouts are unknown, not signed out", () => {
+    expect(parseAgySignedIn({ ...base, code: 1, stderr: "dial tcp: connection refused" })).toBe("unknown");
+    expect(parseAgySignedIn({ ...base, code: null, timedOut: true })).toBe("unknown");
+    expect(parseAgySignedIn({ ...base, code: null, error: "ENOENT" })).toBe("unknown");
   });
 });
