@@ -1,0 +1,59 @@
+import path from "node:path";
+import { serve } from "@hono/node-server";
+import { AUTH_PATH, createApp } from "./app.js";
+import { openDb } from "./db/index.js";
+import { dataDir, packageVersion, webDistDir } from "./paths.js";
+import { allowedHosts, generateToken } from "./security.js";
+import { openBrowser } from "./system/open-browser.js";
+
+// Environment:
+//   ROUNDTABLE_PORT      port to listen on (default 4545)
+//   ROUNDTABLE_TOKEN     session token; `npm run dev` passes one so it survives server reloads
+//   ROUNDTABLE_DEV=1     dev mode: Vite serves the page, so don't serve dist/web
+//   ROUNDTABLE_NO_OPEN=1 don't open the browser
+//   ROUNDTABLE_DATA_DIR  override %LOCALAPPDATA%\Roundtable
+
+const HOST = "127.0.0.1"; // A14 rule 1: never listen on other interfaces.
+const port = Number(process.env.ROUNDTABLE_PORT ?? 4545);
+if (!Number.isInteger(port) || port < 1 || port > 65535) {
+  throw new Error(`ROUNDTABLE_PORT must be a port number, got "${process.env.ROUNDTABLE_PORT}"`);
+}
+const dev = process.env.ROUNDTABLE_DEV === "1";
+const token = process.env.ROUNDTABLE_TOKEN || generateToken();
+
+const dbFile = path.join(dataDir(), "roundtable.db");
+const db = openDb(dbFile);
+
+const app = createApp({
+  token,
+  hosts: allowedHosts(port),
+  version: packageVersion,
+  webDist: dev ? undefined : webDistDir,
+});
+
+const server = serve({ fetch: app.fetch, hostname: HOST, port }, () => {
+  const authUrl = `http://${HOST}:${port}${AUTH_PATH}?token=${token}`;
+  console.log(`Roundtable ${packageVersion} on http://${HOST}:${port}`);
+  console.log(`Database: ${dbFile}`);
+  if (!dev) {
+    console.log(`Open this link if the browser didn't open (it holds your session token):\n  ${authUrl}`);
+    if (process.env.ROUNDTABLE_NO_OPEN !== "1") openBrowser(authUrl);
+  }
+});
+
+server.on("error", (err: NodeJS.ErrnoException) => {
+  if (err.code === "EADDRINUSE") {
+    console.error(`Port ${port} is already in use. Is Roundtable already running? Set ROUNDTABLE_PORT to use another port.`);
+  } else {
+    console.error(err);
+  }
+  process.exit(1);
+});
+
+function shutdown(): void {
+  server.close();
+  db.close();
+  process.exit(0);
+}
+process.on("SIGINT", shutdown);
+process.on("SIGTERM", shutdown);

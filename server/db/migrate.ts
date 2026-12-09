@@ -1,0 +1,51 @@
+import { readFileSync, readdirSync } from "node:fs";
+import path from "node:path";
+import type { Database } from "better-sqlite3";
+
+export type Migration = { version: number; name: string; sql: string };
+
+const FILE_PATTERN = /^(\d+)_([\w-]+)\.sql$/;
+
+/** Reads `NNN_name.sql` files from a folder, sorted by number. */
+export function loadMigrations(dir: string): Migration[] {
+  const migrations = readdirSync(dir)
+    .map((file) => {
+      const m = FILE_PATTERN.exec(file);
+      if (!m) return null;
+      return { version: Number(m[1]), name: m[2] ?? file, sql: readFileSync(path.join(dir, file), "utf8") };
+    })
+    .filter((m): m is Migration => m !== null)
+    .sort((a, b) => a.version - b.version);
+
+  for (let i = 1; i < migrations.length; i++) {
+    if (migrations[i]?.version === migrations[i - 1]?.version) {
+      throw new Error(`Two migrations share version ${migrations[i]?.version}`);
+    }
+  }
+  return migrations;
+}
+
+/** Applies every migration not yet applied, each in its own transaction. Returns the versions applied. */
+export function migrate(db: Database, migrations: Migration[]): number[] {
+  db.exec(`CREATE TABLE IF NOT EXISTS schema_migrations (
+    version    INTEGER PRIMARY KEY,
+    name       TEXT NOT NULL,
+    applied_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
+  )`);
+
+  const applied = new Set(
+    (db.prepare("SELECT version FROM schema_migrations").all() as { version: number }[]).map((r) => r.version),
+  );
+  const record = db.prepare("INSERT INTO schema_migrations (version, name) VALUES (?, ?)");
+
+  const done: number[] = [];
+  for (const m of migrations) {
+    if (applied.has(m.version)) continue;
+    db.transaction(() => {
+      db.exec(m.sql);
+      record.run(m.version, m.name);
+    })();
+    done.push(m.version);
+  }
+  return done;
+}
