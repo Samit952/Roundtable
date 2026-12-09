@@ -1,0 +1,443 @@
+# Roundtable: the plan
+
+> One table, many AIs. Give each AI a seat and a job, hand out tasks from one screen, and merge their pull requests from your phone.
+
+This file is the full spec and the step-by-step build guide. Claude Code builds Roundtable from it, one step at a time (see [Part B](#part-b-step-by-step-build-guide)).
+
+- Owner: Samit (`Samit952/Roundtable`, private until v1 works, MIT license)
+- Platform for v1: Windows 10/11, runs on `localhost`
+- Language: TypeScript everywhere
+- Written: 2026-12-09
+
+---
+
+## Part A: What we are building
+
+### A1. The idea in one paragraph
+
+People who use several AI tools jump between apps all day: Claude Code for code, Antigravity for videos, the Gemini app for research, ChatGPT for odd jobs. Roundtable is a local web app that sits on top of one project folder or GitHub repo. Each AI gets a **seat** with a **role**. You hand out tasks from one screen, or let the **Chair** (a manager AI you choose) split a goal into tasks and assign them by role and by how much usage each AI has left. The AIs that can run on their own do the work in their own copy of the repo and open pull requests. The ones that can't (chat apps) get a ready-to-paste **handoff**. Every AI reads the same shared notes, so they know what the others did. You get phone notifications for finished work and usage warnings, and you always do the merging.
+
+### A2. Goals for v1
+
+1. Works for Samit's real setup on day one, but nothing in it is Samit-only, so anyone can install it.
+2. One screen: tasks on the left, the workflow in the middle with a chat bar under it, usage and status on the right.
+3. Runs Claude Code and the Antigravity CLI on their own. Handles the Gemini app and ChatGPT through handoffs. Opens a task's folder in the Antigravity app for hands-on work.
+4. The Chair plans, assigns, and **checks the work in a loop** until the Chair (or you) is satisfied.
+5. Usage meters and alerts (for example "Claude weekly limit at 75%").
+6. Nothing is lost when the laptop sleeps, the lid closes, or the app restarts. Work resumes.
+7. Local task list, plus sync to GitHub Issues when a repo is connected.
+8. Phone push notifications. Merge from the GitHub mobile app.
+
+### A3. Not in v1 (on purpose)
+
+- A hosted website. Every AI runs on the user's own computer with the user's own logins, so Roundtable is local.
+- Using the Roundtable screen from a phone (later, through Tailscale). Phone pushes work in v1 without it.
+- A plugin/adapter system for any AI. v1 hard-codes the seats below, written cleanly enough that more can be added later.
+- Codex, Mac, Linux (later).
+- Auto-merging. Roundtable **never** merges.
+
+### A4. Words we use
+
+| Word | Meaning |
+|---|---|
+| **Table** | One connected project (a folder that is a git repo, optionally linked to GitHub). |
+| **Seat** | One AI at the table, with a role. Example: Claude Code, role "website". |
+| **Chair** | The seat that plans and checks work. The user picks it (default: Claude Code). |
+| **Task** | One piece of work for one seat, with acceptance criteria. |
+| **Run** | One attempt by a seat at a task. A task can have several runs (retries, fixes after review). |
+| **Handoff** | A task for a seat Roundtable can't drive. Roundtable prepares everything and the user carries it over. |
+| **Notes** | The shared team notes every seat reads before working and adds to after. |
+| **Check** | The Chair's review of a run, plus the project's own test command. Pass, or fail with feedback. |
+
+### A5. The seats in v1, and how Roundtable reaches each one
+
+| Seat | How Roundtable uses it | Mode | Default role |
+|---|---|---|---|
+| **Claude Code** | Starts the installed `claude` command in headless mode (`claude -p`) with the user's own login | Automatic | Website and app code; default Chair |
+| **Antigravity CLI** | Starts the installed `agy` command in headless mode (`agy -p`) with the user's own login | Automatic | Videos, media scripts, Gemini-model work |
+| **Antigravity app** | "Open in Antigravity" button opens the task's folder in the app. The user works there; Roundtable notices new commits | Hands-on | Same as Antigravity CLI, when you want to steer |
+| **Gemini app** | Handoff: copy button with a full prompt (task + notes + key files). User pastes the answer back | Handoff | Research, ideas, captions |
+| **ChatGPT** | Handoff, same as the Gemini app. Off by default | Handoff, optional | Small extra jobs |
+| Codex | Later | | |
+
+Facts checked on 2026-12-09 (re-check before going public, these change):
+
+- **Gemini CLI is not used.** Its README says free personal use and Google AI Pro/Ultra moved to the Antigravity CLI on 2026-06-18. With Google AI Pro, the Antigravity CLI (`agy`) is the way in.
+- **Antigravity allows this.** The official FAQ (antigravity.google/docs/faq) says running the unmodified Antigravity CLI in headless mode (`agy -p`) is permitted, including calling it from another harness. It forbids using Antigravity credentials or OAuth tokens inside third-party software, using it as a raw model proxy, and sharing or pooling one subscription between people. **So Roundtable only ever starts the official `agy` program. It never reads, copies or stores any token.** The same rule applies to `claude`.
+- **Claude Code** reports exact usage (`rate_limits.five_hour` and `rate_limits.seven_day`, each with `used_percentage` and `resets_at`) to status-line scripts for Pro/Max subscribers. Whether headless `stream-json` output includes it is to be checked in Step 10.
+- **Antigravity CLI headless flags** (from antigravity.google/docs/cli/headless): `-p`/`--print`, `--output-format text|json|stream-json`, `--continue`, `--conversation <id>`, `--model <slug>` (list with `agy models`), `--json-schema`, `--print-timeout`, `--sandbox`, `permissions.allow` in `settings.json`, and `--dangerously-skip-permissions` (we do not use it by default). It needs one interactive `agy` sign-in first.
+
+### A6. The screen
+
+Roundtable opens at `http://localhost:4545` (port configurable).
+
+```
+┌───────────────────────────────────────────────────────────────────────────────┐
+│  ◯ Roundtable   Table: AI-News-Website ▾   main · 2 PRs open      ⚙  ●live     │
+├───────────────┬───────────────────────────────────────────┬───────────────────┤
+│ TASKS         │  WORKFLOW                                 │ SEATS & USAGE     │
+│ [+ New task]  │                                           │ Claude Code  Chair│
+│               │   (Goal) ──► [Task 12 · Claude] ──► (PR)  │ 5-hour ███░░ 58%  │
+│ ● Working (2) │        └──► [Task 13 · agy]  ──► check   │ weekly ██░░░ 41%  │
+│ ◐ Checking(1) │        └──► [Task 14 · Gemini app] ✋     │ Antigravity CLI   │
+│ ✋ Needs you(1)│                                           │ today 34 runs     │
+│ ⇡ Review (2)  │   live log of selected task ▸             │ Gemini app  ok    │
+│ ✓ Done        │                                           │ ChatGPT     off   │
+│               │                                           │───────────────────│
+│               │                                           │ ALERTS            │
+│               │                                           │ Claude weekly 75% │
+│               │ ┌───────────────────────────────────────┐ │ NOTES (shared)    │
+│               │ │ Ask the Chair, or @claude @agy ...  ⏎ │ │ last 5 entries    │
+│               │ └───────────────────────────────────────┘ │                   │
+└───────────────┴───────────────────────────────────────────┴───────────────────┘
+```
+
+**Left: Tasks.** Grouped by state (Working, Checking, Needs you, Review, Waiting for limit, To do, Done). Each card shows the title, the seat badge (colored), the state, and the PR link when there is one. "+ New task" opens a short form: title, details, seat (or "let the Chair pick"), acceptance criteria.
+
+**Middle: Workflow.** A live graph (React Flow). A goal node fans out to task nodes. Edges show order ("13 waits for 12"). Each task node shows its seat, a live status color, and its round number in the check loop ("round 2 of 3"). Clicking a node opens the task drawer (full log, diff summary, check results, buttons). Under the graph sits a collapsible live log of the selected task.
+
+**Middle bottom: Chat bar.** Talk to the Chair by default ("Add an Instagram link to the footer and make tonight's reel"). The Chair answers with a plan of tasks to approve. Start a message with `@claude`, `@agy`, `@gemini` or `@chatgpt` to send it straight to one seat as a quick task with no planning. Replies and plans show above the bar as a thread.
+
+**Right: Seats & usage.** One card per seat: role, mode (automatic / hands-on / handoff), signed-in status, usage meter, and "I hit the limit" for seats whose usage Roundtable can't read (see A10). Below: alerts, then the latest shared notes.
+
+**Welcome page (first run).** Big, friendly, one job: connect a table. Two buttons: "Choose a folder" and "Paste a GitHub repo link" (Roundtable clones it). Then a checklist that turns green item by item: git found, GitHub CLI signed in (optional), `claude` found and signed in, `agy` found and signed in, Antigravity app found (optional). Each missing item has a one-line fix and a "check again" button. Then "Pick your Chair" and "Set roles" (pre-filled), then "Open the table".
+
+**Settings.** Seats and roles, Chair and Checker, check command, alert thresholds, limit fallback rule, notifications (ntfy topic + "send test"), keep-awake, GitHub Issues sync on/off, permissions per seat.
+
+**Look and feel.** Calm, dark by default with a light theme, one accent color per seat, readable at a glance from across the desk. It should look like a tool people want to open, not a dev dashboard. Use the Hallmark design skill for every UI step (see CLAUDE.md). Respect reduced motion.
+
+### A7. A task's life
+
+```mermaid
+stateDiagram-v2
+  [*] --> ToDo
+  ToDo --> Working: seat free and has usage
+  ToDo --> WaitingForLimit: seat out of usage
+  WaitingForLimit --> ToDo: limit resets / moved to another seat
+  Working --> Checking: run finished
+  Checking --> Working: check failed (feedback sent, same session resumed)
+  Checking --> NeedsYou: max rounds hit, or Checker = you
+  Checking --> Review: check passed, PR opened
+  NeedsYou --> Working: you send feedback
+  NeedsYou --> Review: you approve
+  Review --> Done: PR merged (seen on GitHub)
+  Review --> Working: changes requested
+  Working --> Failed: crash / error after retries
+  Failed --> ToDo: retry
+```
+
+Handoff tasks use the same states. "Working" means "waiting for you to paste or to commit in the Antigravity app", and the card says so.
+
+### A8. The Chair: planning and the check loop
+
+**Planning.** When you type a goal in the chat bar, Roundtable sends the Chair a planning prompt with: the goal, the seats and their roles, each seat's usage right now, the open tasks, and the latest notes. The Chair must answer in JSON that matches a schema (Claude: `--json-schema` style via the prompt plus validation with zod; agy: `--json-schema`). The schema:
+
+```ts
+type Plan = {
+  summary: string;
+  tasks: Array<{
+    key: string;              // "t1", "t2" for dependencies
+    title: string;
+    details: string;          // what to do, in plain words
+    seat: "claude" | "agy" | "agy-app" | "gemini-app" | "chatgpt";
+    why_this_seat: string;    // one line, shown on the card
+    acceptance: string[];     // checkable criteria
+    depends_on: string[];     // keys of tasks that must finish first
+  }>;
+};
+```
+
+The plan shows as a preview in the workflow graph. Nothing starts until you press **Approve** (or edit and approve). Planning uses the Chair's cheapest good model (setting; default for Claude: Haiku).
+
+**Assigning by usage.** The Chair sees every seat's usage. Rules it is told to follow, also enforced in code: don't assign to a seat above its stop threshold (default 90%), prefer the seat whose role fits, and when two fit, prefer the one with more usage left.
+
+**Manual mode.** You can skip the Chair at any time: make a task yourself and pick the seat. No AI is spent on planning.
+
+**The check loop** (Samit's rule: keep checking until the Checker is satisfied).
+
+1. A run finishes. Roundtable runs the table's **check command** if one is set (for AI Pulse: `npm.cmd run check`). This costs no AI usage.
+2. The **Checker** reviews. Checker is a setting per table, or per task: **the Chair** (default) or **Me**.
+   - Chair: gets the task, acceptance criteria, the diff (trimmed to a size limit), the check command's output, and the seat's own summary. It answers JSON: `{ pass: boolean, problems: string[], feedback_for_seat: string }`. Checking uses a stronger model than planning (setting; default for Claude: Sonnet).
+   - Me: the task moves to **Needs you** with the diff and check output. You press Approve, or type feedback.
+3. Pass: Roundtable pushes the branch and opens a PR (if GitHub is connected), requests your review, and moves the task to **Review**.
+4. Fail: the feedback goes back to **the same seat, resuming the same session** (`claude --resume <session_id>`, `agy --conversation <id>`), so it doesn't start over. That's the next round.
+5. After **3 failed rounds** (setting), the task moves to **Needs you** with the Chair's notes, so it never loops forever.
+
+Handoff tasks get the same check: when you paste the result back (or when commits show up from the Antigravity app), the Checker reviews it.
+
+### A9. Shared notes: how the seats see each other's work
+
+- Roundtable keeps the notes in its database. Each entry: time, seat, task, 1 to 5 lines.
+- Before every run, Roundtable writes two files into the task's worktree, inside a `.roundtable/` folder: `TASK.md` (task, acceptance criteria, round number, last feedback) and `CONTEXT.md` (seat roles, the latest notes, what the other seats are working on right now, and which files they are touching).
+- `.roundtable/` is added to the repo's `.git/info/exclude`, a local-only ignore list. That way it never shows up in commits and Roundtable doesn't edit the project's own `.gitignore`.
+- Every prompt asks the seat to end with a short block: `## For the team` (what changed, anything others must know). Roundtable saves that block as a note.
+- Handoff prompts include the same context, so the Gemini app and ChatGPT know the project too.
+- Optional (button in Settings): write an `AGENTS.md` with the seat roles into the repo, so even AIs used outside Roundtable know the lanes. This one does get committed, because it's useful in the repo.
+
+### A10. Usage meters and alerts
+
+| Seat | What the meter shows | Where the number comes from |
+|---|---|---|
+| Claude Code | 5-hour % and weekly %, with reset times | Claude Code's own `rate_limits` data (see Step 10 for how to read it). Backup: limit-reached messages in run output, which include the reset time. |
+| Antigravity CLI | Runs today, and "limited until …" when it hits a cap | Roundtable counts its own runs. It reads quota errors from `agy` output. Step 10 checks whether `agy` has a usage command and uses it if so. |
+| Antigravity app, Gemini app, ChatGPT | "OK" or "Out until 6 PM" | These apps don't tell any other program how much you've used, so Roundtable can't measure them. Instead, each card has an **"I hit the limit"** button. When the app tells you you're out, you tap it, pick when it comes back (in 1 h / 5 h / tomorrow / custom), and the Chair stops giving that seat work until then. |
+
+**Alerts.** Thresholds per seat, default **75% and 90%** (editable, add or remove levels). Each level fires once per window (once per 5-hour window, once per week), as a banner on the right panel and a phone push. "Stop assigning at" is a separate threshold (default 90%).
+
+**Limit fallback (both options built in).** When a task's seat is out of usage, Roundtable follows the table's rule. The user can also override it per task from the card:
+1. **Move it**: hand the task to another seat that fits (the Chair picks, or the next seat in a list you set).
+2. **Wait**: hold the task in "Waiting for limit" and start it automatically the moment the limit resets.
+3. **Ask me** (default): push notification plus a card with both buttons.
+
+### A11. Notifications
+
+- **ntfy** (free app for Android and iPhone, plus ntfy.sh). Roundtable sends a POST to `https://ntfy.sh/<topic>`. The topic is generated as a long random string on first run, because anyone who knows the topic can read it. Settings shows a QR code to subscribe from the phone, and a "send test" button. Users can point it at their own ntfy server.
+- Events (each can be turned on or off): PR ready for review, task needs you, handoff ready to paste, usage alert, seat out of usage, task failed, all tasks in a plan done.
+- Each push links to the PR on GitHub when there is one, so tapping it opens the GitHub app, where **Merge** is one tap. Roundtable requests the user's review on every PR, so GitHub's own notification fires too.
+- Opening the Roundtable screen from the phone is later (Tailscale).
+
+### A12. Git and GitHub
+
+- A table must be a git repo. If the chosen folder isn't one, the welcome page offers "Make this a git repo" (runs `git init`, only after you click).
+- **Worktrees.** Each automatic task gets its own copy: `git worktree add <data>/worktrees/<table-id>/task-<n> -b rt/<n>-<slug>` from the table's base branch (default `main`, after a `git fetch`). `<data>` is `%LOCALAPPDATA%\Roundtable`, **outside OneDrive** and outside the repo. Several AIs can work at once without touching each other's files or the user's own folder. Note: the worktree has no `node_modules`; the check command step runs `npm.cmd ci` first when `package.json` exists (setting).
+- **Commits.** The seat may commit. If it leaves changes uncommitted, Roundtable commits them as `rt(<seat>): <task title>`.
+- **PRs.** Through the GitHub CLI (`gh pr create`, `gh pr edit --add-reviewer`), using the user's own `gh` login. Body: task, acceptance criteria, check results, the seat's "For the team" block, and a "Made with Roundtable" line.
+- **Merged?** Roundtable polls `gh pr view --json state` every few minutes for open PRs and moves merged ones to Done, then removes the worktree.
+- **GitHub Issues sync** (on when a GitHub remote exists, can be turned off):
+  - New task: create an issue with labels `roundtable` + `seat:<seat>`, and link it on the card.
+  - Task done: close the issue with a comment linking the PR.
+  - Import: issues you open on GitHub with the `roundtable` label (and optionally a `seat:` label) appear as tasks. So you can add tasks from the GitHub app on your phone.
+  - The local database stays the source of truth. The sync is best-effort and never blocks work.
+- Without `gh`, everything still works locally. Branches are pushed with plain git, and the PR is a link the user opens.
+
+### A13. Sleep, lid closed, restarts
+
+- **Everything is saved as it happens**: SQLite in WAL mode, in `<data>\roundtable.db`. Each run stores its seat, worktree, process id, session/conversation id (from the first `stream-json` event) and the full log.
+- **Noticing a wake-up.** A 5-second timer checks the clock. If more than 30 seconds passed between ticks, the computer slept. On wake, and on every app start, Roundtable checks every run marked Working. If its process is gone, or its output stopped mid-way, Roundtable resumes it: `claude -p --resume <session_id>` or `agy -p --conversation <id>`, with "You were interrupted. Check the worktree and continue where you left off."
+- **Keep awake while working** (setting, default on). While any run is Working, Roundtable keeps Windows from going to sleep on idle, through a small helper that calls `SetThreadExecutionState(ES_CONTINUOUS | ES_SYSTEM_REQUIRED)`. It lets go when the work is done. Closing the lid still sleeps the laptop if Windows is set to. Settings explains how to change "When I close the lid" for plugged-in use.
+- Worktrees live on disk, so the code an AI already wrote is never lost, even if a run can't be resumed.
+
+### A14. Safety rules (non-negotiable)
+
+1. The server listens on `127.0.0.1` only. It checks the `Host` header (blocks DNS-rebinding tricks) and requires a random session token, set as a cookie when Roundtable opens its own browser tab. That stops other websites from calling it.
+2. Roundtable never reads, copies, logs or sends any AI login token. It only starts the official `claude` and `agy` programs, unmodified.
+3. Roundtable never merges a PR and never pushes to the base branch. Only `rt/...` branches.
+4. AIs work in worktrees, never in the user's own folder.
+5. Permissions are scoped by default. Claude: `--permission-mode acceptEdits` plus an `--allowedTools` list (editing, reading, and Bash limited to git, npm, node and the check command). agy: `permissions.allow` rules. "Skip all permission prompts" is an opt-in per table, with a clear warning.
+6. `.env*` files and anything matching secret patterns are never put into prompts, handoffs or notes.
+7. One account per person: Roundtable never switches between several accounts of the same AI to stretch limits (the Antigravity terms forbid that kind of pooling, and it's a bad look anyway).
+
+### A15. How it's built
+
+**Stack**
+- Node.js 22 LTS or newer, TypeScript (strict), npm.
+- Server: Hono on `@hono/node-server`. Live updates to the page over Server-Sent Events.
+- Database: `better-sqlite3` (has prebuilt Windows binaries) with plain SQL migrations. Validation with `zod`.
+- Web: Vite + React + Tailwind CSS, `@xyflow/react` for the workflow graph, TanStack Query for data.
+- Child processes: Node `child_process.spawn`.
+- Tests: Vitest. Lint: ESLint. One `npm run check` = typecheck + lint + test.
+
+**Windows gotchas to handle from the start**
+- `claude`, `agy`, `npm`, `gh` are often `.cmd` or `.ps1` shims. PowerShell may refuse `.ps1` (that's the "running scripts is disabled" error). Find the real path with `where.exe <name>`, prefer the `.exe` or `.cmd`, and spawn `.cmd` files through `cmd.exe /d /s /c` (Node refuses to spawn `.cmd` directly without a shell since 2024).
+- **Never put the task text on the command line.** Windows command lines have length and quoting limits. The prompt is always the same short line: `Read .roundtable/TASK.md and .roundtable/CONTEXT.md, then do the task.` The real content lives in those files.
+- Paths with spaces (`OneDrive\Desktop\Claude For Fun\...`): always quote, and test with such a path.
+- Kill a run's whole process tree with `taskkill /pid <pid> /T /F`.
+- npm 12 blocks package install scripts unless `allowScripts` in package.json allows them. `better-sqlite3` 13 ships prebuilt binaries (win32-x64 included), so its `node-gyp rebuild` fallback is denied there on purpose (no Visual Studio Build Tools needed). esbuild's postinstall is allowed.
+
+**Folders**
+
+```
+Roundtable/
+  PLAN.md  CLAUDE.md  README.md  LICENSE  package.json  tsconfig.json
+  server/
+    index.ts            # starts Hono, opens the browser, wake detector
+    db/                 # schema.sql, migrations/, queries.ts
+    seats/
+      types.ts          # Seat interface
+      claude.ts         # automatic seat: spawn claude -p, parse stream-json
+      agy.ts            # automatic seat: spawn agy -p, parse stream-json
+      handoff.ts        # gemini-app, chatgpt: build prompts, take pasted results
+      agyApp.ts         # open folder in Antigravity app, watch commits
+    chair/              # plan.ts, check.ts, prompts.ts, schemas.ts
+    git/                # worktrees.ts, github.ts (gh wrapper), issues-sync.ts
+    usage/              # meters.ts, alerts.ts, claude-usage.ts
+    notify/ntfy.ts
+    system/             # keep-awake.ts, wake-detect.ts, which.ts (find binaries)
+    api/                # routes: tables, tasks, runs, chat, seats, settings, events (SSE)
+  web/
+    src/
+      pages/Welcome.tsx  pages/Table.tsx  pages/Settings.tsx
+      components/TaskList.tsx  Workflow.tsx  ChatBar.tsx  SeatPanel.tsx
+                 TaskDrawer.tsx  UsageMeter.tsx  NotesFeed.tsx
+  shared/types.ts       # types shared by server and web
+```
+
+**The Seat interface** (every seat implements this, so adding Codex later is one file):
+
+```ts
+interface Seat {
+  id: "claude" | "agy" | "agy-app" | "gemini-app" | "chatgpt";
+  mode: "automatic" | "hands-on" | "handoff";
+  detect(): Promise<{ installed: boolean; signedIn: boolean | "unknown"; version?: string; fix?: string }>;
+  start(run: RunContext): Promise<void>;              // automatic: spawn; handoff: build prompt
+  resume(run: RunContext, message: string): Promise<void>;
+  stop(run: RunContext): Promise<void>;
+  usage(): Promise<UsageReading | null>;              // null = can't measure
+}
+```
+
+**Database tables**: `tables` (projects), `seats` (per table: role, enabled, thresholds), `tasks`, `task_deps`, `runs` (pid, session_id, round, status, timestamps), `run_events` (log lines), `checks`, `notes`, `usage_readings`, `alerts_sent`, `settings`.
+
+**API (all under `/api`, token required)**: `GET/POST /tables`, `POST /tables/:id/detect`, `GET/POST /tasks`, `PATCH /tasks/:id`, `POST /tasks/:id/start|stop|approve|feedback|paste-result|move-seat|hit-limit`, `POST /chat` (to the Chair or `@seat`), `POST /plans/:id/approve`, `GET /seats`, `GET/PUT /settings`, `GET /events` (SSE stream of everything that changes).
+
+**Start command**: `npm start` builds the web app and starts the server, which opens the browser at the right URL with the token. Later: `npx roundtable` (check the npm name before publishing; fall back to `roundtable-ai`).
+
+---
+
+## Part B: Step-by-step build guide
+
+### How to work through this (and save usage)
+
+- **One step per Claude Code session.** Start Claude Code in the Roundtable folder, paste the step's prompt, and let it finish. Commit, then `/clear` before the next step. Short sessions use far less usage than one giant one.
+- Every step ends with `npm run check` passing and a commit on a branch, plus a PR you merge on GitHub (or straight to `main` while it's just you, your call).
+- If a step is too big for one session, tell Claude Code "do the first half" and finish it in the next session.
+- Each step has **Done when**: test those yourself before moving on.
+
+### Step 0. Your computer (once, about 15 minutes)
+
+In a **normal** PowerShell window (not "Run as administrator"):
+
+1. Node.js 22 LTS or newer: `node -v`. If it's missing or older, install the LTS from nodejs.org.
+2. Git: `git --version` (you have it).
+3. GitHub CLI: `winget install GitHub.cli`, then close and reopen PowerShell, then `gh auth login` (GitHub.com, HTTPS, log in with browser).
+4. Claude Code: `claude --version` (you have it). If PowerShell says "running scripts is disabled", use `claude.cmd`. The same goes for `npm.cmd`, `gh` and `agy`.
+5. Antigravity CLI: install it from antigravity.google/docs/cli (the docs give the Windows command), then run `agy` once and sign in with your Google account (the one with Google AI Pro). Then `agy models` should list models.
+6. You don't need Gemini CLI. Google moved Google AI Pro to the Antigravity CLI. To remove it: `npm.cmd uninstall -g @google/gemini-cli`.
+7. ntfy on your phone (App Store / Play Store). We'll subscribe to the topic in Step 11.
+8. The repo is at `C:\Users\myaka\OneDrive\Desktop\Claude For Fun\Roundtable`. That's fine because Roundtable keeps its heavy stuff (database, worktrees) in `%LOCALAPPDATA%\Roundtable`, outside OneDrive. If `npm install` ever gets slow or throws "EPERM / file locked" errors, pause OneDrive syncing while installing, or move the repo to `C:\Users\myaka\code\Roundtable`.
+
+Then open Claude Code in the folder:
+```
+cd "C:\Users\myaka\OneDrive\Desktop\Claude For Fun\Roundtable"
+claude
+```
+
+### Step 1. Skeleton
+
+Prompt:
+> Read PLAN.md and CLAUDE.md. Build Step 1: the project skeleton from A15. One npm package with server/, web/, shared/. TypeScript strict, Hono server on 127.0.0.1:4545 with GET /api/health, Vite + React + Tailwind web app served by the server in production and proxied in dev, better-sqlite3 database at %LOCALAPPDATA%\Roundtable\roundtable.db with a migrations runner and the tables from A15, ESLint, Vitest, and `npm run check`, `npm run dev`, `npm start`. Add the session token and Host-header check from A14 rule 1. Opening the app opens the browser with the token. Add a .gitignore for node_modules, dist, .env*, *.db. Don't build any features yet.
+
+Done when: `npm run dev` opens a page saying "Roundtable" and `/api/health` returns ok. Calling the API without the token returns 401. `npm run check` passes.
+
+### Step 2. Welcome page, connect a table, find the seats
+
+Prompt:
+> Build Step 2 from PLAN.md: the Welcome page (A6), connecting a table by folder path or by GitHub URL (clone into a folder the user picks), "Make this a git repo" if needed, and the setup checklist. Implement server/system/which.ts (Windows-safe binary lookup and spawning per A15 gotchas) and detect() for every seat: git, gh (and `gh auth status`), claude, agy, the Antigravity app, plus the handoff seats, which are always available. Show one-line fixes for anything missing. Save tables and seats with default roles from A5. Use the Hallmark skill for the UI.
+
+Done when: you can connect the AI-News-Website folder and the Roundtable folder, and the checklist correctly shows what's installed. Unplugging something (rename it) makes the check go red with a fix.
+
+### Step 3. The main screen and tasks
+
+Prompt:
+> Build Step 3 from PLAN.md: the three-column main screen from A6 (task list left, workflow area middle with the chat bar at the bottom, seats and usage right, with placeholder meters for now), task create/edit/delete, the task states from A7, the task drawer, and live updates over SSE. The workflow graph can show tasks as nodes with dependency edges using @xyflow/react. No AI runs yet. Use the Hallmark skill for the UI.
+
+Done when: you can create, edit and move tasks, the graph updates live, and a second browser tab updates without refresh.
+
+### Step 4. Claude Code runs a task by itself
+
+Prompt:
+> Build Step 4 from PLAN.md: worktrees (A12) and the Claude Code automatic seat (A5, A15). For a task: fetch, create the worktree and the rt/ branch in %LOCALAPPDATA%\Roundtable\worktrees, write .roundtable/TASK.md and CONTEXT.md, add .roundtable/ to .git/info/exclude, spawn claude -p with the short fixed prompt, --output-format stream-json --verbose, --permission-mode acceptEdits and the allowed tools from A14 rule 5. Stream events into run_events and the live log, save the session_id, capture the "## For the team" block as a note, and commit leftover changes. Add Stop (kill the process tree). Write tests for the stream-json parser using recorded sample output.
+
+Done when: a small real task on a test repo ("add a line to README") runs, shows a live log, ends in a commit on an rt/ branch, and your own folder is untouched.
+
+### Step 5. The Antigravity CLI runs a task by itself
+
+Prompt:
+> Build Step 5 from PLAN.md: the Antigravity CLI automatic seat. Same flow as Claude (worktree, TASK.md, short prompt) using `agy -p --output-format stream-json`, scoped permissions via a settings file in the worktree (check `agy --help` and antigravity.google/docs/cli for the exact settings location and flags first), saving the conversation id for --conversation resume. Parse its stream-json into the same run_events format. Never use --dangerously-skip-permissions unless the table's opt-in is on.
+
+Done when: the same small task works with the Antigravity CLI seat, with a live log.
+
+### Step 6. Handoffs and the Antigravity app
+
+Prompt:
+> Build Step 6 from PLAN.md: handoff seats (Gemini app, ChatGPT) and the Antigravity app seat (A5). Handoff: build one copy-ready prompt (task, acceptance, CONTEXT.md content, and the contents of up to N files the task names, never .env files), a Copy button, an "Open Gemini" / "Open ChatGPT" link, and a "Paste the answer" box that saves the result as a note and as a file in .roundtable/results/. Antigravity app: create the worktree, and an "Open in Antigravity" button that opens the folder in the app (find its launcher; fall back to copying the path). Watch the rt/ branch for new commits and move the task to Checking when you click "I'm done" or when commits appear and stay quiet for 5 minutes.
+
+Done when: a research task for the Gemini app round-trips (copy, paste back, saved), and an Antigravity app task opens the right folder.
+
+### Step 7. Shared notes
+
+Prompt:
+> Build Step 7 from PLAN.md: shared notes (A9). Notes feed on the right panel, notes added from "## For the team" blocks and pasted handoff results, manual notes, CONTEXT.md generation with the latest notes plus who is working on what and which files they are changing, and the optional "Write AGENTS.md" button.
+
+Done when: a task by Claude, then one by agy, and agy's CONTEXT.md mentions what Claude just did.
+
+### Step 8. The Chair plans, and the workflow graph
+
+Prompt:
+> Build Step 8 from PLAN.md: the Chair (A8 planning). The chat bar sends goals to the Chair seat (setting, default Claude Code, planning model default Haiku). Use the Plan schema, validate with zod, retry once on invalid JSON. Show the plan as a preview in the workflow graph with Approve / Edit / Cancel. Approving creates the tasks with dependencies, and tasks start when their dependencies are done and their seat is free. `@seat message` in the chat bar makes a direct quick task with no planning. Show the Chair's replies as a thread above the chat bar.
+
+Done when: "Add a footer link to Instagram and draft three caption ideas" becomes a 2-task plan (Claude + Gemini app), and approving it runs the Claude task.
+
+### Step 9. The check loop
+
+Prompt:
+> Build Step 9 from PLAN.md: the check loop (A8). Per-table check command (run `npm ci` first when needed), the Checker setting (Chair or Me, per table and per task), the Chair's check prompt and schema with a trimmed diff, resuming the same session with feedback on fail, max rounds (default 3), then Needs you. On pass: push the branch, open the PR with gh, request the user's review, move to Review. Poll open PRs and move merged ones to Done and remove their worktrees. Show "round 2 of 3" on graph nodes and the check history in the drawer.
+
+Done when: a task with a failing check gets fixed by the seat in round 2, and a passed task opens a real PR that you merge on GitHub, after which the card goes to Done by itself.
+
+### Step 10. Usage meters, alerts, limit fallback
+
+Prompt:
+> Build Step 10 from PLAN.md (A10). First investigate and write findings into PLAN.md "Open questions": (a) does `claude -p --output-format stream-json --verbose` include rate-limit data? If yes, read it from there. If not, add an opt-in "Usage bridge" that adds a statusLine command to ~/.claude/settings.json which saves the status JSON to %LOCALAPPDATA%\Roundtable\claude-usage.json and then runs the user's previous statusLine command, if they had one, so nothing of theirs breaks. Ask before changing the file, back it up first, and add an Undo button. (b) does agy have a usage or quota command? Then build the meters, the "I hit the limit" button with return time, alert thresholds (default 75 and 90, once per window), the stop-assigning threshold, and the limit fallback rule with Move / Wait / Ask me (A10).
+
+Done when: the meters show real Claude numbers, a fake threshold (set to 1%) fires a banner, and a task for a seat marked "out" waits and then starts by itself when its time comes.
+
+### Step 11. Phone notifications
+
+Prompt:
+> Build Step 11 from PLAN.md (A11): ntfy notifications with a random topic, a QR code and "send test" in Settings, a toggle per event, a PR link in each push, and a custom server URL option.
+
+Done when: your phone buzzes for a test push, a usage alert, and a PR ready for review. Tapping the PR push opens GitHub, and you can merge from there.
+
+### Step 12. GitHub Issues sync
+
+Prompt:
+> Build Step 12 from PLAN.md (A12 Issues sync): create labels if missing, open an issue for each new task, close it with a PR link when done, and import issues labeled `roundtable` (with optional `seat:` label) every few minutes. It's best-effort: failures show a small warning and never block tasks.
+
+Done when: an issue you create on your phone with the `roundtable` and `seat:claude` labels shows up as a task and runs.
+
+### Step 13. Sleep, wake, and restarts
+
+Prompt:
+> Build Step 13 from PLAN.md (A13): the wake detector, resuming interrupted runs on wake and on startup (by session/conversation id, with the "you were interrupted" message), the keep-awake helper while runs are active, and Settings text about the lid setting. Add tests for the resume decision logic.
+
+Done when: start a task, put the PC to sleep for a minute, wake it, and the task continues and finishes. Also kill the server mid-task, start it again, and the task resumes.
+
+### Step 14. Polish and first impression
+
+Prompt:
+> Build Step 14 from PLAN.md: polish pass with the Hallmark skill. Empty states that teach ("No tasks yet. Ask the Chair for something in the bar below"), a 30-second first-run tour, keyboard shortcuts (N new task, / focus chat, ? help), loading and error states, light theme, reduced motion, and a demo mode (`npm start -- --demo`) with fake seats and a fake plan for screenshots and the LinkedIn video. Write README.md: what it is, a screenshot, a 5-minute install, the seats table, safety rules, FAQ.
+
+Done when: someone who has never seen it can install it from the README and run a first task without asking you anything.
+
+### Step 15. Going public
+
+- [ ] Run Roundtable on AI Pulse for a week (website tasks to Claude, reels to Antigravity, research to the Gemini app). Fix what annoys you.
+- [ ] Re-check the facts in A5 (terms and flags change).
+- [ ] Remove anything personal from the repo (paths, topics, names), and search the history for secrets.
+- [ ] Make the repo public. Add topics on GitHub: `ai-agents`, `claude-code`, `antigravity`, `orchestration`, `multi-agent`.
+- [ ] Record a 60-second demo (real or demo mode). Post on LinkedIn: the problem (switching between AIs), the 3-column screen, the check loop, merge from phone.
+
+---
+
+## Part C: Later
+
+Ask all seats one question side by side · morning recap push ("3 PRs waiting, Claude at 40%") · warning when two seats are changing the same files · saved task templates ("make tonight's reel") · weekly team report (who did what, great for screenshots) · Roundtable screen on the phone via Tailscale · Codex seat · Mac support · `npx roundtable` · adapter guide so others can add their own AI.
+
+## Part D: Open questions (fill in during the build)
+
+1. Does Claude Code's headless `stream-json` include rate-limit data? (Step 10)
+2. Does `agy` have a usage/quota command, and what do its quota errors look like? (Step 10)
+3. Exact `agy` permissions settings file location and format on Windows. (Step 5)
+4. The Antigravity app's command-line launcher name on Windows, if any. (Step 6)
+5. Is the npm name `roundtable` free? (Step 15)
