@@ -1,0 +1,471 @@
+import { useCallback, useEffect, useId, useRef, useState, type CSSProperties, type FormEvent } from "react";
+import { CHAIR_SEATS, SEAT_INFO, type ChairSeat, type CheckId, type ConnectResponse, type SeatConfig, type TableInfo } from "../../../shared/types.ts";
+import { api, ApiError } from "../api.ts";
+import { Checklist, type ChecksState } from "../components/Checklist.tsx";
+import { navigate } from "../router.ts";
+
+type Mode = "folder" | "github";
+
+const MODE_WORDS: Record<string, string> = { automatic: "Runs by itself", "hands-on": "You steer it", handoff: "You carry it over" };
+
+function message(err: unknown): string {
+  return err instanceof ApiError || err instanceof Error ? err.message : "Something went wrong";
+}
+
+/** A path field with a Browse button that opens the Windows folder dialog. */
+function FolderField({
+  label,
+  value,
+  onChange,
+  help,
+  disabled,
+  name,
+  invalid,
+}: {
+  label: string;
+  value: string;
+  onChange: (v: string) => void;
+  help: string;
+  disabled: boolean;
+  name: string;
+  invalid: boolean;
+}) {
+  const id = useId();
+  const [picking, setPicking] = useState(false);
+  const [pickError, setPickError] = useState<string | null>(null);
+  return (
+    <div className="field">
+      <label className="field__label" htmlFor={id}>
+        {label}
+      </label>
+      <div className="field__row">
+        <input
+          id={id}
+          name={name}
+          className="input input--mono"
+          value={value}
+          onChange={(e) => onChange(e.target.value)}
+          placeholder="C:\Users\you\code\project"
+          autoComplete="off"
+          spellCheck={false}
+          disabled={disabled}
+          aria-invalid={invalid}
+          aria-describedby={`${id}-help`}
+        />
+        <button
+          type="button"
+          className="btn"
+          disabled={disabled || picking}
+          aria-busy={picking}
+          onClick={() => {
+            setPicking(true);
+            setPickError(null);
+            api
+              .pickFolder()
+              .then((p) => p && onChange(p))
+              .catch((err: unknown) => setPickError(message(err)))
+              .finally(() => setPicking(false));
+          }}
+        >
+          {picking ? "Waiting for you" : "Browse"}
+        </button>
+      </div>
+      <p className="field__help" id={`${id}-help`}>
+        {pickError ? <span className="error-text">{pickError}</span> : help}
+      </p>
+    </div>
+  );
+}
+
+function ConnectStep({ onConnected }: { onConnected: (t: TableInfo) => void }) {
+  const [mode, setMode] = useState<Mode>("folder");
+  const [folder, setFolder] = useState("");
+  const [url, setUrl] = useState("");
+  const [parent, setParent] = useState("");
+  const [busy, setBusy] = useState<null | "connect" | "init" | "clone">(null);
+  const [error, setError] = useState<string | null>(null);
+  const [needsInit, setNeedsInit] = useState<string | null>(null);
+  const formRef = useRef<HTMLFormElement>(null);
+
+  const handle = async (kind: "connect" | "init" | "clone", call: () => Promise<ConnectResponse>) => {
+    setBusy(kind);
+    setError(null);
+    try {
+      const res = await call();
+      if ("needsInit" in res) setNeedsInit(res.path);
+      else onConnected(res.table);
+    } catch (err) {
+      setError(message(err));
+      window.setTimeout(() => formRef.current?.querySelector<HTMLInputElement>("input")?.focus(), 0);
+    } finally {
+      setBusy(null);
+    }
+  };
+
+  const submit = (e: FormEvent) => {
+    e.preventDefault();
+    if (mode === "folder") void handle("connect", () => api.connect(folder));
+    else void handle("clone", () => api.clone({ url, parentDir: parent }));
+  };
+
+  if (needsInit) {
+    return (
+      <div className="notice notice--ask">
+        <p>
+          This folder isn’t a git repo yet. Roundtable needs one, so each AI can work on its own branch.
+        </p>
+        <p className="path">{needsInit}</p>
+        {error && (
+          <p className="error-text" role="alert">
+            {error}
+          </p>
+        )}
+        <div className="actions">
+          <button
+            type="button"
+            className="btn btn--primary"
+            disabled={busy !== null}
+            aria-busy={busy === "init"}
+            onClick={() => void handle("init", () => api.init(needsInit))}
+          >
+            {busy === "init" ? "Setting it up" : "Make this a git repo"}
+          </button>
+          <button type="button" className="btn btn--text" onClick={() => setNeedsInit(null)} disabled={busy !== null}>
+            Choose another folder
+          </button>
+        </div>
+        <p className="step__note">This runs git init in that folder. Your files stay as they are.</p>
+      </div>
+    );
+  }
+
+  return (
+    <form className="panel" onSubmit={submit} ref={formRef} noValidate>
+      <div className="tabs" role="tablist" aria-label="How to connect">
+        {(
+          [
+            ["folder", "Choose a folder"],
+            ["github", "Paste a GitHub repo link"],
+          ] as const
+        ).map(([m, label]) => (
+          <button
+            key={m}
+            type="button"
+            role="tab"
+            className="tab"
+            aria-selected={mode === m}
+            onClick={() => {
+              setMode(m);
+              setError(null);
+            }}
+          >
+            {label}
+          </button>
+        ))}
+      </div>
+
+      {mode === "folder" ? (
+        <FolderField
+          label="Project folder"
+          name="folder"
+          value={folder}
+          onChange={setFolder}
+          help="Paste a path, or browse to it. A folder inside a repo connects the whole repo."
+          disabled={busy !== null}
+          invalid={error !== null}
+        />
+      ) : (
+        <>
+          <div className="field">
+            <label className="field__label" htmlFor="repo-url">
+              Repo link
+            </label>
+            <input
+              id="repo-url"
+              name="repo-url"
+              className="input input--mono"
+              type="url"
+              inputMode="url"
+              value={url}
+              onChange={(e) => setUrl(e.target.value)}
+              placeholder="https://github.com/owner/repo"
+              autoComplete="off"
+              spellCheck={false}
+              disabled={busy !== null}
+              aria-invalid={error !== null}
+            />
+            <p className="field__help">Private repos work too, through your own git sign-in.</p>
+          </div>
+          <FolderField
+            label="Clone into"
+            name="parent"
+            value={parent}
+            onChange={setParent}
+            help="Roundtable makes a folder named after the repo inside this one."
+            disabled={busy !== null}
+            invalid={false}
+          />
+        </>
+      )}
+
+      {error && (
+        <div className="notice notice--error" role="alert">
+          <p>{error}</p>
+        </div>
+      )}
+
+      <div className="actions">
+        <button type="submit" className="btn btn--primary" disabled={busy !== null} aria-busy={busy !== null}>
+          {busy === "clone" ? "Cloning, this can take a minute" : busy === "connect" ? "Connecting" : mode === "folder" ? "Connect" : "Clone and connect"}
+        </button>
+      </div>
+    </form>
+  );
+}
+
+function ConnectedTable({ table, onChange }: { table: TableInfo; onChange: () => void }) {
+  return (
+    <div className="panel table-card">
+      <div className="table-card__body">
+        <span className="table-card__name">{table.name}</span>
+        <span className="path">{table.path}</span>
+        <div className="chips">
+          <span className="chip chip--cool">{table.baseBranch}</span>
+          <span className="chip">{table.githubRepo ? `GitHub ${table.githubRepo}` : "Local only"}</span>
+        </div>
+      </div>
+      <button type="button" className="btn" onClick={onChange}>
+        Connect a different one
+      </button>
+    </div>
+  );
+}
+
+function ChairStep({ chair, setChair, checks, seats }: { chair: ChairSeat; setChair: (c: ChairSeat) => void; checks: ChecksState; seats: SeatConfig[] }) {
+  return (
+    <fieldset className="choices">
+      <legend className="visually-hidden">Pick your Chair</legend>
+      {CHAIR_SEATS.map((id) => {
+        const check = checks.kind === "ready" ? checks.checks.find((c) => c.id === id) : undefined;
+        const missing = check?.status === "missing";
+        const off = seats.find((s) => s.seat === id)?.enabled === false;
+        return (
+          <label className="choice" key={id}>
+            <input type="radio" name="chair" value={id} checked={chair === id} disabled={missing || off} onChange={() => setChair(id)} />
+            <span className="choice__name">{SEAT_INFO[id].name}</span>
+            <span className="choice__note">
+              {missing ? "Not installed on this computer" : off ? "Turned off below" : id === "claude" ? "The default. Plans with Haiku, checks with Sonnet" : "Plans and checks through the Antigravity CLI"}
+            </span>
+          </label>
+        );
+      })}
+    </fieldset>
+  );
+}
+
+function RolesStep({ seats, setSeats }: { seats: SeatConfig[]; setSeats: (s: SeatConfig[]) => void }) {
+  const update = (seat: string, patch: Partial<SeatConfig>) => setSeats(seats.map((s) => (s.seat === seat ? { ...s, ...patch } : s)));
+  return (
+    <div className="panel">
+      <table className="roles">
+        <thead>
+          <tr>
+            <th scope="col">Seat</th>
+            <th scope="col">How it works</th>
+            <th scope="col">Role</th>
+            <th scope="col">In use</th>
+          </tr>
+        </thead>
+        <tbody>
+          {seats.map((s) => (
+            <tr key={s.seat}>
+              <td>
+                <span className="seat-name">
+                  <span className="swatch" style={{ "--seat-color": `var(--seat-${s.seat})` } as CSSProperties} aria-hidden="true" />
+                  {SEAT_INFO[s.seat].name}
+                </span>
+              </td>
+              <td>
+                <span className="mode">{MODE_WORDS[SEAT_INFO[s.seat].mode]}</span>
+              </td>
+              <td style={{ width: "100%" }}>
+                <input
+                  className="input"
+                  name={`role-${s.seat}`}
+                  aria-label={`Role for ${SEAT_INFO[s.seat].name}`}
+                  value={s.role}
+                  maxLength={200}
+                  autoComplete="off"
+                  onChange={(e) => update(s.seat, { role: e.target.value })}
+                />
+              </td>
+              <td>
+                <label className="toggle">
+                  <input type="checkbox" checked={s.enabled} onChange={(e) => update(s.seat, { enabled: e.target.checked })} />
+                  {s.enabled ? "On" : "Off"}
+                </label>
+              </td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </div>
+  );
+}
+
+export function Welcome() {
+  const [existing, setExisting] = useState<TableInfo[]>([]);
+  const [table, setTable] = useState<TableInfo | null>(null);
+  const [checks, setChecks] = useState<ChecksState>({ kind: "loading" });
+  const [chair, setChair] = useState<ChairSeat>("claude");
+  const [seats, setSeats] = useState<SeatConfig[]>([]);
+  const [saving, setSaving] = useState(false);
+  const [saveError, setSaveError] = useState<string | null>(null);
+
+  const loadChecks = useCallback(() => {
+    api
+      .checks()
+      .then((list) => setChecks({ kind: "ready", checks: list }))
+      .catch((err: unknown) => setChecks({ kind: "error", message: message(err) }));
+  }, []);
+  const runChecks = () => {
+    setChecks({ kind: "loading" });
+    loadChecks();
+  };
+
+  useEffect(() => {
+    loadChecks();
+    api
+      .tables()
+      .then(setExisting)
+      .catch(() => setExisting([]));
+  }, [loadChecks]);
+
+  const recheckOne = async (id: CheckId) => {
+    try {
+      const item = await api.check(id);
+      setChecks((s) => (s.kind === "ready" ? { kind: "ready", checks: s.checks.map((c) => (c.id === id ? item : c)) } : s));
+    } catch (err) {
+      setChecks({ kind: "error", message: message(err) });
+    }
+  };
+
+  const connected = (t: TableInfo) => {
+    setTable(t);
+    setChair(t.chairSeat);
+    setSeats(t.seats);
+    setExisting((list) => (list.some((x) => x.id === t.id) ? list : [...list, t]));
+  };
+
+  // If the picked Chair's seat is missing or turned off, use one that works.
+  const usable = (id: ChairSeat) =>
+    (checks.kind !== "ready" || checks.checks.find((c) => c.id === id)?.status !== "missing") && seats.find((s) => s.seat === id)?.enabled !== false;
+  const chairSeat = usable(chair) ? chair : (CHAIR_SEATS.find(usable) ?? chair);
+
+  const ready = checks.kind === "ready" ? checks.checks.filter((c) => c.status === "ok").length : 0;
+  const total = checks.kind === "ready" ? checks.checks.length : 0;
+
+  const open = async () => {
+    if (!table) return;
+    setSaving(true);
+    setSaveError(null);
+    try {
+      const saved = await api.updateTable(table.id, { chairSeat, seats });
+      navigate(`/table/${saved.id}`);
+    } catch (err) {
+      setSaveError(message(err));
+      setSaving(false);
+    }
+  };
+
+  const others = existing.filter((t) => t.id !== table?.id);
+
+  return (
+    <div className="page">
+      <section className="intro">
+        <h1>Connect a table</h1>
+        <p className="lead">A table is one project. Each AI gets a seat and a job, works in its own copy, and sends back pull requests you merge.</p>
+      </section>
+
+      {others.length > 0 && !table && (
+        <section className="step" aria-labelledby="your-tables">
+          <div className="step__head">
+            <h2 id="your-tables">Your tables</h2>
+          </div>
+          <ul className="table-list panels">
+            {others.map((t) => (
+              <li key={t.id}>
+                <div className="table-card__body">
+                  <span className="table-card__name">{t.name}</span>
+                  <span className="path">{t.path}</span>
+                </div>
+                <button type="button" className="btn" onClick={() => navigate(`/table/${t.id}`)}>
+                  Open
+                </button>
+              </li>
+            ))}
+          </ul>
+        </section>
+      )}
+
+      <section className="step" aria-labelledby="step-connect">
+        <div className="step__head">
+          <span className="step__num" aria-hidden="true">01</span>
+          <h2 id="step-connect">Pick the project</h2>
+        </div>
+        {table ? <ConnectedTable table={table} onChange={() => setTable(null)} /> : <ConnectStep onConnected={connected} />}
+      </section>
+
+      <section className="step" aria-labelledby="step-checks">
+        <div className="step__head">
+          <span className="step__num" aria-hidden="true">02</span>
+          <h2 id="step-checks">Check this computer</h2>
+          <div className="step__aside">
+            {checks.kind === "ready" && (
+              <span className="num">
+                {ready} of {total} ready
+              </span>
+            )}
+            <button type="button" className="btn btn--small" onClick={runChecks} disabled={checks.kind === "loading"}>
+              Check again
+            </button>
+          </div>
+        </div>
+        <Checklist state={checks} onRecheckAll={runChecks} onRecheckOne={recheckOne} />
+        <p className="step__note">Roundtable only starts the official programs. It never reads your sign-ins.</p>
+      </section>
+
+      {table && (
+        <>
+          <section className="step" aria-labelledby="step-chair">
+            <div className="step__head">
+              <span className="step__num" aria-hidden="true">03</span>
+              <h2 id="step-chair">Pick your Chair</h2>
+            </div>
+            <p className="step__note">The Chair splits goals into tasks, hands them out, and checks the work.</p>
+            <ChairStep chair={chairSeat} setChair={setChair} checks={checks} seats={seats} />
+          </section>
+
+          <section className="step" aria-labelledby="step-roles">
+            <div className="step__head">
+              <span className="step__num" aria-hidden="true">04</span>
+              <h2 id="step-roles">Set roles</h2>
+            </div>
+            <RolesStep seats={seats} setSeats={setSeats} />
+          </section>
+
+          <div className="finish">
+            <button type="button" className="btn btn--primary btn--large" onClick={() => void open()} disabled={saving} aria-busy={saving}>
+              {saving ? "Saving" : "Open the table"}
+            </button>
+            {saveError && (
+              <p className="error-text" role="alert">
+                {saveError}
+              </p>
+            )}
+          </div>
+        </>
+      )}
+    </div>
+  );
+}

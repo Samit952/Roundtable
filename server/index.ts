@@ -28,6 +28,7 @@ const app = createApp({
   token,
   hosts: allowedHosts(port),
   version: packageVersion,
+  db,
   webDist: dev ? undefined : webDistDir,
 });
 

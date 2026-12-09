@@ -3,13 +3,21 @@ import path from "node:path";
 import { serveStatic } from "@hono/node-server/serve-static";
 import { Hono } from "hono";
 import { setCookie } from "hono/cookie";
+import type { Database } from "better-sqlite3";
 import type { HealthResponse } from "../shared/types.js";
+import { tablesApi, type ApiDeps } from "./api/tables.js";
+import { GitError } from "./git/repo.js";
+import { detectAll, detectOne } from "./seats/detect.js";
+import { pickFolder } from "./system/pick-folder.js";
 import { TOKEN_COOKIE, hostCheck, tokenAuth, tokensMatch } from "./security.js";
 
 export type AppOptions = {
   token: string;
   hosts: Set<string>;
   version: string;
+  db: Database;
+  /** Swappable system calls (detection, the folder dialog). Tests pass fakes. */
+  deps?: Partial<ApiDeps>;
   /** Folder of the built web app. Omit in dev (Vite serves the page). */
   webDist?: string | undefined;
 };
@@ -38,7 +46,21 @@ export function createApp(opts: AppOptions): Hono {
 
   const api = new Hono();
   api.use("*", tokenAuth(opts.token));
+  api.onError((err, c) => {
+    if (err instanceof GitError) return c.json({ error: err.message }, 400);
+    console.error(err);
+    return c.json({ error: "Something went wrong on the server. See the terminal for details." }, 500);
+  });
   api.get("/health", (c) => c.json<HealthResponse>({ ok: true, name: "roundtable", version: opts.version }));
+  api.route(
+    "/",
+    tablesApi(opts.db, {
+      detectAll: () => detectAll(),
+      detectOne: (id) => detectOne(id),
+      pickFolder,
+      ...opts.deps,
+    }),
+  );
   api.all("*", (c) => c.json({ error: "Not found" }, 404));
   app.route("/api", api);
 

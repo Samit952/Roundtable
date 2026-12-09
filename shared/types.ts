@@ -3,6 +3,21 @@
 export const SEAT_IDS = ["claude", "agy", "agy-app", "gemini-app", "chatgpt"] as const;
 export type SeatId = (typeof SEAT_IDS)[number];
 
+export type SeatMode = "automatic" | "hands-on" | "handoff";
+
+/** Seats that can run on their own, so they can be the Chair (A4). */
+export const CHAIR_SEATS = ["claude", "agy"] as const satisfies readonly SeatId[];
+export type ChairSeat = (typeof CHAIR_SEATS)[number];
+
+/** Static facts about each seat (A5). */
+export const SEAT_INFO: Record<SeatId, { name: string; mode: SeatMode; defaultRole: string; enabledByDefault: boolean }> = {
+  claude: { name: "Claude Code", mode: "automatic", defaultRole: "Website and app code", enabledByDefault: true },
+  agy: { name: "Antigravity CLI", mode: "automatic", defaultRole: "Videos, media scripts, Gemini-model work", enabledByDefault: true },
+  "agy-app": { name: "Antigravity app", mode: "hands-on", defaultRole: "Videos and media, when you want to steer", enabledByDefault: true },
+  "gemini-app": { name: "Gemini app", mode: "handoff", defaultRole: "Research, ideas, captions", enabledByDefault: true },
+  chatgpt: { name: "ChatGPT", mode: "handoff", defaultRole: "Small extra jobs", enabledByDefault: false },
+};
+
 export const TASK_STATES = [
   "todo",
   "working",
@@ -24,3 +39,65 @@ export type HealthResponse = {
 export type ApiError = {
   error: string;
 };
+
+// ---- Setup checklist (Step 2) ----
+
+/** What a seat's detect() reports (A15 Seat interface). */
+export type DetectResult = {
+  installed: boolean;
+  signedIn: boolean | "unknown";
+  version?: string;
+  /** One line telling the user how to fix what's missing. */
+  fix?: string;
+};
+
+export const CHECK_IDS = ["git", "gh", "claude", "agy", "agy-app", "gemini-app", "chatgpt"] as const;
+export type CheckId = (typeof CHECK_IDS)[number];
+
+export type CheckStatus = "ok" | "missing" | "signed-out" | "unknown";
+
+export type CheckItem = {
+  id: CheckId;
+  label: string;
+  optional: boolean;
+  status: CheckStatus;
+  version?: string;
+  /** Short plain-words explanation of the status. */
+  detail: string;
+  /** One-line fix, often a command to run. */
+  fix?: string;
+  /** True when `fix` is a command to paste into a terminal (the page offers Copy). */
+  fixIsCommand?: boolean;
+};
+
+export type ChecksResponse = { checks: CheckItem[] };
+
+// ---- Tables and seats ----
+
+export type SeatConfig = {
+  seat: SeatId;
+  role: string;
+  enabled: boolean;
+};
+
+export type TableInfo = {
+  id: number;
+  name: string;
+  path: string;
+  githubRepo: string | null;
+  baseBranch: string;
+  chairSeat: ChairSeat;
+  createdAt: string;
+  seats: SeatConfig[];
+};
+
+export type TablesResponse = { tables: TableInfo[] };
+
+export type ConnectRequest = { path: string };
+export type CloneRequest = { url: string; parentDir: string };
+export type UpdateTableRequest = { chairSeat?: ChairSeat; seats?: SeatConfig[] };
+
+/** POST /tables answers either with the table or with "this folder needs git init first". */
+export type ConnectResponse = { table: TableInfo } | { needsInit: true; path: string };
+
+export type PickFolderResponse = { path: string | null };

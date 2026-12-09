@@ -27,6 +27,8 @@
   },
   "homepage": "https://github.com/Samit952/Roundtable#readme",
   "dependencies": {
+    "@fontsource/atkinson-hyperlegible-mono": "^5.3.1",
+    "@fontsource/host-grotesk": "^5.3.1",
     "@hono/node-server": "^2.1.11",
     "better-sqlite3": "^13.2.0",
     "hono": "^5.0.0",

@@ -3,10 +3,12 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterAll, describe, expect, it } from "vitest";
 import { AUTH_PATH, createApp } from "./app.js";
+import { openDb } from "./db/index.js";
 import { TOKEN_COOKIE, TOKEN_HEADER, allowedHosts, generateToken, tokensMatch } from "./security.js";
 
 const token = generateToken();
-const app = createApp({ token, hosts: allowedHosts(4545), version: "0.0.0-test" });
+const db = openDb(":memory:");
+const app = createApp({ token, hosts: allowedHosts(4545), version: "0.0.0-test", db });
 const host = { host: "127.0.0.1:4545" };
 
 describe("Host check", () => {
@@ -79,7 +81,7 @@ describe("Session token", () => {
 describe("Serving the built web app", () => {
   const dir = mkdtempSync(path.join(tmpdir(), "rt web "));
   writeFileSync(path.join(dir, "index.html"), "<h1>Roundtable</h1>");
-  const prod = createApp({ token, hosts: allowedHosts(4545), version: "0.0.0-test", webDist: dir });
+  const prod = createApp({ token, hosts: allowedHosts(4545), version: "0.0.0-test", db, webDist: dir });
   afterAll(() => rmSync(dir, { recursive: true, force: true }));
 
   it("serves the page without a token", async () => {

@@ -1,0 +1,238 @@
+// Windows-safe binary lookup and spawning (PLAN.md A15 "Windows gotchas").
+//
+// - Find binaries with `where.exe`, prefer .exe then .cmd/.bat, never .ps1 or
+//   the extensionless npm shim (PowerShell may block .ps1; the shim is for sh).
+// - Spawn .exe directly with an args array (no shell).
+// - Spawn .cmd/.bat through `cmd.exe /d /s /c "<line>"` with every argument
+//   quoted and cmd's special characters escaped.
+// - PATH is re-read from the registry on every lookup, so "check again" sees
+//   a program installed after Roundtable started.
+// - Kill whole process trees with `taskkill /T /F`.
+import { spawn, spawnSync, type ChildProcess, type SpawnOptions } from "node:child_process";
+import { existsSync } from "node:fs";
+import path from "node:path";
+
+const isWin = process.platform === "win32";
+
+// ---------- PATH ----------
+
+/** Expands %VAR% references the way Windows does for REG_EXPAND_SZ values. */
+export function expandWinVars(value: string, env: NodeJS.ProcessEnv = process.env): string {
+  return value.replace(/%([^%]+)%/g, (whole, name: string) => {
+    const key = Object.keys(env).find((k) => k.toLowerCase() === name.toLowerCase());
+    return key !== undefined ? (env[key] ?? whole) : whole;
+  });
+}
+
+/** Parses the value out of `reg.exe query <key> /v Path` output. */
+export function parseRegQuery(output: string): string | null {
+  for (const line of output.split(/\r?\n/)) {
+    const m = /^\s+Path\s+REG_(?:EXPAND_)?SZ\s+(.*)$/i.exec(line);
+    if (m?.[1] !== undefined) return m[1].trim();
+  }
+  return null;
+}
+
+function regPath(key: string): string[] {
+  const res = spawnSync("reg.exe", ["query", key, "/v", "Path"], { encoding: "utf8", windowsHide: true, timeout: 5000 });
+  if (res.status !== 0 || typeof res.stdout !== "string") return [];
+  const value = parseRegQuery(res.stdout);
+  return value ? expandWinVars(value).split(";") : [];
+}
+
+/** Joins PATH lists, keeping the first of any duplicates (case-insensitive on Windows). */
+export function mergePathLists(...lists: string[][]): string {
+  const seen = new Set<string>();
+  const out: string[] = [];
+  for (const list of lists) {
+    for (const raw of list) {
+      const entry = raw.trim();
+      if (!entry) continue;
+      const key = isWin ? entry.toLowerCase().replace(/\\+$/, "") : entry;
+      if (seen.has(key)) continue;
+      seen.add(key);
+      out.push(entry);
+    }
+  }
+  return out.join(path.delimiter);
+}
+
+/**
+ * The PATH a freshly opened terminal would get: machine PATH, then user PATH
+ * (from the registry), then anything else this process had (for example the
+ * folders npm adds when it runs us).
+ */
+export function freshPath(): string {
+  const current = (process.env.PATH ?? process.env.Path ?? "").split(path.delimiter);
+  if (!isWin) return current.join(path.delimiter);
+  const machine = regPath("HKLM\\SYSTEM\\CurrentControlSet\\Control\\Session Manager\\Environment");
+  const user = regPath("HKCU\\Environment");
+  return mergePathLists(machine, user, current);
+}
+
+/** process.env with PATH replaced by freshPath(). On Windows the key is "Path" in any case. */
+export function freshEnv(extra: NodeJS.ProcessEnv = {}): NodeJS.ProcessEnv {
+  const env: NodeJS.ProcessEnv = {};
+  for (const [k, v] of Object.entries(process.env)) if (k.toLowerCase() !== "path") env[k] = v;
+  env[isWin ? "Path" : "PATH"] = freshPath();
+  return { ...env, ...extra };
+}
+
+// ---------- Lookup ----------
+
+const EXT_RANK: Record<string, number> = { ".exe": 0, ".cmd": 1, ".bat": 2 };
+
+/**
+ * Picks the best match from `where.exe` output: the first .exe, else the first
+ * .cmd, else .bat. .ps1 and extensionless shims are never picked.
+ */
+export function pickWhereResult(output: string): string | null {
+  const lines = output
+    .split(/\r?\n/)
+    .map((l) => l.trim())
+    .filter((l) => l && !l.startsWith("INFO:"));
+  let best: { file: string; rank: number } | null = null;
+  for (const file of lines) {
+    const rank = EXT_RANK[path.extname(file).toLowerCase()];
+    if (rank === undefined) continue;
+    if (!best || rank < best.rank) best = { file, rank };
+  }
+  return best?.file ?? null;
+}
+
+/** Only plain program names go to where.exe (it treats * ? and : specially). */
+const NAME_PATTERN = /^[A-Za-z0-9._-]+$/;
+
+/**
+ * Finds a program on a fresh PATH. Returns its full path, or null.
+ * Never cached: every call looks again.
+ */
+export function which(name: string, env: NodeJS.ProcessEnv = freshEnv()): string | null {
+  if (!NAME_PATTERN.test(name)) throw new Error(`Not a program name: ${name}`);
+  if (isWin) {
+    const res = spawnSync("where.exe", [name], { encoding: "utf8", windowsHide: true, timeout: 5000, env });
+    // Exit code 1 = not found (it prints an INFO line on stderr).
+    if (res.status !== 0 || typeof res.stdout !== "string") return null;
+    return pickWhereResult(res.stdout);
+  }
+  const res = spawnSync("which", [name], { encoding: "utf8", timeout: 5000, env });
+  if (res.status !== 0 || typeof res.stdout !== "string") return null;
+  return res.stdout.trim().split("\n")[0] || null;
+}
+
+/** First of the given absolute paths that exists. Used for apps that aren't on PATH. */
+export function firstExisting(candidates: (string | undefined)[]): string | null {
+  for (const c of candidates) if (c && existsSync(c)) return c;
+  return null;
+}
+
+// ---------- Spawning ----------
+
+const CMD_META = /[()%!^"<>&|]/g;
+
+/**
+ * Quotes one argument for a cmd.exe command line (the cross-spawn method):
+ * MSVCRT quoting, then every cmd special character escaped with ^ so cmd
+ * passes it through literally. Throws on characters that can't be passed
+ * safely: double quotes and line breaks. Task text never goes on a command
+ * line anyway (A15), so this only ever sees paths and fixed flags.
+ */
+export function quoteCmdArg(arg: string): string {
+  if (/["\r\n\0]/.test(arg)) throw new Error("Arguments to a .cmd program can't contain quotes or line breaks");
+  // Backslashes before the closing quote must be doubled.
+  const quoted = `"${arg.replace(/(\\*)$/, "$1$1")}"`;
+  return quoted.replace(CMD_META, "^$&");
+}
+
+/**
+ * The full `/c` line for cmd.exe. The outer quotes are what /s strips.
+ * The program path is in plain quotes (cmd finds the program by them, and
+ * inside them & ( ) are literal). The arguments use the escaped form above.
+ */
+export function buildCmdLine(file: string, args: readonly string[]): string {
+  if (/["%\r\n\0]/.test(file)) throw new Error(`Can't run a .cmd program from this path: ${file}`);
+  return `""${file}" ${args.map(quoteCmdArg).join(" ")}"`.replace(/ "$/, '"');
+}
+
+export function isCmdShim(file: string): boolean {
+  return isWin && /\.(cmd|bat)$/i.test(file);
+}
+
+/**
+ * Spawns a resolved program (a full path from which()) safely on Windows.
+ * Never uses `shell: true`.
+ */
+export function spawnProgram(file: string, args: readonly string[], opts: SpawnOptions = {}): ChildProcess {
+  const base: SpawnOptions = { windowsHide: true, env: freshEnv(), ...opts };
+  if (isCmdShim(file)) {
+    const comspec = process.env.ComSpec ?? "cmd.exe";
+    return spawn(comspec, ["/d", "/s", "/c", buildCmdLine(file, args)], { ...base, windowsVerbatimArguments: true });
+  }
+  return spawn(file, [...args], base);
+}
+
+/** Kills a process and all its children. */
+export function killTree(pid: number): void {
+  if (isWin) {
+    spawnSync("taskkill", ["/pid", String(pid), "/T", "/F"], { stdio: "ignore", windowsHide: true });
+  } else {
+    try {
+      process.kill(pid, "SIGKILL");
+    } catch {
+      // already gone
+    }
+  }
+}
+
+export type RunResult = {
+  code: number | null;
+  stdout: string;
+  stderr: string;
+  timedOut: boolean;
+  /** Set when the program couldn't be started at all. */
+  error?: string;
+};
+
+export type RunOptions = {
+  cwd?: string;
+  timeoutMs?: number;
+  env?: NodeJS.ProcessEnv;
+  /** Cap on captured output per stream, so a chatty program can't eat memory. */
+  maxOutput?: number;
+};
+
+/** Runs a program to completion, capturing its output, with a timeout that kills the whole tree. */
+export function runProgram(file: string, args: readonly string[], opts: RunOptions = {}): Promise<RunResult> {
+  const { cwd, timeoutMs = 10_000, env, maxOutput = 1_000_000 } = opts;
+  return new Promise((resolve) => {
+    let child: ChildProcess;
+    try {
+      child = spawnProgram(file, args, { cwd, env: env ?? freshEnv(), stdio: ["ignore", "pipe", "pipe"] });
+    } catch (err) {
+      resolve({ code: null, stdout: "", stderr: "", timedOut: false, error: (err as Error).message });
+      return;
+    }
+    let stdout = "";
+    let stderr = "";
+    let timedOut = false;
+    let settled = false;
+    child.stdout?.setEncoding("utf8").on("data", (d: string) => {
+      if (stdout.length < maxOutput) stdout += d;
+    });
+    child.stderr?.setEncoding("utf8").on("data", (d: string) => {
+      if (stderr.length < maxOutput) stderr += d;
+    });
+    const timer = setTimeout(() => {
+      timedOut = true;
+      if (child.pid !== undefined) killTree(child.pid);
+    }, timeoutMs);
+    const finish = (r: RunResult) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      resolve(r);
+    };
+    child.on("error", (err) => finish({ code: null, stdout, stderr, timedOut, error: err.message }));
+    child.on("close", (code) => finish({ code, stdout, stderr, timedOut }));
+  });
+}

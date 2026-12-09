@@ -1,32 +1,38 @@
 import { useEffect, useState } from "react";
-import type { HealthResponse } from "../../shared/types.ts";
+import { api, ApiError } from "./api.ts";
+import { Shell } from "./components/Shell.tsx";
+import { TablePage } from "./pages/TablePage.tsx";
+import { Welcome } from "./pages/Welcome.tsx";
+import { useRoute } from "./router.ts";
 
-type Status = { kind: "loading" } | { kind: "ok"; version: string } | { kind: "no-token" } | { kind: "error" };
+type Session = "checking" | "ok" | "no-token" | "offline";
 
-// Placeholder page for Step 1. The real screens come in Step 2 onward.
 export function App() {
-  const [status, setStatus] = useState<Status>({ kind: "loading" });
+  const route = useRoute();
+  const [session, setSession] = useState<Session>("checking");
 
   useEffect(() => {
-    fetch("/api/health")
-      .then(async (res) => {
-        if (res.status === 401) return setStatus({ kind: "no-token" });
-        if (!res.ok) return setStatus({ kind: "error" });
-        const body = (await res.json()) as HealthResponse;
-        setStatus({ kind: "ok", version: body.version });
-      })
-      .catch(() => setStatus({ kind: "error" }));
+    api
+      .tables()
+      .then(() => setSession("ok"))
+      .catch((err: unknown) => setSession(err instanceof ApiError && err.status === 401 ? "no-token" : "offline"));
   }, []);
 
   return (
-    <main className="flex min-h-screen flex-col items-center justify-center gap-3 bg-neutral-950 text-neutral-100">
-      <h1 className="text-4xl font-semibold tracking-tight">Roundtable</h1>
-      <p className="text-sm text-neutral-400">
-        {status.kind === "loading" && "Connecting…"}
-        {status.kind === "ok" && `Server ok · v${status.version}`}
-        {status.kind === "no-token" && "No session. Open Roundtable with the link printed in the terminal."}
-        {status.kind === "error" && "Can't reach the Roundtable server."}
-      </p>
-    </main>
+    <Shell>
+      {session === "checking" && <div className="page" aria-busy="true" />}
+      {(session === "no-token" || session === "offline") && (
+        <div className="page">
+          <div className="notice notice--error" role="alert">
+            <p>
+              {session === "no-token"
+                ? "No session. Open Roundtable with the link printed in the terminal."
+                : "Can't reach the Roundtable server. Start it with npm.cmd start."}
+            </p>
+          </div>
+        </div>
+      )}
+      {session === "ok" && (route.page === "table" ? <TablePage id={route.id} /> : <Welcome />)}
+    </Shell>
   );
 }
