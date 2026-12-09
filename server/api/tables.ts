@@ -1,0 +1,122 @@
+// Routes: tables (connect, init, clone, update) and the setup checks.
+import path from "node:path";
+import type { Database } from "better-sqlite3";
+import { Hono } from "hono";
+import { z } from "zod";
+import {
+  CHAIR_SEATS,
+  CHECK_IDS,
+  SEAT_IDS,
+  type CheckId,
+  type CheckItem,
+  type ChecksResponse,
+  type ConnectResponse,
+  type PickFolderResponse,
+  type TablesResponse,
+} from "../../shared/types.js";
+import { createTable, getTable, listTables, updateTable } from "../db/tables.js";
+import { cloneRepo, initRepo, inspectFolder } from "../git/repo.js";
+
+export type ApiDeps = {
+  detectAll: () => Promise<CheckItem[]>;
+  detectOne: (id: CheckId) => Promise<CheckItem>;
+  pickFolder: () => Promise<string | null>;
+};
+
+const folderPath = z
+  .string()
+  .trim()
+  .min(1, "Enter a folder path")
+  .max(1000)
+  // Pasted paths often come wrapped in quotes ("Copy as path" in Explorer).
+  .transform((p) => p.replace(/^"(.*)"$/, "$1"))
+  .refine((p) => path.isAbsolute(p), "Use a full path, like C:\\Users\\you\\code\\project");
+
+const connectBody = z.object({ path: folderPath });
+const cloneBody = z.object({ url: z.string().trim().min(1, "Paste a GitHub repo link").max(300), parentDir: folderPath });
+const updateBody = z.object({
+  chairSeat: z.enum(CHAIR_SEATS).optional(),
+  seats: z
+    .array(z.object({ seat: z.enum(SEAT_IDS), role: z.string().trim().max(200), enabled: z.boolean() }))
+    .max(SEAT_IDS.length)
+    .optional(),
+});
+
+function firstIssue(err: z.ZodError): string {
+  return err.issues[0]?.message ?? "Invalid request";
+}
+
+async function connect(db: Database, folder: string): Promise<ConnectResponse> {
+  const found = await inspectFolder(folder);
+  if (found.kind === "not-repo") return { needsInit: true, path: found.path };
+  const { table } = createTable(db, found.info, path.basename(found.info.root));
+  return { table };
+}
+
+export function tablesApi(db: Database, deps: ApiDeps): Hono {
+  const api = new Hono();
+
+  api.get("/tables", (c) => c.json<TablesResponse>({ tables: listTables(db) }));
+
+  api.get("/tables/:id", (c) => {
+    const table = getTable(db, Number(c.req.param("id")));
+    return table ? c.json(table) : c.json({ error: "No such table" }, 404);
+  });
+
+  // Connect a folder. Not a git repo -> { needsInit } so the page can offer "Make this a git repo".
+  api.post("/tables", async (c) => {
+    const body = connectBody.safeParse(await c.req.json().catch(() => null));
+    if (!body.success) return c.json({ error: firstIssue(body.error) }, 400);
+    return c.json<ConnectResponse>(await connect(db, body.data.path));
+  });
+
+  // "Make this a git repo": git init, only after the user clicked.
+  api.post("/tables/init", async (c) => {
+    const body = connectBody.safeParse(await c.req.json().catch(() => null));
+    if (!body.success) return c.json({ error: firstIssue(body.error) }, 400);
+    await initRepo(body.data.path);
+    return c.json<ConnectResponse>(await connect(db, body.data.path));
+  });
+
+  api.post("/tables/clone", async (c) => {
+    const body = cloneBody.safeParse(await c.req.json().catch(() => null));
+    if (!body.success) return c.json({ error: firstIssue(body.error) }, 400);
+    const folder = await cloneRepo(body.data.url, body.data.parentDir);
+    return c.json<ConnectResponse>(await connect(db, folder));
+  });
+
+  api.patch("/tables/:id", async (c) => {
+    const id = Number(c.req.param("id"));
+    const body = updateBody.safeParse(await c.req.json().catch(() => null));
+    if (!body.success) return c.json({ error: firstIssue(body.error) }, 400);
+    const current = getTable(db, id);
+    if (!current) return c.json({ error: "No such table" }, 404);
+    const chair = body.data.chairSeat ?? current.chairSeat;
+    const chairEnabled = (body.data.seats ?? current.seats).find((s) => s.seat === chair)?.enabled ?? false;
+    if (!chairEnabled) return c.json({ error: "The Chair's seat has to be turned on" }, 400);
+    return c.json(updateTable(db, id, body.data));
+  });
+
+  // The checklist is about this computer, not one table, so it works before any table exists.
+  api.get("/checks", async (c) => c.json<ChecksResponse>({ checks: await deps.detectAll() }));
+  api.get("/checks/:id", async (c) => {
+    const id = c.req.param("id");
+    if (!(CHECK_IDS as readonly string[]).includes(id)) return c.json({ error: "No such check" }, 404);
+    return c.json(await deps.detectOne(id as CheckId));
+  });
+  // PLAN.md A15 route name; same checks.
+  api.post("/tables/:id/detect", async (c) => {
+    if (!getTable(db, Number(c.req.param("id")))) return c.json({ error: "No such table" }, 404);
+    return c.json<ChecksResponse>({ checks: await deps.detectAll() });
+  });
+
+  api.post("/system/pick-folder", async (c) => {
+    try {
+      return c.json<PickFolderResponse>({ path: await deps.pickFolder() });
+    } catch (err) {
+      return c.json({ error: (err as Error).message }, 400);
+    }
+  });
+
+  return api;
+}

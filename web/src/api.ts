@@ -1,0 +1,52 @@
+// Small fetch wrapper for the Roundtable API. The session token rides in the cookie.
+import type {
+  CheckId,
+  CheckItem,
+  ChecksResponse,
+  CloneRequest,
+  ConnectResponse,
+  PickFolderResponse,
+  TableInfo,
+  TablesResponse,
+  UpdateTableRequest,
+} from "../../shared/types.ts";
+
+export class ApiError extends Error {
+  constructor(
+    message: string,
+    readonly status: number,
+  ) {
+    super(message);
+  }
+}
+
+async function request<T>(method: string, url: string, body?: unknown): Promise<T> {
+  let res: Response;
+  try {
+    res = await fetch(`/api${url}`, {
+      method,
+      headers: body === undefined ? {} : { "content-type": "application/json" },
+      ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+    });
+  } catch {
+    throw new ApiError("Can't reach the Roundtable server. Is it still running?", 0);
+  }
+  const json = (await res.json().catch(() => null)) as { error?: string } | null;
+  if (!res.ok) {
+    const fallback = res.status === 401 ? "No session. Open Roundtable with the link printed in the terminal." : `Request failed (${res.status})`;
+    throw new ApiError(json?.error ?? fallback, res.status);
+  }
+  return json as T;
+}
+
+export const api = {
+  tables: () => request<TablesResponse>("GET", "/tables").then((r) => r.tables),
+  table: (id: number) => request<TableInfo>("GET", `/tables/${id}`),
+  connect: (path: string) => request<ConnectResponse>("POST", "/tables", { path }),
+  init: (path: string) => request<ConnectResponse>("POST", "/tables/init", { path }),
+  clone: (body: CloneRequest) => request<ConnectResponse>("POST", "/tables/clone", body),
+  updateTable: (id: number, body: UpdateTableRequest) => request<TableInfo>("PATCH", `/tables/${id}`, body),
+  checks: () => request<ChecksResponse>("GET", "/checks").then((r) => r.checks),
+  check: (id: CheckId) => request<CheckItem>("GET", `/checks/${id}`),
+  pickFolder: () => request<PickFolderResponse>("POST", "/system/pick-folder").then((r) => r.path),
+};

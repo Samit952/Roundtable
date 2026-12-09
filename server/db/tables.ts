@@ -1,0 +1,99 @@
+// Queries for tables (connected projects) and their seats.
+import type { Database } from "better-sqlite3";
+import { CHAIR_SEATS, SEAT_IDS, SEAT_INFO, type ChairSeat, type SeatConfig, type SeatId, type TableInfo } from "../../shared/types.js";
+import type { RepoInfo } from "../git/repo.js";
+
+type TableRow = {
+  id: number;
+  name: string;
+  path: string;
+  github_repo: string | null;
+  base_branch: string;
+  chair_seat: string;
+  created_at: string;
+};
+type SeatRow = { seat: string; role: string; enabled: number };
+
+function isChair(s: string): s is ChairSeat {
+  return (CHAIR_SEATS as readonly string[]).includes(s);
+}
+
+function seatsFor(db: Database, tableId: number): SeatConfig[] {
+  const rows = db.prepare("SELECT seat, role, enabled FROM seats WHERE table_id = ?").all(tableId) as SeatRow[];
+  // Always in A5 order.
+  return SEAT_IDS.flatMap((id) => {
+    const r = rows.find((row) => row.seat === id);
+    return r ? [{ seat: id, role: r.role, enabled: r.enabled === 1 }] : [];
+  });
+}
+
+function toInfo(db: Database, row: TableRow): TableInfo {
+  return {
+    id: row.id,
+    name: row.name,
+    path: row.path,
+    githubRepo: row.github_repo,
+    baseBranch: row.base_branch,
+    chairSeat: isChair(row.chair_seat) ? row.chair_seat : "claude",
+    createdAt: row.created_at,
+    seats: seatsFor(db, row.id),
+  };
+}
+
+export function listTables(db: Database): TableInfo[] {
+  const rows = db.prepare("SELECT * FROM tables ORDER BY id").all() as TableRow[];
+  return rows.map((r) => toInfo(db, r));
+}
+
+export function getTable(db: Database, id: number): TableInfo | null {
+  const row = db.prepare("SELECT * FROM tables WHERE id = ?").get(id) as TableRow | undefined;
+  return row ? toInfo(db, row) : null;
+}
+
+/** Paths compare case-insensitively on Windows. */
+function findByPath(db: Database, p: string): TableRow | undefined {
+  const sql = process.platform === "win32" ? "SELECT * FROM tables WHERE path = ? COLLATE NOCASE" : "SELECT * FROM tables WHERE path = ?";
+  return db.prepare(sql).get(p) as TableRow | undefined;
+}
+
+/**
+ * Saves a table and its five seats with the default roles from A5.
+ * If the folder is already connected, returns that table instead.
+ */
+export function createTable(db: Database, repo: RepoInfo, name: string): { table: TableInfo; created: boolean } {
+  const existing = findByPath(db, repo.root);
+  if (existing) return { table: toInfo(db, existing), created: false };
+
+  const id = db.transaction(() => {
+    const res = db
+      .prepare("INSERT INTO tables (name, path, github_repo, base_branch) VALUES (?, ?, ?, ?)")
+      .run(name, repo.root, repo.githubRepo, repo.baseBranch);
+    const tableId = Number(res.lastInsertRowid);
+    const insertSeat = db.prepare("INSERT INTO seats (table_id, seat, role, enabled) VALUES (?, ?, ?, ?)");
+    for (const seat of SEAT_IDS) {
+      const info = SEAT_INFO[seat];
+      insertSeat.run(tableId, seat, info.defaultRole, info.enabledByDefault ? 1 : 0);
+    }
+    return tableId;
+  })();
+  const table = getTable(db, id);
+  if (!table) throw new Error("Table vanished right after insert");
+  return { table, created: true };
+}
+
+/** Sets the Chair and/or seat roles. Returns null if the table doesn't exist. */
+export function updateTable(
+  db: Database,
+  id: number,
+  patch: { chairSeat?: ChairSeat | undefined; seats?: SeatConfig[] | undefined },
+): TableInfo | null {
+  if (!getTable(db, id)) return null;
+  db.transaction(() => {
+    if (patch.chairSeat) db.prepare("UPDATE tables SET chair_seat = ? WHERE id = ?").run(patch.chairSeat, id);
+    if (patch.seats) {
+      const upd = db.prepare("UPDATE seats SET role = ?, enabled = ? WHERE table_id = ? AND seat = ?");
+      for (const s of patch.seats) upd.run(s.role, s.enabled ? 1 : 0, id, s.seat satisfies SeatId);
+    }
+  })();
+  return getTable(db, id);
+}

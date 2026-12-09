@@ -1,0 +1,98 @@
+import { describe, expect, it } from "vitest";
+import type { RunResult } from "../system/which.js";
+import { FIX, detectAll, parseClaudeLoggedIn, parseVersion, type Probe } from "./detect.js";
+
+type FakeProgram = { path: string; run: (args: readonly string[]) => Partial<RunResult> };
+
+function fakeProbe(programs: Record<string, FakeProgram>, files: string[] = []): Probe {
+  return {
+    env: { LOCALAPPDATA: "C:\\Users\\me\\AppData\\Local" },
+    which: (name) => programs[name]?.path ?? null,
+    firstExisting: (cands) => cands.find((c) => c !== undefined && files.includes(c)) ?? null,
+    run: async (file, args) => {
+      const prog = Object.values(programs).find((p) => p.path === file);
+      if (!prog) return { code: null, stdout: "", stderr: "", timedOut: false, error: "ENOENT" };
+      return { code: 0, stdout: "", stderr: "", timedOut: false, ...prog.run(args) };
+    },
+  };
+}
+
+const git: FakeProgram = { path: "C:\\Git\\git.exe", run: () => ({ stdout: "git version 2.47.1.windows.1\n" }) };
+
+describe("parsers", () => {
+  it("parses versions", () => {
+    expect(parseVersion("git version 2.47.1.windows.1")).toBe("2.47.1");
+    expect(parseVersion("2.1.341 (Claude Code)")).toBe("2.1.341");
+    expect(parseVersion("gh version 2.63.0 (2024-11-27)\nhttps://...")).toBe("2.63.0");
+    expect(parseVersion("nothing")).toBeUndefined();
+  });
+
+  it("keeps only loggedIn from claude auth status", () => {
+    expect(parseClaudeLoggedIn('{"loggedIn":true,"email":"x@y.z"}')).toBe(true);
+    expect(parseClaudeLoggedIn('{"loggedIn":false}')).toBe(false);
+    expect(parseClaudeLoggedIn("Logged in as someone")).toBe("unknown");
+  });
+});
+
+describe("detectAll", () => {
+  it("everything missing: red rows with fixes, handoff seats still ready", async () => {
+    const checks = await detectAll(fakeProbe({}));
+    const byId = Object.fromEntries(checks.map((c) => [c.id, c]));
+    expect(byId.git).toMatchObject({ status: "missing", fix: FIX.git });
+    expect(byId.gh).toMatchObject({ status: "missing", fix: FIX.ghMissing, optional: true });
+    expect(byId.claude).toMatchObject({ status: "missing", fix: FIX.claudeMissing });
+    expect(byId.agy).toMatchObject({ status: "missing", fix: FIX.agyMissing });
+    expect(byId["agy-app"]).toMatchObject({ status: "missing", optional: true });
+    expect(byId["gemini-app"]?.status).toBe("ok");
+    expect(byId.chatgpt?.status).toBe("ok");
+  });
+
+  it("everything installed and signed in", async () => {
+    const app = "C:\\Users\\me\\AppData\\Local\\Programs\\antigravity\\Antigravity.exe";
+    const checks = await detectAll(
+      fakeProbe(
+        {
+          git,
+          gh: { path: "C:\\gh\\gh.exe", run: (a) => (a[0] === "auth" ? { code: 0 } : { stdout: "gh version 2.63.0" }) },
+          claude: {
+            path: "C:\\c\\claude.exe",
+            run: (a) => (a[0] === "auth" ? { stdout: '{"loggedIn":true}' } : { stdout: "2.1.341 (Claude Code)" }),
+          },
+          agy: { path: "C:\\npm\\agy.cmd", run: () => ({ stdout: "1.0.0" }) },
+        },
+        [app],
+      ),
+    );
+    const byId = Object.fromEntries(checks.map((c) => [c.id, c]));
+    expect(byId.git).toMatchObject({ status: "ok", version: "2.47.1" });
+    expect(byId.gh).toMatchObject({ status: "ok", version: "2.63.0" });
+    expect(byId.claude).toMatchObject({ status: "ok", version: "2.1.341" });
+    expect(byId.claude?.fix).toBeUndefined();
+    // No known sign-in check for agy: honest "unknown" with a hint.
+    expect(byId.agy).toMatchObject({ status: "unknown", fix: FIX.agySignIn });
+    expect(byId["agy-app"]?.status).toBe("ok");
+  });
+
+  it("signed out of gh and claude", async () => {
+    const checks = await detectAll(
+      fakeProbe({
+        git,
+        gh: { path: "C:\\gh\\gh.exe", run: (a) => (a[0] === "auth" ? { code: 1 } : { stdout: "gh version 2.63.0" }) },
+        claude: {
+          path: "C:\\c\\claude.exe",
+          run: (a) => (a[0] === "auth" ? { code: 1, stdout: '{"loggedIn":false}' } : { stdout: "2.1.341" }),
+        },
+      }),
+    );
+    const byId = Object.fromEntries(checks.map((c) => [c.id, c]));
+    expect(byId.gh).toMatchObject({ status: "signed-out", fix: FIX.ghSignedOut });
+    expect(byId.claude).toMatchObject({ status: "signed-out", fix: FIX.claudeSignedOut });
+  });
+
+  it("a gh auth check that times out is unknown, not signed out", async () => {
+    const checks = await detectAll(
+      fakeProbe({ gh: { path: "C:\\gh\\gh.exe", run: (a) => (a[0] === "auth" ? { code: null, timedOut: true } : { stdout: "gh version 2.63.0" }) } }),
+    );
+    expect(checks.find((c) => c.id === "gh")?.status).toBe("unknown");
+  });
+});
