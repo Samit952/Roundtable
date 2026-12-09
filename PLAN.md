@@ -437,8 +437,8 @@ Ask all seats one question side by side · morning recap push ("3 PRs waiting, C
 ## Part D: Open questions (fill in during the build)
 
 1. Does Claude Code's headless `stream-json` include rate-limit data? (Step 10)
-2. Does `agy` have a usage/quota command, and what do its quota errors look like? (Step 10)
+2. Does `agy` have a usage/quota command, and what do its quota errors look like? (Step 10) **Partly answered 2026-12-09 (agy 1.5.27):** yes, `agy usage` (`--json` for JSON). It lists per model group a weekly and a 5-hour bucket with `remaining_fraction` and `reset_time`. Quota error text still unknown.
 3. Exact `agy` permissions settings file location and format on Windows. (Step 5)
 4. The Antigravity app's command-line launcher name on Windows, if any. (Step 6) **Partly answered in Step 2 (2026-12-09):** no launcher on PATH (no `antigravity` command, no `bin\` shim). The app installs per user at `%LOCALAPPDATA%\Programs\antigravity\Antigravity.exe` (2.38.0). Detection probes that path, then Program Files, then `where.exe antigravity`. Whether `Antigravity.exe <folder>` opens a folder is still unverified (Step 6).
 5. Is the npm name `roundtable` free? (Step 15)
-6. How to tell whether `agy` is signed in without starting a session. Until it's known, the checklist shows agy as "can't tell" with a sign-in hint. (Step 5) Claude Code has `claude auth status --json`; Roundtable reads only its `loggedIn` field.
+6. How to tell whether `agy` is signed in without starting a session. **Answered:** agy has no auth command, but `agy usage --json` answers `"status":"SUCCESS"` only when signed in (no AI usage spent, about 2 s). The checklist uses that; failures count as signed out only when the message mentions signing in. The signed-out message text hasn't been seen yet. Claude Code has `claude auth status --json`; Roundtable reads only its `loggedIn` field.

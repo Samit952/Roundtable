@@ -101,12 +101,36 @@ export async function detectClaude(probe: Probe): Promise<DetectResult> {
   return { installed: true, signedIn, version: v, ...(signedIn === true ? {} : { fix: FIX.claudeSignedOut }) };
 }
 
+/**
+ * agy has no auth-status command, but `agy usage --json` (account quota) only
+ * works when signed in. Reads only `status`. A failure counts as signed out
+ * only when it talks about signing in; anything else (network, timeout) is
+ * "unknown", so a flaky connection never shows up as "not signed in".
+ */
+export function parseAgySignedIn(r: RunResult): boolean | "unknown" {
+  if (r.timedOut || r.error) return "unknown";
+  let status: unknown;
+  try {
+    const json: unknown = JSON.parse(r.stdout);
+    if (json && typeof json === "object" && "status" in json) status = json.status;
+  } catch {
+    // not JSON
+  }
+  if (r.code === 0 && status === "SUCCESS") return true;
+  return /sign.?in|log.?in|logged out|not authenticated|unauthenticated|auth(entication)? required|credential/i.test(`${r.stdout}\n${r.stderr}`)
+    ? false
+    : "unknown";
+}
+
 export async function detectAgy(probe: Probe): Promise<DetectResult> {
   const file = probe.which("agy");
   if (!file) return { installed: false, signedIn: false, fix: FIX.agyMissing };
-  const v = await version(probe, file);
-  // There's no known sign-in check for agy yet (PLAN.md Part D). Don't guess.
-  return { installed: true, signedIn: "unknown", version: v, fix: FIX.agySignIn };
+  const [v, usage] = await Promise.all([
+    version(probe, file),
+    probe.run(file, ["usage", "--json"], { timeoutMs: DETECT_TIMEOUT, maxOutput: 64_000 }),
+  ]);
+  const signedIn = parseAgySignedIn(usage);
+  return { installed: true, signedIn, version: v, ...(signedIn === true ? {} : { fix: FIX.agySignIn }) };
 }
 
 /** Where the Antigravity app installs on Windows. It has no launcher on PATH (PLAN.md Part D Q4). */
