@@ -1,0 +1,281 @@
+// Parser for `claude -p --output-format stream-json --verbose` output.
+//
+// The output is one JSON object per line. The types seen (Claude Code 2.1.341):
+//   system/init        first line: session_id, model, permissionMode, tools ...
+//   assistant          message.content: text, thinking, tool_use blocks
+//   user               message.content: tool_result blocks
+//   rate_limit_event   rate_limit_info with five_hour / seven_day utilization
+//   system/<other>     thinking_tokens and friends (skipped)
+//   result             last line: subtype, is_error, result (final text), num_turns,
+//                      duration_ms, permission_denials
+// Anything else is skipped, and lines that aren't JSON are kept as raw text, so
+// a new Claude Code version can't break a run.
+//
+// No process code here: this is pure and tested with recorded output.
+import type { RunEventData } from "../../shared/types.js";
+import { isSecretFile, mentionsSecretFile, redactSecrets } from "../secrets.js";
+
+/** Longest tool result kept in the log. The worktree has the full files. */
+export const MAX_RESULT_CHARS = 600;
+const MAX_SUMMARY_CHARS = 200;
+const MAX_TEXT_CHARS = 20_000;
+
+/** Splits a byte stream into lines. Copes with CRLF and lines cut across chunks. */
+export class LineSplitter {
+  private rest = "";
+
+  push(chunk: string): string[] {
+    const text = this.rest + chunk;
+    const parts = text.split(/\r?\n/);
+    this.rest = parts.pop() ?? "";
+    return parts;
+  }
+
+  /** The last line, if the stream ended without a newline. */
+  end(): string[] {
+    const last = this.rest;
+    this.rest = "";
+    return last.trim() ? [last] : [];
+  }
+}
+
+export type ClaudeResult = {
+  ok: boolean;
+  subtype: string;
+  text: string;
+  denied: string[];
+};
+
+type Json = Record<string, unknown>;
+
+function isObj(v: unknown): v is Json {
+  return typeof v === "object" && v !== null && !Array.isArray(v);
+}
+function str(v: unknown): string | null {
+  return typeof v === "string" ? v : null;
+}
+function num(v: unknown): number | null {
+  return typeof v === "number" && Number.isFinite(v) ? v : null;
+}
+
+export function clip(text: string, max: number): string {
+  return text.length > max ? `${text.slice(0, max - 1).trimEnd()}…` : text;
+}
+
+/** A path relative to the worktree when it's inside it, with forward slashes. */
+function shortPath(file: string, cwd: string | null): string {
+  const norm = file.replace(/\\/g, "/");
+  if (cwd) {
+    const base = cwd.replace(/\\/g, "/").replace(/\/+$/, "") + "/";
+    if (norm.toLowerCase().startsWith(base.toLowerCase())) return norm.slice(base.length);
+  }
+  return norm;
+}
+
+/** The text inside a tool_result block (a string, or a list of text parts). */
+function resultText(content: unknown): string {
+  if (typeof content === "string") return content;
+  if (Array.isArray(content)) {
+    return content
+      .map((part) => (isObj(part) && part.type === "text" ? (str(part.text) ?? "") : isObj(part) ? `[${String(part.type)}]` : ""))
+      .filter(Boolean)
+      .join("\n");
+  }
+  return "";
+}
+
+export class ClaudeStreamParser {
+  private readonly lines = new LineSplitter();
+  /** Tool calls whose results must not be logged (they touched a secret file). */
+  private readonly secretTools = new Set<string>();
+  private cwd: string | null = null;
+
+  sessionId: string | null = null;
+  result: ClaudeResult | null = null;
+  /** The last thing the seat said, for when there's no result line. */
+  lastText: string | null = null;
+
+  /** Feed raw stdout. Returns the log events found in it. */
+  push(chunk: string): RunEventData[] {
+    return this.lines.push(chunk).flatMap((l) => this.line(l));
+  }
+
+  /** Call once stdout has closed. */
+  end(): RunEventData[] {
+    return this.lines.end().flatMap((l) => this.line(l));
+  }
+
+  line(raw: string): RunEventData[] {
+    const line = raw.trim();
+    if (!line) return [];
+    let event: unknown;
+    try {
+      event = JSON.parse(line);
+    } catch {
+      return [{ kind: "raw", text: clip(redactSecrets(line), MAX_RESULT_CHARS) }];
+    }
+    return isObj(event) ? this.event(event) : [];
+  }
+
+  event(e: Json): RunEventData[] {
+    switch (e.type) {
+      case "system":
+        return e.subtype === "init" ? this.init(e) : [];
+      case "assistant":
+        return this.assistant(e);
+      case "user":
+        return this.toolResults(e);
+      case "rate_limit_event":
+        return isObj(e.rate_limit_info) ? [{ kind: "rate_limit", info: e.rate_limit_info }] : [];
+      case "result":
+        return this.finish(e);
+      default:
+        return [];
+    }
+  }
+
+  private init(e: Json): RunEventData[] {
+    this.cwd = str(e.cwd);
+    const sessionId = str(e.session_id);
+    if (!sessionId) return [];
+    // Resumed sessions send init again with the same id; log it once.
+    if (this.sessionId === sessionId) return [];
+    this.sessionId = sessionId;
+    return [{ kind: "session", sessionId, model: str(e.model) }];
+  }
+
+  private assistant(e: Json): RunEventData[] {
+    // Sub-agent chatter (parent_tool_use_id set) is skipped; the main thread is enough.
+    if (str(e.parent_tool_use_id)) return [];
+    const content = isObj(e.message) && Array.isArray(e.message.content) ? e.message.content : [];
+    const out: RunEventData[] = [];
+    for (const block of content) {
+      if (!isObj(block)) continue;
+      if (block.type === "text") {
+        const text = (str(block.text) ?? "").trim();
+        if (!text) continue;
+        this.lastText = text;
+        out.push({ kind: "text", text: clip(redactSecrets(text), MAX_TEXT_CHARS) });
+      } else if (block.type === "tool_use") {
+        const toolId = str(block.id) ?? "";
+        const name = str(block.name) ?? "tool";
+        const input = isObj(block.input) ? block.input : {};
+        if (this.touchesSecret(input)) this.secretTools.add(toolId);
+        out.push({ kind: "tool", toolId, name, summary: this.summary(name, input) });
+      }
+    }
+    return out;
+  }
+
+  private touchesSecret(input: Json): boolean {
+    const file = str(input.file_path) ?? str(input.path) ?? str(input.notebook_path);
+    if (file && isSecretFile(file)) return true;
+    const command = str(input.command);
+    return command !== null && mentionsSecretFile(command);
+  }
+
+  /** One short line saying what the tool call does. */
+  private summary(name: string, input: Json): string {
+    const file = str(input.file_path) ?? str(input.notebook_path);
+    let s: string;
+    if (file) s = shortPath(file, this.cwd);
+    else if (str(input.command)) s = str(input.command) ?? "";
+    else if (str(input.pattern)) s = `${str(input.pattern)}${str(input.path) ? ` in ${shortPath(str(input.path) ?? "", this.cwd)}` : ""}`;
+    else if (str(input.description)) s = str(input.description) ?? "";
+    else if (str(input.url)) s = str(input.url) ?? "";
+    else s = name === "TodoWrite" ? "updated its to-do list" : "";
+    return clip(redactSecrets(s.replace(/\s+/g, " ").trim()), MAX_SUMMARY_CHARS);
+  }
+
+  private toolResults(e: Json): RunEventData[] {
+    if (str(e.parent_tool_use_id)) return [];
+    const content = isObj(e.message) && Array.isArray(e.message.content) ? e.message.content : [];
+    const out: RunEventData[] = [];
+    for (const block of content) {
+      if (!isObj(block) || block.type !== "tool_result") continue;
+      const toolId = str(block.tool_use_id) ?? "";
+      const isError = block.is_error === true;
+      const text = this.secretTools.has(toolId)
+        ? "(hidden: this file can hold secrets)"
+        : clip(redactSecrets(resultText(block.content).trim()), MAX_RESULT_CHARS);
+      out.push({ kind: "tool_result", toolId, text, isError });
+    }
+    return out;
+  }
+
+  private finish(e: Json): RunEventData[] {
+    const subtype = str(e.subtype) ?? "unknown";
+    const text = (str(e.result) ?? "").trim();
+    const denied = Array.isArray(e.permission_denials)
+      ? e.permission_denials.map((d) => (isObj(d) ? (str(d.tool_name) ?? "a tool") : "a tool"))
+      : [];
+    const ok = e.is_error !== true && subtype === "success";
+    this.result = { ok, subtype, text, denied };
+    if (text) this.lastText = text;
+    return [
+      {
+        kind: "result",
+        ok,
+        subtype,
+        text: clip(redactSecrets(text), MAX_TEXT_CHARS),
+        turns: num(e.num_turns),
+        durationMs: num(e.duration_ms),
+        denied,
+      },
+    ];
+  }
+}
+
+/** Lines kept from a "## For the team" block (the prompt asks for 1 to 5). */
+const TEAM_MAX_LINES = 10;
+const TEAM_MAX_CHARS = 1500;
+
+/**
+ * Finds the seat's "## For the team" block (A9) and returns its body, or null.
+ * The block runs until the next heading of the same or a higher level. Headings
+ * inside code fences don't count. If there are several, the last one wins.
+ */
+export function extractForTheTeam(text: string): string | null {
+  const lines = text.split(/\r?\n/);
+  let fence: string | null = null;
+  let found: string[] | null = null;
+  let level = 0;
+  let current: string[] | null = null;
+
+  for (const line of lines) {
+    const fenceMatch = /^\s{0,3}(`{3,}|~{3,})/.exec(line);
+    if (fenceMatch?.[1]) {
+      const mark = fenceMatch[1][0] ?? "`";
+      if (fence === null) fence = mark;
+      else if (fence === mark) fence = null;
+      current?.push(line);
+      continue;
+    }
+    const heading = fence === null ? /^\s{0,3}(#{1,6})\s+(.*?)\s*#*\s*$/.exec(line) : null;
+    if (heading?.[1]) {
+      const depth = heading[1].length;
+      if (/^for the team:?$/i.test((heading[2] ?? "").replace(/[*_]/g, "").trim())) {
+        if (current) found = current;
+        current = [];
+        level = depth;
+        continue;
+      }
+      if (current && depth <= level) {
+        found = current;
+        current = null;
+        continue;
+      }
+    }
+    current?.push(line);
+  }
+  if (current) found = current;
+  if (!found) return null;
+
+  const body = found
+    .join("\n")
+    .trim()
+    .split("\n")
+    .slice(0, TEAM_MAX_LINES)
+    .join("\n");
+  return body ? clip(redactSecrets(body), TEAM_MAX_CHARS) : null;
+}

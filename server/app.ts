@@ -6,9 +6,12 @@ import { setCookie } from "hono/cookie";
 import type { Database } from "better-sqlite3";
 import type { HealthResponse } from "../shared/types.js";
 import { tablesApi, type ApiDeps } from "./api/tables.js";
+import { runsApi } from "./api/runs.js";
 import { tasksApi } from "./api/tasks.js";
 import { usageApi } from "./api/usage.js";
 import { EventBus } from "./events.js";
+import { dataDir } from "./paths.js";
+import { RunManager } from "./runs/manager.js";
 import { GitError } from "./git/repo.js";
 import { detectAll, detectOne } from "./seats/detect.js";
 import { pickFolder } from "./system/pick-folder.js";
@@ -23,6 +26,8 @@ export type AppOptions = {
   deps?: Partial<ApiDeps>;
   /** Live-update bus. Tests pass their own to watch events. */
   bus?: EventBus;
+  /** Starts and stops seat runs. Made from the bus when omitted. */
+  runs?: RunManager;
   /** Folder of the built web app. Omit in dev (Vite serves the page). */
   webDist?: string | undefined;
 };
@@ -33,6 +38,7 @@ export const AUTH_PATH = "/api/auth";
 export function createApp(opts: AppOptions): Hono {
   const app = new Hono();
   const bus = opts.bus ?? new EventBus();
+  const runs = opts.runs ?? new RunManager(opts.db, bus, { dataDir: dataDir() });
 
   app.use("*", hostCheck(opts.hosts));
 
@@ -67,7 +73,8 @@ export function createApp(opts: AppOptions): Hono {
       ...opts.deps,
     }, bus),
   );
-  api.route("/", tasksApi(opts.db, bus));
+  api.route("/", tasksApi(opts.db, bus, (id) => runs.isActive(id)));
+  api.route("/", runsApi(opts.db, runs));
   api.route("/", usageApi(opts.db));
   api.all("*", (c) => c.json({ error: "Not found" }, 404));
   app.route("/api", api);

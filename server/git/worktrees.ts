@@ -1,0 +1,181 @@
+// Worktrees (A12): every automatic task works in its own copy of the repo, on
+// its own rt/ branch, under %LOCALAPPDATA%\Roundtable\worktrees. The user's own
+// folder is never touched: `git worktree add` only adds refs and a folder elsewhere.
+import { appendFileSync, existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
+import path from "node:path";
+import { GitError, git } from "./repo.js";
+
+const FETCH_TIMEOUT = 2 * 60_000;
+const GIT_TIMEOUT = 60_000;
+
+/** The folder `.roundtable/` lives in, inside each worktree. Never committed. */
+export const RT_DIR = ".roundtable";
+
+/** A ref-safe slug: lower case letters, digits and dashes, at most 40 characters. */
+export function slugify(title: string): string {
+  const slug = title
+    .normalize("NFKD")
+    .replace(/[̀-ͯ]/g, "")
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, "-")
+    .replace(/^-+|-+$/g, "")
+    .slice(0, 40)
+    .replace(/-+$/, "");
+  return slug || "task";
+}
+
+/** rt/<n>-<slug> (A12). */
+export function branchName(taskId: number, title: string): string {
+  return `rt/${taskId}-${slugify(title)}`;
+}
+
+/** <data>/worktrees/<table-id>/task-<n> (A12). */
+export function worktreeDir(dataDir: string, tableId: number, taskId: number): string {
+  return path.join(dataDir, "worktrees", String(tableId), `task-${taskId}`);
+}
+
+function lastLine(r: { stdout: string; stderr: string; error?: string; timedOut: boolean }): string {
+  if (r.timedOut) return "timed out";
+  if (r.error) return r.error;
+  return (r.stderr || r.stdout).trim().split(/\r?\n/).slice(-2).join(" ");
+}
+
+async function gitOk(args: string[], cwd: string, timeoutMs = GIT_TIMEOUT): Promise<string> {
+  const r = await git(args, { cwd, timeoutMs });
+  if (r.code !== 0) throw new GitError(`git ${args[0]} failed: ${lastLine(r)}`);
+  return r.stdout.trim();
+}
+
+async function refExists(cwd: string, ref: string): Promise<boolean> {
+  const r = await git(["rev-parse", "--verify", "--quiet", `${ref}^{commit}`], { cwd });
+  return r.code === 0;
+}
+
+/** Is `dir` the top of a git worktree of some repo? */
+async function isWorktree(dir: string): Promise<boolean> {
+  if (!existsSync(dir)) return false;
+  const r = await git(["rev-parse", "--show-toplevel"], { cwd: dir });
+  return r.code === 0 && path.resolve(r.stdout.trim()).toLowerCase() === path.resolve(dir).toLowerCase();
+}
+
+/**
+ * Adds `.roundtable/` to the repo's local ignore list. In a worktree `.git` is
+ * a file, so the path comes from git itself (it's shared by all worktrees).
+ */
+export async function excludeRoundtableDir(worktree: string): Promise<void> {
+  const rel = await gitOk(["rev-parse", "--git-path", "info/exclude"], worktree);
+  const file = path.resolve(worktree, rel);
+  mkdirSync(path.dirname(file), { recursive: true });
+  const current = existsSync(file) ? readFileSync(file, "utf8") : "";
+  const lines = current.split(/\r?\n/).map((l) => l.trim());
+  if (lines.includes(`${RT_DIR}/`) || lines.includes(`/${RT_DIR}/`)) return;
+  const sep = current.length > 0 && !current.endsWith("\n") ? "\n" : "";
+  appendFileSync(file, `${sep}# Roundtable's task files (never committed)\n${RT_DIR}/\n`);
+}
+
+export type PreparedWorktree = {
+  path: string;
+  branch: string;
+  /** What the branch started from (origin/main or main), for counting commits. */
+  startPoint: string;
+  reused: boolean;
+  /** Plain-words notes for the log ("Fetched origin", "Couldn't fetch ..."). */
+  notes: string[];
+};
+
+export type PrepareOptions = {
+  repoPath: string;
+  baseBranch: string;
+  dataDir: string;
+  tableId: number;
+  taskId: number;
+  title: string;
+  /** From an earlier run of the same task. */
+  existing?: { path: string | null; branch: string | null };
+};
+
+/** Fetches, then creates (or reuses) the task's worktree and rt/ branch. */
+export async function prepareWorktree(o: PrepareOptions): Promise<PreparedWorktree> {
+  const notes: string[] = [];
+  const repo = o.repoPath;
+  if (!existsSync(repo)) throw new GitError(`The table's folder is gone: ${repo}`);
+
+  // Fetch first so the branch starts from the latest base (A12).
+  const remote = await git(["remote", "get-url", "origin"], { cwd: repo });
+  if (remote.code === 0) {
+    const f = await git(["fetch", "origin", o.baseBranch], { cwd: repo, timeoutMs: FETCH_TIMEOUT });
+    notes.push(f.code === 0 ? `Fetched ${o.baseBranch} from origin.` : `Couldn't fetch from origin (${lastLine(f)}). Using what's here.`);
+  }
+  let startPoint: string;
+  if (remote.code === 0 && (await refExists(repo, `refs/remotes/origin/${o.baseBranch}`))) startPoint = `origin/${o.baseBranch}`;
+  else if (await refExists(repo, `refs/heads/${o.baseBranch}`)) startPoint = o.baseBranch;
+  else throw new GitError(`The base branch "${o.baseBranch}" has no commits yet. Make a first commit in the project, then start again.`);
+
+  const branch = o.existing?.branch ?? branchName(o.taskId, o.title);
+  const dir = o.existing?.path ?? worktreeDir(o.dataDir, o.tableId, o.taskId);
+
+  if (await isWorktree(dir)) {
+    await excludeRoundtableDir(dir);
+    notes.push("Reusing this task's worktree from its last run.");
+    return { path: dir, branch, startPoint, reused: true, notes };
+  }
+
+  if (existsSync(dir) && readdirSync(dir).length > 0) {
+    throw new GitError(`${dir} already exists and isn't a worktree. Delete that folder, then start again.`);
+  }
+  mkdirSync(path.dirname(dir), { recursive: true });
+  // Forget worktrees whose folders were deleted by hand, so their branches can be checked out again.
+  await git(["worktree", "prune"], { cwd: repo });
+
+  if (await refExists(repo, `refs/heads/${branch}`)) {
+    await gitOk(["worktree", "add", dir, branch], repo);
+    notes.push(`Checked out the existing branch ${branch}.`);
+  } else {
+    await gitOk(["worktree", "add", "-b", branch, dir, startPoint], repo);
+    notes.push(`Made branch ${branch} from ${startPoint}.`);
+  }
+  await excludeRoundtableDir(dir);
+  return { path: dir, branch, startPoint, reused: false, notes };
+}
+
+/** Writes a file into the worktree's .roundtable/ folder. */
+export function writeRoundtableFile(worktree: string, name: string, content: string): string {
+  const dir = path.join(worktree, RT_DIR);
+  mkdirSync(dir, { recursive: true });
+  const file = path.join(dir, name);
+  writeFileSync(file, content, "utf8");
+  return file;
+}
+
+export type CommitResult = { committed: true; sha: string } | { committed: false; reason: "clean" } | { committed: false; reason: "failed"; error: string };
+
+/**
+ * Commits whatever the seat left uncommitted (A12). The message goes through a
+ * file, never the command line (A15).
+ */
+export async function commitLeftovers(worktree: string, message: string): Promise<CommitResult> {
+  const status = await git(["status", "--porcelain"], { cwd: worktree });
+  if (status.code !== 0) return { committed: false, reason: "failed", error: lastLine(status) };
+  if (!status.stdout.trim()) return { committed: false, reason: "clean" };
+
+  const add = await git(["add", "-A"], { cwd: worktree, timeoutMs: GIT_TIMEOUT });
+  if (add.code !== 0) return { committed: false, reason: "failed", error: lastLine(add) };
+  const msgFile = writeRoundtableFile(worktree, "COMMIT_MSG", `${message}\n`);
+  const commit = await git(["commit", "-F", msgFile], { cwd: worktree, timeoutMs: GIT_TIMEOUT });
+  if (commit.code !== 0) {
+    const text = `${commit.stderr}\n${commit.stdout}`;
+    const why = /Please tell me who you are|user\.email/i.test(text)
+      ? 'git doesn\'t know your name and email yet. Run: git config --global user.name "Your Name" and git config --global user.email "you@example.com"'
+      : lastLine(commit);
+    return { committed: false, reason: "failed", error: why };
+  }
+  const sha = await git(["rev-parse", "--short", "HEAD"], { cwd: worktree });
+  return { committed: true, sha: sha.stdout.trim() };
+}
+
+/** How many commits the branch has on top of where it started. */
+export async function commitsAhead(worktree: string, startPoint: string): Promise<number | null> {
+  const r = await git(["rev-list", "--count", `${startPoint}..HEAD`], { cwd: worktree });
+  const n = Number(r.stdout.trim());
+  return r.code === 0 && Number.isInteger(n) ? n : null;
+}

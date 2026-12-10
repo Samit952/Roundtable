@@ -15,6 +15,8 @@ type TaskRow = {
   branch: string | null;
   pr_url: string | null;
   chair_fills: number;
+  run_id: number | null;
+  running: number;
   created_at: string;
   updated_at: string;
 };
@@ -53,10 +55,18 @@ function toInfo(row: TaskRow, deps: number[]): TaskInfo {
     branch: row.branch,
     prUrl: row.pr_url,
     chairFills: row.chair_fills === 1,
+    runId: row.run_id,
+    running: row.running === 1,
     createdAt: row.created_at,
     updatedAt: row.updated_at,
   };
 }
+
+/** Task columns plus its latest run and whether a run is going. */
+const SELECT_TASK = `SELECT t.*,
+  (SELECT MAX(r.id) FROM runs r WHERE r.task_id = t.id) AS run_id,
+  EXISTS (SELECT 1 FROM runs r WHERE r.task_id = t.id AND r.status = 'running') AS running
+  FROM tasks t`;
 
 function depsOf(db: Database, taskId: number): number[] {
   const rows = db.prepare("SELECT depends_on FROM task_deps WHERE task_id = ? ORDER BY depends_on").all(taskId) as {
@@ -66,7 +76,7 @@ function depsOf(db: Database, taskId: number): number[] {
 }
 
 export function listTasks(db: Database, tableId: number): TaskInfo[] {
-  const rows = db.prepare("SELECT * FROM tasks WHERE table_id = ? ORDER BY id").all(tableId) as TaskRow[];
+  const rows = db.prepare(`${SELECT_TASK} WHERE t.table_id = ? ORDER BY t.id`).all(tableId) as TaskRow[];
   const depRows = db
     .prepare(
       "SELECT d.task_id, d.depends_on FROM task_deps d JOIN tasks t ON t.id = d.task_id WHERE t.table_id = ? ORDER BY d.depends_on",
@@ -78,7 +88,7 @@ export function listTasks(db: Database, tableId: number): TaskInfo[] {
 }
 
 export function getTask(db: Database, id: number): TaskInfo | null {
-  const row = db.prepare("SELECT * FROM tasks WHERE id = ?").get(id) as TaskRow | undefined;
+  const row = db.prepare(`${SELECT_TASK} WHERE t.id = ?`).get(id) as TaskRow | undefined;
   return row ? toInfo(row, depsOf(db, row.id)) : null;
 }
 

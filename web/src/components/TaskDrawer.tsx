@@ -2,10 +2,21 @@
 // moves it along the A7 states, deletes it, or makes a new one.
 import { useMutation } from "@tanstack/react-query";
 import { useEffect, useRef, useState, type ReactNode } from "react";
-import { STATE_LABELS, TASK_TRANSITIONS, type SeatId, type TableInfo, type TaskInfo, type TaskState } from "../../../shared/types.ts";
+import {
+  SEAT_INFO,
+  STARTABLE_STATES,
+  STATE_LABELS,
+  TASK_TRANSITIONS,
+  canStartSeat,
+  type SeatId,
+  type TableInfo,
+  type TaskInfo,
+  type TaskState,
+} from "../../../shared/types.ts";
 import { api } from "../api.ts";
-import { useCreateTask, useUpdateTask } from "../taskMutations.ts";
+import { useCreateTask, useStartTask, useStopTask, useUpdateTask } from "../taskMutations.ts";
 import { ChairFillsTag, SeatBadge, StateChip, formatTime, roundText, waitingOnYou } from "./bits.tsx";
+import { RunLog } from "./RunLog.tsx";
 import { TaskForm, seatOptionText, type TaskDraft } from "./TaskForm.tsx";
 
 type Props = {
@@ -94,6 +105,8 @@ function TaskView({ table, tasks, task, onClose, onSelect }: { table: TableInfo;
   const move = useUpdateTask(table, task.id);
   // Deleting waits for the server, so a failure can show next to its button.
   const remove = useMutation({ mutationFn: () => api.deleteTask(task.id), onSuccess: onClose });
+  const start = useStartTask(table, task.id);
+  const stop = useStopTask(table, task.id);
 
   if (editing) {
     return (
@@ -124,17 +137,22 @@ function TaskView({ table, tasks, task, onClose, onSelect }: { table: TableInfo;
   const failedMove = move.error ? move.variables?.state : undefined;
   const startMove = (s: TaskState) => {
     move.reset();
-    if (s === "working" && task.seat === null) {
-      setPickingSeat(true);
-      return;
-    }
     setPickingSeat(false);
     move.mutate({ state: s });
   };
 
+  // Claude Code tasks (and tasks with no seat yet) start a real run instead of a hand move to Working.
+  const runnable = task.seat === null || canStartSeat(task.seat);
+  const canStart = runnable && !task.running && (STARTABLE_STATES as readonly TaskState[]).includes(task.state);
+  const onStart = () => {
+    start.reset();
+    if (task.seat === null) setPickingSeat(true);
+    else start.mutate(undefined);
+  };
+
   const waitsFor = tasks.filter((t) => task.dependsOn.includes(t.id));
   const neededBy = tasks.filter((t) => t.dependsOn.includes(task.id));
-  const nextStates = TASK_TRANSITIONS[task.state];
+  const nextStates = TASK_TRANSITIONS[task.state].filter((s) => !(runnable && s === "working"));
   const round = roundText(task.round, table.maxRounds);
   const waiting = waitingOnYou(task);
 
@@ -190,9 +208,83 @@ function TaskView({ table, tasks, task, onClose, onSelect }: { table: TableInfo;
         </section>
       )}
 
+      {(task.running || canStart) && (
+        <section className="task-view__part" aria-labelledby="tv-run">
+          <h3 id="tv-run">Run</h3>
+          {task.running ? (
+            <div className="run-bar">
+              <p className="run-bar__text">
+                {SEAT_INFO[task.seat ?? "claude"].name} is working in its own copy of the project{task.branch ? `, on ${task.branch}` : ""}.
+              </p>
+              <span className="action-slot">
+                <button
+                  type="button"
+                  className="btn btn--danger btn--small"
+                  disabled={stop.isPending}
+                  aria-describedby={stop.error ? "stop-error" : undefined}
+                  onClick={() => stop.mutate()}
+                >
+                  {stop.isPending ? "Stopping" : "Stop"}
+                </button>
+                {stop.error && (
+                  <span id="stop-error" className="inline-error" role="alert">
+                    {message(stop.error)}
+                  </span>
+                )}
+              </span>
+            </div>
+          ) : (
+            <div className="run-bar">
+              <p className="run-bar__text">
+                {task.seat === null
+                  ? "Pick Claude Code to run it now, or a seat to move it by hand."
+                  : `${SEAT_INFO[task.seat].name} works on a new rt/ branch in its own folder. Your folder stays as it is.`}
+              </p>
+              <span className="action-slot">
+                <button
+                  type="button"
+                  className="btn btn--primary btn--small"
+                  disabled={start.isPending || pickingSeat}
+                  aria-expanded={task.seat === null ? pickingSeat : undefined}
+                  aria-describedby={start.error && !pickingSeat ? "start-error" : undefined}
+                  onClick={onStart}
+                >
+                  {start.isPending ? "Starting" : task.runId !== null ? "Start again" : "Start"}
+                </button>
+                {start.error && !pickingSeat && (
+                  <span id="start-error" className="inline-error" role="alert">
+                    {message(start.error)}
+                  </span>
+                )}
+              </span>
+            </div>
+          )}
+          {pickingSeat && task.seat === null && !task.running && (
+            <SeatPicker
+              table={table}
+              hand={TASK_TRANSITIONS[task.state].includes("working")}
+              busy={start.isPending || move.isPending}
+              error={start.error ? message(start.error) : move.error ? message(move.error) : null}
+              onStart={(seat) => {
+                const done = { onSuccess: () => setPickingSeat(false) };
+                if (canStartSeat(seat)) start.mutate({ seat }, done);
+                else move.mutate({ seat, state: "working" }, done);
+              }}
+              onCancel={() => {
+                start.reset();
+                move.reset();
+                setPickingSeat(false);
+              }}
+            />
+          )}
+        </section>
+      )}
+
       <section className="task-view__part" aria-labelledby="tv-move">
         <h3 id="tv-move">Move</h3>
-        {nextStates.length > 0 ? (
+        {task.running ? (
+          <p className="drawer__empty">Stop the run to move this task by hand.</p>
+        ) : nextStates.length > 0 ? (
           <div className="actions">
             {nextStates.map((s) => {
               const failed = failedMove === s && !pickingSeat;
@@ -202,7 +294,6 @@ function TaskView({ table, tasks, task, onClose, onSelect }: { table: TableInfo;
                     type="button"
                     className="btn btn--small"
                     disabled={move.isPending}
-                    aria-expanded={s === "working" && task.seat === null ? pickingSeat : undefined}
                     aria-describedby={failed ? `move-error-${s}` : undefined}
                     onClick={() => startMove(s)}
                   >
@@ -218,25 +309,17 @@ function TaskView({ table, tasks, task, onClose, onSelect }: { table: TableInfo;
             })}
           </div>
         ) : (
-          <p className="drawer__empty">Done is the end of the line.</p>
-        )}
-        {pickingSeat && task.seat === null && (
-          <SeatPicker
-            table={table}
-            busy={move.isPending}
-            error={move.error ? message(move.error) : null}
-            onStart={(seat) => move.mutate({ seat, state: "working" }, { onSuccess: () => setPickingSeat(false) })}
-            onCancel={() => {
-              move.reset();
-              setPickingSeat(false);
-            }}
-          />
+          <p className="drawer__empty">{task.state === "done" ? "Done is the end of the line." : "Start, above, is the way on from here."}</p>
         )}
       </section>
 
       <section className="task-view__part" aria-labelledby="tv-runs">
-        <h3 id="tv-runs">Log, changes and checks</h3>
-        <p className="drawer__empty">Nothing has run yet. The live log, the diff summary and the check results show here once a seat works on this task.</p>
+        <h3 id="tv-runs">Log</h3>
+        {task.runId !== null ? (
+          <RunLog runId={task.runId} running={task.running} label={`Log of task ${task.id}`} />
+        ) : (
+          <p className="drawer__empty">Nothing has run yet. The live log shows here once a seat works on this task.</p>
+        )}
       </section>
 
       <p className="task-view__times measured">
@@ -268,7 +351,7 @@ function TaskView({ table, tasks, task, onClose, onSelect }: { table: TableInfo;
             <button type="button" className="btn" onClick={() => setEditing(true)}>
               Edit
             </button>
-            <button type="button" className="btn btn--text" onClick={() => setConfirmDelete(true)}>
+            <button type="button" className="btn btn--text" disabled={task.running} title={task.running ? "Stop the run first" : undefined} onClick={() => setConfirmDelete(true)}>
               Delete
             </button>
           </div>
@@ -278,15 +361,23 @@ function TaskView({ table, tasks, task, onClose, onSelect }: { table: TableInfo;
   );
 }
 
-/** Starting a task with no seat asks for one right here, instead of failing. */
-function SeatPicker({ table, busy, error, onStart, onCancel }: {
+/**
+ * Starting a task with no seat asks for one right here, instead of failing.
+ * Claude Code comes first and is picked already: it runs at once. With `hand`,
+ * the other seats are listed too and move the task to Working by hand.
+ */
+function SeatPicker({ table, hand, busy, error, onStart, onCancel }: {
   table: TableInfo;
+  hand: boolean;
   busy: boolean;
   error: string | null;
   onStart: (seat: SeatId) => void;
   onCancel: () => void;
 }) {
-  const [seat, setSeat] = useState<SeatId | "">("");
+  const seats = [...table.seats]
+    .filter((s) => hand || canStartSeat(s.seat))
+    .sort((a, b) => Number(canStartSeat(b.seat)) - Number(canStartSeat(a.seat)));
+  const [seat, setSeat] = useState<SeatId | "">(seats.some((s) => s.seat === "claude") ? "claude" : "");
   const [missing, setMissing] = useState(false);
   const problem = missing ? "Choose a seat first." : error;
   return (
@@ -319,9 +410,10 @@ function SeatPicker({ table, busy, error, onStart, onCancel }: {
           }}
         >
           <option value="">Choose a seat</option>
-          {table.seats.map((s) => (
+          {seats.map((s) => (
             <option key={s.seat} value={s.seat}>
               {seatOptionText(s)}
+              {hand && !canStartSeat(s.seat) ? " (by hand)" : ""}
             </option>
           ))}
         </select>

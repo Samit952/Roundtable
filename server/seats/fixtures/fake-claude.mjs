@@ -1,0 +1,34 @@
+// Stands in for `claude` in tests, so a run can be tested end to end without
+// spending any usage. Usage: node fake-claude.mjs <fixture.jsonl> <mode> ...claude args
+//   replay  append a line to README.md, print the recorded output, exit 0
+//   hang    print the first recorded line, then wait to be killed
+//   fail    print the first line and an error result, exit 1
+// It writes what it was given to .roundtable/seen.json for the test to check.
+import { appendFileSync, existsSync, readFileSync, writeFileSync } from "node:fs";
+
+const [fixture, mode, ...args] = process.argv.slice(2);
+const lines = readFileSync(fixture, "utf8").split(/\r?\n/).filter(Boolean);
+
+writeFileSync(
+  ".roundtable/seen.json",
+  JSON.stringify({ args, cwd: process.cwd(), taskFile: existsSync(".roundtable/TASK.md"), contextFile: existsSync(".roundtable/CONTEXT.md") }),
+);
+
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+if (mode === "replay") {
+  appendFileSync("README.md", "Hello from Roundtable.\n");
+  for (const line of lines) {
+    process.stdout.write(`${line}\n`);
+    await sleep(2);
+  }
+  process.stderr.write("a harmless warning on stderr\n");
+  process.exit(0);
+} else if (mode === "hang") {
+  process.stdout.write(`${lines[0]}\n`);
+  setInterval(() => {}, 1000);
+} else {
+  process.stdout.write(`${lines[0]}\n`);
+  process.stdout.write(`${JSON.stringify({ type: "result", subtype: "error_during_execution", is_error: true, result: "Something broke", num_turns: 1 })}\n`);
+  process.exit(1);
+}
