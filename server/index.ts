@@ -2,6 +2,8 @@ import path from "node:path";
 import { serve } from "@hono/node-server";
 import { AUTH_PATH, createApp } from "./app.js";
 import { openDb } from "./db/index.js";
+import { EventBus } from "./events.js";
+import { RunManager } from "./runs/manager.js";
 import { dataDir, packageVersion, webDistDir } from "./paths.js";
 import { allowedHosts, generateToken } from "./security.js";
 import { openBrowser } from "./system/open-browser.js";
@@ -23,12 +25,17 @@ const token = process.env.ROUNDTABLE_TOKEN || generateToken();
 
 const dbFile = path.join(dataDir(), "roundtable.db");
 const db = openDb(dbFile);
+const bus = new EventBus();
+const runs = new RunManager(db, bus, { dataDir: dataDir() });
+const interrupted = runs.recover();
 
 const app = createApp({
   token,
   hosts: allowedHosts(port),
   version: packageVersion,
   db,
+  bus,
+  runs,
   webDist: dev ? undefined : webDistDir,
 });
 
@@ -36,6 +43,7 @@ const server = serve({ fetch: app.fetch, hostname: HOST, port }, () => {
   const authUrl = `http://${HOST}:${port}${AUTH_PATH}?token=${token}`;
   console.log(`Roundtable ${packageVersion} on http://${HOST}:${port}`);
   console.log(`Database: ${dbFile}`);
+  if (interrupted > 0) console.log(`${interrupted} run(s) were cut off when Roundtable last stopped. Their tasks are in Failed; start them again.`);
   if (!dev) {
     console.log(`Open this link if the browser didn't open (it holds your session token):\n  ${authUrl}`);
     if (process.env.ROUNDTABLE_NO_OPEN !== "1") openBrowser(authUrl);
@@ -52,6 +60,7 @@ server.on("error", (err: NodeJS.ErrnoException) => {
 });
 
 function shutdown(): void {
+  runs.shutdown();
   server.close();
   db.close();
   process.exit(0);

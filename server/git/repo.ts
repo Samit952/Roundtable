@@ -5,13 +5,13 @@ import { runProgram, which, type RunResult } from "../system/which.js";
 
 export class GitError extends Error {}
 
-function gitBinary(): string {
+export function gitBinary(): string {
   const git = which("git");
   if (!git) throw new GitError("Git isn't installed. Install it with: winget install --id Git.Git -e");
   return git;
 }
 
-async function git(args: string[], opts: { cwd?: string; timeoutMs?: number } = {}): Promise<RunResult> {
+export async function git(args: string[], opts: { cwd?: string; timeoutMs?: number } = {}): Promise<RunResult> {
   return runProgram(gitBinary(), args, {
     timeoutMs: opts.timeoutMs ?? 15_000,
     ...(opts.cwd ? { cwd: opts.cwd } : {}),

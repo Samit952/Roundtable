@@ -11,6 +11,7 @@ export const keys = {
   table: (id: number) => ["table", id] as const,
   tasks: (tableId: number) => ["tasks", tableId] as const,
   usage: ["usage"] as const,
+  runEvents: (runId: number) => ["runEvents", runId] as const,
 };
 
 export function useTableEvents(tableId: number): LiveStatus {
@@ -37,8 +38,13 @@ export function useTableEvents(tableId: number): LiveStatus {
       } catch {
         return;
       }
-      if (event.type === "tasks") void qc.invalidateQueries({ queryKey: keys.tasks(event.tableId) });
-      else {
+      if (event.type === "tasks") {
+        void qc.invalidateQueries({ queryKey: keys.tasks(event.tableId) });
+        // A run starting counts toward runs today.
+        void qc.invalidateQueries({ queryKey: keys.usage });
+      } else if (event.type === "run") {
+        void qc.invalidateQueries({ queryKey: keys.runEvents(event.runId) });
+      } else {
         void qc.invalidateQueries({ queryKey: keys.table(event.tableId) });
         void qc.invalidateQueries({ queryKey: keys.tables });
       }

@@ -5,6 +5,7 @@ import { useCallback } from "react";
 import type { TableInfo, TaskInfo } from "../../../shared/types.ts";
 import { api } from "../api.ts";
 import { ChatBar } from "../components/ChatBar.tsx";
+import { RunLog } from "../components/RunLog.tsx";
 import { SeatPanel } from "../components/SeatPanel.tsx";
 import { Shell } from "../components/Shell.tsx";
 import { TaskDrawer } from "../components/TaskDrawer.tsx";
@@ -85,10 +86,19 @@ function WorkflowArea({ tasks, error, table, selected, onSelect }: {
         {tasks && table && tasks.length > 0 && <Workflow tasks={tasks} maxRounds={table.maxRounds} selected={selected} onSelect={onSelect} />}
       </div>
       <details className="livelog">
-        <summary>Live log{selectedTask ? ` for #${selectedTask.id}` : ""}</summary>
-        <p className="livelog__empty">
-          {selectedTask ? "Nothing has run for this task yet." : "Pick a task to follow its log."} Logs stream here while a seat works.
-        </p>
+        <summary>
+          Live log{selectedTask ? ` for #${selectedTask.id}` : ""}
+          {selectedTask?.running && <span className="livelog__running">running</span>}
+        </summary>
+        {selectedTask?.runId != null ? (
+          <div className="livelog__body">
+            <RunLog runId={selectedTask.runId} running={selectedTask.running} label={`Live log of task ${selectedTask.id}`} />
+          </div>
+        ) : (
+          <p className="livelog__empty">
+            {selectedTask ? "Nothing has run for this task yet." : "Pick a task to follow its log."} Logs stream here while a seat works.
+          </p>
+        )}
       </details>
       <ChatBar table={table} />
     </section>
