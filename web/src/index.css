@@ -1,13 +1,14 @@
 /* Hallmark · shape: app screen · genre: modern-minimal · theme: Console (deal 2/3, seed roundtable-welcome-connect-project-30a1·eca9f928·2026-12-09·r0)
- * nav: top bar, wordmark and theme switch · signature: the setup checklist turning green row by row, each red row carrying its one-line fix · states: loading, empty, error, full · console: graphite, paper for the light theme
+ * nav: top bar, wordmark, then the table picker, branch and live status on the table screen · signature: the setup checklist turning green row by row (welcome); the workflow graph, tasks as boxes with arrows for what waits on what (table) · states: loading, empty, error, full · console: graphite, paper for the light theme
  * axes: dark/grotesk-sans/chromatic-amber · posture: restrained · contrast: pass · v2.0.0 */
-/* Hallmark · pre-emit critique: P4 H4 E4 S4 R5 V3 · weakest: V, a numbered setup flow is the category's expected shape; kept it because a first-run tool should be familiar, and made the checklist the one large object */
+/* Hallmark · pre-emit critique: P4 H4 E4 S4 R4 V4 · weakest: R, three columns plus a drawer is dense on a laptop; columns cap at 20rem and 21rem so the graph keeps the middle, and under 64rem it stacks into one */
 @import "tailwindcss";
 @import "@fontsource/host-grotesk/400.css";
 @import "@fontsource/host-grotesk/500.css";
 @import "@fontsource/atkinson-hyperlegible-mono/400.css";
 @import "./tokens.css";
 @import "./base.css" layer(base);
+@import "./screen.css";
 
 /* PLAN.md A6 asks for one accent per seat, against Console's two signals: seat colours are only small swatches beside seat names, never on controls or state. */
 

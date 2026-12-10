@@ -6,6 +6,8 @@ import { setCookie } from "hono/cookie";
 import type { Database } from "better-sqlite3";
 import type { HealthResponse } from "../shared/types.js";
 import { tablesApi, type ApiDeps } from "./api/tables.js";
+import { tasksApi } from "./api/tasks.js";
+import { EventBus } from "./events.js";
 import { GitError } from "./git/repo.js";
 import { detectAll, detectOne } from "./seats/detect.js";
 import { pickFolder } from "./system/pick-folder.js";
@@ -18,6 +20,8 @@ export type AppOptions = {
   db: Database;
   /** Swappable system calls (detection, the folder dialog). Tests pass fakes. */
   deps?: Partial<ApiDeps>;
+  /** Live-update bus. Tests pass their own to watch events. */
+  bus?: EventBus;
   /** Folder of the built web app. Omit in dev (Vite serves the page). */
   webDist?: string | undefined;
 };
@@ -27,6 +31,7 @@ export const AUTH_PATH = "/api/auth";
 
 export function createApp(opts: AppOptions): Hono {
   const app = new Hono();
+  const bus = opts.bus ?? new EventBus();
 
   app.use("*", hostCheck(opts.hosts));
 
@@ -59,8 +64,9 @@ export function createApp(opts: AppOptions): Hono {
       detectOne: (id) => detectOne(id),
       pickFolder,
       ...opts.deps,
-    }),
+    }, bus),
   );
+  api.route("/", tasksApi(opts.db, bus));
   api.all("*", (c) => c.json({ error: "Not found" }, 404));
   app.route("/api", api);
 

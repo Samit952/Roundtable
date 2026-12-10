@@ -10,6 +10,7 @@ type TableRow = {
   github_repo: string | null;
   base_branch: string;
   chair_seat: string;
+  max_rounds: number;
   created_at: string;
 };
 type SeatRow = { seat: string; role: string; enabled: number };
@@ -35,6 +36,7 @@ function toInfo(db: Database, row: TableRow): TableInfo {
     githubRepo: row.github_repo,
     baseBranch: row.base_branch,
     chairSeat: isChair(row.chair_seat) ? row.chair_seat : "claude",
+    maxRounds: row.max_rounds,
     createdAt: row.created_at,
     seats: seatsFor(db, row.id),
   };

@@ -43,11 +43,15 @@ export function Mark() {
   );
 }
 
-export function Shell({ children }: { children: ReactNode }) {
+/**
+ * `app` makes the page fill the window below the top bar (the table screen);
+ * `bar` holds the table's own controls next to the wordmark.
+ */
+export function Shell({ children, app = false, bar }: { children: ReactNode; app?: boolean; bar?: ReactNode }) {
   return (
-    <>
+    <div className={app ? "shell shell--app" : "shell"}>
       <header className="topbar">
-        <div className="wrap topbar__inner">
+        <div className={app ? "topbar__inner topbar__inner--app" : "wrap topbar__inner"}>
           <a
             className="wordmark"
             href="/"
@@ -60,10 +64,11 @@ export function Shell({ children }: { children: ReactNode }) {
             <Mark />
             Roundtable
           </a>
+          {bar}
           <ThemeSwitch />
         </div>
       </header>
       <main>{children}</main>
-    </>
+    </div>
   );
 }

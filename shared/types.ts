@@ -30,6 +30,46 @@ export const TASK_STATES = [
 ] as const;
 export type TaskState = (typeof TASK_STATES)[number];
 
+/** Plain-words names for the states (A6, A7). */
+export const STATE_LABELS: Record<TaskState, string> = {
+  todo: "To do",
+  working: "Working",
+  checking: "Checking",
+  needs_you: "Needs you",
+  review: "Review",
+  waiting_for_limit: "Waiting for limit",
+  done: "Done",
+  failed: "Failed",
+};
+
+/** The order of the task list's groups (A6). Failed sits with the states that need a look. */
+export const STATE_ORDER: readonly TaskState[] = [
+  "working",
+  "checking",
+  "needs_you",
+  "failed",
+  "review",
+  "waiting_for_limit",
+  "todo",
+  "done",
+];
+
+/** The moves a task may make, edge for edge from the A7 diagram. */
+export const TASK_TRANSITIONS: Record<TaskState, readonly TaskState[]> = {
+  todo: ["working", "waiting_for_limit"],
+  waiting_for_limit: ["todo"],
+  working: ["checking", "failed"],
+  checking: ["working", "needs_you", "review"],
+  needs_you: ["working", "review"],
+  review: ["done", "working"],
+  failed: ["todo"],
+  done: [],
+};
+
+export function canMove(from: TaskState, to: TaskState): boolean {
+  return TASK_TRANSITIONS[from].includes(to);
+}
+
 export type HealthResponse = {
   ok: true;
   name: "roundtable";
@@ -87,6 +127,8 @@ export type TableInfo = {
   githubRepo: string | null;
   baseBranch: string;
   chairSeat: ChairSeat;
+  /** Check-loop rounds before a task goes to Needs you (A8). */
+  maxRounds: number;
   createdAt: string;
   seats: SeatConfig[];
 };
@@ -101,3 +143,50 @@ export type UpdateTableRequest = { chairSeat?: ChairSeat; seats?: SeatConfig[] }
 export type ConnectResponse = { table: TableInfo } | { needsInit: true; path: string };
 
 export type PickFolderResponse = { path: string | null };
+
+// ---- Tasks (Step 3) ----
+
+export type TaskInfo = {
+  id: number;
+  tableId: number;
+  title: string;
+  details: string;
+  /** null = "let the Chair pick". */
+  seat: SeatId | null;
+  whyThisSeat: string | null;
+  state: TaskState;
+  acceptance: string[];
+  /** Ids of tasks that must finish first ("this task waits for those"). */
+  dependsOn: number[];
+  round: number;
+  branch: string | null;
+  prUrl: string | null;
+  createdAt: string;
+  updatedAt: string;
+};
+
+export type TasksResponse = { tasks: TaskInfo[] };
+
+export type CreateTaskRequest = {
+  tableId: number;
+  title: string;
+  details?: string;
+  seat: SeatId | null;
+  acceptance?: string[];
+  dependsOn?: number[];
+};
+
+export type UpdateTaskRequest = {
+  title?: string;
+  details?: string;
+  seat?: SeatId | null;
+  acceptance?: string[];
+  dependsOn?: number[];
+  /** A move; must be allowed by TASK_TRANSITIONS. */
+  state?: TaskState;
+};
+
+// ---- Live updates (GET /api/events, Server-Sent Events) ----
+
+/** Something changed; the page refetches what the event names. */
+export type ServerEvent = { type: "tasks"; tableId: number } | { type: "table"; tableId: number };

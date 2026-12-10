@@ -1,0 +1,155 @@
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import type { CheckItem, ServerEvent, TaskInfo, TasksResponse } from "../../shared/types.js";
+import { createApp } from "../app.js";
+import { openDb } from "../db/index.js";
+import { createTable } from "../db/tables.js";
+import { EventBus } from "../events.js";
+import { TOKEN_HEADER, allowedHosts, generateToken } from "../security.js";
+
+const token = generateToken();
+const fakeCheck: CheckItem = { id: "git", label: "Git", optional: false, status: "ok", detail: "Found" };
+const db = openDb(":memory:");
+const bus = new EventBus();
+const app = createApp({
+  token,
+  hosts: allowedHosts(4545),
+  version: "0.0.0-test",
+  db,
+  bus,
+  deps: { detectAll: async () => [fakeCheck], detectOne: async () => fakeCheck, pickFolder: async () => null },
+});
+const headers = { host: "127.0.0.1:4545", [TOKEN_HEADER]: token, "content-type": "application/json" };
+
+async function call<T>(method: string, url: string, body?: unknown): Promise<{ status: number; json: T }> {
+  const res = await app.request(`/api${url}`, { method, headers, ...(body ? { body: JSON.stringify(body) } : {}) });
+  return { status: res.status, json: (await res.json()) as T };
+}
+
+let tableId = 0;
+let otherTableId = 0;
+beforeAll(() => {
+  const repo = (root: string) => ({ root, githubRepo: null, baseBranch: "main" });
+  tableId = createTable(db, repo("C:\\Code\\Site One"), "Site One").table.id;
+  otherTableId = createTable(db, repo("C:\\Code\\Site Two"), "Site Two").table.id;
+});
+afterAll(() => db.close());
+
+async function newTask(body: Record<string, unknown>): Promise<TaskInfo> {
+  const { status, json } = await call<TaskInfo>("POST", "/tasks", { tableId, seat: null, ...body });
+  expect(status).toBe(201);
+  return json;
+}
+
+describe("tasks API", () => {
+  it("creates, lists, edits and deletes a task", async () => {
+    const t = await newTask({ title: "  Add a footer link  ", seat: "claude", acceptance: ["Link works", "  ", "Opens in a new tab"] });
+    expect(t).toMatchObject({ title: "Add a footer link", seat: "claude", state: "todo", acceptance: ["Link works", "Opens in a new tab"], dependsOn: [] });
+
+    const list = await call<TasksResponse>("GET", `/tasks?tableId=${tableId}`);
+    expect(list.json.tasks.map((x) => x.id)).toContain(t.id);
+
+    const edited = await call<TaskInfo>("PATCH", `/tasks/${t.id}`, { title: "Add an Instagram link", details: "In the footer", seat: null });
+    expect(edited.status).toBe(200);
+    expect(edited.json).toMatchObject({ title: "Add an Instagram link", details: "In the footer", seat: null });
+    expect(edited.json.updatedAt >= t.updatedAt).toBe(true);
+
+    expect((await call("DELETE", `/tasks/${t.id}`)).status).toBe(200);
+    expect((await call("GET", `/tasks/${t.id}`)).status).toBe(404);
+  });
+
+  it("rejects a blank title, a missing table and a seat that is off", async () => {
+    expect((await call("POST", "/tasks", { tableId, title: "   ", seat: null })).status).toBe(400);
+    expect((await call("POST", "/tasks", { tableId: 9999, title: "x", seat: null })).status).toBe(404);
+    // ChatGPT is off by default (A5).
+    const off = await call<{ error: string }>("POST", "/tasks", { tableId, title: "x", seat: "chatgpt" });
+    expect(off.status).toBe(400);
+    expect(off.json.error).toMatch(/turned off/);
+  });
+
+  it("moves only along the A7 transitions", async () => {
+    const t = await newTask({ title: "Move me" });
+    // No seat yet: can't start.
+    expect((await call("PATCH", `/tasks/${t.id}`, { state: "working" })).status).toBe(400);
+    // Picking the seat in the same patch is fine.
+    expect((await call<TaskInfo>("PATCH", `/tasks/${t.id}`, { state: "working", seat: "agy" })).json.state).toBe("working");
+    // Working can't jump straight to Done.
+    const bad = await call<{ error: string }>("PATCH", `/tasks/${t.id}`, { state: "done" });
+    expect(bad.status).toBe(400);
+    expect(bad.json.error).toBe("A task can't go from Working to Done");
+    for (const s of ["checking", "review", "done"] as const) {
+      expect((await call<TaskInfo>("PATCH", `/tasks/${t.id}`, { state: s })).json.state).toBe(s);
+    }
+    // Done is the end of the line.
+    expect((await call("PATCH", `/tasks/${t.id}`, { state: "todo" })).status).toBe(400);
+  });
+
+  it("keeps dependencies inside one table and free of loops", async () => {
+    const a = await newTask({ title: "A" });
+    const b = await newTask({ title: "B", dependsOn: [a.id] });
+    const c = await newTask({ title: "C", dependsOn: [b.id] });
+    expect(b.dependsOn).toEqual([a.id]);
+
+    expect((await call("PATCH", `/tasks/${a.id}`, { dependsOn: [a.id] })).status).toBe(400);
+    const loop = await call<{ error: string }>("PATCH", `/tasks/${a.id}`, { dependsOn: [c.id] });
+    expect(loop.status).toBe(400);
+    expect(loop.json.error).toMatch(/loop/);
+
+    const elsewhere = await call<TaskInfo>("POST", "/tasks", { tableId: otherTableId, title: "Other", seat: null });
+    expect((await call("PATCH", `/tasks/${c.id}`, { dependsOn: [elsewhere.json.id] })).status).toBe(400);
+
+    // Deleting B drops the edges to it, so C no longer waits for anything.
+    await call("DELETE", `/tasks/${b.id}`);
+    expect((await call<TaskInfo>("GET", `/tasks/${c.id}`)).json.dependsOn).toEqual([]);
+  });
+
+  it("announces every change on the bus", async () => {
+    const seen: ServerEvent[] = [];
+    const off = bus.subscribe((e) => seen.push(e));
+    const t = await newTask({ title: "Watched" });
+    await call("PATCH", `/tasks/${t.id}`, { title: "Watched twice" });
+    await call("DELETE", `/tasks/${t.id}`);
+    await call("PATCH", `/tables/${tableId}`, { seats: [{ seat: "chatgpt", role: "Odd jobs", enabled: true }] });
+    off();
+    expect(seen).toEqual([
+      { type: "tasks", tableId },
+      { type: "tasks", tableId },
+      { type: "tasks", tableId },
+      { type: "table", tableId },
+    ]);
+  });
+
+  it("streams changes to an open /events connection and cleans up when it closes", async () => {
+    const before = bus.listenerCount();
+    const controller = new AbortController();
+    const res = await app.request(`/api/events?tableId=${tableId}`, { headers, signal: controller.signal });
+    expect(res.headers.get("content-type")).toMatch(/text\/event-stream/);
+    const reader = (res.body as ReadableStream<Uint8Array>).getReader();
+    const decoder = new TextDecoder();
+    let text = "";
+    const readUntil = async (needle: string) => {
+      while (!text.includes(needle)) {
+        const { value, done } = await reader.read();
+        if (done) throw new Error(`stream ended before "${needle}"`);
+        text += decoder.decode(value);
+      }
+    };
+
+    await readUntil("event: ready");
+    // A change at another table is filtered out; ours comes through.
+    await call("POST", "/tasks", { tableId: otherTableId, title: "Not for us", seat: null });
+    await newTask({ title: "For us" });
+    await readUntil("event: change");
+    expect(text).toContain(`data: {"type":"tasks","tableId":${tableId}}`);
+    expect(text).not.toContain(`"tableId":${otherTableId}`);
+
+    await reader.cancel();
+    controller.abort();
+    await new Promise((r) => setTimeout(r, 20));
+    expect(bus.listenerCount()).toBe(before);
+  });
+
+  it("needs the token for the stream too", async () => {
+    const res = await app.request("/api/events", { headers: { host: "127.0.0.1:4545" } });
+    expect(res.status).toBe(401);
+  });
+});
