@@ -106,7 +106,7 @@ export class RunManager {
     if (!canStartSeat(seat)) throw new RunError(`Roundtable can't start the ${SEAT_INFO[seat].name} seat by itself yet. Move the task by hand for now.`, 400);
     if (!table.seats.find((s) => s.seat === seat)?.enabled) throw new RunError("That seat is turned off at this table", 400);
     if (!(STARTABLE_STATES as readonly string[]).includes(task.state)) {
-      throw new RunError(`Only tasks in To do or Failed can start. This one is in ${STATE_LABELS[task.state]}.`, 400);
+      throw new RunError(`A task in ${STATE_LABELS[task.state]} can't start.`, 400);
     }
 
     const run = this.db.transaction(() => {

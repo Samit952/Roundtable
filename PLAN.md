@@ -129,7 +129,7 @@ stateDiagram-v2
 
 Handoff tasks use the same states. "Working" means "waiting for you to paste or to commit in the Antigravity app", and the card says so.
 
-Automatic seats (Step 4): **Start** moves a To do or Failed task to Working and starts a run; a finished run goes to Checking, a failed one to Failed. **Stop** kills the run's process tree and moves the task to Failed (the run is marked stopped); Start again reuses the same worktree. While a run is going, the task can't be moved by hand or deleted. Runs cut off by a Roundtable restart are marked interrupted and their tasks go to Failed (Step 13 will resume them instead).
+Automatic seats (Step 4): **Start** moves a task to Working and starts a run, from any state with a Working arrow (To do, Checking, Needs you, Review) and from Failed (through To do). A finished run goes to Checking, a failed one to Failed. **Stop** kills the run's process tree and moves the task to Failed (the run is marked stopped). Starting again reuses the same worktree and branch. While a run is going, the task can't be moved by hand or deleted. Runs cut off by a Roundtable restart are marked interrupted and their tasks go to Failed (Step 13 will resume them instead).
 
 ### A8. The Chair: planning and the check loop
 

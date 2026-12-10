@@ -213,8 +213,11 @@ export function canStartSeat(seat: SeatId | null): seat is StartableSeat {
   return seat !== null && (STARTABLE_SEATS as readonly string[]).includes(seat);
 }
 
-/** Task states a run can start from. Failed goes back through To do (A7). */
-export const STARTABLE_STATES = ["todo", "failed"] as const satisfies readonly TaskState[];
+/**
+ * Task states a run can start from: every state with a Working arrow in A7,
+ * plus Failed (which goes back through To do). Starting again reuses the worktree.
+ */
+export const STARTABLE_STATES = ["todo", "failed", "checking", "needs_you", "review"] as const satisfies readonly TaskState[];
 
 export type RunStatus = "running" | "finished" | "failed" | "stopped" | "interrupted";
 
