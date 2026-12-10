@@ -249,7 +249,7 @@ function TaskView({ table, tasks, task, onClose, onSelect }: { table: TableInfo;
                   aria-describedby={start.error && !pickingSeat ? "start-error" : undefined}
                   onClick={onStart}
                 >
-                  {start.isPending ? "Starting" : task.state === "failed" ? "Start again" : "Start"}
+                  {start.isPending ? "Starting" : task.runId !== null ? "Start again" : "Start"}
                 </button>
                 {start.error && !pickingSeat && (
                   <span id="start-error" className="inline-error" role="alert">
@@ -262,7 +262,7 @@ function TaskView({ table, tasks, task, onClose, onSelect }: { table: TableInfo;
           {pickingSeat && task.seat === null && !task.running && (
             <SeatPicker
               table={table}
-              hand={task.state === "todo"}
+              hand={TASK_TRANSITIONS[task.state].includes("working")}
               busy={start.isPending || move.isPending}
               error={start.error ? message(start.error) : move.error ? message(move.error) : null}
               onStart={(seat) => {
@@ -309,7 +309,7 @@ function TaskView({ table, tasks, task, onClose, onSelect }: { table: TableInfo;
             })}
           </div>
         ) : (
-          <p className="drawer__empty">{task.state === "done" ? "Done is the end of the line." : "Start is the way on from here."}</p>
+          <p className="drawer__empty">{task.state === "done" ? "Done is the end of the line." : "Start, above, is the way on from here."}</p>
         )}
       </section>
 

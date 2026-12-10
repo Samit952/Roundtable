@@ -153,6 +153,20 @@ describe("RunManager with Claude Code", () => {
     expect(listRuns(db, task.id).map((r) => r.status)).toEqual(["finished", "stopped"]);
   });
 
+  it("starts a finished task again from Checking, in the same worktree", async () => {
+    mode = "replay";
+    const task = newTask("Twice over");
+    runs.start(task.id);
+    await runs.whenDone(task.id);
+    expect(getTask(db, task.id)?.state).toBe("checking");
+    const again = runs.start(task.id);
+    expect(again.task.state).toBe("working");
+    await runs.whenDone(task.id);
+    expect(getTask(db, task.id)?.state).toBe("checking");
+    expect(events(again.run.id).some((e) => e.kind === "status" && /Reusing this task's worktree/.test(e.text))).toBe(true);
+    expect(events(again.run.id).some((e) => e.kind === "status" && /has 2 new commits/.test(e.text))).toBe(true);
+  });
+
   it("marks the task Failed when Claude Code reports an error", async () => {
     mode = "fail";
     const task = newTask("Doomed");

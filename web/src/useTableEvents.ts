@@ -25,6 +25,8 @@ export function useTableEvents(tableId: number): LiveStatus {
       void qc.invalidateQueries({ queryKey: keys.tasks(tableId) });
       void qc.invalidateQueries({ queryKey: keys.table(tableId) });
       void qc.invalidateQueries({ queryKey: keys.usage });
+      // A run may have ended while we were away; its last lines come with the refetch.
+      void qc.invalidateQueries({ queryKey: ["runEvents"] });
     };
     // "ready" arrives on every (re)connect: refetch, since events sent while we were away are gone.
     source.addEventListener("ready", () => {
