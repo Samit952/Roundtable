@@ -10,6 +10,7 @@ export const keys = {
   tables: ["tables"] as const,
   table: (id: number) => ["table", id] as const,
   tasks: (tableId: number) => ["tasks", tableId] as const,
+  usage: ["usage"] as const,
 };
 
 export function useTableEvents(tableId: number): LiveStatus {
@@ -22,6 +23,7 @@ export function useTableEvents(tableId: number): LiveStatus {
     const refetchAll = () => {
       void qc.invalidateQueries({ queryKey: keys.tasks(tableId) });
       void qc.invalidateQueries({ queryKey: keys.table(tableId) });
+      void qc.invalidateQueries({ queryKey: keys.usage });
     };
     // "ready" arrives on every (re)connect: refetch, since events sent while we were away are gone.
     source.addEventListener("ready", () => {

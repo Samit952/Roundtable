@@ -8,7 +8,7 @@ import { openBrowser } from "./system/open-browser.js";
 
 // Environment:
 //   ROUNDTABLE_PORT      port to listen on (default 4545)
-//   ROUNDTABLE_TOKEN     session token; `npm run dev` passes one so it survives server reloads
+//   ROUNDTABLE_TOKEN     session token; `npm run dev` passes the saved dev token. Unset (npm start): a fresh one per run
 //   ROUNDTABLE_DEV=1     dev mode: Vite serves the page, so don't serve dist/web
 //   ROUNDTABLE_NO_OPEN=1 don't open the browser
 //   ROUNDTABLE_DATA_DIR  override %LOCALAPPDATA%\Roundtable

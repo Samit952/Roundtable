@@ -15,7 +15,7 @@ import "@xyflow/react/dist/base.css";
 import { useEffect, useMemo } from "react";
 import type { TaskInfo } from "../../../shared/types.ts";
 import { NODE_H, NODE_W, layout } from "../graph.ts";
-import { SeatBadge, StateChip, roundText, waitingOnYou } from "./bits.tsx";
+import { ChairFillsTag, SeatBadge, StateChip, roundText, waitingOnYou } from "./bits.tsx";
 
 type TaskNodeData = { task: TaskInfo; maxRounds: number };
 type TaskNode = Node<TaskNodeData, "task">;
@@ -31,8 +31,13 @@ function TaskNodeView({ data, selected }: NodeProps<TaskNode>) {
         <StateChip state={task.state} />
       </div>
       <p className="flow-node__title">
-        <span className="task-card__id">#{task.id}</span> {task.title}
+        <span className="task-card__id">{task.id < 0 ? "Saving" : `#${task.id}`}</span> {task.title}
       </p>
+      {task.chairFills && (
+        <p className="flow-node__tag">
+          <ChairFillsTag task={task} />
+        </p>
+      )}
       {round && <p className="flow-node__round">{round}</p>}
       {waitingOnYou(task) && <p className="flow-node__wait">{waitingOnYou(task)}</p>}
       <Handle type="source" position={Position.Right} isConnectable={false} />
@@ -71,6 +76,7 @@ export function Workflow({ tasks, maxRounds, selected, onSelect }: Props) {
         position: { x: p?.x ?? 0, y: p?.y ?? 0 },
         data: { task, maxRounds },
         selected: task.id === selected,
+        deletable: false,
         ariaLabel: `Task ${task.id}: ${task.title}`,
       } as TaskNode;
     });
@@ -82,6 +88,8 @@ export function Workflow({ tasks, maxRounds, selected, onSelect }: Props) {
           source: String(d),
           target: String(task.id),
           type: "smoothstep",
+          selectable: false,
+          deletable: false,
           markerEnd: { type: MarkerType.ArrowClosed, width: 16, height: 16 },
           ariaLabel: `Task ${task.id} waits for task ${d}`,
         })),
@@ -95,10 +103,18 @@ export function Workflow({ tasks, maxRounds, selected, onSelect }: Props) {
         nodes={nodes}
         edges={edges}
         nodeTypes={nodeTypes}
+        // View-only: links and tasks change in the drawer, never from the keyboard here.
         nodesDraggable={false}
         nodesConnectable={false}
         edgesFocusable={false}
-        onNodeClick={(_, node) => onSelect(Number(node.id))}
+        edgesReconnectable={false}
+        deleteKeyCode={null}
+        selectionKeyCode={null}
+        multiSelectionKeyCode={null}
+        onNodeClick={(_, node) => {
+          const id = Number(node.id);
+          if (id > 0) onSelect(id); // unsaved tasks have a temporary negative id
+        }}
         fitView
         fitViewOptions={{ padding: 0.2, maxZoom: 1 }}
         minZoom={0.3}

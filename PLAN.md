@@ -92,11 +92,11 @@ Roundtable opens at `http://localhost:4545` (port configurable).
 └───────────────┴───────────────────────────────────────────┴───────────────────┘
 ```
 
-**Left: Tasks.** Grouped by state (Working, Checking, Needs you, Review, Waiting for limit, To do, Done). Each card shows the title, the seat badge (colored), the state, and the PR link when there is one. "+ New task" opens a short form: title, details, seat (or "let the Chair pick"), acceptance criteria.
+**Left: Tasks.** Grouped by state (Working, Checking, Needs you, Review, Waiting for limit, To do, Done). Each card shows the title, the seat badge (colored), the state, and the PR link when there is one. "+ New task" opens one big box, "What do you want done?", with an Add button (Enter adds, Shift+Enter makes a new line). Title, details, seat and done-when sit under a collapsed "More options". Left empty, the title becomes the first ~8 words, the seat is "Let the Chair pick", and the card gets a small "Chair will fill in the details" tag. **Later (Step 5) the Chair turns each of these one-line tasks into a full title, details, seat and done-when list, shown for approval before anything runs.**
 
 **Middle: Workflow.** A live graph (React Flow). A goal node fans out to task nodes. Edges show order ("13 waits for 12"). Each task node shows its seat, a live status color, and its round number in the check loop ("round 2 of 3"). Clicking a node opens the task drawer (full log, diff summary, check results, buttons). Under the graph sits a collapsible live log of the selected task.
 
-**Middle bottom: Chat bar.** Talk to the Chair by default ("Add an Instagram link to the footer and make tonight's reel"). The Chair answers with a plan of tasks to approve. Start a message with `@claude`, `@agy`, `@gemini` or `@chatgpt` to send it straight to one seat as a quick task with no planning. Replies and plans show above the bar as a thread.
+**Middle bottom: Chat bar.** Talk to the Chair by default ("Add an Instagram link to the footer and make tonight's reel"). The Chair answers with a plan of tasks to approve. Start a message with `@claude`, `@agy`, `@gemini` or `@chatgpt` to send it straight to one seat as a quick task with no planning. Replies and plans show above the bar as a thread. Until the Chair exists (Steps 3 and 4), the bar makes the same one-line tasks as New task: Enter adds what you typed, and `@claude …` or `@agy …` picks the seat.
 
 **Right: Seats & usage.** One card per seat: role, mode (automatic / hands-on / handoff), signed-in status, usage meter, and "I hit the limit" for seats whose usage Roundtable can't read (see A10). Below: alerts, then the latest shared notes.
 
@@ -219,7 +219,7 @@ Handoff tasks get the same check: when you paste the result back (or when commit
 
 ### A14. Safety rules (non-negotiable)
 
-1. The server listens on `127.0.0.1` only. It checks the `Host` header (blocks DNS-rebinding tricks) and requires a random session token, set as a cookie when Roundtable opens its own browser tab. That stops other websites from calling it.
+1. The server listens on `127.0.0.1` only. It checks the `Host` header (blocks DNS-rebinding tricks) and requires a random session token, set as a cookie when Roundtable opens its own browser tab. That stops other websites from calling it. `npm start` makes a fresh token every run. `npm run dev` keeps one in `%LOCALAPPDATA%\Roundtable\dev-token` and reuses it, so restarting dev doesn't sign an open tab out.
 2. Roundtable never reads, copies, logs or sends any AI login token. It only starts the official `claude` and `agy` programs, unmodified.
 3. Roundtable never merges a PR and never pushes to the base branch. Only `rt/...` branches.
 4. AIs work in worktrees, never in the user's own folder.
@@ -288,7 +288,7 @@ interface Seat {
 
 **Database tables**: `tables` (projects), `seats` (per table: role, enabled, thresholds), `tasks`, `task_deps`, `runs` (pid, session_id, round, status, timestamps), `run_events` (log lines), `checks`, `notes`, `usage_readings`, `alerts_sent`, `settings`.
 
-**API (all under `/api`, token required)**: `GET/POST /tables`, `POST /tables/:id/detect`, `GET /tasks?tableId=`, `POST /tasks`, `GET/PATCH/DELETE /tasks/:id` (PATCH also moves a task, only along the A7 arrows), `POST /tasks/:id/start|stop|approve|feedback|paste-result|move-seat|hit-limit`, `POST /chat` (to the Chair or `@seat`), `POST /plans/:id/approve`, `GET /seats`, `GET/PUT /settings`, `GET /events?tableId=` (SSE stream: each event names what changed, `tasks` or `table`, and the page refetches it).
+**API (all under `/api`, token required)**: `GET/POST /tables`, `POST /tables/:id/detect`, `GET /tasks?tableId=`, `POST /tasks`, `GET/PATCH/DELETE /tasks/:id` (PATCH also moves a task, only along the A7 arrows), `POST /tasks/:id/start|stop|approve|feedback|paste-result|move-seat|hit-limit`, `POST /chat` (to the Chair or `@seat`), `POST /plans/:id/approve`, `GET /seats`, `GET /usage` (what Roundtable counts itself, for now runs today per seat), `GET/PUT /settings`, `GET /events?tableId=` (SSE stream: each event names what changed, `tasks` or `table`, and the page refetches it).
 
 **Start command**: `npm start` builds the web app and starts the server, which opens the browser at the right URL with the token. Later: `npx roundtable` (check the npm name before publishing; fall back to `roundtable-ai`).
 
@@ -350,33 +350,37 @@ Prompt:
 
 Done when: a small real task on a test repo ("add a line to README") runs, shows a live log, ends in a commit on an rt/ branch, and your own folder is untouched.
 
-### Step 5. The Antigravity CLI runs a task by itself
+### Step 5. The Chair plans, and the workflow graph
 
 Prompt:
-> Build Step 5 from PLAN.md: the Antigravity CLI automatic seat. Same flow as Claude (worktree, TASK.md, short prompt) using `agy -p --output-format stream-json`, scoped permissions via a settings file in the worktree (check `agy --help` and antigravity.google/docs/cli for the exact settings location and flags first), saving the conversation id for --conversation resume. Parse its stream-json into the same run_events format. Never use --dangerously-skip-permissions unless the table's opt-in is on.
+> Build Step 5 from PLAN.md: the Chair (A8 planning). The chat bar sends goals to the Chair seat (setting, default Claude Code, planning model default Haiku). Use the Plan schema, validate with zod, retry once on invalid JSON. Show the plan as a preview in the workflow graph with Approve / Edit / Cancel. Approving creates the tasks with dependencies, and tasks start when their dependencies are done and their seat is free. `@seat message` in the chat bar makes a direct quick task with no planning. Show the Chair's replies as a thread above the chat bar.
+
+Done when: "Add a footer link to Instagram and draft three caption ideas" becomes a 2-task plan (Claude + Gemini app), and approving it runs the Claude task.
+
+It also expands one-line tasks (the ones tagged "Chair will fill in the details", from New task or the chat bar, see A6): the Chair writes a full title, details, seat and done-when list for each, and shows it for approval before anything runs. Approving clears the tag.
+
+Note: this step comes right after Step 4, so only Claude Code can run tasks yet. The Chair may still plan work for the other seats; those tasks wait in To do until their seat steps (6 and 7) are built. Picking the Antigravity CLI as Chair also needs Step 6.
+
+### Step 6. The Antigravity CLI runs a task by itself
+
+Prompt:
+> Build Step 6 from PLAN.md: the Antigravity CLI automatic seat. Same flow as Claude (worktree, TASK.md, short prompt) using `agy -p --output-format stream-json`, scoped permissions via a settings file in the worktree (check `agy --help` and antigravity.google/docs/cli for the exact settings location and flags first), saving the conversation id for --conversation resume. Parse its stream-json into the same run_events format. Never use --dangerously-skip-permissions unless the table's opt-in is on.
 
 Done when: the same small task works with the Antigravity CLI seat, with a live log.
 
-### Step 6. Handoffs and the Antigravity app
+### Step 7. Handoffs and the Antigravity app
 
 Prompt:
-> Build Step 6 from PLAN.md: handoff seats (Gemini app, ChatGPT) and the Antigravity app seat (A5). Handoff: build one copy-ready prompt (task, acceptance, CONTEXT.md content, and the contents of up to N files the task names, never .env files), a Copy button, an "Open Gemini" / "Open ChatGPT" link, and a "Paste the answer" box that saves the result as a note and as a file in .roundtable/results/. Antigravity app: create the worktree, and an "Open in Antigravity" button that opens the folder in the app (find its launcher; fall back to copying the path). Watch the rt/ branch for new commits and move the task to Checking when you click "I'm done" or when commits appear and stay quiet for 5 minutes.
+> Build Step 7 from PLAN.md: handoff seats (Gemini app, ChatGPT) and the Antigravity app seat (A5). Handoff: build one copy-ready prompt (task, acceptance, CONTEXT.md content, and the contents of up to N files the task names, never .env files), a Copy button, an "Open Gemini" / "Open ChatGPT" link, and a "Paste the answer" box that saves the result as a note and as a file in .roundtable/results/. Antigravity app: create the worktree, and an "Open in Antigravity" button that opens the folder in the app (find its launcher; fall back to copying the path). Watch the rt/ branch for new commits and move the task to Checking when you click "I'm done" or when commits appear and stay quiet for 5 minutes.
 
 Done when: a research task for the Gemini app round-trips (copy, paste back, saved), and an Antigravity app task opens the right folder.
 
-### Step 7. Shared notes
+### Step 8. Shared notes
 
 Prompt:
-> Build Step 7 from PLAN.md: shared notes (A9). Notes feed on the right panel, notes added from "## For the team" blocks and pasted handoff results, manual notes, CONTEXT.md generation with the latest notes plus who is working on what and which files they are changing, and the optional "Write AGENTS.md" button.
+> Build Step 8 from PLAN.md: shared notes (A9). Notes feed on the right panel, notes added from "## For the team" blocks and pasted handoff results, manual notes, CONTEXT.md generation with the latest notes plus who is working on what and which files they are changing, and the optional "Write AGENTS.md" button.
 
 Done when: a task by Claude, then one by agy, and agy's CONTEXT.md mentions what Claude just did.
-
-### Step 8. The Chair plans, and the workflow graph
-
-Prompt:
-> Build Step 8 from PLAN.md: the Chair (A8 planning). The chat bar sends goals to the Chair seat (setting, default Claude Code, planning model default Haiku). Use the Plan schema, validate with zod, retry once on invalid JSON. Show the plan as a preview in the workflow graph with Approve / Edit / Cancel. Approving creates the tasks with dependencies, and tasks start when their dependencies are done and their seat is free. `@seat message` in the chat bar makes a direct quick task with no planning. Show the Chair's replies as a thread above the chat bar.
-
-Done when: "Add a footer link to Instagram and draft three caption ideas" becomes a 2-task plan (Claude + Gemini app), and approving it runs the Claude task.
 
 ### Step 9. The check loop
 
@@ -438,7 +442,7 @@ Ask all seats one question side by side · morning recap push ("3 PRs waiting, C
 
 1. Does Claude Code's headless `stream-json` include rate-limit data? (Step 10)
 2. Does `agy` have a usage/quota command, and what do its quota errors look like? (Step 10) **Partly answered 2026-12-09 (agy 1.5.27):** yes, `agy usage` (`--json` for JSON). It lists per model group a weekly and a 5-hour bucket with `remaining_fraction` and `reset_time`. Quota error text still unknown.
-3. Exact `agy` permissions settings file location and format on Windows. (Step 5)
-4. The Antigravity app's command-line launcher name on Windows, if any. (Step 6) **Partly answered in Step 2 (2026-12-09):** no launcher on PATH (no `antigravity` command, no `bin\` shim). The app installs per user at `%LOCALAPPDATA%\Programs\antigravity\Antigravity.exe` (2.38.0). Detection probes that path, then Program Files, then `where.exe antigravity`. Whether `Antigravity.exe <folder>` opens a folder is still unverified (Step 6).
+3. Exact `agy` permissions settings file location and format on Windows. (Step 6)
+4. The Antigravity app's command-line launcher name on Windows, if any. (Step 7) **Partly answered in Step 2 (2026-12-09):** no launcher on PATH (no `antigravity` command, no `bin\` shim). The app installs per user at `%LOCALAPPDATA%\Programs\antigravity\Antigravity.exe` (2.38.0). Detection probes that path, then Program Files, then `where.exe antigravity`. Whether `Antigravity.exe <folder>` opens a folder is still unverified (Step 7).
 5. Is the npm name `roundtable` free? (Step 15)
 6. How to tell whether `agy` is signed in without starting a session. **Answered:** agy has no auth command, but `agy usage --json` answers `"status":"SUCCESS"` only when signed in (no AI usage spent, about 2 s). The checklist uses that; failures count as signed out only when the message mentions signing in. The signed-out message text hasn't been seen yet. Claude Code has `claude auth status --json`; Roundtable reads only its `loggedIn` field.

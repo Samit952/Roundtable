@@ -82,6 +82,7 @@ describe("tables API", () => {
     expect(json.table.seats.map((s) => s.seat)).toEqual(["claude", "agy", "agy-app", "gemini-app", "chatgpt"]);
     expect(json.table.seats.find((s) => s.seat === "claude")?.role).toBe("Website and app code");
     expect(json.table.seats.find((s) => s.seat === "chatgpt")?.enabled).toBe(false);
+    expect(json.table.seats.find((s) => s.seat === "gemini-app")?.enabled).toBe(true);
   });
 
   it("connecting the same folder (or a subfolder) again returns the same table", async () => {

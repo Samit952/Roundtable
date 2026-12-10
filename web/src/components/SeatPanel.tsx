@@ -1,6 +1,9 @@
 // Right column (A6): one card per seat with a usage meter, then alerts and notes.
 // Meters are placeholders until usage is read (A10); they never show a made-up number.
+import { useQuery } from "@tanstack/react-query";
 import { SEAT_INFO, type SeatConfig, type SeatId, type TableInfo } from "../../../shared/types.ts";
+import { api } from "../api.ts";
+import { keys } from "../useTableEvents.ts";
 import { seatStyle } from "./bits.tsx";
 
 const MODE_LABEL = { automatic: "Automatic", "hands-on": "Hands-on", handoff: "Handoff" } as const;
@@ -26,7 +29,20 @@ export function UsageMeter({ label, percent }: { label: string; percent: number 
   );
 }
 
+/** A10: the Antigravity CLI shares no percentage, so Roundtable counts its own runs. */
+function RunsToday() {
+  const usage = useQuery({ queryKey: keys.usage, queryFn: api.usage });
+  const count = usage.data?.runsToday.agy;
+  return (
+    <div className="readout">
+      <span className="meter__label">Runs today</span>
+      <span className="readout__value">{count === undefined ? (usage.error ? "Couldn’t count" : "Counting") : count}</span>
+    </div>
+  );
+}
+
 function Usage({ seat }: { seat: SeatId }) {
+  if (seat === "agy") return <RunsToday />;
   if (SEAT_INFO[seat].mode === "automatic") {
     return (
       <div className="meters">
@@ -50,12 +66,8 @@ function SeatCard({ config, isChair }: { config: SeatConfig; isChair: boolean })
         {isChair && <span className="chip chip--accent">Chair</span>}
         <span className="seat-card__mode">{config.enabled ? MODE_LABEL[info.mode] : "Off"}</span>
       </div>
-      {config.enabled && (
-        <>
-          {config.role && <p className="seat-card__role">{config.role}</p>}
-          <Usage seat={config.seat} />
-        </>
-      )}
+      {config.role && <p className="seat-card__role">{config.role}</p>}
+      {config.enabled && <Usage seat={config.seat} />}
     </li>
   );
 }

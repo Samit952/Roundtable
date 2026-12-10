@@ -25,6 +25,7 @@ const createBody = z.object({
   seat,
   acceptance: acceptance.optional().default([]),
   dependsOn: dependsOn.optional().default([]),
+  chairFills: z.boolean().optional().default(false),
 });
 
 const updateBody = z.object({
@@ -34,6 +35,7 @@ const updateBody = z.object({
   acceptance: acceptance.optional(),
   dependsOn: dependsOn.optional(),
   state: z.enum(TASK_STATES).optional(),
+  chairFills: z.boolean().optional(),
 });
 
 function firstIssue(err: z.ZodError): string {

@@ -15,6 +15,11 @@ export function SeatBadge({ seat }: { seat: SeatId | null }) {
   );
 }
 
+/** A one-line task: the Chair fills in the title, details, seat and done-when later. */
+export function ChairFillsTag({ task }: { task: Pick<TaskInfo, "chairFills"> }) {
+  return task.chairFills ? <span className="tag-chair">Chair will fill in the details</span> : null;
+}
+
 export function StateChip({ state }: { state: TaskState }) {
   return (
     <span className="state-chip" data-state={state}>

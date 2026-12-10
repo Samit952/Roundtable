@@ -13,6 +13,7 @@ import type {
   TasksResponse,
   UpdateTableRequest,
   UpdateTaskRequest,
+  UsageResponse,
 } from "../../shared/types.ts";
 
 export class ApiError extends Error {
@@ -56,5 +57,6 @@ export const api = {
   createTask: (body: CreateTaskRequest) => request<TaskInfo>("POST", "/tasks", body),
   updateTask: (id: number, body: UpdateTaskRequest) => request<TaskInfo>("PATCH", `/tasks/${id}`, body),
   deleteTask: (id: number) => request<{ ok: true }>("DELETE", `/tasks/${id}`),
+  usage: () => request<UsageResponse>("GET", "/usage"),
   pickFolder: () => request<PickFolderResponse>("POST", "/system/pick-folder").then((r) => r.path),
 };
