@@ -1,0 +1,64 @@
+// The two files every run reads (A9): .roundtable/TASK.md and CONTEXT.md.
+// The prompt on the command line is always the same short line (A15); the real
+// content lives here.
+import { SEAT_INFO, type SeatId, type TableInfo, type TaskInfo } from "../../shared/types.js";
+import { redactSecrets } from "../secrets.js";
+
+/** The fixed prompt (A15). Never anything task-specific. */
+export const FIXED_PROMPT = "Read .roundtable/TASK.md and .roundtable/CONTEXT.md, then do the task.";
+
+export type NoteLine = { seat: SeatId | null; taskId: number | null; text: string; createdAt: string };
+export type BusyTask = Pick<TaskInfo, "id" | "title" | "seat" | "branch">;
+
+export function taskMarkdown(task: TaskInfo, opts: { seat: SeatId; branch: string; round: number; maxRounds: number; feedback?: string | null }): string {
+  const lines = [`# Task ${task.id}: ${task.title}`, ""];
+  lines.push(task.details.trim() || task.title, "");
+  lines.push("## Done when");
+  if (task.acceptance.length > 0) for (const c of task.acceptance) lines.push(`- ${c}`);
+  else lines.push("- The task above is done and nothing else is broken.");
+  lines.push("");
+  lines.push(`Round ${opts.round} of ${opts.maxRounds}.`);
+  if (opts.feedback?.trim()) lines.push("", "## Feedback from the last check", opts.feedback.trim());
+  lines.push(
+    "",
+    "## How to work",
+    `- You are the ${SEAT_INFO[opts.seat].name} seat at a Roundtable. This folder is your own copy of the project, on the branch \`${opts.branch}\`.`,
+    "- Work only inside this folder. Don't switch branches, push, or merge; Roundtable and the user do that.",
+    "- Commit your work on this branch if you like. Anything left uncommitted is committed for you when you finish.",
+    "- Never read, print or copy `.env` files or other secrets.",
+    "- Don't edit anything in `.roundtable/`.",
+    "",
+    "## When you finish",
+    "End your reply with a short block that starts with the heading `## For the team`: what you changed, and anything the other seats must know (1 to 5 lines).",
+    "",
+  );
+  return lines.join("\n");
+}
+
+export function contextMarkdown(opts: { table: TableInfo; taskId: number; notes: NoteLine[]; busy: BusyTask[] }): string {
+  const { table } = opts;
+  const lines = [`# Context: ${table.name}`, "", "## Seats at this table"];
+  for (const s of table.seats.filter((x) => x.enabled)) {
+    const chair = s.seat === table.chairSeat ? " (Chair)" : "";
+    lines.push(`- ${SEAT_INFO[s.seat].name}${chair}: ${s.role || SEAT_INFO[s.seat].defaultRole}`);
+  }
+
+  lines.push("", "## Working right now");
+  const others = opts.busy.filter((t) => t.id !== opts.taskId);
+  if (others.length === 0) lines.push("- Nobody else.");
+  for (const t of others) {
+    const who = t.seat ? SEAT_INFO[t.seat].name : "Unassigned";
+    lines.push(`- ${who}: task ${t.id}, "${t.title}"${t.branch ? ` on \`${t.branch}\`` : ""}`);
+  }
+
+  lines.push("", "## Latest team notes");
+  if (opts.notes.length === 0) lines.push("- No notes yet.");
+  for (const n of opts.notes) {
+    const who = n.seat ? SEAT_INFO[n.seat].name : "The user";
+    const task = n.taskId !== null ? ` (task ${n.taskId})` : "";
+    const body = redactSecrets(n.text).split(/\r?\n/).map((l) => `  ${l}`).join("\n");
+    lines.push(`- ${who}${task}, ${n.createdAt.slice(0, 16).replace("T", " ")} UTC:`, body);
+  }
+  lines.push("");
+  return lines.join("\n");
+}

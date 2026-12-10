@@ -1,0 +1,147 @@
+// Queries for runs, their log events, and shared notes.
+import type { Database } from "better-sqlite3";
+import { SEAT_IDS, type RunEvent, type RunEventData, type RunInfo, type RunStatus, type SeatId } from "../../shared/types.js";
+import type { NoteLine } from "../runs/task-files.js";
+
+type RunRow = {
+  id: number;
+  task_id: number;
+  seat: string;
+  round: number;
+  status: string;
+  pid: number | null;
+  session_id: string | null;
+  worktree_path: string | null;
+  exit_code: number | null;
+  summary: string | null;
+  started_at: string;
+  ended_at: string | null;
+};
+
+const NOW = "strftime('%Y-%m-%dT%H:%M:%fZ', 'now')";
+const STATUSES: readonly RunStatus[] = ["running", "finished", "failed", "stopped", "interrupted"];
+
+function asSeat(s: string | null): SeatId | null {
+  return s !== null && (SEAT_IDS as readonly string[]).includes(s) ? (s as SeatId) : null;
+}
+
+function toRun(r: RunRow): RunInfo {
+  return {
+    id: r.id,
+    taskId: r.task_id,
+    seat: asSeat(r.seat) ?? "claude",
+    round: r.round,
+    status: (STATUSES as readonly string[]).includes(r.status) ? (r.status as RunStatus) : "failed",
+    sessionId: r.session_id,
+    worktreePath: r.worktree_path,
+    exitCode: r.exit_code,
+    summary: r.summary,
+    startedAt: r.started_at,
+    endedAt: r.ended_at,
+  };
+}
+
+export function createRun(db: Database, r: { taskId: number; seat: SeatId; round: number }): RunInfo {
+  const res = db.prepare("INSERT INTO runs (task_id, seat, round) VALUES (?, ?, ?)").run(r.taskId, r.seat, r.round);
+  const run = getRun(db, Number(res.lastInsertRowid));
+  if (!run) throw new Error("Run vanished right after insert");
+  return run;
+}
+
+export function getRun(db: Database, id: number): RunInfo | null {
+  const row = db.prepare("SELECT * FROM runs WHERE id = ?").get(id) as RunRow | undefined;
+  return row ? toRun(row) : null;
+}
+
+export function listRuns(db: Database, taskId: number): RunInfo[] {
+  return (db.prepare("SELECT * FROM runs WHERE task_id = ? ORDER BY id DESC").all(taskId) as RunRow[]).map(toRun);
+}
+
+export function setRunPid(db: Database, id: number, pid: number | null): void {
+  db.prepare("UPDATE runs SET pid = ? WHERE id = ?").run(pid, id);
+}
+
+export function setRunSession(db: Database, id: number, sessionId: string): void {
+  db.prepare("UPDATE runs SET session_id = ? WHERE id = ?").run(sessionId, id);
+}
+
+export function setRunWorktree(db: Database, id: number, worktreePath: string): void {
+  db.prepare("UPDATE runs SET worktree_path = ? WHERE id = ?").run(worktreePath, id);
+}
+
+/** Ends a run. Only a run that is still running changes, so a late close can't overwrite a stop. */
+export function endRun(db: Database, id: number, end: { status: Exclude<RunStatus, "running">; exitCode?: number | null; summary?: string | null }): boolean {
+  return (
+    db
+      .prepare(`UPDATE runs SET status = ?, exit_code = ?, summary = COALESCE(?, summary), pid = NULL, ended_at = ${NOW} WHERE id = ? AND status = 'running'`)
+      .run(end.status, end.exitCode ?? null, end.summary ?? null, id).changes > 0
+  );
+}
+
+/** Runs still marked running (after a crash or restart, their processes are gone). */
+export function runningRuns(db: Database): (RunInfo & { tableId: number })[] {
+  const rows = db
+    .prepare("SELECT r.*, t.table_id FROM runs r JOIN tasks t ON t.id = r.task_id WHERE r.status = 'running'")
+    .all() as (RunRow & { table_id: number })[];
+  return rows.map((r) => ({ ...toRun(r), tableId: r.table_id }));
+}
+
+// ---- Events ----
+
+export function addRunEvent(db: Database, runId: number, event: RunEventData): RunEvent {
+  const { kind, ...data } = event;
+  const res = db.prepare("INSERT INTO run_events (run_id, kind, data) VALUES (?, ?, ?)").run(runId, kind, JSON.stringify(data));
+  const row = db.prepare("SELECT id, ts FROM run_events WHERE id = ?").get(res.lastInsertRowid) as { id: number; ts: string };
+  return { ...event, id: row.id, runId, ts: row.ts };
+}
+
+/** Events after `after` (an event id), oldest first. */
+export function listRunEvents(db: Database, runId: number, after = 0, limit = 1000): RunEvent[] {
+  const rows = db
+    .prepare("SELECT id, ts, kind, data FROM run_events WHERE run_id = ? AND id > ? ORDER BY id LIMIT ?")
+    .all(runId, after, limit) as { id: number; ts: string; kind: string; data: string }[];
+  return rows.flatMap((r) => {
+    try {
+      const data = JSON.parse(r.data) as object;
+      return [{ ...data, kind: r.kind, id: r.id, runId, ts: r.ts } as RunEvent];
+    } catch {
+      return [];
+    }
+  });
+}
+
+// ---- Task fields set by runs ----
+
+export function setTaskWorktree(db: Database, taskId: number, worktreePath: string, branch: string): void {
+  db.prepare(`UPDATE tasks SET worktree_path = ?, branch = ?, updated_at = ${NOW} WHERE id = ?`).run(worktreePath, branch, taskId);
+}
+
+export function taskWorktree(db: Database, taskId: number): { path: string | null; branch: string | null } {
+  const row = db.prepare("SELECT worktree_path, branch FROM tasks WHERE id = ?").get(taskId) as
+    | { worktree_path: string | null; branch: string | null }
+    | undefined;
+  return { path: row?.worktree_path ?? null, branch: row?.branch ?? null };
+}
+
+/**
+ * Moves a task only if it is still in `from`. A run that ends late must not
+ * undo a move the user made meanwhile. Returns true when it moved.
+ */
+export function moveTaskIf(db: Database, taskId: number, from: string, to: string, extra: { chairFills?: boolean } = {}): boolean {
+  const chair = extra.chairFills === undefined ? "" : `, chair_fills = ${extra.chairFills ? 1 : 0}`;
+  return db.prepare(`UPDATE tasks SET state = ?${chair}, updated_at = ${NOW} WHERE id = ? AND state = ?`).run(to, taskId, from).changes > 0;
+}
+
+// ---- Notes (A9) ----
+
+export function addNote(db: Database, n: { tableId: number; taskId: number | null; seat: SeatId | null; text: string }): void {
+  db.prepare("INSERT INTO notes (table_id, task_id, seat, text) VALUES (?, ?, ?, ?)").run(n.tableId, n.taskId, n.seat, n.text);
+}
+
+/** The latest notes at a table, oldest first. */
+export function latestNotes(db: Database, tableId: number, limit = 10): NoteLine[] {
+  const rows = db
+    .prepare("SELECT seat, task_id, text, created_at FROM notes WHERE table_id = ? ORDER BY id DESC LIMIT ?")
+    .all(tableId, limit) as { seat: string | null; task_id: number | null; text: string; created_at: string }[];
+  return rows.reverse().map((r) => ({ seat: asSeat(r.seat), taskId: r.task_id, text: r.text, createdAt: r.created_at }));
+}

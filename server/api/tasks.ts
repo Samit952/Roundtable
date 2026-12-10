@@ -45,7 +45,8 @@ function firstIssue(err: z.ZodError): string {
 /** How often the stream sends a comment so proxies and the browser keep it open. */
 export const HEARTBEAT_MS = 20_000;
 
-export function tasksApi(db: Database, bus: EventBus): Hono {
+/** isRunning: is a seat process working on this task right now? Such a task can't be moved or deleted until it stops. */
+export function tasksApi(db: Database, bus: EventBus, isRunning: (taskId: number) => boolean = () => false): Hono {
   const api = new Hono();
 
   const changed = (tableId: number) => bus.publish({ type: "tasks", tableId });
@@ -97,6 +98,7 @@ export function tasksApi(db: Database, bus: EventBus): Hono {
     const p = body.data;
 
     if (p.state !== undefined && p.state !== current.state) {
+      if (isRunning(taskId)) return c.json({ error: "A seat is working on this task. Stop it first." }, 409);
       if (!canMove(current.state, p.state)) {
         return c.json({ error: `A task can't go from ${STATE_LABELS[current.state]} to ${STATE_LABELS[p.state]}` }, 400);
       }
@@ -116,6 +118,7 @@ export function tasksApi(db: Database, bus: EventBus): Hono {
   api.delete("/tasks/:id", (c) => {
     const task = getTask(db, Number(c.req.param("id")));
     if (!task) return c.json({ error: "No such task" }, 404);
+    if (isRunning(task.id)) return c.json({ error: "A seat is working on this task. Stop it first." }, 409);
     deleteTask(db, task.id);
     changed(task.tableId);
     return c.json({ ok: true });
