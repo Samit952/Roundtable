@@ -1,6 +1,6 @@
 // Queries for runs, their log events, and shared notes.
 import type { Database } from "better-sqlite3";
-import { SEAT_IDS, type RunEvent, type RunEventData, type RunInfo, type RunStatus, type SeatId } from "../../shared/types.js";
+import { SEAT_IDS, type ChangedFile, type NoteInfo, type RunEvent, type RunEventData, type RunInfo, type RunStatus, type SeatId } from "../../shared/types.js";
 import type { NoteLine } from "../runs/task-files.js";
 
 type RunRow = {
@@ -14,9 +14,27 @@ type RunRow = {
   worktree_path: string | null;
   exit_code: number | null;
   summary: string | null;
+  branch: string | null;
+  files: string;
+  error: string | null;
+  note: string | null;
   started_at: string;
   ended_at: string | null;
 };
+
+/** Run columns plus the note it left. */
+const SELECT_RUN = "SELECT r.*, (SELECT n.text FROM notes n WHERE n.run_id = r.id ORDER BY n.id DESC LIMIT 1) AS note FROM runs r";
+
+function parseFiles(json: string): ChangedFile[] {
+  try {
+    const v: unknown = JSON.parse(json);
+    return Array.isArray(v)
+      ? v.filter((x): x is ChangedFile => typeof x === "object" && x !== null && typeof (x as ChangedFile).path === "string" && typeof (x as ChangedFile).status === "string")
+      : [];
+  } catch {
+    return [];
+  }
+}
 
 const NOW = "strftime('%Y-%m-%dT%H:%M:%fZ', 'now')";
 const STATUSES: readonly RunStatus[] = ["running", "finished", "failed", "stopped", "interrupted"];
@@ -36,6 +54,10 @@ function toRun(r: RunRow): RunInfo {
     worktreePath: r.worktree_path,
     exitCode: r.exit_code,
     summary: r.summary,
+    branch: r.branch,
+    files: parseFiles(r.files),
+    error: r.error,
+    note: r.note,
     startedAt: r.started_at,
     endedAt: r.ended_at,
   };
@@ -49,12 +71,12 @@ export function createRun(db: Database, r: { taskId: number; seat: SeatId; round
 }
 
 export function getRun(db: Database, id: number): RunInfo | null {
-  const row = db.prepare("SELECT * FROM runs WHERE id = ?").get(id) as RunRow | undefined;
+  const row = db.prepare(`${SELECT_RUN} WHERE r.id = ?`).get(id) as RunRow | undefined;
   return row ? toRun(row) : null;
 }
 
 export function listRuns(db: Database, taskId: number): RunInfo[] {
-  return (db.prepare("SELECT * FROM runs WHERE task_id = ? ORDER BY id DESC").all(taskId) as RunRow[]).map(toRun);
+  return (db.prepare(`${SELECT_RUN} WHERE r.task_id = ? ORDER BY r.id DESC`).all(taskId) as RunRow[]).map(toRun);
 }
 
 export function setRunPid(db: Database, id: number, pid: number | null): void {
@@ -65,23 +87,44 @@ export function setRunSession(db: Database, id: number, sessionId: string): void
   db.prepare("UPDATE runs SET session_id = ? WHERE id = ?").run(sessionId, id);
 }
 
-export function setRunWorktree(db: Database, id: number, worktreePath: string): void {
-  db.prepare("UPDATE runs SET worktree_path = ? WHERE id = ?").run(worktreePath, id);
+export function setRunWorktree(db: Database, id: number, w: { path: string; branch: string; baseSha: string | null }): void {
+  db.prepare("UPDATE runs SET worktree_path = ?, branch = ?, base_sha = ? WHERE id = ?").run(w.path, w.branch, w.baseSha, id);
+}
+
+export function runBaseSha(db: Database, id: number): string | null {
+  const row = db.prepare("SELECT base_sha FROM runs WHERE id = ?").get(id) as { base_sha: string | null } | undefined;
+  return row?.base_sha ?? null;
+}
+
+/** What the run changed, worked out once it has ended. */
+export function setRunChanges(db: Database, id: number, c: { headSha: string | null; files: ChangedFile[] }): void {
+  db.prepare("UPDATE runs SET head_sha = ?, files = ? WHERE id = ?").run(c.headSha, JSON.stringify(c.files), id);
 }
 
 /** Ends a run. Only a run that is still running changes, so a late close can't overwrite a stop. */
-export function endRun(db: Database, id: number, end: { status: Exclude<RunStatus, "running">; exitCode?: number | null; summary?: string | null }): boolean {
+export function endRun(
+  db: Database,
+  id: number,
+  end: { status: Exclude<RunStatus, "running">; exitCode?: number | null; summary?: string | null; error?: string | null },
+): boolean {
   return (
     db
-      .prepare(`UPDATE runs SET status = ?, exit_code = ?, summary = COALESCE(?, summary), pid = NULL, ended_at = ${NOW} WHERE id = ? AND status = 'running'`)
-      .run(end.status, end.exitCode ?? null, end.summary ?? null, id).changes > 0
+      .prepare(
+        `UPDATE runs SET status = ?, exit_code = ?, summary = COALESCE(?, summary), error = COALESCE(?, error), pid = NULL, ended_at = ${NOW} WHERE id = ? AND status = 'running'`,
+      )
+      .run(end.status, end.exitCode ?? null, end.summary ?? null, end.error ?? null, id).changes > 0
   );
+}
+
+/** Adds to a run's error text (a run that finished can still have had a problem, like a failed commit). */
+export function addRunError(db: Database, id: number, text: string): void {
+  db.prepare("UPDATE runs SET error = CASE WHEN error IS NULL THEN ? ELSE error || char(10) || ? END WHERE id = ?").run(text, text, id);
 }
 
 /** Runs still marked running (after a crash or restart, their processes are gone). */
 export function runningRuns(db: Database): (RunInfo & { tableId: number })[] {
   const rows = db
-    .prepare("SELECT r.*, t.table_id FROM runs r JOIN tasks t ON t.id = r.task_id WHERE r.status = 'running'")
+    .prepare(`SELECT r.*, NULL AS note, t.table_id FROM runs r JOIN tasks t ON t.id = r.task_id WHERE r.status = 'running'`)
     .all() as (RunRow & { table_id: number })[];
   return rows.map((r) => ({ ...toRun(r), tableId: r.table_id }));
 }
@@ -134,8 +177,22 @@ export function moveTaskIf(db: Database, taskId: number, from: string, to: strin
 
 // ---- Notes (A9) ----
 
-export function addNote(db: Database, n: { tableId: number; taskId: number | null; seat: SeatId | null; text: string }): void {
-  db.prepare("INSERT INTO notes (table_id, task_id, seat, text) VALUES (?, ?, ?, ?)").run(n.tableId, n.taskId, n.seat, n.text);
+type NoteRow = { id: number; table_id: number; task_id: number | null; run_id: number | null; seat: string | null; text: string; created_at: string };
+
+function toNote(r: NoteRow): NoteInfo {
+  return { id: r.id, tableId: r.table_id, taskId: r.task_id, runId: r.run_id, seat: asSeat(r.seat), text: r.text, createdAt: r.created_at };
+}
+
+export function addNote(db: Database, n: { tableId: number; taskId: number | null; runId?: number | null; seat: SeatId | null; text: string }): NoteInfo {
+  const res = db
+    .prepare("INSERT INTO notes (table_id, task_id, run_id, seat, text) VALUES (?, ?, ?, ?, ?)")
+    .run(n.tableId, n.taskId, n.runId ?? null, n.seat, n.text);
+  return toNote(db.prepare("SELECT * FROM notes WHERE id = ?").get(res.lastInsertRowid) as NoteRow);
+}
+
+/** The notes feed: newest first. */
+export function listNotes(db: Database, tableId: number, limit = 50): NoteInfo[] {
+  return (db.prepare("SELECT * FROM notes WHERE table_id = ? ORDER BY id DESC LIMIT ?").all(tableId, limit) as NoteRow[]).map(toNote);
 }
 
 /** The latest notes at a table, oldest first. */

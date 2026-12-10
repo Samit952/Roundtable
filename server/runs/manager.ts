@@ -15,6 +15,7 @@ import {
 } from "../../shared/types.js";
 import {
   addNote,
+  addRunError,
   addRunEvent,
   createRun,
   endRun,
@@ -23,6 +24,8 @@ import {
   moveTaskIf,
   runningRuns,
   setRunPid,
+  runBaseSha,
+  setRunChanges,
   setRunSession,
   setRunWorktree,
   setTaskWorktree,
@@ -31,7 +34,7 @@ import {
 import { getTable } from "../db/tables.js";
 import { getTask, listTasks } from "../db/tasks.js";
 import type { EventBus } from "../events.js";
-import { commitLeftovers, commitsAhead, prepareWorktree, writeRoundtableFile } from "../git/worktrees.js";
+import { changedFiles, commitLeftovers, commitsAhead, headSha, prepareWorktree, writeRoundtableFile } from "../git/worktrees.js";
 import { ClaudeStreamParser, LineSplitter, clip, extractForTheTeam } from "../seats/claude-stream.js";
 import { claudeArgs, findClaude, spawnClaude, type SeatCommand } from "../seats/claude.js";
 import { redactSecrets } from "../secrets.js";
@@ -103,7 +106,10 @@ export class RunManager {
 
     const seat = task.seat ?? pickedSeat ?? null;
     if (seat === null) throw new RunError("Pick a seat before the task can start", 400);
-    if (!canStartSeat(seat)) throw new RunError(`Roundtable can't start the ${SEAT_INFO[seat].name} seat by itself yet. Move the task by hand for now.`, 400);
+    if (!canStartSeat(seat)) {
+      const when = SEAT_INFO[seat].mode === "automatic" ? "Its runs come in Step 6" : "Hand-off and hands-on seats come in Step 7";
+      throw new RunError(`Roundtable can't start the ${SEAT_INFO[seat].name} seat by itself yet. ${when}; the task waits in To do.`, 400);
+    }
     if (!table.seats.find((s) => s.seat === seat)?.enabled) throw new RunError("That seat is turned off at this table", 400);
     if (!(STARTABLE_STATES as readonly string[]).includes(task.state)) {
       throw new RunError(`A task in ${STATE_LABELS[task.state]} can't start.`, 400);
@@ -147,9 +153,10 @@ export class RunManager {
    */
   recover(): number {
     const stale = runningRuns(this.db);
+    const text = "Roundtable stopped while this was running. The worktree keeps the work so far; start the task again to carry on.";
     for (const run of stale) {
-      endRun(this.db, run.id, { status: "interrupted" });
-      addRunEvent(this.db, run.id, { kind: "error", text: "Roundtable stopped while this was running. The worktree keeps the work so far; start the task again to carry on." });
+      endRun(this.db, run.id, { status: "interrupted", error: text });
+      addRunEvent(this.db, run.id, { kind: "error", text });
       moveTaskIf(this.db, run.taskId, "working", "failed");
     }
     return stale.length;
@@ -186,7 +193,7 @@ export class RunManager {
       );
       for (const note of wt.notes) this.log(entry, { kind: "status", text: note });
       setTaskWorktree(this.db, taskId, wt.path, wt.branch);
-      setRunWorktree(this.db, runId, wt.path);
+      setRunWorktree(this.db, runId, { path: wt.path, branch: wt.branch, baseSha: await headSha(wt.path) });
       this.tasksChanged(tableId);
       if (entry.stopped) return this.endStopped(entry);
 
@@ -198,7 +205,7 @@ export class RunManager {
 
       const cmd = this.findClaude();
       if (!cmd) throw new Error("Claude Code isn't installed, or Roundtable can't find it. Check the setup list on the welcome page.");
-      const { exitCode, parser } = await this.runClaude(entry, cmd, wt.path, this.checkCommand(tableId));
+      const { exitCode, parser, stderrTail } = await this.runClaude(entry, cmd, wt.path, this.checkCommand(tableId));
       if (entry.stopped) return this.endStopped(entry);
       const result = parser.result;
 
@@ -208,34 +215,39 @@ export class RunManager {
       }
       const note = extractForTheTeam(result?.text || parser.lastText || "");
       if (note) {
-        addNote(this.db, { tableId, taskId, seat, text: note });
+        addNote(this.db, { tableId, taskId, runId, seat, text: note });
         this.log(entry, { kind: "note", text: note });
+        this.bus.publish({ type: "notes", tableId });
+      } else {
+        this.log(entry, { kind: "status", text: 'No "For the team" note in the reply, so no shared note was saved.' });
       }
 
       const commit = await commitLeftovers(wt.path, `rt(${seat}): ${task.title}`);
       if (commit.committed) this.log(entry, { kind: "status", text: `Committed the leftover changes (${commit.sha}).` });
-      else if (commit.reason === "failed") this.log(entry, { kind: "error", text: `Couldn't commit the leftover changes: ${commit.error}` });
-      const ahead = await commitsAhead(wt.path, wt.startPoint);
-      if (ahead !== null) this.log(entry, { kind: "status", text: `${wt.branch} has ${ahead === 0 ? "no new commits" : ahead === 1 ? "1 new commit" : `${ahead} new commits`}.` });
+      else if (commit.reason === "failed") this.fail(entry, `Couldn't commit the leftover changes: ${commit.error}`);
+      await this.recordChanges(entry, wt.path, wt.branch, wt.startPoint);
 
       const summary = result?.text ? clip(redactSecrets(result.text), 4000) : null;
       if (exitCode === 0 && result?.ok) {
         endRun(this.db, runId, { status: "finished", exitCode, summary });
-        moveTaskIf(this.db, taskId, "working", "checking");
-        this.log(entry, { kind: "status", text: "Finished. Look over the changes, then move the task on." });
+        // Working → Checking → Needs you (A7): until the check loop exists (Step 9), you are the check.
+        moveTaskIf(this.db, taskId, "working", "needs_you");
+        this.log(entry, { kind: "status", text: "Finished. The task waits in Needs you: look over the changes." });
       } else {
-        endRun(this.db, runId, { status: "failed", exitCode, summary });
-        moveTaskIf(this.db, taskId, "working", "failed");
+        const said = result && !result.ok && result.text ? ` It said: ${clip(redactSecrets(result.text), 400)}` : "";
+        const tail = !result && stderrTail ? ` Last output: ${stderrTail}` : "";
         const why = !result
-          ? `Claude Code ended without finishing (exit code ${exitCode ?? "none"}).`
+          ? `Claude Code ended without finishing (exit code ${exitCode ?? "none"}).${tail}`
           : result.ok
             ? `Claude Code exited with code ${exitCode ?? "none"}.`
-            : `Claude Code reported an error (${result.subtype}).`;
-        this.log(entry, { kind: "error", text: why });
+            : `Claude Code reported an error (${result.subtype}).${said}`;
+        this.fail(entry, why);
+        endRun(this.db, runId, { status: "failed", exitCode, summary });
+        moveTaskIf(this.db, taskId, "working", "failed");
       }
     } catch (err) {
       if (entry.stopped) return this.endStopped(entry);
-      this.log(entry, { kind: "error", text: err instanceof Error ? err.message : String(err) });
+      this.fail(entry, err instanceof Error ? err.message : String(err));
       endRun(this.db, runId, { status: "failed" });
       moveTaskIf(this.db, taskId, "working", "failed");
     } finally {
@@ -245,16 +257,40 @@ export class RunManager {
     }
   }
 
+  /** Logs an error and saves it on the run, so the drawer can show it after a reload. */
+  private fail(entry: Active, text: string): void {
+    addRunError(this.db, entry.runId, text);
+    this.log(entry, { kind: "error", text });
+  }
+
+  /** Saves which files the run changed, and logs the commit count. */
+  private async recordChanges(entry: Active, worktree: string, branch: string, startPoint: string): Promise<void> {
+    const head = await headSha(worktree);
+    const base = runBaseSha(this.db, entry.runId);
+    const files = base && head ? await changedFiles(worktree, base, head) : [];
+    setRunChanges(this.db, entry.runId, { headSha: head, files });
+    const ahead = await commitsAhead(worktree, startPoint);
+    const commits = ahead === null ? "" : ` ${branch} has ${ahead === 0 ? "no new commits" : ahead === 1 ? "1 new commit" : `${ahead} new commits`}.`;
+    const changed = files.length === 0 ? "This run changed no files." : `This run changed ${files.length === 1 ? "1 file" : `${files.length} files`}.`;
+    this.log(entry, { kind: "status", text: `${changed}${commits}` });
+  }
+
   /** Spawns claude, streams its output into the log, and resolves with its exit code. */
-  private runClaude(entry: Active, cmd: SeatCommand, cwd: string, checkCommand: string | null): Promise<{ exitCode: number | null; parser: ClaudeStreamParser }> {
+  private runClaude(
+    entry: Active,
+    cmd: SeatCommand,
+    cwd: string,
+    checkCommand: string | null,
+  ): Promise<{ exitCode: number | null; parser: ClaudeStreamParser; stderrTail: string }> {
     const parser = new ClaudeStreamParser();
+    const lastErr: string[] = [];
     return new Promise((done) => {
-      const resolve = (exitCode: number | null) => done({ exitCode, parser });
+      const resolve = (exitCode: number | null) => done({ exitCode, parser, stderrTail: clip(lastErr.join(" "), 400) });
       let child: ChildProcess;
       try {
         child = spawnClaude(cmd, claudeArgs({ checkCommand }), cwd);
       } catch (err) {
-        this.log(entry, { kind: "error", text: `Couldn't start Claude Code: ${(err as Error).message}` });
+        this.fail(entry, `Couldn't start Claude Code: ${(err as Error).message}`);
         resolve(null);
         return;
       }
@@ -277,6 +313,8 @@ export class RunManager {
         for (const l of lines) {
           if (!l.trim() || errCount >= MAX_STDERR_LINES) continue;
           errCount++;
+          lastErr.push(l.trim());
+          if (lastErr.length > 3) lastErr.shift();
           this.log(entry, { kind: "stderr", text: clip(redactSecrets(l), 600) });
         }
       };
@@ -284,7 +322,7 @@ export class RunManager {
 
       let settled = false;
       child.on("error", (err) => {
-        this.log(entry, { kind: "error", text: `Claude Code failed to run: ${err.message}` });
+        this.fail(entry, `Claude Code failed to run: ${err.message}`);
         if (!settled) {
           settled = true;
           resolve(null);

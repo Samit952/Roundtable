@@ -1,8 +1,37 @@
-import { STATE_LABELS, STATE_ORDER, type TaskInfo } from "../../../shared/types.ts";
-import { isPending } from "../taskMutations.ts";
-import { ChairFillsTag, SeatBadge, waitingOnYou } from "./bits.tsx";
+import { SEAT_INFO, STATE_LABELS, STATE_ORDER, type TableInfo, type TaskInfo } from "../../../shared/types.ts";
+import { isPending, useStartTask } from "../taskMutations.ts";
+import { ChairFillsTag, SeatBadge, isAutomaticTask, waitingOnYou } from "./bits.tsx";
+
+/**
+ * Start, right on the card, for a To do task with an automatic seat. A task with
+ * no seat yet (a one-line task the Chair would fill in) starts with Claude Code.
+ */
+function CardStart({ table, task }: { table: TableInfo; task: TaskInfo }) {
+  const start = useStartTask(table, task.id);
+  const label = task.seat === null ? "Start with Claude Code" : "Start";
+  return (
+    <div className="task-card__start">
+      <button
+        type="button"
+        className="btn btn--small"
+        disabled={start.isPending}
+        aria-label={`${label}: ${task.title}`}
+        aria-describedby={start.error ? `card-start-error-${task.id}` : undefined}
+        onClick={() => start.mutate(task.seat === null ? { seat: "claude" } : undefined)}
+      >
+        {start.isPending ? "Starting" : label}
+      </button>
+      {start.error && (
+        <span id={`card-start-error-${task.id}`} className="inline-error" role="alert">
+          {start.error.message}
+        </span>
+      )}
+    </div>
+  );
+}
 
 type Props = {
+  table: TableInfo | undefined;
   tasks: TaskInfo[] | undefined;
   error: string | null;
   selected: number | null;
@@ -10,7 +39,7 @@ type Props = {
   onNew: () => void;
 };
 
-export function TaskList({ tasks, error, selected, onSelect, onNew }: Props) {
+export function TaskList({ table, tasks, error, selected, onSelect, onNew }: Props) {
   return (
     <section className="col col--tasks" aria-labelledby="tasks-head">
       <div className="col__head">
@@ -79,6 +108,8 @@ export function TaskList({ tasks, error, selected, onSelect, onNew }: Props) {
                           )}
                         </div>
                         {waitingOnYou(t) && <p className="task-card__note">{waitingOnYou(t)}</p>}
+                        {t.running && t.seat && <p className="task-card__running">{SEAT_INFO[t.seat].name} is working on it</p>}
+                        {table && t.state === "todo" && !t.running && !isPending(t) && isAutomaticTask(t) && <CardStart table={table} task={t} />}
                       </li>
                     ))}
                   </ul>

@@ -136,7 +136,7 @@ export function TablePage({ id, drawer }: { id: number; drawer: DrawerRoute }) {
   return (
     <Shell app bar={<TableBar table={table.data} tables={tables.data} live={live} />}>
       <div className="screen">
-        <TaskList tasks={tasks.data} error={errorText(tasks.error)} selected={selected} onSelect={select} onNew={openNew} />
+        <TaskList table={table.data} tasks={tasks.data} error={errorText(tasks.error)} selected={selected} onSelect={select} onNew={openNew} />
         <WorkflowArea tasks={tasks.data} error={errorText(tasks.error)} table={table.data} selected={selected} onSelect={select} />
         {table.data ? (
           <SeatPanel table={table.data} />
