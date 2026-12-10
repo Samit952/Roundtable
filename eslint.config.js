@@ -8,7 +8,7 @@ export default tseslint.config(
   js.configs.recommended,
   ...tseslint.configs.recommended,
   {
-    files: ["server/**/*.ts", "shared/**/*.ts", "scripts/**/*.ts", "*.ts", "*.js", "web/vite.config.ts"],
+    files: ["server/**/*.ts", "server/**/*.mjs", "shared/**/*.ts", "scripts/**/*.ts", "*.ts", "*.js", "web/vite.config.ts"],
     languageOptions: { globals: globals.node },
   },
   {

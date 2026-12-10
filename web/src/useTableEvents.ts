@@ -11,6 +11,7 @@ export const keys = {
   table: (id: number) => ["table", id] as const,
   tasks: (tableId: number) => ["tasks", tableId] as const,
   usage: ["usage"] as const,
+  runEvents: (runId: number) => ["runEvents", runId] as const,
 };
 
 export function useTableEvents(tableId: number): LiveStatus {
@@ -24,6 +25,8 @@ export function useTableEvents(tableId: number): LiveStatus {
       void qc.invalidateQueries({ queryKey: keys.tasks(tableId) });
       void qc.invalidateQueries({ queryKey: keys.table(tableId) });
       void qc.invalidateQueries({ queryKey: keys.usage });
+      // A run may have ended while we were away; its last lines come with the refetch.
+      void qc.invalidateQueries({ queryKey: ["runEvents"] });
     };
     // "ready" arrives on every (re)connect: refetch, since events sent while we were away are gone.
     source.addEventListener("ready", () => {
@@ -37,8 +40,13 @@ export function useTableEvents(tableId: number): LiveStatus {
       } catch {
         return;
       }
-      if (event.type === "tasks") void qc.invalidateQueries({ queryKey: keys.tasks(event.tableId) });
-      else {
+      if (event.type === "tasks") {
+        void qc.invalidateQueries({ queryKey: keys.tasks(event.tableId) });
+        // A run starting counts toward runs today.
+        void qc.invalidateQueries({ queryKey: keys.usage });
+      } else if (event.type === "run") {
+        void qc.invalidateQueries({ queryKey: keys.runEvents(event.runId) });
+      } else {
         void qc.invalidateQueries({ queryKey: keys.table(event.tableId) });
         void qc.invalidateQueries({ queryKey: keys.tables });
       }

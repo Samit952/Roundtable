@@ -1,0 +1,244 @@
+// End-to-end runs with real git, in folders whose paths have spaces, and a fake
+// `claude` (node replaying recorded output), so no AI usage is spent.
+import { spawnSync } from "node:child_process";
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import type { RunEvent, RunInfo, ServerEvent, TaskInfo } from "../../shared/types.js";
+import { createApp } from "../app.js";
+import { openDb } from "../db/index.js";
+import { createRun, getRun, listRunEvents, listRuns, latestNotes } from "../db/runs.js";
+import { createTable } from "../db/tables.js";
+import { createTask, getTask, updateTask } from "../db/tasks.js";
+import { EventBus } from "../events.js";
+import { TOKEN_HEADER, allowedHosts, generateToken } from "../security.js";
+import { FIXED_PROMPT } from "./task-files.js";
+import { RunError, RunManager } from "./manager.js";
+
+const here = path.dirname(fileURLToPath(import.meta.url));
+const fakeClaude = path.join(here, "..", "seats", "fixtures", "fake-claude.mjs");
+const fixture = path.join(here, "..", "seats", "fixtures", "claude-add-line.jsonl");
+
+function git(cwd: string, ...args: string[]): string {
+  const r = spawnSync("git", args, { cwd, encoding: "utf8" });
+  if (r.status !== 0) throw new Error(`git ${args.join(" ")}: ${r.stderr}`);
+  return r.stdout.trim();
+}
+
+const root = mkdtempSync(path.join(tmpdir(), "rt runs "));
+const repo = path.join(root, "Demo Site");
+const dataDir = path.join(root, "data dir");
+const db = openDb(":memory:");
+const bus = new EventBus();
+let mode = "replay";
+const runs = new RunManager(db, bus, {
+  dataDir,
+  findClaude: () => ({ file: process.execPath, prefixArgs: [fakeClaude, fixture, mode] }),
+  publishDelayMs: 5,
+});
+let tableId = 0;
+
+beforeAll(() => {
+  spawnSync("git", ["init", "-q", "-b", "main", repo]);
+  git(repo, "config", "user.name", "Test");
+  git(repo, "config", "user.email", "test@example.com");
+  git(repo, "config", "core.autocrlf", "false");
+  writeFileSync(path.join(repo, "README.md"), "# Demo\n");
+  git(repo, "add", ".");
+  git(repo, "commit", "-q", "-m", "init");
+  tableId = createTable(db, { root: repo, githubRepo: null, baseBranch: "main" }, "Demo Site").table.id;
+});
+
+afterAll(() => {
+  runs.shutdown();
+  db.close();
+  rmSync(root, { recursive: true, force: true });
+});
+
+function newTask(title: string, seat: TaskInfo["seat"] = "claude", extra: { chairFills?: boolean } = {}): TaskInfo {
+  return createTask(db, { tableId, title, details: "", seat, acceptance: [], dependsOn: [], ...extra });
+}
+
+function events(runId: number): RunEvent[] {
+  return listRunEvents(db, runId);
+}
+
+async function waitFor(check: () => boolean, ms = 10_000): Promise<void> {
+  const until = Date.now() + ms;
+  while (!check()) {
+    if (Date.now() > until) throw new Error("timed out");
+    await new Promise((r) => setTimeout(r, 20));
+  }
+}
+
+describe("RunManager with Claude Code", () => {
+  it("runs a task in a worktree, logs it, saves the note and commits on the rt/ branch", async () => {
+    mode = "replay";
+    const seen: ServerEvent[] = [];
+    const off = bus.subscribe((e) => seen.push(e));
+    const task = newTask("Add a line to README");
+
+    const { task: started, run } = runs.start(task.id);
+    expect(started.state).toBe("working");
+    expect(started.running).toBe(true);
+    expect(runs.isActive(task.id)).toBe(true);
+    await runs.whenDone(task.id);
+    off();
+
+    const done = getTask(db, task.id);
+    expect(done).toMatchObject({ state: "checking", running: false, runId: run.id, branch: `rt/${task.id}-add-a-line-to-readme` });
+    const finished = getRun(db, run.id) as RunInfo;
+    expect(finished).toMatchObject({ status: "finished", exitCode: 0, sessionId: "3ce7b656-5aaf-4165-8209-0fb2920c763f" });
+    expect(finished.summary).toContain("## For the team");
+
+    // The worktree is outside the repo, under the data folder.
+    const wt = path.join(dataDir, "worktrees", String(tableId), `task-${task.id}`);
+    expect(finished.worktreePath).toBe(wt);
+
+    // The fake claude saw the fixed prompt, the scoped flags, and the task files.
+    const seenArgs = JSON.parse(readFileSync(path.join(wt, ".roundtable", "seen.json"), "utf8")) as { args: string[]; taskFile: boolean; contextFile: boolean };
+    expect(seenArgs.taskFile && seenArgs.contextFile).toBe(true);
+    expect(seenArgs.args.slice(0, 2)).toEqual(["-p", FIXED_PROMPT]);
+    expect(seenArgs.args).toEqual(expect.arrayContaining(["--output-format", "stream-json", "--verbose", "--permission-mode", "acceptEdits", "Bash(git:*)"]));
+    expect(seenArgs.args).not.toContain("--dangerously-skip-permissions");
+    expect(readFileSync(path.join(wt, ".roundtable", "TASK.md"), "utf8")).toContain("## For the team");
+
+    // The leftover change is committed on the rt/ branch; .roundtable/ is not.
+    const branch = done?.branch ?? "";
+    expect(git(repo, "log", "-1", "--format=%s", branch)).toBe("rt(claude): Add a line to README");
+    expect(git(repo, "show", `${branch}:README.md`)).toBe("# Demo\nHello from Roundtable.");
+    expect(git(repo, "show", "--name-only", "--format=", branch)).toBe("README.md");
+    expect(readFileSync(path.join(git(repo, "rev-parse", "--git-common-dir").replace(/^\.git$/, path.join(repo, ".git")), "info", "exclude"), "utf8")).toContain(".roundtable/");
+
+    // The user's own folder is untouched.
+    expect(git(repo, "status", "--porcelain")).toBe("");
+    expect(git(repo, "rev-parse", "--abbrev-ref", "HEAD")).toBe("main");
+    expect(readFileSync(path.join(repo, "README.md"), "utf8")).toBe("# Demo\n");
+
+    // The log and the note.
+    const log = events(run.id);
+    const kinds = log.map((e) => e.kind);
+    expect(kinds).toEqual(expect.arrayContaining(["status", "session", "tool", "tool_result", "rate_limit", "text", "result", "note", "stderr"]));
+    expect(log.some((e) => e.kind === "status" && /Committed the leftover changes/.test(e.text))).toBe(true);
+    expect(log.some((e) => e.kind === "status" && /has 1 new commit/.test(e.text))).toBe(true);
+    const notes = latestNotes(db, tableId);
+    expect(notes.at(-1)).toMatchObject({ seat: "claude", taskId: task.id, text: expect.stringContaining("appended the line") });
+
+    // The page heard about the task moves and the log.
+    expect(seen).toContainEqual({ type: "tasks", tableId });
+    expect(seen).toContainEqual({ type: "run", tableId, taskId: task.id, runId: run.id });
+  });
+
+  it("stops a run by killing its process tree, then starts again in the same worktree", async () => {
+    mode = "hang";
+    const task = newTask("Long job");
+    const { run } = runs.start(task.id);
+    await waitFor(() => events(run.id).some((e) => e.kind === "session"));
+    expect(runs.stop(task.id)).toBe(true);
+    await runs.whenDone(task.id);
+
+    expect(getRun(db, run.id)?.status).toBe("stopped");
+    expect(getTask(db, task.id)).toMatchObject({ state: "failed", running: false });
+    expect(events(run.id).at(-1)).toMatchObject({ kind: "status", text: expect.stringContaining("Stopped") });
+    expect(runs.stop(task.id)).toBe(false);
+
+    // Failed tasks can start again; the worktree from the first run is reused.
+    mode = "replay";
+    const again = runs.start(task.id);
+    await runs.whenDone(task.id);
+    expect(getRun(db, again.run.id)?.status).toBe("finished");
+    expect(events(again.run.id).some((e) => e.kind === "status" && /Reusing this task's worktree/.test(e.text))).toBe(true);
+    expect(listRuns(db, task.id).map((r) => r.status)).toEqual(["finished", "stopped"]);
+  });
+
+  it("starts a finished task again from Checking, in the same worktree", async () => {
+    mode = "replay";
+    const task = newTask("Twice over");
+    runs.start(task.id);
+    await runs.whenDone(task.id);
+    expect(getTask(db, task.id)?.state).toBe("checking");
+    const again = runs.start(task.id);
+    expect(again.task.state).toBe("working");
+    await runs.whenDone(task.id);
+    expect(getTask(db, task.id)?.state).toBe("checking");
+    expect(events(again.run.id).some((e) => e.kind === "status" && /Reusing this task's worktree/.test(e.text))).toBe(true);
+    expect(events(again.run.id).some((e) => e.kind === "status" && /has 2 new commits/.test(e.text))).toBe(true);
+  });
+
+  it("marks the task Failed when Claude Code reports an error", async () => {
+    mode = "fail";
+    const task = newTask("Doomed");
+    const { run } = runs.start(task.id);
+    await runs.whenDone(task.id);
+    expect(getRun(db, run.id)).toMatchObject({ status: "failed", exitCode: 1 });
+    expect(getTask(db, task.id)?.state).toBe("failed");
+    expect(events(run.id).at(-1)).toMatchObject({ kind: "error", text: expect.stringContaining("error_during_execution") });
+  });
+
+  it("starts a one-line task with no seat when Claude Code is picked, and clears the Chair tag", async () => {
+    mode = "replay";
+    const task = newTask("Quick one", null, { chairFills: true });
+    expect(() => runs.start(task.id)).toThrow(/Pick a seat/);
+    const { task: started } = runs.start(task.id, "claude");
+    expect(started).toMatchObject({ seat: "claude", chairFills: false, state: "working" });
+    await runs.whenDone(task.id);
+  });
+
+  it("refuses what it can't start", () => {
+    const agy = newTask("Video", "agy");
+    expect(() => runs.start(agy.id)).toThrow(/can't start the Antigravity CLI/);
+    const checking = newTask("Already checked");
+    updateTask(db, checking.id, { state: "working" });
+    expect(() => runs.start(checking.id)).toThrow(RunError);
+    expect(() => runs.start(99999)).toThrow(/No such task/);
+  });
+
+  it("on startup, marks runs cut off by a restart as interrupted and their tasks Failed", () => {
+    const task = newTask("Cut off");
+    updateTask(db, task.id, { state: "working" });
+    const run = createRun(db, { taskId: task.id, seat: "claude", round: 1 });
+    expect(runs.recover()).toBe(1);
+    expect(getRun(db, run.id)?.status).toBe("interrupted");
+    expect(getTask(db, task.id)?.state).toBe("failed");
+    expect(runs.recover()).toBe(0);
+  });
+});
+
+describe("runs API", () => {
+  const token = generateToken();
+  const app = createApp({ token, hosts: allowedHosts(4545), version: "test", db, bus, runs });
+  const headers = { host: "127.0.0.1:4545", [TOKEN_HEADER]: token, "content-type": "application/json" };
+  const call = async <T>(method: string, url: string, body?: unknown) => {
+    const res = await app.request(`/api${url}`, { method, headers, ...(body ? { body: JSON.stringify(body) } : {}) });
+    return { status: res.status, json: (await res.json()) as T };
+  };
+
+  it("starts, guards and stops a run, and serves its log", async () => {
+    mode = "hang";
+    const task = newTask("Over the API", null);
+    expect((await call("POST", `/tasks/${task.id}/start`, { seat: "agy" })).status).toBe(400);
+    const started = await call<{ task: TaskInfo; run: RunInfo }>("POST", `/tasks/${task.id}/start`, { seat: "claude" });
+    expect(started.status).toBe(202);
+    expect((await call("POST", `/tasks/${task.id}/start`)).status).toBe(409);
+    // A running task can't be moved or deleted.
+    expect((await call("PATCH", `/tasks/${task.id}`, { state: "failed" })).status).toBe(409);
+    expect((await call("DELETE", `/tasks/${task.id}`)).status).toBe(409);
+
+    await waitFor(() => events(started.json.run.id).some((e) => e.kind === "session"));
+    expect((await call("POST", `/tasks/${task.id}/stop`)).status).toBe(200);
+    await runs.whenDone(task.id);
+    expect((await call("POST", `/tasks/${task.id}/stop`)).status).toBe(409);
+
+    const list = await call<{ runs: RunInfo[] }>("GET", `/tasks/${task.id}/runs`);
+    expect(list.json.runs[0]).toMatchObject({ id: started.json.run.id, status: "stopped" });
+    const all = await call<{ events: RunEvent[] }>("GET", `/runs/${started.json.run.id}/events`);
+    expect(all.json.events.length).toBeGreaterThan(2);
+    const second = all.json.events[1]?.id ?? 0;
+    const tail = await call<{ events: RunEvent[] }>("GET", `/runs/${started.json.run.id}/events?after=${second}`);
+    expect(tail.json.events).toEqual(all.json.events.slice(2));
+    expect((await call("GET", "/runs/99999/events")).status).toBe(404);
+    expect(existsSync(dataDir)).toBe(true);
+  });
+});

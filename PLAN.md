@@ -64,7 +64,8 @@ Facts checked on 2026-12-09 (re-check before going public, these change):
 
 - **Gemini CLI is not used.** Its README says free personal use and Google AI Pro/Ultra moved to the Antigravity CLI on 2026-06-18. With Google AI Pro, the Antigravity CLI (`agy`) is the way in.
 - **Antigravity allows this.** The official FAQ (antigravity.google/docs/faq) says running the unmodified Antigravity CLI in headless mode (`agy -p`) is permitted, including calling it from another harness. It forbids using Antigravity credentials or OAuth tokens inside third-party software, using it as a raw model proxy, and sharing or pooling one subscription between people. **So Roundtable only ever starts the official `agy` program. It never reads, copies or stores any token.** The same rule applies to `claude`.
-- **Claude Code** reports exact usage (`rate_limits.five_hour` and `rate_limits.seven_day`, each with `used_percentage` and `resets_at`) to status-line scripts for Pro/Max subscribers. Whether headless `stream-json` output includes it is to be checked in Step 10.
+- **Claude Code** reports exact usage (`rate_limits.five_hour` and `rate_limits.seven_day`, each with `used_percentage` and `resets_at`) to status-line scripts for Pro/Max subscribers. **Headless `stream-json` includes it too** (seen in Step 4, Claude Code 2.1.341): a `rate_limit_event` line with `rate_limit_info.unifiedWindows.five_hour` and `.seven_day`, each with `utilization` (0 to 1), `resetsAt` (unix seconds) and `status`. Roundtable saves these as `rate_limit` run events for Step 10.
+- **Claude Code headless details** (Step 4, 2.1.341): the first `stream-json` line is `system/init` with `session_id`; the last is `result` with `subtype`, `is_error`, `result` (the final text), `num_turns`, `duration_ms` and `permission_denials`. With stdin left open, `claude -p` waits 3 s for input, so Roundtable closes it. `--allowedTools` takes a list, so the prompt must come before it (Roundtable puts it right after `-p`).
 - **Antigravity CLI headless flags** (from antigravity.google/docs/cli/headless): `-p`/`--print`, `--output-format text|json|stream-json`, `--continue`, `--conversation <id>`, `--model <slug>` (list with `agy models`), `--json-schema`, `--print-timeout`, `--sandbox`, `permissions.allow` in `settings.json`, and `--dangerously-skip-permissions` (we do not use it by default). It needs one interactive `agy` sign-in first.
 
 ### A6. The screen
@@ -127,6 +128,8 @@ stateDiagram-v2
 ```
 
 Handoff tasks use the same states. "Working" means "waiting for you to paste or to commit in the Antigravity app", and the card says so.
+
+Automatic seats (Step 4): **Start** moves a task to Working and starts a run, from any state with a Working arrow (To do, Checking, Needs you, Review) and from Failed (through To do). A finished run goes to Checking, a failed one to Failed. **Stop** kills the run's process tree and moves the task to Failed (the run is marked stopped). Starting again reuses the same worktree and branch. While a run is going, the task can't be moved by hand or deleted. Runs cut off by a Roundtable restart are marked interrupted and their tasks go to Failed (Step 13 will resume them instead).
 
 ### A8. The Chair: planning and the check loop
 
@@ -288,7 +291,7 @@ interface Seat {
 
 **Database tables**: `tables` (projects), `seats` (per table: role, enabled, thresholds), `tasks`, `task_deps`, `runs` (pid, session_id, round, status, timestamps), `run_events` (log lines), `checks`, `notes`, `usage_readings`, `alerts_sent`, `settings`.
 
-**API (all under `/api`, token required)**: `GET/POST /tables`, `POST /tables/:id/detect`, `GET /tasks?tableId=`, `POST /tasks`, `GET/PATCH/DELETE /tasks/:id` (PATCH also moves a task, only along the A7 arrows), `POST /tasks/:id/start|stop|approve|feedback|paste-result|move-seat|hit-limit`, `POST /chat` (to the Chair or `@seat`), `POST /plans/:id/approve`, `GET /seats`, `GET /usage` (what Roundtable counts itself, for now runs today per seat), `GET/PUT /settings`, `GET /events?tableId=` (SSE stream: each event names what changed, `tasks` or `table`, and the page refetches it).
+**API (all under `/api`, token required)**: `GET/POST /tables`, `POST /tables/:id/detect`, `GET /tasks?tableId=`, `POST /tasks`, `GET/PATCH/DELETE /tasks/:id` (PATCH also moves a task, only along the A7 arrows), `POST /tasks/:id/start|stop|approve|feedback|paste-result|move-seat|hit-limit`, `GET /tasks/:id/runs`, `GET /runs/:id/events?after=` (a run's log, from an event id on), `POST /chat` (to the Chair or `@seat`), `POST /plans/:id/approve`, `GET /seats`, `GET /usage` (what Roundtable counts itself, for now runs today per seat), `GET/PUT /settings`, `GET /events?tableId=` (SSE stream: each event names what changed, `tasks`, `table` or `run`, and the page refetches it).
 
 **Start command**: `npm start` builds the web app and starts the server, which opens the browser at the right URL with the token. Later: `npx roundtable` (check the npm name before publishing; fall back to `roundtable-ai`).
 
@@ -440,7 +443,7 @@ Ask all seats one question side by side · morning recap push ("3 PRs waiting, C
 
 ## Part D: Open questions (fill in during the build)
 
-1. Does Claude Code's headless `stream-json` include rate-limit data? (Step 10)
+1. Does Claude Code's headless `stream-json` include rate-limit data? (Step 10) **Answered in Step 4 (2026-12-09, Claude Code 2.1.341):** yes, a `rate_limit_event` line per run with five-hour and seven-day `utilization` and `resetsAt` (see A5). Step 10 can read it from run events; the status-line "Usage bridge" is only needed between runs.
 2. Does `agy` have a usage/quota command, and what do its quota errors look like? (Step 10) **Partly answered 2026-12-09 (agy 1.5.27):** yes, `agy usage` (`--json` for JSON). It lists per model group a weekly and a 5-hour bucket with `remaining_fraction` and `reset_time`. Quota error text still unknown.
 3. Exact `agy` permissions settings file location and format on Windows. (Step 6)
 4. The Antigravity app's command-line launcher name on Windows, if any. (Step 7) **Partly answered in Step 2 (2026-12-09):** no launcher on PATH (no `antigravity` command, no `bin\` shim). The app installs per user at `%LOCALAPPDATA%\Programs\antigravity\Antigravity.exe` (2.38.0). Detection probes that path, then Program Files, then `where.exe antigravity`. Whether `Antigravity.exe <folder>` opens a folder is still unverified (Step 7).

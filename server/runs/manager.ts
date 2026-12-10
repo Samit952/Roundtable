@@ -1,0 +1,358 @@
+// Runs a task with an automatic seat (Step 4: Claude Code), from worktree to
+// commit, and streams its log. One run per task at a time; several tasks can
+// run at once, each in its own worktree.
+import type { ChildProcess } from "node:child_process";
+import type { Database } from "better-sqlite3";
+import {
+  SEAT_INFO,
+  STARTABLE_STATES,
+  STATE_LABELS,
+  canStartSeat,
+  type RunEventData,
+  type RunInfo,
+  type SeatId,
+  type TaskInfo,
+} from "../../shared/types.js";
+import {
+  addNote,
+  addRunEvent,
+  createRun,
+  endRun,
+  getRun,
+  latestNotes,
+  moveTaskIf,
+  runningRuns,
+  setRunPid,
+  setRunSession,
+  setRunWorktree,
+  setTaskWorktree,
+  taskWorktree,
+} from "../db/runs.js";
+import { getTable } from "../db/tables.js";
+import { getTask, listTasks } from "../db/tasks.js";
+import type { EventBus } from "../events.js";
+import { commitLeftovers, commitsAhead, prepareWorktree, writeRoundtableFile } from "../git/worktrees.js";
+import { ClaudeStreamParser, LineSplitter, clip, extractForTheTeam } from "../seats/claude-stream.js";
+import { claudeArgs, findClaude, spawnClaude, type SeatCommand } from "../seats/claude.js";
+import { redactSecrets } from "../secrets.js";
+import { killTree } from "../system/which.js";
+import { contextMarkdown, taskMarkdown } from "./task-files.js";
+
+export class RunError extends Error {
+  constructor(
+    message: string,
+    readonly status: 400 | 404 | 409,
+  ) {
+    super(message);
+  }
+}
+
+export type RunManagerOptions = {
+  dataDir: string;
+  /** Finds the claude program. Tests swap in node + a replay script. */
+  findClaude?: () => SeatCommand | null;
+  /** How long to gather log events before telling the page (ms). */
+  publishDelayMs?: number;
+};
+
+type Active = {
+  taskId: number;
+  tableId: number;
+  runId: number;
+  child: ChildProcess | null;
+  stopped: boolean;
+  done: Promise<void>;
+};
+
+/** stderr lines kept per run; a runaway program can't flood the log. */
+const MAX_STDERR_LINES = 200;
+
+export class RunManager {
+  private readonly active = new Map<number, Active>();
+  private readonly tableLocks = new Map<number, Promise<unknown>>();
+  private readonly publishTimers = new Map<number, NodeJS.Timeout>();
+  private readonly findClaude: () => SeatCommand | null;
+
+  constructor(
+    private readonly db: Database,
+    private readonly bus: EventBus,
+    private readonly opts: RunManagerOptions,
+  ) {
+    this.findClaude = opts.findClaude ?? findClaude;
+  }
+
+  isActive(taskId: number): boolean {
+    return this.active.has(taskId);
+  }
+
+  /** Resolves when the task's current run has fully ended (tests). */
+  async whenDone(taskId: number): Promise<void> {
+    await this.active.get(taskId)?.done;
+  }
+
+  /**
+   * Starts a run. Checks and the move to Working happen at once; the worktree,
+   * the process and the log follow in the background.
+   */
+  start(taskId: number, pickedSeat?: SeatId): { task: TaskInfo; run: RunInfo } {
+    const task = getTask(this.db, taskId);
+    if (!task) throw new RunError("No such task", 404);
+    if (this.active.has(taskId)) throw new RunError("This task is already running", 409);
+    const table = getTable(this.db, task.tableId);
+    if (!table) throw new RunError("No such table", 404);
+
+    const seat = task.seat ?? pickedSeat ?? null;
+    if (seat === null) throw new RunError("Pick a seat before the task can start", 400);
+    if (!canStartSeat(seat)) throw new RunError(`Roundtable can't start the ${SEAT_INFO[seat].name} seat by itself yet. Move the task by hand for now.`, 400);
+    if (!table.seats.find((s) => s.seat === seat)?.enabled) throw new RunError("That seat is turned off at this table", 400);
+    if (!(STARTABLE_STATES as readonly string[]).includes(task.state)) {
+      throw new RunError(`A task in ${STATE_LABELS[task.state]} can't start.`, 400);
+    }
+
+    const run = this.db.transaction(() => {
+      // Start skips the Chair, so a one-line task stops waiting for it.
+      this.db
+        .prepare("UPDATE tasks SET seat = ?, state = 'working', chair_fills = 0, updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now') WHERE id = ?")
+        .run(seat, taskId);
+      return createRun(this.db, { taskId, seat, round: Math.max(1, task.round) });
+    })();
+
+    const entry: Active = { taskId, tableId: task.tableId, runId: run.id, child: null, stopped: false, done: Promise.resolve() };
+    this.active.set(taskId, entry);
+    this.log(entry, { kind: "status", text: `Starting ${SEAT_INFO[seat].name}.` });
+    entry.done = this.execute(entry, seat);
+    this.tasksChanged(task.tableId);
+
+    const fresh = getTask(this.db, taskId);
+    if (!fresh) throw new RunError("No such task", 404);
+    return { task: fresh, run };
+  }
+
+  /** Stops a task's run: kills the whole process tree. Returns false if nothing was running. */
+  stop(taskId: number): boolean {
+    const entry = this.active.get(taskId);
+    if (!entry) return false;
+    if (!entry.stopped) {
+      entry.stopped = true;
+      this.log(entry, { kind: "status", text: "Stopping." });
+      if (entry.child?.pid !== undefined) killTree(entry.child.pid);
+    }
+    return true;
+  }
+
+  /**
+   * On startup: runs still marked running lost their process when Roundtable
+   * stopped. Mark them interrupted and their tasks Failed, so Start works again.
+   * (Step 13 will resume them instead.)
+   */
+  recover(): number {
+    const stale = runningRuns(this.db);
+    for (const run of stale) {
+      endRun(this.db, run.id, { status: "interrupted" });
+      addRunEvent(this.db, run.id, { kind: "error", text: "Roundtable stopped while this was running. The worktree keeps the work so far; start the task again to carry on." });
+      moveTaskIf(this.db, run.taskId, "working", "failed");
+    }
+    return stale.length;
+  }
+
+  /** On shutdown: kill every seat process. Their runs are picked up by recover() next start. */
+  shutdown(): void {
+    for (const entry of this.active.values()) {
+      entry.stopped = true;
+      if (entry.child?.pid !== undefined) killTree(entry.child.pid);
+    }
+  }
+
+  // ---- internals ----
+
+  private async execute(entry: Active, seat: SeatId): Promise<void> {
+    const { taskId, tableId, runId } = entry;
+    try {
+      const task = getTask(this.db, taskId);
+      const table = getTable(this.db, tableId);
+      if (!task || !table) throw new Error("The task or its table was deleted");
+
+      this.log(entry, { kind: "status", text: "Getting the worktree ready." });
+      const wt = await this.withTableLock(tableId, () =>
+        prepareWorktree({
+          repoPath: table.path,
+          baseBranch: table.baseBranch,
+          dataDir: this.opts.dataDir,
+          tableId,
+          taskId,
+          title: task.title,
+          existing: taskWorktree(this.db, taskId),
+        }),
+      );
+      for (const note of wt.notes) this.log(entry, { kind: "status", text: note });
+      setTaskWorktree(this.db, taskId, wt.path, wt.branch);
+      setRunWorktree(this.db, runId, wt.path);
+      this.tasksChanged(tableId);
+      if (entry.stopped) return this.endStopped(entry);
+
+      const run = getRun(this.db, runId);
+      writeRoundtableFile(wt.path, "TASK.md", taskMarkdown(task, { seat, branch: wt.branch, round: run?.round ?? 1, maxRounds: table.maxRounds }));
+      const busy = listTasks(this.db, tableId).filter((t) => t.state === "working");
+      writeRoundtableFile(wt.path, "CONTEXT.md", contextMarkdown({ table, taskId, notes: latestNotes(this.db, tableId), busy }));
+      this.log(entry, { kind: "status", text: "Wrote .roundtable/TASK.md and CONTEXT.md." });
+
+      const cmd = this.findClaude();
+      if (!cmd) throw new Error("Claude Code isn't installed, or Roundtable can't find it. Check the setup list on the welcome page.");
+      const { exitCode, parser } = await this.runClaude(entry, cmd, wt.path, this.checkCommand(tableId));
+      if (entry.stopped) return this.endStopped(entry);
+      const result = parser.result;
+
+      if (result && result.denied.length > 0) {
+        const names = [...new Set(result.denied)].join(", ");
+        this.log(entry, { kind: "status", text: `Not allowed: ${names}. Seats may read and edit files and run git, npm and node.` });
+      }
+      const note = extractForTheTeam(result?.text || parser.lastText || "");
+      if (note) {
+        addNote(this.db, { tableId, taskId, seat, text: note });
+        this.log(entry, { kind: "note", text: note });
+      }
+
+      const commit = await commitLeftovers(wt.path, `rt(${seat}): ${task.title}`);
+      if (commit.committed) this.log(entry, { kind: "status", text: `Committed the leftover changes (${commit.sha}).` });
+      else if (commit.reason === "failed") this.log(entry, { kind: "error", text: `Couldn't commit the leftover changes: ${commit.error}` });
+      const ahead = await commitsAhead(wt.path, wt.startPoint);
+      if (ahead !== null) this.log(entry, { kind: "status", text: `${wt.branch} has ${ahead === 0 ? "no new commits" : ahead === 1 ? "1 new commit" : `${ahead} new commits`}.` });
+
+      const summary = result?.text ? clip(redactSecrets(result.text), 4000) : null;
+      if (exitCode === 0 && result?.ok) {
+        endRun(this.db, runId, { status: "finished", exitCode, summary });
+        moveTaskIf(this.db, taskId, "working", "checking");
+        this.log(entry, { kind: "status", text: "Finished. Look over the changes, then move the task on." });
+      } else {
+        endRun(this.db, runId, { status: "failed", exitCode, summary });
+        moveTaskIf(this.db, taskId, "working", "failed");
+        const why = !result
+          ? `Claude Code ended without finishing (exit code ${exitCode ?? "none"}).`
+          : result.ok
+            ? `Claude Code exited with code ${exitCode ?? "none"}.`
+            : `Claude Code reported an error (${result.subtype}).`;
+        this.log(entry, { kind: "error", text: why });
+      }
+    } catch (err) {
+      if (entry.stopped) return this.endStopped(entry);
+      this.log(entry, { kind: "error", text: err instanceof Error ? err.message : String(err) });
+      endRun(this.db, runId, { status: "failed" });
+      moveTaskIf(this.db, taskId, "working", "failed");
+    } finally {
+      this.active.delete(taskId);
+      this.flushPublish(entry);
+      this.tasksChanged(tableId);
+    }
+  }
+
+  /** Spawns claude, streams its output into the log, and resolves with its exit code. */
+  private runClaude(entry: Active, cmd: SeatCommand, cwd: string, checkCommand: string | null): Promise<{ exitCode: number | null; parser: ClaudeStreamParser }> {
+    const parser = new ClaudeStreamParser();
+    return new Promise((done) => {
+      const resolve = (exitCode: number | null) => done({ exitCode, parser });
+      let child: ChildProcess;
+      try {
+        child = spawnClaude(cmd, claudeArgs({ checkCommand }), cwd);
+      } catch (err) {
+        this.log(entry, { kind: "error", text: `Couldn't start Claude Code: ${(err as Error).message}` });
+        resolve(null);
+        return;
+      }
+      entry.child = child;
+      if (child.pid !== undefined) setRunPid(this.db, entry.runId, child.pid);
+      // Stop was pressed while it was starting.
+      if (entry.stopped && child.pid !== undefined) killTree(child.pid);
+
+      const take = (events: RunEventData[]) => {
+        for (const e of events) {
+          if (e.kind === "session") setRunSession(this.db, entry.runId, e.sessionId);
+          this.log(entry, e);
+        }
+      };
+      child.stdout?.setEncoding("utf8").on("data", (chunk: string) => take(parser.push(chunk)));
+
+      const errLines = new LineSplitter();
+      let errCount = 0;
+      const takeErr = (lines: string[]) => {
+        for (const l of lines) {
+          if (!l.trim() || errCount >= MAX_STDERR_LINES) continue;
+          errCount++;
+          this.log(entry, { kind: "stderr", text: clip(redactSecrets(l), 600) });
+        }
+      };
+      child.stderr?.setEncoding("utf8").on("data", (chunk: string) => takeErr(errLines.push(chunk)));
+
+      let settled = false;
+      child.on("error", (err) => {
+        this.log(entry, { kind: "error", text: `Claude Code failed to run: ${err.message}` });
+        if (!settled) {
+          settled = true;
+          resolve(null);
+        }
+      });
+      // "close" (not "exit") fires once stdout and stderr are fully read.
+      child.on("close", (code) => {
+        take(parser.end());
+        takeErr(errLines.end());
+        setRunPid(this.db, entry.runId, null);
+        if (!settled) {
+          settled = true;
+          resolve(code);
+        }
+      });
+    });
+  }
+
+  private endStopped(entry: Active): void {
+    endRun(this.db, entry.runId, { status: "stopped" });
+    moveTaskIf(this.db, entry.taskId, "working", "failed");
+    this.log(entry, { kind: "status", text: "Stopped. The worktree keeps what was done so far; starting again works in the same folder." });
+  }
+
+  private checkCommand(tableId: number): string | null {
+    const row = this.db.prepare("SELECT check_command FROM tables WHERE id = ?").get(tableId) as { check_command: string | null } | undefined;
+    return row?.check_command ?? null;
+  }
+
+  /** Git setup for one table runs one at a time (worktree add takes repo-wide locks). */
+  private withTableLock<T>(tableId: number, fn: () => Promise<T>): Promise<T> {
+    const prev = this.tableLocks.get(tableId) ?? Promise.resolve();
+    const next = prev.then(fn, fn);
+    this.tableLocks.set(
+      tableId,
+      next.catch(() => undefined),
+    );
+    return next;
+  }
+
+  private log(entry: Active, event: RunEventData): void {
+    try {
+      addRunEvent(this.db, entry.runId, event);
+    } catch (err) {
+      console.error("Couldn't save a run event:", err);
+      return;
+    }
+    this.schedulePublish(entry);
+  }
+
+  /** Many events can arrive at once; the page hears about them in small batches. */
+  private schedulePublish(entry: Active): void {
+    if (this.publishTimers.has(entry.runId)) return;
+    const timer = setTimeout(() => {
+      this.publishTimers.delete(entry.runId);
+      this.bus.publish({ type: "run", tableId: entry.tableId, taskId: entry.taskId, runId: entry.runId });
+    }, this.opts.publishDelayMs ?? 100);
+    this.publishTimers.set(entry.runId, timer);
+  }
+
+  private flushPublish(entry: Active): void {
+    const timer = this.publishTimers.get(entry.runId);
+    if (timer) clearTimeout(timer);
+    this.publishTimers.delete(entry.runId);
+    this.bus.publish({ type: "run", tableId: entry.tableId, taskId: entry.taskId, runId: entry.runId });
+  }
+
+  private tasksChanged(tableId: number): void {
+    this.bus.publish({ type: "tasks", tableId });
+  }
+}

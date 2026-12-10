@@ -7,6 +7,10 @@ import type {
   ConnectResponse,
   CreateTaskRequest,
   PickFolderResponse,
+  RunEvent,
+  RunEventsResponse,
+  StartTaskRequest,
+  StartTaskResponse,
   TableInfo,
   TablesResponse,
   TaskInfo,
@@ -57,6 +61,10 @@ export const api = {
   createTask: (body: CreateTaskRequest) => request<TaskInfo>("POST", "/tasks", body),
   updateTask: (id: number, body: UpdateTaskRequest) => request<TaskInfo>("PATCH", `/tasks/${id}`, body),
   deleteTask: (id: number) => request<{ ok: true }>("DELETE", `/tasks/${id}`),
+  startTask: (id: number, body: StartTaskRequest = {}) => request<StartTaskResponse>("POST", `/tasks/${id}/start`, body),
+  stopTask: (id: number) => request<{ ok: true }>("POST", `/tasks/${id}/stop`),
+  runEvents: (runId: number, after: number) =>
+    request<RunEventsResponse>("GET", `/runs/${runId}/events?after=${after}`).then((r): RunEvent[] => r.events),
   usage: () => request<UsageResponse>("GET", "/usage"),
   pickFolder: () => request<PickFolderResponse>("POST", "/system/pick-folder").then((r) => r.path),
 };

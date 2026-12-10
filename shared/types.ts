@@ -163,6 +163,10 @@ export type TaskInfo = {
   prUrl: string | null;
   /** A one-line task: the Chair fills in the title, details, seat and done-when later. */
   chairFills: boolean;
+  /** The task's latest run, if it has had one. */
+  runId: number | null;
+  /** True while a seat process is working on it (Stop is possible). */
+  running: boolean;
   createdAt: string;
   updatedAt: string;
 };
@@ -193,7 +197,84 @@ export type UpdateTaskRequest = {
 // ---- Live updates (GET /api/events, Server-Sent Events) ----
 
 /** Something changed; the page refetches what the event names. */
-export type ServerEvent = { type: "tasks"; tableId: number } | { type: "table"; tableId: number };
+export type ServerEvent =
+  | { type: "tasks"; tableId: number }
+  | { type: "table"; tableId: number }
+  /** A run has new log events: fetch them with GET /runs/:id/events?after=. */
+  | { type: "run"; tableId: number; taskId: number; runId: number };
+
+// ---- Runs (Step 4) ----
+
+/** Seats Roundtable can start by itself today. agy joins in Step 6. */
+export const STARTABLE_SEATS = ["claude"] as const satisfies readonly SeatId[];
+export type StartableSeat = (typeof STARTABLE_SEATS)[number];
+
+export function canStartSeat(seat: SeatId | null): seat is StartableSeat {
+  return seat !== null && (STARTABLE_SEATS as readonly string[]).includes(seat);
+}
+
+/**
+ * Task states a run can start from: every state with a Working arrow in A7,
+ * plus Failed (which goes back through To do). Starting again reuses the worktree.
+ */
+export const STARTABLE_STATES = ["todo", "failed", "checking", "needs_you", "review"] as const satisfies readonly TaskState[];
+
+export type RunStatus = "running" | "finished" | "failed" | "stopped" | "interrupted";
+
+export type RunInfo = {
+  id: number;
+  taskId: number;
+  seat: SeatId;
+  round: number;
+  status: RunStatus;
+  sessionId: string | null;
+  worktreePath: string | null;
+  exitCode: number | null;
+  /** The seat's final message. */
+  summary: string | null;
+  startedAt: string;
+  endedAt: string | null;
+};
+
+/** One line of a run's log, already parsed from the seat's output. */
+export type RunEventData =
+  /** The seat's session started (claude's session_id, used to resume later). */
+  | { kind: "session"; sessionId: string; model: string | null }
+  /** Something the seat said. */
+  | { kind: "text"; text: string }
+  /** The seat used a tool. `summary` is short: a file path, a command. */
+  | { kind: "tool"; toolId: string; name: string; summary: string }
+  /** What the tool gave back, trimmed. */
+  | { kind: "tool_result"; toolId: string; text: string; isError: boolean }
+  /** Usage limits as the seat reports them (read in Step 10). */
+  | { kind: "rate_limit"; info: unknown }
+  /** The run's end, as the seat reports it. */
+  | {
+      kind: "result";
+      ok: boolean;
+      subtype: string;
+      text: string;
+      turns: number | null;
+      durationMs: number | null;
+      /** Tools the seat tried but wasn't allowed to use. */
+      denied: string[];
+    }
+  /** The "## For the team" block, saved as a shared note. */
+  | { kind: "note"; text: string }
+  /** Roundtable's own steps (worktree ready, committed, ...). */
+  | { kind: "status"; text: string }
+  | { kind: "error"; text: string }
+  | { kind: "stderr"; text: string }
+  /** An output line that wasn't JSON. */
+  | { kind: "raw"; text: string };
+
+export type RunEventKind = RunEventData["kind"];
+export type RunEvent = RunEventData & { id: number; runId: number; ts: string };
+
+export type StartTaskRequest = { seat?: StartableSeat };
+export type StartTaskResponse = { task: TaskInfo; run: RunInfo };
+export type TaskRunsResponse = { runs: RunInfo[] };
+export type RunEventsResponse = { events: RunEvent[] };
 
 // ---- Usage (placeholder until Step 10) ----
 
