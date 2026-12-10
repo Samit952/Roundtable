@@ -14,6 +14,7 @@ type TaskRow = {
   round: number;
   branch: string | null;
   pr_url: string | null;
+  chair_fills: number;
   created_at: string;
   updated_at: string;
 };
@@ -51,6 +52,7 @@ function toInfo(row: TaskRow, deps: number[]): TaskInfo {
     round: row.round,
     branch: row.branch,
     prUrl: row.pr_url,
+    chairFills: row.chair_fills === 1,
     createdAt: row.created_at,
     updatedAt: row.updated_at,
   };
@@ -93,13 +95,14 @@ export type NewTask = {
   seat: SeatId | null;
   acceptance: string[];
   dependsOn: number[];
+  chairFills?: boolean | undefined;
 };
 
 export function createTask(db: Database, t: NewTask): TaskInfo {
   const id = db.transaction(() => {
     const res = db
-      .prepare("INSERT INTO tasks (table_id, title, details, seat, acceptance) VALUES (?, ?, ?, ?, ?)")
-      .run(t.tableId, t.title, t.details, t.seat, JSON.stringify(t.acceptance));
+      .prepare("INSERT INTO tasks (table_id, title, details, seat, acceptance, chair_fills) VALUES (?, ?, ?, ?, ?, ?)")
+      .run(t.tableId, t.title, t.details, t.seat, JSON.stringify(t.acceptance), t.chairFills ? 1 : 0);
     const taskId = Number(res.lastInsertRowid);
     setDeps(db, taskId, t.dependsOn);
     return taskId;
@@ -116,6 +119,7 @@ export type TaskPatch = {
   acceptance?: string[] | undefined;
   dependsOn?: number[] | undefined;
   state?: TaskState | undefined;
+  chairFills?: boolean | undefined;
 };
 
 /** Applies a patch (already validated) and bumps updated_at. Returns null if the task doesn't exist. */
@@ -133,6 +137,7 @@ export function updateTask(db: Database, id: number, patch: TaskPatch): TaskInfo
     if (patch.seat !== undefined) set("seat", patch.seat);
     if (patch.acceptance !== undefined) set("acceptance", JSON.stringify(patch.acceptance));
     if (patch.state !== undefined) set("state", patch.state);
+    if (patch.chairFills !== undefined) set("chair_fills", patch.chairFills ? 1 : 0);
     db.prepare(`UPDATE tasks SET ${sets.join(", ")} WHERE id = ?`).run(...values, id);
     if (patch.dependsOn !== undefined) setDeps(db, id, patch.dependsOn);
   })();

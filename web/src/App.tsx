@@ -23,7 +23,11 @@ export function App() {
 
   return (
     <Shell>
-      {session === "checking" && <div className="page" aria-busy="true" />}
+      {session === "checking" && (
+        <div className="page loading" aria-busy="true">
+          <p role="status">Opening Roundtable</p>
+        </div>
+      )}
       {(session === "no-token" || session === "offline") && (
         <div className="page">
           <div className="notice notice--error" role="alert">

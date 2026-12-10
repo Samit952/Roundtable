@@ -1,19 +1,82 @@
-// The chat bar under the workflow (A6). The Chair isn't wired up yet, so it is
-// shown but switched off; it never creates tasks on its own.
-export function ChatBar() {
+// The chat bar under the workflow (A6). Until the Chair is built (Step 5) it makes
+// one-line tasks: Enter adds what you typed, and "@claude …" or "@agy …" picks the seat.
+import { useState, type FormEvent } from "react";
+import type { TableInfo } from "../../../shared/types.ts";
+import { parseChat, quickDraft } from "../quickTask.ts";
+import { useCreateTask } from "../taskMutations.ts";
+
+export function ChatBar({ table }: { table: TableInfo | undefined }) {
+  if (!table) {
+    return (
+      <form className="chatbar" aria-busy="true" onSubmit={(e) => e.preventDefault()}>
+        <div className="chatbar__row">
+          <input className="input" type="text" aria-label="What do you want done?" disabled />
+          <button type="submit" className="btn" disabled>
+            Add
+          </button>
+        </div>
+      </form>
+    );
+  }
+  return <ChatBarReady table={table} />;
+}
+
+function ChatBarReady({ table }: { table: TableInfo }) {
+  const [text, setText] = useState("");
+  const [problem, setProblem] = useState<string | null>(null);
+  const [added, setAdded] = useState<string | null>(null);
+  const create = useCreateTask(table);
+
+  function submit(e: FormEvent) {
+    e.preventDefault();
+    const parsed = parseChat(text);
+    if (!parsed.ok) {
+      setProblem(parsed.error);
+      setAdded(null);
+      return;
+    }
+    const draft = quickDraft(parsed.text, parsed.seat);
+    const typed = text;
+    setText(""); // the task shows in the list at once
+    setProblem(null);
+    create.mutate(draft, {
+      onSuccess: (t) => setAdded(`Added #${t.id}.`),
+      onError: (err) => {
+        setText(typed); // give the words back
+        setAdded(null);
+        setProblem(err.message);
+      },
+    });
+  }
+
+  const help = problem ?? added ?? "Enter adds it as a task. Start with @claude or @agy to pick the seat.";
   return (
-    <form className="chatbar" onSubmit={(e) => e.preventDefault()} aria-describedby="chatbar-help">
+    <form className="chatbar" onSubmit={submit} noValidate>
       <label htmlFor="chatbar-input" className="visually-hidden">
-        Message to the Chair
+        What do you want done?
       </label>
       <div className="chatbar__row">
-        <input id="chatbar-input" className="input" type="text" placeholder="Ask the Chair, or @claude @agy …" disabled />
-        <button type="submit" className="btn" disabled>
-          Send
+        <input
+          id="chatbar-input"
+          className="input"
+          type="text"
+          autoComplete="off"
+          maxLength={20_000}
+          placeholder="What do you want done? @claude or @agy picks the seat"
+          value={text}
+          aria-invalid={problem ? "true" : undefined}
+          aria-describedby="chatbar-help"
+          onChange={(e) => {
+            setText(e.target.value);
+            setProblem(null);
+          }}
+        />
+        <button type="submit" className="btn btn--primary" disabled={create.isPending} aria-busy={create.isPending ? "true" : undefined}>
+          Add
         </button>
       </div>
-      <p id="chatbar-help" className="chatbar__help">
-        The Chair can’t take messages yet. Make tasks with New task for now.
+      <p id="chatbar-help" className={problem ? "chatbar__help inline-error" : "chatbar__help"} role={problem ? "alert" : "status"}>
+        {help}
       </p>
     </form>
   );

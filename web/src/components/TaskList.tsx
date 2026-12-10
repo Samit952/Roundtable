@@ -1,5 +1,6 @@
 import { STATE_LABELS, STATE_ORDER, type TaskInfo } from "../../../shared/types.ts";
-import { SeatBadge, waitingOnYou } from "./bits.tsx";
+import { isPending } from "../taskMutations.ts";
+import { ChairFillsTag, SeatBadge, waitingOnYou } from "./bits.tsx";
 
 type Props = {
   tasks: TaskInfo[] | undefined;
@@ -34,7 +35,7 @@ export function TaskList({ tasks, error, selected, onSelect, onNew }: Props) {
         {tasks && tasks.length === 0 && (
           <div className="empty">
             <p>No tasks yet.</p>
-            <p className="empty__hint">Make one with New task: a title, a seat, and what done looks like.</p>
+            <p className="empty__hint">Type what you want done in the bar under the workflow, or use New task.</p>
           </div>
         )}
         {tasks && tasks.length > 0 && (
@@ -50,13 +51,27 @@ export function TaskList({ tasks, error, selected, onSelect, onNew }: Props) {
                   </h3>
                   <ul className="task-cards">
                     {group.map((t) => (
-                      <li key={t.id} className="task-card" data-state={t.state} aria-current={t.id === selected ? "true" : undefined}>
-                        <button type="button" className="task-card__open" onClick={() => onSelect(t.id)}>
-                          <span className="task-card__id">#{t.id}</span>
-                          <span className="task-card__title">{t.title}</span>
-                        </button>
+                      <li
+                        key={t.id}
+                        className="task-card"
+                        data-state={t.state}
+                        data-pending={isPending(t) ? "true" : undefined}
+                        aria-current={t.id === selected ? "true" : undefined}
+                      >
+                        {isPending(t) ? (
+                          <span className="task-card__open">
+                            <span className="task-card__id">Saving</span>
+                            <span className="task-card__title">{t.title}</span>
+                          </span>
+                        ) : (
+                          <button type="button" className="task-card__open" onClick={() => onSelect(t.id)}>
+                            <span className="task-card__id">#{t.id}</span>
+                            <span className="task-card__title">{t.title}</span>
+                          </button>
+                        )}
                         <div className="task-card__meta">
                           <SeatBadge seat={t.seat} />
+                          <ChairFillsTag task={t} />
                           {t.prUrl && (
                             <a className="task-card__pr" href={t.prUrl} target="_blank" rel="noreferrer">
                               Pull request

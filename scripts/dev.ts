@@ -1,16 +1,19 @@
 // `npm run dev`: starts the API server (reloads on change) and the Vite dev
 // server, then opens the browser once with the session token.
-// The token is made here, once, so server reloads don't log you out.
+// The token is kept in <data dir>\dev-token and reused, so server reloads and
+// dev restarts don't log an open tab out. `npm start` still makes a fresh one per run.
 import { spawn, spawnSync, type ChildProcess } from "node:child_process";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { generateToken, TOKEN_HEADER } from "../server/security.js";
+import { loadDevToken } from "../server/dev-token.js";
+import { dataDir } from "../server/paths.js";
+import { TOKEN_HEADER } from "../server/security.js";
 import { openBrowser } from "../server/system/open-browser.js";
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const port = process.env.ROUNDTABLE_PORT ?? "4545";
 const webPort = process.env.ROUNDTABLE_WEB_PORT ?? "5173";
-const token = generateToken();
+const token = loadDevToken(dataDir());
 const env = { ...process.env, ROUNDTABLE_PORT: port, ROUNDTABLE_WEB_PORT: webPort, ROUNDTABLE_TOKEN: token, ROUNDTABLE_DEV: "1" };
 
 // Run the packages' JS entry points with node directly: no .cmd shims, no shell,

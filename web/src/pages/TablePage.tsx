@@ -74,9 +74,11 @@ function WorkflowArea({ tasks, error, table, selected, onSelect }: {
         {!error && (!tasks || !table) && <div className="flow-state" aria-busy="true"><span className="skeleton skeleton--node" /></div>}
         {tasks && table && tasks.length === 0 && (
           <div className="flow-state">
-            <div className="empty">
-              <p>The workflow fills in as you add tasks.</p>
-              <p className="empty__hint">Each task becomes a box here, with arrows for what waits on what.</p>
+            <div className="empty empty--flow">
+              <p>Nothing on the table yet.</p>
+              <p className="empty__hint">
+                Type what you want done in the bar below and press Enter. Each task becomes a box here, with arrows for what waits on what.
+              </p>
             </div>
           </div>
         )}
@@ -88,7 +90,7 @@ function WorkflowArea({ tasks, error, table, selected, onSelect }: {
           {selectedTask ? "Nothing has run for this task yet." : "Pick a task to follow its log."} Logs stream here while a seat works.
         </p>
       </details>
-      <ChatBar />
+      <ChatBar table={table} />
     </section>
   );
 }

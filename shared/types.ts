@@ -161,6 +161,8 @@ export type TaskInfo = {
   round: number;
   branch: string | null;
   prUrl: string | null;
+  /** A one-line task: the Chair fills in the title, details, seat and done-when later. */
+  chairFills: boolean;
   createdAt: string;
   updatedAt: string;
 };
@@ -174,6 +176,7 @@ export type CreateTaskRequest = {
   seat: SeatId | null;
   acceptance?: string[];
   dependsOn?: number[];
+  chairFills?: boolean;
 };
 
 export type UpdateTaskRequest = {
@@ -184,9 +187,15 @@ export type UpdateTaskRequest = {
   dependsOn?: number[];
   /** A move; must be allowed by TASK_TRANSITIONS. */
   state?: TaskState;
+  chairFills?: boolean;
 };
 
 // ---- Live updates (GET /api/events, Server-Sent Events) ----
 
 /** Something changed; the page refetches what the event names. */
 export type ServerEvent = { type: "tasks"; tableId: number } | { type: "table"; tableId: number };
+
+// ---- Usage (placeholder until Step 10) ----
+
+/** GET /usage: what Roundtable can count itself. Runs today counts from local midnight, across all tables. */
+export type UsageResponse = { runsToday: Record<SeatId, number> };

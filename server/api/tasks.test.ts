@@ -57,6 +57,14 @@ describe("tasks API", () => {
     expect((await call("GET", `/tasks/${t.id}`)).status).toBe(404);
   });
 
+  it("marks one-line tasks for the Chair and clears the mark on edit", async () => {
+    expect((await newTask({ title: "Plain" })).chairFills).toBe(false);
+    const quick = await newTask({ title: "Fix the footer", chairFills: true });
+    expect(quick.chairFills).toBe(true);
+    const edited = await call<TaskInfo>("PATCH", `/tasks/${quick.id}`, { acceptance: ["Footer has the link"], chairFills: false });
+    expect(edited.json.chairFills).toBe(false);
+  });
+
   it("rejects a blank title, a missing table and a seat that is off", async () => {
     expect((await call("POST", "/tasks", { tableId, title: "   ", seat: null })).status).toBe(400);
     expect((await call("POST", "/tasks", { tableId: 9999, title: "x", seat: null })).status).toBe(404);
