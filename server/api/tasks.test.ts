@@ -3,6 +3,7 @@ import type { CheckItem, ServerEvent, TaskInfo, TasksResponse } from "../../shar
 import { createApp } from "../app.js";
 import { openDb } from "../db/index.js";
 import { createTable } from "../db/tables.js";
+import { updateTask } from "../db/tasks.js";
 import { EventBus } from "../events.js";
 import { TOKEN_HEADER, allowedHosts, generateToken } from "../security.js";
 
@@ -76,10 +77,12 @@ describe("tasks API", () => {
 
   it("moves only along the A7 transitions", async () => {
     const t = await newTask({ title: "Move me" });
-    // No seat yet: can't start.
+    // Only the runner sets Working (POST /tasks/:id/start), never a hand move, seat or not.
     expect((await call("PATCH", `/tasks/${t.id}`, { state: "working" })).status).toBe(400);
-    // Picking the seat in the same patch is fine.
-    expect((await call<TaskInfo>("PATCH", `/tasks/${t.id}`, { state: "working", seat: "agy" })).json.state).toBe("working");
+    const byHand = await call<{ error: string }>("PATCH", `/tasks/${t.id}`, { state: "working", seat: "agy" });
+    expect(byHand.status).toBe(400);
+    expect(byHand.json.error).toMatch(/Use Start/);
+    updateTask(db, t.id, { state: "working" }); // as the runner would
     // Working can't jump straight to Done.
     const bad = await call<{ error: string }>("PATCH", `/tasks/${t.id}`, { state: "done" });
     expect(bad.status).toBe(400);
