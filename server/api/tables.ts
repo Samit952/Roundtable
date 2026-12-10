@@ -16,6 +16,7 @@ import {
 } from "../../shared/types.js";
 import { createTable, getTable, listTables, updateTable } from "../db/tables.js";
 import { cloneRepo, initRepo, inspectFolder } from "../git/repo.js";
+import type { EventBus } from "../events.js";
 
 export type ApiDeps = {
   detectAll: () => Promise<CheckItem[]>;
@@ -53,7 +54,7 @@ async function connect(db: Database, folder: string): Promise<ConnectResponse> {
   return { table };
 }
 
-export function tablesApi(db: Database, deps: ApiDeps): Hono {
+export function tablesApi(db: Database, deps: ApiDeps, bus?: EventBus): Hono {
   const api = new Hono();
 
   api.get("/tables", (c) => c.json<TablesResponse>({ tables: listTables(db) }));
@@ -92,9 +93,13 @@ export function tablesApi(db: Database, deps: ApiDeps): Hono {
     const current = getTable(db, id);
     if (!current) return c.json({ error: "No such table" }, 404);
     const chair = body.data.chairSeat ?? current.chairSeat;
-    const chairEnabled = (body.data.seats ?? current.seats).find((s) => s.seat === chair)?.enabled ?? false;
+    // The patch may list only some seats; the rest keep their current setting.
+    const seatsAfter = current.seats.map((s) => body.data.seats?.find((p) => p.seat === s.seat) ?? s);
+    const chairEnabled = seatsAfter.find((s) => s.seat === chair)?.enabled ?? false;
     if (!chairEnabled) return c.json({ error: "The Chair's seat has to be turned on" }, 400);
-    return c.json(updateTable(db, id, body.data));
+    const table = updateTable(db, id, body.data);
+    bus?.publish({ type: "table", tableId: id });
+    return c.json(table);
   });
 
   // The checklist is about this computer, not one table, so it works before any table exists.

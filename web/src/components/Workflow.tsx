@@ -1,0 +1,114 @@
+// The workflow graph (A6 middle): tasks as nodes, "waits for" as edges.
+import {
+  Background,
+  Controls,
+  Handle,
+  MarkerType,
+  Position,
+  ReactFlow,
+  useReactFlow,
+  type Edge,
+  type Node,
+  type NodeProps,
+} from "@xyflow/react";
+import "@xyflow/react/dist/base.css";
+import { useEffect, useMemo } from "react";
+import type { TaskInfo } from "../../../shared/types.ts";
+import { NODE_H, NODE_W, layout } from "../graph.ts";
+import { SeatBadge, StateChip, roundText, waitingOnYou } from "./bits.tsx";
+
+type TaskNodeData = { task: TaskInfo; maxRounds: number };
+type TaskNode = Node<TaskNodeData, "task">;
+
+function TaskNodeView({ data, selected }: NodeProps<TaskNode>) {
+  const { task, maxRounds } = data;
+  const round = roundText(task.round, maxRounds);
+  return (
+    <div className="flow-node" data-state={task.state} data-selected={selected ? "true" : undefined} style={{ width: NODE_W, minHeight: NODE_H }}>
+      <Handle type="target" position={Position.Left} isConnectable={false} />
+      <div className="flow-node__top">
+        <SeatBadge seat={task.seat} />
+        <StateChip state={task.state} />
+      </div>
+      <p className="flow-node__title">
+        <span className="task-card__id">#{task.id}</span> {task.title}
+      </p>
+      {round && <p className="flow-node__round">{round}</p>}
+      {waitingOnYou(task) && <p className="flow-node__wait">{waitingOnYou(task)}</p>}
+      <Handle type="source" position={Position.Right} isConnectable={false} />
+    </div>
+  );
+}
+
+const nodeTypes = { task: TaskNodeView };
+
+/** Re-fits the view when tasks are added or removed, not on every edit. */
+function FitOnCountChange({ count }: { count: number }) {
+  const { fitView } = useReactFlow();
+  useEffect(() => {
+    const frame = requestAnimationFrame(() => void fitView({ padding: 0.2, maxZoom: 1 }));
+    return () => cancelAnimationFrame(frame);
+  }, [count, fitView]);
+  return null;
+}
+
+type Props = {
+  tasks: TaskInfo[];
+  maxRounds: number;
+  selected: number | null;
+  onSelect: (id: number) => void;
+};
+
+export function Workflow({ tasks, maxRounds, selected, onSelect }: Props) {
+  const { nodes, edges } = useMemo(() => {
+    const placed = new Map(layout(tasks).map((p) => [p.id, p]));
+    const ids = new Set(tasks.map((t) => t.id));
+    const nodes: TaskNode[] = tasks.map((task) => {
+      const p = placed.get(task.id);
+      return {
+        id: String(task.id),
+        type: "task",
+        position: { x: p?.x ?? 0, y: p?.y ?? 0 },
+        data: { task, maxRounds },
+        selected: task.id === selected,
+        ariaLabel: `Task ${task.id}: ${task.title}`,
+      } as TaskNode;
+    });
+    const edges: Edge[] = tasks.flatMap((task) =>
+      task.dependsOn
+        .filter((d) => ids.has(d))
+        .map((d) => ({
+          id: `${d}-${task.id}`,
+          source: String(d),
+          target: String(task.id),
+          type: "smoothstep",
+          markerEnd: { type: MarkerType.ArrowClosed, width: 16, height: 16 },
+          ariaLabel: `Task ${task.id} waits for task ${d}`,
+        })),
+    );
+    return { nodes, edges };
+  }, [tasks, maxRounds, selected]);
+
+  return (
+    <div className="flow">
+      <ReactFlow<TaskNode, Edge>
+        nodes={nodes}
+        edges={edges}
+        nodeTypes={nodeTypes}
+        nodesDraggable={false}
+        nodesConnectable={false}
+        edgesFocusable={false}
+        onNodeClick={(_, node) => onSelect(Number(node.id))}
+        fitView
+        fitViewOptions={{ padding: 0.2, maxZoom: 1 }}
+        minZoom={0.3}
+        maxZoom={1.5}
+        proOptions={{ hideAttribution: true }}
+      >
+        <Background gap={24} size={1} />
+        <Controls showInteractive={false} position="bottom-right" />
+        <FitOnCountChange count={tasks.length} />
+      </ReactFlow>
+    </div>
+  );
+}

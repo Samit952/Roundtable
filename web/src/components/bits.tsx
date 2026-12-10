@@ -1,0 +1,45 @@
+import type { CSSProperties } from "react";
+import { SEAT_INFO, STATE_LABELS, type SeatId, type TaskInfo, type TaskState } from "../../../shared/types.ts";
+
+export function seatStyle(seat: SeatId | null): CSSProperties {
+  return { "--seat-color": seat ? `var(--seat-${seat})` : "var(--color-muted)" } as CSSProperties;
+}
+
+/** The seat's swatch and name; "Chair picks" when no seat is set yet. */
+export function SeatBadge({ seat }: { seat: SeatId | null }) {
+  return (
+    <span className="seat-badge" style={seatStyle(seat)}>
+      <span className="swatch" aria-hidden="true" />
+      {seat ? SEAT_INFO[seat].name : "Chair picks"}
+    </span>
+  );
+}
+
+export function StateChip({ state }: { state: TaskState }) {
+  return (
+    <span className="state-chip" data-state={state}>
+      {STATE_LABELS[state]}
+    </span>
+  );
+}
+
+/** A7: a handoff or hands-on task in Working is waiting for the user. */
+export function waitingOnYou(task: Pick<TaskInfo, "seat" | "state">): string | null {
+  if (task.state !== "working" || !task.seat) return null;
+  const mode = SEAT_INFO[task.seat].mode;
+  if (mode === "handoff") return "Waiting for you to paste the answer";
+  if (mode === "hands-on") return "Waiting for your commits in the Antigravity app";
+  return null;
+}
+
+/** "round 2 of 3", only once the check loop has started. */
+export function roundText(round: number, maxRounds: number): string | null {
+  return round > 0 ? `round ${round} of ${maxRounds}` : null;
+}
+
+export function formatTime(iso: string): string {
+  const d = new Date(iso);
+  return Number.isNaN(d.getTime())
+    ? iso
+    : d.toLocaleString(undefined, { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" });
+}

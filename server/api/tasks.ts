@@ -1,0 +1,162 @@
+// Routes: tasks (list, create, edit, move, delete) and the live event stream.
+import type { Database } from "better-sqlite3";
+import { Hono } from "hono";
+import { streamSSE } from "hono/streaming";
+import { z } from "zod";
+import { SEAT_IDS, STATE_LABELS, TASK_STATES, canMove, type ServerEvent, type TasksResponse } from "../../shared/types.js";
+import { getTable } from "../db/tables.js";
+import { createTask, deleteTask, foreignTaskIds, getTask, listTasks, updateTask, wouldCycle } from "../db/tasks.js";
+import type { EventBus } from "../events.js";
+
+const id = z.coerce.number().int().positive();
+const title = z.string().trim().min(1, "Give the task a title").max(200, "Keep the title under 200 characters");
+const details = z.string().max(20_000, "The details are too long");
+const seat = z.enum(SEAT_IDS).nullable();
+const acceptance = z
+  .array(z.string().trim().max(500, "Keep each criterion under 500 characters"))
+  .max(50, "That's a lot of criteria; keep it under 50")
+  .transform((list) => list.filter((c) => c.length > 0));
+const dependsOn = z.array(z.number().int().positive()).max(100);
+
+const createBody = z.object({
+  tableId: id,
+  title,
+  details: details.optional().default(""),
+  seat,
+  acceptance: acceptance.optional().default([]),
+  dependsOn: dependsOn.optional().default([]),
+});
+
+const updateBody = z.object({
+  title: title.optional(),
+  details: details.optional(),
+  seat: seat.optional(),
+  acceptance: acceptance.optional(),
+  dependsOn: dependsOn.optional(),
+  state: z.enum(TASK_STATES).optional(),
+});
+
+function firstIssue(err: z.ZodError): string {
+  return err.issues[0]?.message ?? "Invalid request";
+}
+
+/** How often the stream sends a comment so proxies and the browser keep it open. */
+export const HEARTBEAT_MS = 20_000;
+
+export function tasksApi(db: Database, bus: EventBus): Hono {
+  const api = new Hono();
+
+  const changed = (tableId: number) => bus.publish({ type: "tasks", tableId });
+
+  /** A seat that is off at this table can't take tasks. Returns an error message or null. */
+  function seatProblem(tableId: number, s: string | null): string | null {
+    if (s === null) return null;
+    const enabled = getTable(db, tableId)?.seats.find((x) => x.seat === s)?.enabled ?? false;
+    return enabled ? null : "That seat is turned off at this table";
+  }
+
+  function depsProblem(tableId: number, taskId: number | null, deps: number[]): string | null {
+    if (taskId !== null && deps.includes(taskId)) return "A task can't wait for itself";
+    if (foreignTaskIds(db, tableId, deps).length > 0) return "A task can only wait for tasks at the same table";
+    if (taskId !== null && wouldCycle(db, taskId, deps)) return "That would make tasks wait for each other in a loop";
+    return null;
+  }
+
+  api.get("/tasks", (c) => {
+    const tableId = id.safeParse(c.req.query("tableId"));
+    if (!tableId.success) return c.json({ error: "Say which table: ?tableId=" }, 400);
+    if (!getTable(db, tableId.data)) return c.json({ error: "No such table" }, 404);
+    return c.json<TasksResponse>({ tasks: listTasks(db, tableId.data) });
+  });
+
+  api.get("/tasks/:id", (c) => {
+    const task = getTask(db, Number(c.req.param("id")));
+    return task ? c.json(task) : c.json({ error: "No such task" }, 404);
+  });
+
+  api.post("/tasks", async (c) => {
+    const body = createBody.safeParse(await c.req.json().catch(() => null));
+    if (!body.success) return c.json({ error: firstIssue(body.error) }, 400);
+    const b = body.data;
+    if (!getTable(db, b.tableId)) return c.json({ error: "No such table" }, 404);
+    const problem = seatProblem(b.tableId, b.seat) ?? depsProblem(b.tableId, null, b.dependsOn);
+    if (problem) return c.json({ error: problem }, 400);
+    const task = createTask(db, b);
+    changed(task.tableId);
+    return c.json(task, 201);
+  });
+
+  api.patch("/tasks/:id", async (c) => {
+    const taskId = Number(c.req.param("id"));
+    const body = updateBody.safeParse(await c.req.json().catch(() => null));
+    if (!body.success) return c.json({ error: firstIssue(body.error) }, 400);
+    const current = getTask(db, taskId);
+    if (!current) return c.json({ error: "No such task" }, 404);
+    const p = body.data;
+
+    if (p.state !== undefined && p.state !== current.state) {
+      if (!canMove(current.state, p.state)) {
+        return c.json({ error: `A task can't go from ${STATE_LABELS[current.state]} to ${STATE_LABELS[p.state]}` }, 400);
+      }
+      const seatAfter = p.seat === undefined ? current.seat : p.seat;
+      if (p.state === "working" && seatAfter === null) return c.json({ error: "Pick a seat before the task can start" }, 400);
+    }
+    const problem =
+      (p.seat !== undefined ? seatProblem(current.tableId, p.seat) : null) ??
+      (p.dependsOn !== undefined ? depsProblem(current.tableId, taskId, p.dependsOn) : null);
+    if (problem) return c.json({ error: problem }, 400);
+
+    const task = updateTask(db, taskId, p);
+    changed(current.tableId);
+    return c.json(task);
+  });
+
+  api.delete("/tasks/:id", (c) => {
+    const task = getTask(db, Number(c.req.param("id")));
+    if (!task) return c.json({ error: "No such task" }, 404);
+    deleteTask(db, task.id);
+    changed(task.tableId);
+    return c.json({ ok: true });
+  });
+
+  // Live updates. ?tableId= limits the stream to one table.
+  api.get("/events", (c) => {
+    const only = id.safeParse(c.req.query("tableId"));
+    const tableId = only.success ? only.data : null;
+    return streamSSE(c, async (stream) => {
+      const queue: ServerEvent[] = [];
+      let wake: (() => void) | null = null;
+      const unsubscribe = bus.subscribe((event) => {
+        if (tableId !== null && event.tableId !== tableId) return;
+        queue.push(event);
+        wake?.();
+      });
+      stream.onAbort(() => {
+        unsubscribe();
+        wake?.();
+      });
+
+      await stream.writeSSE({ event: "ready", data: "{}" });
+      while (!stream.aborted) {
+        const event = queue.shift();
+        if (event) {
+          await stream.writeSSE({ event: "change", data: JSON.stringify(event) });
+          continue;
+        }
+        // Sleep until an event arrives, the tab closes, or it's time for a heartbeat.
+        await new Promise<void>((resolve) => {
+          const timer = setTimeout(resolve, HEARTBEAT_MS);
+          wake = () => {
+            clearTimeout(timer);
+            resolve();
+          };
+        });
+        wake = null;
+        if (!stream.aborted && queue.length === 0) await stream.write(": heartbeat\n\n");
+      }
+      unsubscribe();
+    });
+  });
+
+  return api;
+}

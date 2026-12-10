@@ -288,7 +288,7 @@ interface Seat {
 
 **Database tables**: `tables` (projects), `seats` (per table: role, enabled, thresholds), `tasks`, `task_deps`, `runs` (pid, session_id, round, status, timestamps), `run_events` (log lines), `checks`, `notes`, `usage_readings`, `alerts_sent`, `settings`.
 
-**API (all under `/api`, token required)**: `GET/POST /tables`, `POST /tables/:id/detect`, `GET/POST /tasks`, `PATCH /tasks/:id`, `POST /tasks/:id/start|stop|approve|feedback|paste-result|move-seat|hit-limit`, `POST /chat` (to the Chair or `@seat`), `POST /plans/:id/approve`, `GET /seats`, `GET/PUT /settings`, `GET /events` (SSE stream of everything that changes).
+**API (all under `/api`, token required)**: `GET/POST /tables`, `POST /tables/:id/detect`, `GET /tasks?tableId=`, `POST /tasks`, `GET/PATCH/DELETE /tasks/:id` (PATCH also moves a task, only along the A7 arrows), `POST /tasks/:id/start|stop|approve|feedback|paste-result|move-seat|hit-limit`, `POST /chat` (to the Chair or `@seat`), `POST /plans/:id/approve`, `GET /seats`, `GET/PUT /settings`, `GET /events?tableId=` (SSE stream: each event names what changed, `tasks` or `table`, and the page refetches it).
 
 **Start command**: `npm start` builds the web app and starts the server, which opens the browser at the right URL with the token. Later: `npx roundtable` (check the npm name before publishing; fall back to `roundtable-ai`).
 

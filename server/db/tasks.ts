@@ -1,0 +1,169 @@
+// Queries for tasks and their dependencies (task_deps: "task_id waits for depends_on").
+import type { Database } from "better-sqlite3";
+import { SEAT_IDS, TASK_STATES, type SeatId, type TaskInfo, type TaskState } from "../../shared/types.js";
+
+type TaskRow = {
+  id: number;
+  table_id: number;
+  title: string;
+  details: string;
+  seat: string | null;
+  why_this_seat: string | null;
+  state: string;
+  acceptance: string;
+  round: number;
+  branch: string | null;
+  pr_url: string | null;
+  created_at: string;
+  updated_at: string;
+};
+
+const NOW = "strftime('%Y-%m-%dT%H:%M:%fZ', 'now')";
+
+function asSeat(s: string | null): SeatId | null {
+  return s !== null && (SEAT_IDS as readonly string[]).includes(s) ? (s as SeatId) : null;
+}
+
+function asState(s: string): TaskState {
+  return (TASK_STATES as readonly string[]).includes(s) ? (s as TaskState) : "todo";
+}
+
+function parseList(json: string): string[] {
+  try {
+    const v: unknown = JSON.parse(json);
+    return Array.isArray(v) ? v.filter((x): x is string => typeof x === "string") : [];
+  } catch {
+    return [];
+  }
+}
+
+function toInfo(row: TaskRow, deps: number[]): TaskInfo {
+  return {
+    id: row.id,
+    tableId: row.table_id,
+    title: row.title,
+    details: row.details,
+    seat: asSeat(row.seat),
+    whyThisSeat: row.why_this_seat,
+    state: asState(row.state),
+    acceptance: parseList(row.acceptance),
+    dependsOn: deps,
+    round: row.round,
+    branch: row.branch,
+    prUrl: row.pr_url,
+    createdAt: row.created_at,
+    updatedAt: row.updated_at,
+  };
+}
+
+function depsOf(db: Database, taskId: number): number[] {
+  const rows = db.prepare("SELECT depends_on FROM task_deps WHERE task_id = ? ORDER BY depends_on").all(taskId) as {
+    depends_on: number;
+  }[];
+  return rows.map((r) => r.depends_on);
+}
+
+export function listTasks(db: Database, tableId: number): TaskInfo[] {
+  const rows = db.prepare("SELECT * FROM tasks WHERE table_id = ? ORDER BY id").all(tableId) as TaskRow[];
+  const depRows = db
+    .prepare(
+      "SELECT d.task_id, d.depends_on FROM task_deps d JOIN tasks t ON t.id = d.task_id WHERE t.table_id = ? ORDER BY d.depends_on",
+    )
+    .all(tableId) as { task_id: number; depends_on: number }[];
+  const deps = new Map<number, number[]>();
+  for (const d of depRows) deps.set(d.task_id, [...(deps.get(d.task_id) ?? []), d.depends_on]);
+  return rows.map((r) => toInfo(r, deps.get(r.id) ?? []));
+}
+
+export function getTask(db: Database, id: number): TaskInfo | null {
+  const row = db.prepare("SELECT * FROM tasks WHERE id = ?").get(id) as TaskRow | undefined;
+  return row ? toInfo(row, depsOf(db, row.id)) : null;
+}
+
+function setDeps(db: Database, taskId: number, dependsOn: number[]): void {
+  db.prepare("DELETE FROM task_deps WHERE task_id = ?").run(taskId);
+  const insert = db.prepare("INSERT INTO task_deps (task_id, depends_on) VALUES (?, ?)");
+  for (const dep of new Set(dependsOn)) insert.run(taskId, dep);
+}
+
+export type NewTask = {
+  tableId: number;
+  title: string;
+  details: string;
+  seat: SeatId | null;
+  acceptance: string[];
+  dependsOn: number[];
+};
+
+export function createTask(db: Database, t: NewTask): TaskInfo {
+  const id = db.transaction(() => {
+    const res = db
+      .prepare("INSERT INTO tasks (table_id, title, details, seat, acceptance) VALUES (?, ?, ?, ?, ?)")
+      .run(t.tableId, t.title, t.details, t.seat, JSON.stringify(t.acceptance));
+    const taskId = Number(res.lastInsertRowid);
+    setDeps(db, taskId, t.dependsOn);
+    return taskId;
+  })();
+  const task = getTask(db, id);
+  if (!task) throw new Error("Task vanished right after insert");
+  return task;
+}
+
+export type TaskPatch = {
+  title?: string | undefined;
+  details?: string | undefined;
+  seat?: SeatId | null | undefined;
+  acceptance?: string[] | undefined;
+  dependsOn?: number[] | undefined;
+  state?: TaskState | undefined;
+};
+
+/** Applies a patch (already validated) and bumps updated_at. Returns null if the task doesn't exist. */
+export function updateTask(db: Database, id: number, patch: TaskPatch): TaskInfo | null {
+  if (!getTask(db, id)) return null;
+  db.transaction(() => {
+    const sets: string[] = [`updated_at = ${NOW}`];
+    const values: unknown[] = [];
+    const set = (column: string, value: unknown) => {
+      sets.push(`${column} = ?`);
+      values.push(value);
+    };
+    if (patch.title !== undefined) set("title", patch.title);
+    if (patch.details !== undefined) set("details", patch.details);
+    if (patch.seat !== undefined) set("seat", patch.seat);
+    if (patch.acceptance !== undefined) set("acceptance", JSON.stringify(patch.acceptance));
+    if (patch.state !== undefined) set("state", patch.state);
+    db.prepare(`UPDATE tasks SET ${sets.join(", ")} WHERE id = ?`).run(...values, id);
+    if (patch.dependsOn !== undefined) setDeps(db, id, patch.dependsOn);
+  })();
+  return getTask(db, id);
+}
+
+/** Deletes a task. Its dependency rows (both directions) go with it (ON DELETE CASCADE). */
+export function deleteTask(db: Database, id: number): boolean {
+  return db.prepare("DELETE FROM tasks WHERE id = ?").run(id).changes > 0;
+}
+
+/**
+ * Would giving `taskId` these dependencies make a loop? Walks from each new
+ * dependency through the existing edges; reaching `taskId` means a cycle.
+ */
+export function wouldCycle(db: Database, taskId: number, dependsOn: number[]): boolean {
+  const next = db.prepare("SELECT depends_on FROM task_deps WHERE task_id = ?");
+  const seen = new Set<number>();
+  const stack = [...dependsOn];
+  while (stack.length > 0) {
+    const cur = stack.pop() as number;
+    if (cur === taskId) return true;
+    if (seen.has(cur)) continue;
+    seen.add(cur);
+    for (const r of next.all(cur) as { depends_on: number }[]) stack.push(r.depends_on);
+  }
+  return false;
+}
+
+/** Ids from `ids` that are not tasks of this table. */
+export function foreignTaskIds(db: Database, tableId: number, ids: number[]): number[] {
+  const own = db.prepare("SELECT 1 FROM tasks WHERE id = ? AND table_id = ?");
+  return ids.filter((id) => own.get(id, tableId) === undefined);
+}

@@ -18,6 +18,9 @@ export function App() {
       .catch((err: unknown) => setSession(err instanceof ApiError && err.status === 401 ? "no-token" : "offline"));
   }, []);
 
+  // The table screen brings its own shell, with the table's controls in the top bar.
+  if (session === "ok" && route.page === "table") return <TablePage key={route.id} id={route.id} drawer={route.task} />;
+
   return (
     <Shell>
       {session === "checking" && <div className="page" aria-busy="true" />}
@@ -32,7 +35,7 @@ export function App() {
           </div>
         </div>
       )}
-      {session === "ok" && (route.page === "table" ? <TablePage id={route.id} /> : <Welcome />)}
+      {session === "ok" && <Welcome />}
     </Shell>
   );
 }

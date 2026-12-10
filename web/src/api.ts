@@ -5,10 +5,14 @@ import type {
   ChecksResponse,
   CloneRequest,
   ConnectResponse,
+  CreateTaskRequest,
   PickFolderResponse,
   TableInfo,
   TablesResponse,
+  TaskInfo,
+  TasksResponse,
   UpdateTableRequest,
+  UpdateTaskRequest,
 } from "../../shared/types.ts";
 
 export class ApiError extends Error {
@@ -48,5 +52,9 @@ export const api = {
   updateTable: (id: number, body: UpdateTableRequest) => request<TableInfo>("PATCH", `/tables/${id}`, body),
   checks: () => request<ChecksResponse>("GET", "/checks").then((r) => r.checks),
   check: (id: CheckId) => request<CheckItem>("GET", `/checks/${id}`),
+  tasks: (tableId: number) => request<TasksResponse>("GET", `/tasks?tableId=${tableId}`).then((r) => r.tasks),
+  createTask: (body: CreateTaskRequest) => request<TaskInfo>("POST", "/tasks", body),
+  updateTask: (id: number, body: UpdateTaskRequest) => request<TaskInfo>("PATCH", `/tasks/${id}`, body),
+  deleteTask: (id: number) => request<{ ok: true }>("DELETE", `/tasks/${id}`),
   pickFolder: () => request<PickFolderResponse>("POST", "/system/pick-folder").then((r) => r.path),
 };
