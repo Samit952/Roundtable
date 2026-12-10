@@ -8,15 +8,15 @@ import {
   STATE_LABELS,
   TASK_TRANSITIONS,
   canStartSeat,
-  type SeatId,
+  type StartableSeat,
   type TableInfo,
   type TaskInfo,
   type TaskState,
 } from "../../../shared/types.ts";
 import { api } from "../api.ts";
 import { useCreateTask, useStartTask, useStopTask, useUpdateTask } from "../taskMutations.ts";
-import { ChairFillsTag, SeatBadge, StateChip, formatTime, roundText, waitingOnYou } from "./bits.tsx";
-import { RunLog } from "./RunLog.tsx";
+import { ChairFillsTag, SeatBadge, StateChip, formatTime, isAutomaticTask, roundText, waitingOnYou } from "./bits.tsx";
+import { RunHistory, useTaskRuns } from "./RunHistory.tsx";
 import { TaskForm, seatOptionText, type TaskDraft } from "./TaskForm.tsx";
 
 type Props = {
@@ -107,6 +107,7 @@ function TaskView({ table, tasks, task, onClose, onSelect }: { table: TableInfo;
   const remove = useMutation({ mutationFn: () => api.deleteTask(task.id), onSuccess: onClose });
   const start = useStartTask(table, task.id);
   const stop = useStopTask(table, task.id);
+  const runs = useTaskRuns(task.id, task.runId !== null);
 
   if (editing) {
     return (
@@ -141,9 +142,8 @@ function TaskView({ table, tasks, task, onClose, onSelect }: { table: TableInfo;
     move.mutate({ state: s });
   };
 
-  // Claude Code tasks (and tasks with no seat yet) start a real run instead of a hand move to Working.
-  const runnable = task.seat === null || canStartSeat(task.seat);
-  const canStart = runnable && !task.running && (STARTABLE_STATES as readonly TaskState[]).includes(task.state);
+  // Tasks for an automatic seat (or with no seat yet) start a real run; only the runner sets Working.
+  const canStart = isAutomaticTask(task) && !task.running && (STARTABLE_STATES as readonly TaskState[]).includes(task.state);
   const onStart = () => {
     start.reset();
     if (task.seat === null) setPickingSeat(true);
@@ -152,7 +152,8 @@ function TaskView({ table, tasks, task, onClose, onSelect }: { table: TableInfo;
 
   const waitsFor = tasks.filter((t) => task.dependsOn.includes(t.id));
   const neededBy = tasks.filter((t) => t.dependsOn.includes(task.id));
-  const nextStates = TASK_TRANSITIONS[task.state].filter((s) => !(runnable && s === "working"));
+  const nextStates = TASK_TRANSITIONS[task.state].filter((s) => s !== "working");
+  const lastRun = runs.data?.[0];
   const round = roundText(task.round, table.maxRounds);
   const waiting = waitingOnYou(task);
 
@@ -165,6 +166,19 @@ function TaskView({ table, tasks, task, onClose, onSelect }: { table: TableInfo;
         {round && <span className="measured">{round}</span>}
       </div>
       {waiting && <p className="notice notice--ask">{waiting}</p>}
+      {lastRun?.error && !task.running && (
+        <div className="notice notice--error" role="alert">
+          <p className="run__error">
+            {lastRun.status === "finished" ? "The last run finished, but: " : "The last run failed: "}
+            {lastRun.error}
+          </p>
+        </div>
+      )}
+      {task.state === "needs_you" && lastRun?.status === "finished" && !lastRun.error && (
+        <p className="notice notice--ask">
+          {SEAT_INFO[lastRun.seat].name} finished. Look over the changes{lastRun.branch ? ` on ${lastRun.branch}` : ""}, then move the task on or start it again.
+        </p>
+      )}
 
       <section className="task-view__part" aria-labelledby="tv-details">
         <h3 id="tv-details">Details</h3>
@@ -237,8 +251,8 @@ function TaskView({ table, tasks, task, onClose, onSelect }: { table: TableInfo;
             <div className="run-bar">
               <p className="run-bar__text">
                 {task.seat === null
-                  ? "Pick Claude Code to run it now, or a seat to move it by hand."
-                  : `${SEAT_INFO[task.seat].name} works on a new rt/ branch in its own folder. Your folder stays as it is.`}
+                  ? "No seat yet. Start asks which automatic seat should take it."
+                  : `${SEAT_INFO[task.seat].name} works on an rt/ branch in its own folder. Your folder stays as it is.`}
               </p>
               <span className="action-slot">
                 <button
@@ -262,17 +276,11 @@ function TaskView({ table, tasks, task, onClose, onSelect }: { table: TableInfo;
           {pickingSeat && task.seat === null && !task.running && (
             <SeatPicker
               table={table}
-              hand={TASK_TRANSITIONS[task.state].includes("working")}
-              busy={start.isPending || move.isPending}
-              error={start.error ? message(start.error) : move.error ? message(move.error) : null}
-              onStart={(seat) => {
-                const done = { onSuccess: () => setPickingSeat(false) };
-                if (canStartSeat(seat)) start.mutate({ seat }, done);
-                else move.mutate({ seat, state: "working" }, done);
-              }}
+              busy={start.isPending}
+              error={start.error ? message(start.error) : null}
+              onStart={(seat) => start.mutate({ seat }, { onSuccess: () => setPickingSeat(false) })}
               onCancel={() => {
                 start.reset();
-                move.reset();
                 setPickingSeat(false);
               }}
             />
@@ -314,12 +322,8 @@ function TaskView({ table, tasks, task, onClose, onSelect }: { table: TableInfo;
       </section>
 
       <section className="task-view__part" aria-labelledby="tv-runs">
-        <h3 id="tv-runs">Log</h3>
-        {task.runId !== null ? (
-          <RunLog runId={task.runId} running={task.running} label={`Log of task ${task.id}`} />
-        ) : (
-          <p className="drawer__empty">Nothing has run yet. The live log shows here once a seat works on this task.</p>
-        )}
+        <h3 id="tv-runs">Runs</h3>
+        <RunHistory taskId={task.id} hasRuns={task.runId !== null} />
       </section>
 
       <p className="task-view__times measured">
@@ -362,22 +366,19 @@ function TaskView({ table, tasks, task, onClose, onSelect }: { table: TableInfo;
 }
 
 /**
- * Starting a task with no seat asks for one right here, instead of failing.
- * Claude Code comes first and is picked already: it runs at once. With `hand`,
- * the other seats are listed too and move the task to Working by hand.
+ * Starting a task with no seat asks which automatic seat should take it, right
+ * here. Claude Code is picked already. Seats Roundtable can't run yet are listed
+ * but can't be chosen.
  */
-function SeatPicker({ table, hand, busy, error, onStart, onCancel }: {
+function SeatPicker({ table, busy, error, onStart, onCancel }: {
   table: TableInfo;
-  hand: boolean;
   busy: boolean;
   error: string | null;
-  onStart: (seat: SeatId) => void;
+  onStart: (seat: StartableSeat) => void;
   onCancel: () => void;
 }) {
-  const seats = [...table.seats]
-    .filter((s) => hand || canStartSeat(s.seat))
-    .sort((a, b) => Number(canStartSeat(b.seat)) - Number(canStartSeat(a.seat)));
-  const [seat, setSeat] = useState<SeatId | "">(seats.some((s) => s.seat === "claude") ? "claude" : "");
+  const seats = table.seats.filter((s) => SEAT_INFO[s.seat].mode === "automatic");
+  const [seat, setSeat] = useState<StartableSeat | "">(seats.some((s) => s.seat === "claude") ? "claude" : "");
   const [missing, setMissing] = useState(false);
   const problem = missing ? "Choose a seat first." : error;
   return (
@@ -405,15 +406,15 @@ function SeatPicker({ table, hand, busy, error, onStart, onCancel }: {
           aria-invalid={missing ? "true" : undefined}
           aria-describedby={problem ? "start-seat-error" : undefined}
           onChange={(e) => {
-            setSeat(e.target.value as SeatId | "");
+            setSeat(e.target.value as StartableSeat | "");
             setMissing(false);
           }}
         >
           <option value="">Choose a seat</option>
           {seats.map((s) => (
-            <option key={s.seat} value={s.seat}>
+            <option key={s.seat} value={s.seat} disabled={!canStartSeat(s.seat)}>
               {seatOptionText(s)}
-              {hand && !canStartSeat(s.seat) ? " (by hand)" : ""}
+              {canStartSeat(s.seat) ? "" : " (can't run yet)"}
             </option>
           ))}
         </select>

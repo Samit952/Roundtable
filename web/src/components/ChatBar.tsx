@@ -1,7 +1,8 @@
 // The chat bar under the workflow (A6). Until the Chair is built (Step 5) it makes
-// one-line tasks: Enter adds what you typed, and "@claude …" or "@agy …" picks the seat.
+// one-line tasks: Enter adds what you typed, and "@claude …" or "@agy …" picks the
+// seat and starts it at once.
 import { useState, type FormEvent } from "react";
-import type { TableInfo } from "../../../shared/types.ts";
+import { SEAT_INFO, type CreateTaskResponse, type TableInfo } from "../../../shared/types.ts";
 import { parseChat, quickDraft } from "../quickTask.ts";
 import { useCreateTask } from "../taskMutations.ts";
 
@@ -35,12 +36,20 @@ function ChatBarReady({ table }: { table: TableInfo }) {
       setAdded(null);
       return;
     }
-    const draft = quickDraft(parsed.text, parsed.seat);
+    // "@claude …" and "@agy …" go straight to work: no planning, no extra click.
+    const startNow = parsed.seat !== null && SEAT_INFO[parsed.seat].mode === "automatic";
+    const draft = { ...quickDraft(parsed.text, parsed.seat), start: startNow };
     const typed = text;
     setText(""); // the task shows in the list at once
     setProblem(null);
     create.mutate(draft, {
-      onSuccess: (t) => setAdded(`Added #${t.id}.`),
+      onSuccess: (saved) => {
+        const t = saved as CreateTaskResponse;
+        if (t.startError) {
+          setAdded(null);
+          setProblem(`Added #${t.id}, but it couldn't start: ${t.startError}`);
+        } else setAdded(startNow && t.seat ? `Added #${t.id}. ${SEAT_INFO[t.seat].name} is on it.` : `Added #${t.id}.`);
+      },
       onError: (err) => {
         setText(typed); // give the words back
         setAdded(null);
@@ -49,7 +58,7 @@ function ChatBarReady({ table }: { table: TableInfo }) {
     });
   }
 
-  const help = problem ?? added ?? "Enter adds it as a task. Start with @claude or @agy to pick the seat.";
+  const help = problem ?? added ?? "Enter adds it as a task. Start with @claude or @agy to send it straight to that seat.";
   return (
     <form className="chatbar" onSubmit={submit} noValidate>
       <label htmlFor="chatbar-input" className="visually-hidden">

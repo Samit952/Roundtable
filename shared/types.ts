@@ -181,7 +181,12 @@ export type CreateTaskRequest = {
   acceptance?: string[];
   dependsOn?: number[];
   chairFills?: boolean;
+  /** Start a run right away (quick tasks made with @claude). */
+  start?: boolean;
 };
+
+/** The task; startError says why a requested start didn't happen. */
+export type CreateTaskResponse = TaskInfo & { startError?: string };
 
 export type UpdateTaskRequest = {
   title?: string;
@@ -201,7 +206,9 @@ export type ServerEvent =
   | { type: "tasks"; tableId: number }
   | { type: "table"; tableId: number }
   /** A run has new log events: fetch them with GET /runs/:id/events?after=. */
-  | { type: "run"; tableId: number; taskId: number; runId: number };
+  | { type: "run"; tableId: number; taskId: number; runId: number }
+  /** A shared note was added. */
+  | { type: "notes"; tableId: number };
 
 // ---- Runs (Step 4) ----
 
@@ -232,6 +239,14 @@ export type RunInfo = {
   exitCode: number | null;
   /** The seat's final message. */
   summary: string | null;
+  /** The rt/ branch it worked on. */
+  branch: string | null;
+  /** Files the run changed (from its first to its last commit). */
+  files: ChangedFile[];
+  /** Why it failed or what went wrong, in plain words. Null when all went fine. */
+  error: string | null;
+  /** The "## For the team" note it left, if any. */
+  note: string | null;
   startedAt: string;
   endedAt: string | null;
 };
@@ -275,6 +290,24 @@ export type StartTaskRequest = { seat?: StartableSeat };
 export type StartTaskResponse = { task: TaskInfo; run: RunInfo };
 export type TaskRunsResponse = { runs: RunInfo[] };
 export type RunEventsResponse = { events: RunEvent[] };
+
+/** git's name-status letter: A added, M modified, D deleted, R renamed, ... */
+export type ChangedFile = { status: string; path: string };
+
+// ---- Shared notes (A9) ----
+
+export type NoteInfo = {
+  id: number;
+  tableId: number;
+  taskId: number | null;
+  runId: number | null;
+  /** null = written by the user. */
+  seat: SeatId | null;
+  text: string;
+  createdAt: string;
+};
+
+export type NotesResponse = { notes: NoteInfo[] };
 
 // ---- Usage (placeholder until Step 10) ----
 

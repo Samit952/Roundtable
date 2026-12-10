@@ -179,3 +179,34 @@ export async function commitsAhead(worktree: string, startPoint: string): Promis
   const n = Number(r.stdout.trim());
   return r.code === 0 && Number.isInteger(n) ? n : null;
 }
+
+/** The worktree's current commit, or null. */
+export async function headSha(worktree: string): Promise<string | null> {
+  const r = await git(["rev-parse", "HEAD"], { cwd: worktree });
+  return r.code === 0 ? r.stdout.trim() || null : null;
+}
+
+/** Parses `git diff --name-status -z` output. Renames and copies keep the new path. */
+export function parseNameStatus(output: string): { status: string; path: string }[] {
+  const parts = output.split("\0").filter((p) => p.length > 0);
+  const files: { status: string; path: string }[] = [];
+  for (let i = 0; i < parts.length; i++) {
+    const code = parts[i] ?? "";
+    const letter = code.charAt(0);
+    if (letter === "R" || letter === "C") {
+      i += 2; // old path, then new path
+      files.push({ status: letter, path: parts[i] ?? "" });
+    } else {
+      i += 1;
+      files.push({ status: letter, path: parts[i] ?? "" });
+    }
+  }
+  return files.filter((f) => f.path);
+}
+
+/** Files changed between two commits (what one run did). Capped so a huge change can't bloat the database. */
+export async function changedFiles(worktree: string, from: string, to: string, max = 200): Promise<{ status: string; path: string }[]> {
+  if (from === to) return [];
+  const r = await git(["diff", "--name-status", "-z", "--no-renames", from, to], { cwd: worktree });
+  return r.code === 0 ? parseNameStatus(r.stdout).slice(0, max) : [];
+}
