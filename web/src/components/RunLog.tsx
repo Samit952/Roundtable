@@ -6,6 +6,9 @@ import type { RunEvent } from "../../../shared/types.ts";
 import { api } from "../api.ts";
 import { keys } from "../useTableEvents.ts";
 
+/** The server sends at most this many events per request. */
+const PAGE = 1000;
+
 export function useRunLog(runId: number | null) {
   const qc = useQueryClient();
   return useQuery({
@@ -13,9 +16,15 @@ export function useRunLog(runId: number | null) {
     enabled: runId !== null,
     queryFn: async (): Promise<RunEvent[]> => {
       if (runId === null) return [];
-      const have = qc.getQueryData<RunEvent[]>(keys.runEvents(runId)) ?? [];
-      const more = await api.runEvents(runId, have.at(-1)?.id ?? 0);
-      return more.length > 0 ? [...have, ...more] : have;
+      // Only what's new since the last fetch; pages until the whole saved log is here.
+      let all = qc.getQueryData<RunEvent[]>(keys.runEvents(runId)) ?? [];
+      for (;;) {
+        const more = await api.runEvents(runId, all.at(-1)?.id ?? 0);
+        if (more.length === 0) break;
+        all = [...all, ...more];
+        if (more.length < PAGE) break;
+      }
+      return all;
     },
   });
 }

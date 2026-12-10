@@ -3,7 +3,16 @@ import type { Database } from "better-sqlite3";
 import { Hono } from "hono";
 import { streamSSE } from "hono/streaming";
 import { z } from "zod";
-import { SEAT_IDS, STATE_LABELS, TASK_STATES, canMove, type ServerEvent, type TasksResponse } from "../../shared/types.js";
+import {
+  SEAT_IDS,
+  STATE_LABELS,
+  TASK_STATES,
+  canMove,
+  type CreateTaskResponse,
+  type ServerEvent,
+  type TaskInfo,
+  type TasksResponse,
+} from "../../shared/types.js";
 import { getTable } from "../db/tables.js";
 import { createTask, deleteTask, foreignTaskIds, getTask, listTasks, updateTask, wouldCycle } from "../db/tasks.js";
 import type { EventBus } from "../events.js";
@@ -26,6 +35,8 @@ const createBody = z.object({
   acceptance: acceptance.optional().default([]),
   dependsOn: dependsOn.optional().default([]),
   chairFills: z.boolean().optional().default(false),
+  /** Start a run right away (quick tasks made with @claude). */
+  start: z.boolean().optional().default(false),
 });
 
 const updateBody = z.object({
@@ -45,8 +56,17 @@ function firstIssue(err: z.ZodError): string {
 /** How often the stream sends a comment so proxies and the browser keep it open. */
 export const HEARTBEAT_MS = 20_000;
 
-/** isRunning: is a seat process working on this task right now? Such a task can't be moved or deleted until it stops. */
-export function tasksApi(db: Database, bus: EventBus, isRunning: (taskId: number) => boolean = () => false): Hono {
+export type TaskRunHooks = {
+  /** Is a seat process working on this task right now? Such a task can't be moved or deleted until it stops. */
+  isRunning: (taskId: number) => boolean;
+  /** Starts a run; used by POST /tasks with start: true. */
+  start: (taskId: number) => { task: TaskInfo } | { error: string };
+};
+
+const NO_RUNS: TaskRunHooks = { isRunning: () => false, start: () => ({ error: "Runs aren't available here" }) };
+
+export function tasksApi(db: Database, bus: EventBus, opts: TaskRunHooks = NO_RUNS): Hono {
+  const isRunning = opts.isRunning;
   const api = new Hono();
 
   const changed = (tableId: number) => bus.publish({ type: "tasks", tableId });
@@ -84,9 +104,13 @@ export function tasksApi(db: Database, bus: EventBus, isRunning: (taskId: number
     if (!getTable(db, b.tableId)) return c.json({ error: "No such table" }, 404);
     const problem = seatProblem(b.tableId, b.seat) ?? depsProblem(b.tableId, null, b.dependsOn);
     if (problem) return c.json({ error: problem }, 400);
-    const task = createTask(db, b);
+    const { start, ...fields } = b;
+    const task = createTask(db, fields);
     changed(task.tableId);
-    return c.json(task, 201);
+    if (!start) return c.json<CreateTaskResponse>(task, 201);
+    // "@claude ..." starts at once. The task is kept even if it can't start; the reply says why.
+    const started = opts.start(task.id);
+    return c.json<CreateTaskResponse>("error" in started ? { ...task, startError: started.error } : started.task, 201);
   });
 
   api.patch("/tasks/:id", async (c) => {
@@ -102,8 +126,8 @@ export function tasksApi(db: Database, bus: EventBus, isRunning: (taskId: number
       if (!canMove(current.state, p.state)) {
         return c.json({ error: `A task can't go from ${STATE_LABELS[current.state]} to ${STATE_LABELS[p.state]}` }, 400);
       }
-      const seatAfter = p.seat === undefined ? current.seat : p.seat;
-      if (p.state === "working" && seatAfter === null) return c.json({ error: "Pick a seat before the task can start" }, 400);
+      // Only the runner sets Working, when it starts a seat (POST /tasks/:id/start).
+      if (p.state === "working") return c.json({ error: "Use Start to put a seat to work on this task" }, 400);
     }
     const problem =
       (p.seat !== undefined ? seatProblem(current.tableId, p.seat) : null) ??

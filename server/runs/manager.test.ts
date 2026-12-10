@@ -5,17 +5,20 @@ import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "no
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import type { RunEvent, RunInfo, ServerEvent, TaskInfo } from "../../shared/types.js";
 import { createApp } from "../app.js";
 import { openDb } from "../db/index.js";
-import { createRun, getRun, listRunEvents, listRuns, latestNotes } from "../db/runs.js";
+import { createRun, getRun, latestNotes, listNotes, listRunEvents, listRuns } from "../db/runs.js";
 import { createTable } from "../db/tables.js";
 import { createTask, getTask, updateTask } from "../db/tasks.js";
 import { EventBus } from "../events.js";
 import { TOKEN_HEADER, allowedHosts, generateToken } from "../security.js";
 import { FIXED_PROMPT } from "./task-files.js";
 import { RunError, RunManager } from "./manager.js";
+
+// Real git and real processes: slower than the unit tests.
+vi.setConfig({ testTimeout: 30_000 });
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const fakeClaude = path.join(here, "..", "seats", "fixtures", "fake-claude.mjs");
@@ -88,9 +91,17 @@ describe("RunManager with Claude Code", () => {
     off();
 
     const done = getTask(db, task.id);
-    expect(done).toMatchObject({ state: "checking", running: false, runId: run.id, branch: `rt/${task.id}-add-a-line-to-readme` });
+    expect(done).toMatchObject({ state: "needs_you", running: false, runId: run.id, branch: `rt/${task.id}-add-a-line-to-readme` });
     const finished = getRun(db, run.id) as RunInfo;
-    expect(finished).toMatchObject({ status: "finished", exitCode: 0, sessionId: "3ce7b656-5aaf-4165-8209-0fb2920c763f" });
+    expect(finished).toMatchObject({
+      status: "finished",
+      exitCode: 0,
+      sessionId: "3ce7b656-5aaf-4165-8209-0fb2920c763f",
+      branch: `rt/${task.id}-add-a-line-to-readme`,
+      files: [{ status: "M", path: "README.md" }],
+      error: null,
+      note: expect.stringContaining("appended the line"),
+    });
     expect(finished.summary).toContain("## For the team");
 
     // The worktree is outside the repo, under the data folder.
@@ -125,6 +136,8 @@ describe("RunManager with Claude Code", () => {
     expect(log.some((e) => e.kind === "status" && /has 1 new commit/.test(e.text))).toBe(true);
     const notes = latestNotes(db, tableId);
     expect(notes.at(-1)).toMatchObject({ seat: "claude", taskId: task.id, text: expect.stringContaining("appended the line") });
+    expect(listNotes(db, tableId)[0]).toMatchObject({ runId: run.id, taskId: task.id, seat: "claude" });
+    expect(seen).toContainEqual({ type: "notes", tableId });
 
     // The page heard about the task moves and the log.
     expect(seen).toContainEqual({ type: "tasks", tableId });
@@ -153,16 +166,16 @@ describe("RunManager with Claude Code", () => {
     expect(listRuns(db, task.id).map((r) => r.status)).toEqual(["finished", "stopped"]);
   });
 
-  it("starts a finished task again from Checking, in the same worktree", async () => {
+  it("starts a finished task again from Needs you, in the same worktree", async () => {
     mode = "replay";
     const task = newTask("Twice over");
     runs.start(task.id);
     await runs.whenDone(task.id);
-    expect(getTask(db, task.id)?.state).toBe("checking");
+    expect(getTask(db, task.id)?.state).toBe("needs_you");
     const again = runs.start(task.id);
     expect(again.task.state).toBe("working");
     await runs.whenDone(task.id);
-    expect(getTask(db, task.id)?.state).toBe("checking");
+    expect(getTask(db, task.id)?.state).toBe("needs_you");
     expect(events(again.run.id).some((e) => e.kind === "status" && /Reusing this task's worktree/.test(e.text))).toBe(true);
     expect(events(again.run.id).some((e) => e.kind === "status" && /has 2 new commits/.test(e.text))).toBe(true);
   });
@@ -172,7 +185,7 @@ describe("RunManager with Claude Code", () => {
     const task = newTask("Doomed");
     const { run } = runs.start(task.id);
     await runs.whenDone(task.id);
-    expect(getRun(db, run.id)).toMatchObject({ status: "failed", exitCode: 1 });
+    expect(getRun(db, run.id)).toMatchObject({ status: "failed", exitCode: 1, error: expect.stringContaining("Something broke") });
     expect(getTask(db, task.id)?.state).toBe("failed");
     expect(events(run.id).at(-1)).toMatchObject({ kind: "error", text: expect.stringContaining("error_during_execution") });
   });
@@ -200,7 +213,7 @@ describe("RunManager with Claude Code", () => {
     updateTask(db, task.id, { state: "working" });
     const run = createRun(db, { taskId: task.id, seat: "claude", round: 1 });
     expect(runs.recover()).toBe(1);
-    expect(getRun(db, run.id)?.status).toBe("interrupted");
+    expect(getRun(db, run.id)).toMatchObject({ status: "interrupted", error: expect.stringContaining("Roundtable stopped") });
     expect(getTask(db, task.id)?.state).toBe("failed");
     expect(runs.recover()).toBe(0);
   });
@@ -214,6 +227,21 @@ describe("runs API", () => {
     const res = await app.request(`/api${url}`, { method, headers, ...(body ? { body: JSON.stringify(body) } : {}) });
     return { status: res.status, json: (await res.json()) as T };
   };
+
+  it("starts a task made with start: true at once, and says why when it can't", async () => {
+    mode = "replay";
+    const made = await call<TaskInfo & { startError?: string }>("POST", "/tasks", { tableId, title: "Quick from chat", seat: "claude", chairFills: true, start: true });
+    expect(made.status).toBe(201);
+    expect(made.json).toMatchObject({ state: "working", running: true, chairFills: false });
+    expect(made.json.startError).toBeUndefined();
+    await runs.whenDone(made.json.id);
+    expect(getTask(db, made.json.id)?.state).toBe("needs_you");
+
+    const agy = await call<TaskInfo & { startError?: string }>("POST", "/tasks", { tableId, title: "A reel", seat: "agy", start: true });
+    expect(agy.status).toBe(201);
+    expect(agy.json.state).toBe("todo");
+    expect(agy.json.startError).toMatch(/Antigravity CLI/);
+  });
 
   it("starts, guards and stops a run, and serves its log", async () => {
     mode = "hang";
@@ -239,6 +267,12 @@ describe("runs API", () => {
     const tail = await call<{ events: RunEvent[] }>("GET", `/runs/${started.json.run.id}/events?after=${second}`);
     expect(tail.json.events).toEqual(all.json.events.slice(2));
     expect((await call("GET", "/runs/99999/events")).status).toBe(404);
+
+    const feed = await call<{ notes: { runId: number | null; text: string }[] }>("GET", `/notes?tableId=${tableId}`);
+    expect(feed.status).toBe(200);
+    expect(feed.json.notes.length).toBeGreaterThan(0);
+    expect(feed.json.notes[0]?.text).toContain("appended the line");
+    expect((await call("GET", "/notes")).status).toBe(400);
     expect(existsSync(dataDir)).toBe(true);
   });
 });

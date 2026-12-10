@@ -11,7 +11,7 @@ import { tasksApi } from "./api/tasks.js";
 import { usageApi } from "./api/usage.js";
 import { EventBus } from "./events.js";
 import { dataDir } from "./paths.js";
-import { RunManager } from "./runs/manager.js";
+import { RunError, RunManager } from "./runs/manager.js";
 import { GitError } from "./git/repo.js";
 import { detectAll, detectOne } from "./seats/detect.js";
 import { pickFolder } from "./system/pick-folder.js";
@@ -73,7 +73,20 @@ export function createApp(opts: AppOptions): Hono {
       ...opts.deps,
     }, bus),
   );
-  api.route("/", tasksApi(opts.db, bus, (id) => runs.isActive(id)));
+  api.route(
+    "/",
+    tasksApi(opts.db, bus, {
+      isRunning: (id) => runs.isActive(id),
+      start: (id) => {
+        try {
+          return { task: runs.start(id).task };
+        } catch (err) {
+          if (err instanceof RunError) return { error: err.message };
+          throw err;
+        }
+      },
+    }),
+  );
   api.route("/", runsApi(opts.db, runs));
   api.route("/", usageApi(opts.db));
   api.all("*", (c) => c.json({ error: "Not found" }, 404));

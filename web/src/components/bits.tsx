@@ -37,6 +37,11 @@ export function waitingOnYou(task: Pick<TaskInfo, "seat" | "state">): string | n
   return null;
 }
 
+/** A task Start can run: its seat is automatic (A5), or it has no seat yet and Start asks for one. */
+export function isAutomaticTask(task: Pick<TaskInfo, "seat">): boolean {
+  return task.seat === null || SEAT_INFO[task.seat].mode === "automatic";
+}
+
 /** "round 2 of 3", only once the check loop has started. */
 export function roundText(round: number, maxRounds: number): string | null {
   return round > 0 ? `round ${round} of ${maxRounds}` : null;
