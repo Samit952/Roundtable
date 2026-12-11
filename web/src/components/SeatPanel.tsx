@@ -4,32 +4,8 @@ import { useQuery } from "@tanstack/react-query";
 import { SEAT_INFO, type SeatConfig, type SeatId, type TableInfo } from "../../../shared/types.ts";
 import { api } from "../api.ts";
 import { keys } from "../useTableEvents.ts";
-import { SeatBadge, formatTime, seatStyle } from "./bits.tsx";
-
-/** How many notes the panel shows (A6: "last 5 entries"). */
-const NOTES_SHOWN = 5;
-
-/** The shared notes feed (A9): what each seat told the team, newest first. */
-function NotesFeed({ tableId }: { tableId: number }) {
-  const notes = useQuery({ queryKey: keys.notes(tableId), queryFn: () => api.notes(tableId) });
-  if (notes.error) return <p className="side-block__empty">Couldn’t load the notes.</p>;
-  if (!notes.data) return <p className="side-block__empty">Loading the notes.</p>;
-  if (notes.data.length === 0) return <p className="side-block__empty">No notes yet. Seats leave a short note here after each task.</p>;
-  return (
-    <ol className="notes-feed">
-      {notes.data.slice(0, NOTES_SHOWN).map((n) => (
-        <li key={n.id} className="notes-feed__item">
-          <span className="notes-feed__who">
-            {n.seat ? <SeatBadge seat={n.seat} /> : <span>You</span>}
-            {n.taskId !== null && <span>task #{n.taskId}</span>}
-            <span>{formatTime(n.createdAt)}</span>
-          </span>
-          <p className="notes-feed__text">{n.text}</p>
-        </li>
-      ))}
-    </ol>
-  );
-}
+import { NotesFeed } from "./NotesFeed.tsx";
+import { seatStyle } from "./bits.tsx";
 
 const MODE_LABEL = { automatic: "Automatic", "hands-on": "Hands-on", handoff: "Handoff" } as const;
 
@@ -117,7 +93,7 @@ export function SeatPanel({ table }: { table: TableInfo }) {
         </section>
         <section className="side-block" aria-labelledby="notes-head">
           <h3 id="notes-head">Shared notes</h3>
-          <NotesFeed tableId={table.id} />
+          <NotesFeed table={table} />
         </section>
       </div>
     </section>

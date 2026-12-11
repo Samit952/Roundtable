@@ -1,19 +1,17 @@
-// Routes: start and stop a task's run, list its runs, read a run's log, and the shared notes feed.
+// Routes: start and stop a task's run, list its runs, and read a run's log. The notes feed is in notes.ts.
 import type { Database } from "better-sqlite3";
 import { Hono } from "hono";
 import { z } from "zod";
 import {
   SEAT_IDS,
   type HandoffResponse,
-  type NotesResponse,
   type OpenAppResponse,
   type PasteResultResponse,
   type RunEventsResponse,
   type StartTaskResponse,
   type TaskRunsResponse,
 } from "../../shared/types.js";
-import { getRun, listNotes, listRunEvents, listRuns } from "../db/runs.js";
-import { getTable } from "../db/tables.js";
+import { getRun, listRunEvents, listRuns } from "../db/runs.js";
 import { getTask } from "../db/tasks.js";
 import type { HandoffManager } from "../runs/handoffs.js";
 import { RunError } from "../runs/manager.js";
@@ -107,14 +105,6 @@ export function runsApi(db: Database, runs: Starter, handoffs: HandoffManager): 
     if (!runId.success || !getRun(db, runId.data)) return c.json({ error: "No such run" }, 404);
     const from = after.safeParse(c.req.query("after"));
     return c.json<RunEventsResponse>({ events: listRunEvents(db, runId.data, from.success ? from.data : 0) });
-  });
-
-  // The shared notes feed (A9), newest first.
-  api.get("/notes", (c) => {
-    const tableId = id.safeParse(c.req.query("tableId"));
-    if (!tableId.success) return c.json({ error: "Say which table: ?tableId=" }, 400);
-    if (!getTable(db, tableId.data)) return c.json({ error: "No such table" }, 404);
-    return c.json<NotesResponse>({ notes: listNotes(db, tableId.data) });
   });
 
   return api;

@@ -22,7 +22,6 @@ import {
   createRun,
   endRun,
   getRun,
-  latestNotes,
   moveTaskIf,
   runBaseSha,
   setRunChanges,
@@ -33,7 +32,7 @@ import {
   waitingRuns,
 } from "../db/runs.js";
 import { getTable } from "../db/tables.js";
-import { getTask, listTasks } from "../db/tasks.js";
+import { getTask } from "../db/tasks.js";
 import type { EventBus } from "../events.js";
 import { changedFiles, commitLeftovers, headSha, prepareWorktree, writeRoundtableFile } from "../git/worktrees.js";
 import { openInAntigravity, quietStep, type QuietState } from "../seats/agyApp.js";
@@ -41,7 +40,8 @@ import { clip, extractForTheTeam } from "../seats/claude-stream.js";
 import { buildHandoffPrompt, taskFiles } from "../seats/handoff.js";
 import { redactSecrets } from "../secrets.js";
 import { RunError, checkStart, type RunManager } from "./manager.js";
-import { contextMarkdown, taskMarkdown } from "./task-files.js";
+import { buildContext } from "./context.js";
+import { taskMarkdown } from "./task-files.js";
 
 /** The biggest answer that can be pasted back (characters). */
 export const MAX_PASTE = 200_000;
@@ -112,8 +112,7 @@ export class HandoffManager {
     const { task, run, worktree } = this.waiting(taskId, "handoff");
     const table = getTable(this.db, task.tableId);
     if (!table) throw new RunError("No such table", 404);
-    const busy = listTasks(this.db, task.tableId).filter((t) => t.state === "working");
-    const context = contextMarkdown({ table, taskId, notes: latestNotes(this.db, task.tableId), busy });
+    const context = await buildContext(this.db, task.tableId, taskId);
     const files = await taskFiles(worktree, task);
     const prompt = buildHandoffPrompt({ seat: run.seat, task, context, files, projectName: table.name });
     return { seat: run.seat, prompt, files: files.map((f) => f.path), openUrl: HANDOFF_URLS[run.seat] ?? null, answered: false };
@@ -280,8 +279,7 @@ export class HandoffManager {
       if (SEAT_INFO[seat].mode === "hands-on") {
         // The Antigravity app's own agent can read these two files, like the automatic seats do.
         writeRoundtableFile(wt.path, "TASK.md", taskMarkdown(task, { seat, branch: wt.branch, round: run.round, maxRounds: table.maxRounds }));
-        const busy = listTasks(this.db, tableId).filter((t) => t.state === "working");
-        writeRoundtableFile(wt.path, "CONTEXT.md", contextMarkdown({ table, taskId, notes: latestNotes(this.db, tableId), busy }));
+        writeRoundtableFile(wt.path, "CONTEXT.md", await buildContext(this.db, tableId, taskId));
         this.log(run, tableId, { kind: "status", text: "Wrote .roundtable/TASK.md and CONTEXT.md. Open the folder in the Antigravity app and work there, then commit on the branch." });
       } else {
         this.log(run, tableId, { kind: "status", text: `Ready. Copy the prompt, paste it into ${SEAT_INFO[seat].name}, then paste its answer back here.` });

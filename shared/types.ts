@@ -350,6 +350,12 @@ export type NoteInfo = {
 
 export type NotesResponse = { notes: NoteInfo[] };
 
+/** POST /notes: a note from the user (seat null). Secrets are hidden before it is saved. */
+export type CreateNoteRequest = { tableId: number; text: string };
+
+/** POST /tables/:id/agents-md: AGENTS.md written into the table's folder (never committed by Roundtable). */
+export type AgentsResponse = { path: string; created: boolean; changed: boolean };
+
 // ---- Usage (placeholder until Step 10) ----
 
 /** GET /usage: what Roundtable can count itself. Runs today counts from local midnight, across all tables. */

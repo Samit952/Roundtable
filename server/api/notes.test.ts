@@ -1,0 +1,122 @@
+// The notes feed, notes the user writes, and "Write AGENTS.md" (A9).
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import type { AgentsResponse, CheckItem, NoteInfo, NotesResponse, ServerEvent } from "../../shared/types.js";
+import { createApp } from "../app.js";
+import { openDb } from "../db/index.js";
+import { latestNotes } from "../db/runs.js";
+import { createTable } from "../db/tables.js";
+import { EventBus } from "../events.js";
+import { agentsSection, mergeAgents } from "../git/agents-md.js";
+import { TOKEN_HEADER, allowedHosts, generateToken } from "../security.js";
+
+const token = generateToken();
+const fakeCheck: CheckItem = { id: "git", label: "Git", optional: false, status: "ok", detail: "Found" };
+const db = openDb(":memory:");
+const bus = new EventBus();
+const app = createApp({
+  token,
+  hosts: allowedHosts(4545),
+  version: "0.0.0-test",
+  db,
+  bus,
+  deps: { detectAll: async () => [fakeCheck], detectOne: async () => fakeCheck, pickFolder: async () => null },
+});
+const headers = { host: "127.0.0.1:4545", [TOKEN_HEADER]: token, "content-type": "application/json" };
+
+async function call<T>(method: string, url: string, body?: unknown): Promise<{ status: number; json: T }> {
+  const res = await app.request(`/api${url}`, { method, headers, ...(body ? { body: JSON.stringify(body) } : {}) });
+  return { status: res.status, json: (await res.json()) as T };
+}
+
+const root = mkdtempSync(path.join(tmpdir(), "rt notes "));
+const folder = path.join(root, "My Site");
+let tableId = 0;
+beforeAll(() => {
+  tableId = createTable(db, { root: folder, githubRepo: null, baseBranch: "main" }, "My Site").table.id;
+});
+afterAll(() => {
+  db.close();
+  rmSync(root, { recursive: true, force: true });
+});
+
+describe("notes the user writes", () => {
+  it("saves a note with secrets hidden, tells the page, and puts it in the feed", async () => {
+    const seen: ServerEvent[] = [];
+    const off = bus.subscribe((e) => seen.push(e));
+    const { status, json } = await call<NoteInfo>("POST", "/notes", { tableId, text: "  Use the new logo.\nAPI_KEY=abcdef123456  " });
+    off();
+    expect(status).toBe(201);
+    expect(json).toMatchObject({ tableId, seat: null, taskId: null, text: "Use the new logo.\nAPI_KEY=[hidden]" });
+    expect(seen).toContainEqual({ type: "notes", tableId });
+    const feed = await call<NotesResponse>("GET", `/notes?tableId=${tableId}`);
+    expect(feed.json.notes[0]?.id).toBe(json.id);
+    expect(latestNotes(db, tableId).at(-1)?.text).not.toContain("abcdef123456");
+  });
+
+  it("refuses an empty or long note, and an unknown table", async () => {
+    expect((await call("POST", "/notes", { tableId, text: "   " })).status).toBe(400);
+    expect((await call("POST", "/notes", { tableId })).status).toBe(400);
+    expect((await call("POST", "/notes", { tableId, text: "x".repeat(2001) })).status).toBe(400);
+    expect((await call("POST", "/notes", { tableId: 999, text: "hi" })).status).toBe(404);
+  });
+
+  it("removes a note", async () => {
+    const { json } = await call<NoteInfo>("POST", "/notes", { tableId, text: "Wrong note" });
+    expect((await call("DELETE", `/notes/${json.id}`)).status).toBe(200);
+    expect((await call("DELETE", `/notes/${json.id}`)).status).toBe(404);
+    const feed = await call<NotesResponse>("GET", `/notes?tableId=${tableId}`);
+    expect(feed.json.notes.some((n) => n.id === json.id)).toBe(false);
+  });
+});
+
+describe("AGENTS.md", () => {
+  const table = {
+    chairSeat: "claude" as const,
+    seats: [
+      { seat: "claude" as const, role: "Website code", enabled: true },
+      { seat: "agy" as const, role: "", enabled: true },
+      { seat: "chatgpt" as const, role: "Odd jobs", enabled: false },
+    ],
+  };
+
+  it("lists the seats that are on, with their roles", () => {
+    const section = agentsSection(table);
+    expect(section).toContain("- **Claude Code** (Chair: plans and checks the work): Website code");
+    expect(section).toContain("- **Antigravity CLI**: Videos");
+    expect(section).not.toContain("ChatGPT");
+  });
+
+  it("makes a new file, or swaps only its own part and keeps the rest and the line endings", () => {
+    const section = agentsSection(table);
+    expect(mergeAgents(null, section)).toBe(`# Agents\n\n${section}\n`);
+    const appended = mergeAgents("# Rules\r\nBe kind.\r\n", section);
+    expect(appended.startsWith("# Rules\r\nBe kind.\r\n\r\n<!-- roundtable:start -->")).toBe(true);
+    expect(appended).not.toMatch(/[^\r]\n/);
+    const old = "# Rules\n\n<!-- roundtable:start -->\nold roles\n<!-- roundtable:end -->\n\nMore rules.\n";
+    const swapped = mergeAgents(old, section);
+    expect(swapped).toBe(`# Rules\n\n${section}\n\nMore rules.\n`);
+    expect(mergeAgents(swapped, section)).toBe(swapped);
+  });
+
+  it("writes it into the table's folder on request, and says when nothing changed", async () => {
+    const missing = await call<{ error: string }>("POST", `/tables/${tableId}/agents-md`);
+    expect(missing.status).toBe(400);
+
+    mkdirSync(folder, { recursive: true });
+    const first = await call<AgentsResponse>("POST", `/tables/${tableId}/agents-md`);
+    expect(first.status).toBe(200);
+    expect(first.json).toEqual({ path: path.join(folder, "AGENTS.md"), created: true, changed: true });
+    expect(readFileSync(path.join(folder, "AGENTS.md"), "utf8")).toContain("- **Claude Code** (Chair");
+    const again = await call<AgentsResponse>("POST", `/tables/${tableId}/agents-md`);
+    expect(again.json).toMatchObject({ created: false, changed: false });
+
+    writeFileSync(path.join(folder, "AGENTS.md"), "# Mine\n");
+    await call<AgentsResponse>("POST", `/tables/${tableId}/agents-md`);
+    expect(readFileSync(path.join(folder, "AGENTS.md"), "utf8").startsWith("# Mine\n\n<!-- roundtable:start -->")).toBe(true);
+    expect(existsSync(path.join(folder, ".git"))).toBe(false);
+    expect((await call("POST", "/tables/999/agents-md")).status).toBe(404);
+  });
+});

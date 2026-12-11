@@ -185,6 +185,17 @@ describe("RunManager with Claude Code", () => {
     expect(events(again.run.id).some((e) => e.kind === "status" && /has 2 new commits/.test(e.text))).toBe(true);
   });
 
+  it("writes a short note from the changed files when the reply has no For the team block", async () => {
+    mode = "quiet";
+    const task = newTask("Quiet change");
+    const { run } = runs.start(task.id);
+    await runs.whenDone(task.id);
+    mode = "replay";
+    expect(getTask(db, task.id)?.state).toBe("needs_you");
+    expect(getRun(db, run.id)?.note).toBe(`Finished "Quiet change" on \`rt/${task.id}-quiet-change\` (no "For the team" note). It changed \`README.md\`.`);
+    expect(events(run.id).some((e) => e.kind === "status" && /wrote a short one/.test(e.text))).toBe(true);
+  });
+
   it("marks the task Failed when Claude Code reports an error", async () => {
     mode = "fail";
     const task = newTask("Doomed");
@@ -263,6 +274,10 @@ describe("RunManager with the Antigravity CLI", () => {
     const kinds = events(run.id).map((e) => e.kind);
     expect(kinds).toEqual(expect.arrayContaining(["session", "tool", "tool_result", "text", "result", "note", "stderr"]));
     expect(latestNotes(db, tableId).at(-1)).toMatchObject({ seat: "agy", taskId: task.id });
+
+    // Step 8's Done when: agy's CONTEXT.md tells it what Claude Code just did (the note from the first test).
+    const context = readFileSync(path.join(wt, ".roundtable", "CONTEXT.md"), "utf8");
+    expect(context).toMatch(/- Claude Code \(task \d+\), .* UTC:\n {2}.*appended the line/);
   });
 
   it("only passes --dangerously-skip-permissions when the table has opted in", async () => {

@@ -1,5 +1,6 @@
 // Small fetch wrapper for the Roundtable API. The session token rides in the cookie.
 import type {
+  AgentsResponse,
   ApprovePlanResponse,
   ChatReply,
   ChatResponse,
@@ -8,6 +9,7 @@ import type {
   ChecksResponse,
   CloneRequest,
   ConnectResponse,
+  CreateNoteRequest,
   CreateTaskRequest,
   CreateTaskResponse,
   HandoffResponse,
@@ -83,6 +85,9 @@ export const api = {
   stopTask: (id: number) => request<{ ok: true }>("POST", `/tasks/${id}/stop`),
   taskRuns: (taskId: number) => request<TaskRunsResponse>("GET", `/tasks/${taskId}/runs`).then((r): RunInfo[] => r.runs),
   notes: (tableId: number) => request<NotesResponse>("GET", `/notes?tableId=${tableId}`).then((r): NoteInfo[] => r.notes),
+  addNote: (tableId: number, text: string) => request<NoteInfo>("POST", "/notes", { tableId, text } satisfies CreateNoteRequest),
+  deleteNote: (id: number) => request<{ ok: true }>("DELETE", `/notes/${id}`),
+  writeAgents: (tableId: number) => request<AgentsResponse>("POST", `/tables/${tableId}/agents-md`),
   runEvents: (runId: number, after: number) =>
     request<RunEventsResponse>("GET", `/runs/${runId}/events?after=${after}`).then((r): RunEvent[] => r.events),
   usage: () => request<UsageResponse>("GET", "/usage"),

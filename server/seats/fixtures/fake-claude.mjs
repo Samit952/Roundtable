@@ -1,6 +1,7 @@
 // Stands in for `claude` and `agy` in tests (the fixture says which), so a run can be tested end to end without
 // spending any usage. Usage: node fake-claude.mjs <fixture.jsonl> <mode> ...claude args
 //   replay  append a line to README.md, print the recorded output, exit 0
+//   quiet   the same, but the reply has no "For the team" block
 //   hang    print the first recorded line, then wait to be killed
 //   fail    print the first line and an error result, exit 1
 // It writes what it was given to .roundtable/seen.json for the test to check.
@@ -16,10 +17,10 @@ writeFileSync(
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
-if (mode === "replay") {
+if (mode === "replay" || mode === "quiet") {
   appendFileSync("README.md", "Hello from Roundtable.\n");
   for (const line of lines) {
-    process.stdout.write(`${line}\n`);
+    process.stdout.write(`${mode === "quiet" ? line.replaceAll("For the team", "Wrap-up") : line}\n`);
     await sleep(2);
   }
   process.stderr.write("a harmless warning on stderr\n");

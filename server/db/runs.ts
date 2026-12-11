@@ -213,6 +213,14 @@ export function addNote(db: Database, n: { tableId: number; taskId: number | nul
   return toNote(db.prepare("SELECT * FROM notes WHERE id = ?").get(res.lastInsertRowid) as NoteRow);
 }
 
+/** Deletes a note. Returns what it was, or null when there was none. */
+export function deleteNote(db: Database, id: number): NoteInfo | null {
+  const row = db.prepare("SELECT * FROM notes WHERE id = ?").get(id) as NoteRow | undefined;
+  if (!row) return null;
+  db.prepare("DELETE FROM notes WHERE id = ?").run(id);
+  return toNote(row);
+}
+
 /** The notes feed: newest first. */
 export function listNotes(db: Database, tableId: number, limit = 50): NoteInfo[] {
   return (db.prepare("SELECT * FROM notes WHERE table_id = ? ORDER BY id DESC LIMIT ?").all(tableId, limit) as NoteRow[]).map(toNote);
