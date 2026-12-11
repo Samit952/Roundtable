@@ -68,6 +68,12 @@ function RunDetail({ run, number, open }: { run: RunInfo; number: number; open: 
             )}
           </dd>
         </dl>
+        {run.summary && SEAT_INFO[run.seat].mode === "handoff" && (
+          <div className="runlog__note">
+            <span className="runlog__note-head">The answer you pasted</span>
+            <span style={{ whiteSpace: "pre-wrap" }}>{run.summary}</span>
+          </div>
+        )}
         {run.note && (
           <div className="runlog__note">
             <span className="runlog__note-head">For the team</span>
