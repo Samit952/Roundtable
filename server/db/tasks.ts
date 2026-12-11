@@ -15,6 +15,8 @@ type TaskRow = {
   branch: string | null;
   pr_url: string | null;
   chair_fills: number;
+  queued: number;
+  plan_id: number | null;
   run_id: number | null;
   running: number;
   created_at: string;
@@ -55,6 +57,8 @@ function toInfo(row: TaskRow, deps: number[]): TaskInfo {
     branch: row.branch,
     prUrl: row.pr_url,
     chairFills: row.chair_fills === 1,
+    queued: row.queued === 1,
+    planId: row.plan_id,
     runId: row.run_id,
     running: row.running === 1,
     createdAt: row.created_at,

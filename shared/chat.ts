@@ -1,6 +1,7 @@
-// One-line tasks: "what do you want done?" becomes a task with a short title.
-// The Chair turns these into a full title, details, seat and done-when list later (Step 5).
-import type { SeatId } from "../../shared/types.ts";
+// The chat bar's words (A6), shared by the server and the page.
+// "What do you want done?" becomes a goal for the Chair, or with "@seat ..." a
+// quick task for one seat. titleFrom also names one-line tasks from New task.
+import type { SeatId } from "./types.js";
 
 export const TITLE_WORDS = 8;
 const TITLE_MAX = 200;
@@ -27,21 +28,32 @@ const SEAT_ALIASES: Record<string, SeatId> = {
 
 export type ChatParse = { ok: true; seat: SeatId | null; text: string } | { ok: false; error: string };
 
-/** "@claude fix the footer" picks a seat; anything else lets the Chair pick. */
+/** "@claude fix the footer" goes straight to a seat; anything else goes to the Chair. */
 export function parseChat(input: string): ChatParse {
   const trimmed = input.trim();
   const m = /^@([\w-]+)(?:\s+([\s\S]*))?$/.exec(trimmed);
   if (!m) return trimmed ? { ok: true, seat: null, text: trimmed } : { ok: false, error: "Type what you want done first." };
   const name = (m[1] ?? "").toLowerCase();
   const seat = SEAT_ALIASES[name];
-  if (!seat) return { ok: false, error: `No seat called @${name}. Try @claude or @agy.` };
+  if (!seat) return { ok: false, error: `No seat called @${name}. Try @claude, @agy, @gemini or @chatgpt.` };
   const text = (m[2] ?? "").trim();
   if (!text) return { ok: false, error: `Say what @${name} should do.` };
   return { ok: true, seat, text };
 }
 
-/** A task draft from one line of text. Details keep the full text when the title had to shorten it. */
+/**
+ * A task draft from one line of text. Details keep the full text when the title
+ * had to shorten it. With no seat the Chair fills it in later (chairFills); with
+ * a seat ("@claude ...") it is a quick task that skips the Chair.
+ */
 export function quickDraft(text: string, seat: SeatId | null) {
   const title = titleFrom(text);
-  return { title, details: title.toLowerCase() === text.trim().toLowerCase() ? "" : text.trim(), seat, acceptance: [], dependsOn: [], chairFills: true };
+  return {
+    title,
+    details: title.toLowerCase() === text.trim().toLowerCase() ? "" : text.trim(),
+    seat,
+    acceptance: [] as string[],
+    dependsOn: [] as number[],
+    chairFills: seat === null,
+  };
 }

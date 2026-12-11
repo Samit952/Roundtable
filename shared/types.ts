@@ -129,6 +129,8 @@ export type TableInfo = {
   chairSeat: ChairSeat;
   /** Check-loop rounds before a task goes to Needs you (A8). */
   maxRounds: number;
+  /** The model the Chair plans with (A8: the cheapest good one, default Haiku). */
+  planModel: string;
   createdAt: string;
   seats: SeatConfig[];
 };
@@ -137,7 +139,7 @@ export type TablesResponse = { tables: TableInfo[] };
 
 export type ConnectRequest = { path: string };
 export type CloneRequest = { url: string; parentDir: string };
-export type UpdateTableRequest = { chairSeat?: ChairSeat; seats?: SeatConfig[] };
+export type UpdateTableRequest = { chairSeat?: ChairSeat; seats?: SeatConfig[]; planModel?: PlanModel };
 
 /** POST /tables answers either with the table or with "this folder needs git init first". */
 export type ConnectResponse = { table: TableInfo } | { needsInit: true; path: string };
@@ -163,6 +165,10 @@ export type TaskInfo = {
   prUrl: string | null;
   /** A one-line task: the Chair fills in the title, details, seat and done-when later. */
   chairFills: boolean;
+  /** Starts by itself once what it waits for is Done and its seat is free (approved plans, "@seat ..."). */
+  queued: boolean;
+  /** The Chair's plan this task came from. */
+  planId: number | null;
   /** The task's latest run, if it has had one. */
   runId: number | null;
   /** True while a seat process is working on it (Stop is possible). */
@@ -208,7 +214,9 @@ export type ServerEvent =
   /** A run has new log events: fetch them with GET /runs/:id/events?after=. */
   | { type: "run"; tableId: number; taskId: number; runId: number }
   /** A shared note was added. */
-  | { type: "notes"; tableId: number };
+  | { type: "notes"; tableId: number }
+  /** The chat thread or a plan changed. */
+  | { type: "chat"; tableId: number };
 
 // ---- Runs (Step 4) ----
 
@@ -313,3 +321,82 @@ export type NotesResponse = { notes: NoteInfo[] };
 
 /** GET /usage: what Roundtable can count itself. Runs today counts from local midnight, across all tables. */
 export type UsageResponse = { runsToday: Record<SeatId, number> };
+
+// ---- The Chair (Step 5, A8) ----
+
+/** Models the Chair may plan with. Short names Claude Code understands. */
+export const PLAN_MODELS = ["haiku", "sonnet", "opus"] as const;
+export type PlanModel = (typeof PLAN_MODELS)[number];
+
+/** One task in a goal plan, exactly as A8's schema names it. */
+export type PlanTask = {
+  /** "t1", "t2": what depends_on points at. */
+  key: string;
+  title: string;
+  details: string;
+  seat: SeatId;
+  /** One line, shown on the card. */
+  why_this_seat: string;
+  acceptance: string[];
+  depends_on: string[];
+};
+
+/** What the Chair answers for a goal (A8). */
+export type Plan = { summary: string; tasks: PlanTask[] };
+
+/** The Chair's full version of one one-line task (A6). */
+export type FillTask = {
+  /** The existing task's id. */
+  id: number;
+  title: string;
+  details: string;
+  seat: SeatId;
+  why_this_seat: string;
+  acceptance: string[];
+};
+
+/** What the Chair answers when filling in one-line tasks. */
+export type FillPlan = { summary: string; tasks: FillTask[] };
+
+export type PlanStatus = "planning" | "ready" | "approved" | "cancelled" | "failed";
+
+type PlanBase = {
+  id: number;
+  tableId: number;
+  /** What the user asked for. */
+  goal: string;
+  seat: SeatId;
+  model: string | null;
+  status: PlanStatus;
+  error: string | null;
+  createdAt: string;
+  updatedAt: string;
+};
+
+export type PlanInfo =
+  | (PlanBase & { kind: "goal"; draft: Plan | null })
+  | (PlanBase & { kind: "fill"; draft: FillPlan | null });
+
+export type ChatMessage = {
+  id: number;
+  tableId: number;
+  role: "user" | "chair";
+  text: string;
+  planId: number | null;
+  taskId: number | null;
+  createdAt: string;
+};
+
+/** GET /chat: the latest messages, plus every plan they mention and every open plan. */
+export type ChatResponse = { messages: ChatMessage[]; plans: PlanInfo[] };
+
+export type ChatRequest = { tableId: number; text: string };
+/** POST /chat: a goal starts a plan; "@seat ..." makes a quick task. */
+export type ChatReply = { message: ChatMessage; plan?: PlanInfo; task?: TaskInfo };
+
+/** POST /plans/:id/approve. `draft` is the plan as the user edited it; omit it to approve as is. */
+export type ApprovePlanRequest = { draft?: Plan | FillPlan };
+export type ApprovePlanResponse = { plan: PlanInfo; tasks: TaskInfo[] };
+
+/** POST /plans/fill: ask the Chair to fill in one-line tasks. No ids = every one waiting. */
+export type FillRequest = { tableId: number; taskIds?: number[] };

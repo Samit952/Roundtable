@@ -15,7 +15,9 @@ import {
 } from "../../../shared/types.ts";
 import { api } from "../api.ts";
 import { useCreateTask, useStartTask, useStopTask, useUpdateTask } from "../taskMutations.ts";
-import { ChairFillsTag, SeatBadge, StateChip, formatTime, isAutomaticTask, roundText, waitingOnYou } from "./bits.tsx";
+import { useChat, useFill } from "../chairMutations.ts";
+import { navigate, planUrl } from "../router.ts";
+import { ChairFillsTag, SeatBadge, StateChip, formatTime, isAutomaticTask, queuedText, roundText, waitingOnYou } from "./bits.tsx";
 import { RunHistory, useTaskRuns } from "./RunHistory.tsx";
 import { TaskForm, seatOptionText, type TaskDraft } from "./TaskForm.tsx";
 
@@ -32,11 +34,10 @@ function message(err: unknown): string {
   return err instanceof Error ? err.message : "Something went wrong";
 }
 
-export function TaskDrawer({ table, tasks, open, onClose, onSelect }: Props) {
+/** The side sheet itself: focus moves in when it opens and back when it closes; Escape closes it. */
+export function DrawerShell({ heading, onClose, children }: { heading: string; onClose: () => void; children: ReactNode }) {
   const ref = useRef<HTMLElement>(null);
-  const task = open === "new" ? undefined : tasks.find((t) => t.id === open);
 
-  // Focus moves into the drawer when it opens and goes back where it was when it closes.
   // Read during the first render, before anything inside the drawer takes focus.
   const [before] = useState(() => document.activeElement as HTMLElement | null);
   useEffect(() => {
@@ -53,6 +54,22 @@ export function TaskDrawer({ table, tasks, open, onClose, onSelect }: Props) {
     return () => window.removeEventListener("keydown", onKey);
   }, [onClose]);
 
+  return (
+    <aside ref={ref} className="drawer" role="dialog" aria-modal="false" aria-labelledby="drawer-head" tabIndex={-1}>
+      <div className="drawer__head">
+        <h2 id="drawer-head">{heading}</h2>
+        <button type="button" className="btn btn--text" onClick={onClose}>
+          Close
+        </button>
+      </div>
+      <div className="drawer__body">{children}</div>
+    </aside>
+  );
+}
+
+export function TaskDrawer({ table, tasks, open, onClose, onSelect }: Props) {
+  const task = open === "new" ? undefined : tasks.find((t) => t.id === open);
+
   let body: ReactNode;
   let heading: string;
   if (open === "new") {
@@ -67,15 +84,9 @@ export function TaskDrawer({ table, tasks, open, onClose, onSelect }: Props) {
   }
 
   return (
-    <aside ref={ref} className="drawer" role="dialog" aria-modal="false" aria-labelledby="drawer-head" tabIndex={-1}>
-      <div className="drawer__head">
-        <h2 id="drawer-head">{heading}</h2>
-        <button type="button" className="btn btn--text" onClick={onClose}>
-          Close
-        </button>
-      </div>
-      <div className="drawer__body">{body}</div>
-    </aside>
+    <DrawerShell heading={heading} onClose={onClose}>
+      {body}
+    </DrawerShell>
   );
 }
 
@@ -156,6 +167,7 @@ function TaskView({ table, tasks, task, onClose, onSelect }: { table: TableInfo;
   const lastRun = runs.data?.[0];
   const round = roundText(task.round, table.maxRounds);
   const waiting = waitingOnYou(task);
+  const queued = queuedText(task, tasks);
 
   return (
     <div className="task-view">
@@ -165,6 +177,7 @@ function TaskView({ table, tasks, task, onClose, onSelect }: { table: TableInfo;
         <ChairFillsTag task={task} />
         {round && <span className="measured">{round}</span>}
       </div>
+      {task.whyThisSeat && <p className="task-view__why">{task.whyThisSeat}</p>}
       {waiting && <p className="notice notice--ask">{waiting}</p>}
       {lastRun?.error && !task.running && (
         <div className="notice notice--error" role="alert">
@@ -179,6 +192,8 @@ function TaskView({ table, tasks, task, onClose, onSelect }: { table: TableInfo;
           {SEAT_INFO[lastRun.seat].name} finished. Look over the changes{lastRun.branch ? ` on ${lastRun.branch}` : ""}, then move the task on or start it again.
         </p>
       )}
+      {queued && <p className="notice">{queued}</p>}
+      {task.chairFills && task.state === "todo" && !task.running && <FillAsk table={table} task={task} />}
 
       <section className="task-view__part" aria-labelledby="tv-details">
         <h3 id="tv-details">Details</h3>
@@ -431,6 +446,49 @@ function SeatPicker({ table, busy, error, onStart, onCancel }: {
         </p>
       )}
     </form>
+  );
+}
+
+/** A one-line task: ask the Chair for the full details, or go to the ones it wrote. */
+function FillAsk({ table, task }: { table: TableInfo; task: TaskInfo }) {
+  const chat = useChat(table.id);
+  const fill = useFill(table.id);
+  const mine = new RegExp(`#${task.id}\\b`);
+  const plan = [...(chat.data?.plans ?? [])]
+    .reverse()
+    .find((p) => p.kind === "fill" && (p.status === "planning" || p.status === "ready") && (mine.test(p.goal) || p.draft?.tasks.some((t) => t.id === task.id)));
+  return (
+    <div className="run-bar fill-ask">
+      <p className="run-bar__text">
+        {plan?.status === "planning"
+          ? "The Chair is writing the details for this task."
+          : plan?.status === "ready"
+            ? "The Chair wrote the details. Look them over and approve."
+            : "The Chair can write a full title, details, seat and done-when list for this. You approve before anything runs."}
+      </p>
+      <span className="action-slot">
+        {plan?.status === "ready" ? (
+          <button type="button" className="btn btn--primary btn--small" onClick={() => navigate(planUrl(table.id, plan.id))}>
+            Review
+          </button>
+        ) : (
+          <button
+            type="button"
+            className="btn btn--small"
+            disabled={plan !== undefined || fill.isPending}
+            aria-busy={fill.isPending ? "true" : undefined}
+            onClick={() => fill.mutate([task.id])}
+          >
+            {plan || fill.isPending ? "Asking" : "Ask the Chair"}
+          </button>
+        )}
+        {fill.error && (
+          <span className="inline-error" role="alert">
+            {message(fill.error)}
+          </span>
+        )}
+      </span>
+    </div>
   );
 }
 

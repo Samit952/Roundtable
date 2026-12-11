@@ -43,9 +43,40 @@ export function claudeArgs(opts: { checkCommand?: string | null; resumeSessionId
 /** Variables that mark "running inside another Claude Code session". A seat is its own session. */
 const PARENT_SESSION_VARS = ["CLAUDECODE", "CLAUDE_CODE_ENTRYPOINT", "CLAUDE_CODE_SSE_PORT"];
 
-export function spawnClaude(cmd: SeatCommand, args: string[], cwd: string): ChildProcess {
+/**
+ * Starts claude. stdin is closed unless `stdin` is set (with an open pipe and
+ * nothing written, claude -p waits 3 s for input before starting). The Chair
+ * sends its whole request on stdin and then closes it.
+ */
+export function spawnClaude(cmd: SeatCommand, args: string[], cwd: string, opts: { stdin?: boolean } = {}): ChildProcess {
   const env = freshEnv();
   for (const key of Object.keys(env)) if (PARENT_SESSION_VARS.includes(key.toUpperCase())) delete env[key];
-  // stdin closed: with a pipe, claude -p waits 3 s for input before starting.
-  return spawnProgram(cmd.file, [...cmd.prefixArgs, ...args], { cwd, env, stdio: ["ignore", "pipe", "pipe"] });
+  return spawnProgram(cmd.file, [...cmd.prefixArgs, ...args], { cwd, env, stdio: [opts.stdin ? "pipe" : "ignore", "pipe", "pipe"] });
+}
+
+/**
+ * The Chair's command line (A8): only fixed, short flags. Everything variable
+ * (goal, seats, tasks, notes, the answer format) goes on stdin, so it never
+ * meets cmd.exe's quoting or length limits. No tools at all: the Chair plans
+ * from what it is told and can't read or change any file. No MCP servers, no
+ * settings files, no slash commands: that also cuts the request from about
+ * 80K tokens of context to under 1K (measured with Claude Code 2.1.345).
+ */
+export function chairArgs(prompt: string, model: string): string[] {
+  if (!/^[\w.[\]-]{1,60}$/.test(model)) throw new Error(`Not a model name: ${model}`);
+  return [
+    "-p",
+    prompt,
+    "--model",
+    model,
+    "--output-format",
+    "json",
+    "--tools",
+    "",
+    "--no-session-persistence",
+    "--strict-mcp-config",
+    "--setting-sources",
+    "",
+    "--disable-slash-commands",
+  ];
 }

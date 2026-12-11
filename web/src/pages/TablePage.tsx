@@ -2,16 +2,18 @@
 // middle, seats and usage on the right. ?task= in the URL opens the drawer.
 import { useQuery } from "@tanstack/react-query";
 import { useCallback } from "react";
-import type { TableInfo, TaskInfo } from "../../../shared/types.ts";
+import type { PlanInfo, TableInfo, TaskInfo } from "../../../shared/types.ts";
 import { api } from "../api.ts";
+import { readyPlan, useChat } from "../chairMutations.ts";
+import { PlanBar, PlanEditor } from "../components/PlanReview.tsx";
 import { ChatBar } from "../components/ChatBar.tsx";
 import { RunLog } from "../components/RunLog.tsx";
 import { SeatPanel } from "../components/SeatPanel.tsx";
 import { Shell } from "../components/Shell.tsx";
-import { TaskDrawer } from "../components/TaskDrawer.tsx";
+import { DrawerShell, TaskDrawer } from "../components/TaskDrawer.tsx";
 import { TaskList } from "../components/TaskList.tsx";
 import { Workflow } from "../components/Workflow.tsx";
-import { navigate, tableUrl, type DrawerRoute } from "../router.ts";
+import { navigate, planUrl, tableUrl, type DrawerRoute } from "../router.ts";
 import { keys, useTableEvents, type LiveStatus } from "../useTableEvents.ts";
 
 const LIVE_TEXT: Record<LiveStatus, string> = { connecting: "Connecting", live: "Live", reconnecting: "Reconnecting" };
@@ -51,14 +53,17 @@ function TableBar({ table, tables, live }: { table: TableInfo | undefined; table
   );
 }
 
-function WorkflowArea({ tasks, error, table, selected, onSelect }: {
+function WorkflowArea({ tasks, error, table, selected, onSelect, plan }: {
   tasks: TaskInfo[] | undefined;
   error: string | null;
   table: TableInfo | undefined;
   selected: number | null;
   onSelect: (id: number) => void;
+  /** The newest plan waiting for approval. */
+  plan: PlanInfo | null;
 }) {
   const selectedTask = tasks?.find((t) => t.id === selected);
+  const preview = plan?.kind === "goal" ? plan.draft : null;
   return (
     <section className="col col--flow" aria-labelledby="flow-head">
       <div className="col__head">
@@ -73,17 +78,27 @@ function WorkflowArea({ tasks, error, table, selected, onSelect }: {
           </div>
         )}
         {!error && (!tasks || !table) && <div className="flow-state" aria-busy="true"><span className="skeleton skeleton--node" /></div>}
-        {tasks && table && tasks.length === 0 && (
+        {tasks && table && tasks.length === 0 && !preview && (
           <div className="flow-state">
             <div className="empty empty--flow">
               <p>Nothing on the table yet.</p>
               <p className="empty__hint">
-                Type what you want done in the bar below and press Enter. Each task becomes a box here, with arrows for what waits on what.
+                Ask the Chair for something in the bar below. Its plan shows here as boxes, with arrows for what waits on what, and nothing starts until you approve.
               </p>
             </div>
           </div>
         )}
-        {tasks && table && tasks.length > 0 && <Workflow tasks={tasks} maxRounds={table.maxRounds} selected={selected} onSelect={onSelect} />}
+        {tasks && table && (tasks.length > 0 || preview) && (
+          <Workflow
+            tasks={tasks}
+            maxRounds={table.maxRounds}
+            selected={selected}
+            onSelect={onSelect}
+            preview={preview}
+            onPreview={() => plan && navigate(planUrl(table.id, plan.id))}
+          />
+        )}
+        {table && plan && <PlanBar key={plan.id} table={table} plan={plan} />}
       </div>
       <details className="livelog">
         <summary>
@@ -105,11 +120,14 @@ function WorkflowArea({ tasks, error, table, selected, onSelect }: {
   );
 }
 
-export function TablePage({ id, drawer }: { id: number; drawer: DrawerRoute }) {
+export function TablePage({ id, drawer, plan }: { id: number; drawer: DrawerRoute; plan: number | null }) {
   const live = useTableEvents(id);
   const table = useQuery({ queryKey: keys.table(id), queryFn: () => api.table(id) });
   const tables = useQuery({ queryKey: keys.tables, queryFn: api.tables });
   const tasks = useQuery({ queryKey: keys.tasks(id), queryFn: () => api.tasks(id) });
+  const chat = useChat(id);
+  const waiting = readyPlan(chat.data?.plans);
+  const openPlan = plan !== null ? chat.data?.plans.find((p) => p.id === plan) : undefined;
 
   const select = useCallback((task: number) => navigate(tableUrl(id, task)), [id]);
   const openNew = useCallback(() => navigate(tableUrl(id, "new")), [id]);
@@ -137,7 +155,7 @@ export function TablePage({ id, drawer }: { id: number; drawer: DrawerRoute }) {
     <Shell app bar={<TableBar table={table.data} tables={tables.data} live={live} />}>
       <div className="screen">
         <TaskList table={table.data} tasks={tasks.data} error={errorText(tasks.error)} selected={selected} onSelect={select} onNew={openNew} />
-        <WorkflowArea tasks={tasks.data} error={errorText(tasks.error)} table={table.data} selected={selected} onSelect={select} />
+        <WorkflowArea tasks={tasks.data} error={errorText(tasks.error)} table={table.data} selected={selected} onSelect={select} plan={waiting} />
         {table.data ? (
           <SeatPanel table={table.data} />
         ) : (
@@ -147,6 +165,15 @@ export function TablePage({ id, drawer }: { id: number; drawer: DrawerRoute }) {
         )}
         {drawer !== null && table.data && tasks.data && (
           <TaskDrawer table={table.data} tasks={tasks.data} open={drawer} onClose={close} onSelect={select} />
+        )}
+        {plan !== null && table.data && tasks.data && chat.data && (
+          <DrawerShell heading={openPlan ? (openPlan.kind === "goal" ? "The Chair's plan" : "The Chair's details") : "Plan not found"} onClose={close}>
+            {openPlan ? (
+              <PlanEditor key={openPlan.id} table={table.data} plan={openPlan} tasks={tasks.data} onDone={close} />
+            ) : (
+              <p className="drawer__empty">This plan is no longer in the thread.</p>
+            )}
+          </DrawerShell>
         )}
       </div>
     </Shell>

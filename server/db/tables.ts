@@ -1,6 +1,6 @@
 // Queries for tables (connected projects) and their seats.
 import type { Database } from "better-sqlite3";
-import { CHAIR_SEATS, SEAT_IDS, SEAT_INFO, type ChairSeat, type SeatConfig, type SeatId, type TableInfo } from "../../shared/types.js";
+import { CHAIR_SEATS, SEAT_IDS, SEAT_INFO, type ChairSeat, type PlanModel, type SeatConfig, type SeatId, type TableInfo } from "../../shared/types.js";
 import type { RepoInfo } from "../git/repo.js";
 
 type TableRow = {
@@ -11,6 +11,7 @@ type TableRow = {
   base_branch: string;
   chair_seat: string;
   max_rounds: number;
+  plan_model: string;
   created_at: string;
 };
 type SeatRow = { seat: string; role: string; enabled: number };
@@ -37,6 +38,7 @@ function toInfo(db: Database, row: TableRow): TableInfo {
     baseBranch: row.base_branch,
     chairSeat: isChair(row.chair_seat) ? row.chair_seat : "claude",
     maxRounds: row.max_rounds,
+    planModel: row.plan_model,
     createdAt: row.created_at,
     seats: seatsFor(db, row.id),
   };
@@ -83,15 +85,16 @@ export function createTable(db: Database, repo: RepoInfo, name: string): { table
   return { table, created: true };
 }
 
-/** Sets the Chair and/or seat roles. Returns null if the table doesn't exist. */
+/** Sets the Chair, its planning model and/or seat roles. Returns null if the table doesn't exist. */
 export function updateTable(
   db: Database,
   id: number,
-  patch: { chairSeat?: ChairSeat | undefined; seats?: SeatConfig[] | undefined },
+  patch: { chairSeat?: ChairSeat | undefined; seats?: SeatConfig[] | undefined; planModel?: PlanModel | undefined },
 ): TableInfo | null {
   if (!getTable(db, id)) return null;
   db.transaction(() => {
     if (patch.chairSeat) db.prepare("UPDATE tables SET chair_seat = ? WHERE id = ?").run(patch.chairSeat, id);
+    if (patch.planModel) db.prepare("UPDATE tables SET plan_model = ? WHERE id = ?").run(patch.planModel, id);
     if (patch.seats) {
       const upd = db.prepare("UPDATE seats SET role = ?, enabled = ? WHERE table_id = ? AND seat = ?");
       for (const s of patch.seats) upd.run(s.role, s.enabled ? 1 : 0, id, s.seat satisfies SeatId);

@@ -54,6 +54,8 @@ export function useCreateTask(table: TableInfo) {
         branch: null,
         prUrl: null,
         chairFills: draft.chairFills ?? false,
+        queued: false,
+        planId: null,
         runId: null,
         running: false,
         createdAt: now,

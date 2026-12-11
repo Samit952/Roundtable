@@ -3,7 +3,7 @@
 import { useState, type FormEvent, type KeyboardEvent } from "react";
 import { SEAT_INFO, type SeatConfig, type SeatId, type TableInfo, type TaskInfo } from "../../../shared/types.ts";
 import { dependents } from "../graph.ts";
-import { titleFrom } from "../quickTask.ts";
+import { titleFrom } from "../../../shared/chat.ts";
 import { isPending } from "../taskMutations.ts";
 
 /** A seat as a dropdown choice. Off seats can still be picked: saving turns them on. */
