@@ -3,7 +3,7 @@
 // One JSON object per line, each with an `event` field:
 //   init         first line: conversation_id, init.cwd, init.tools, init.permission_mode
 //   step_update  step_update.step_type is user_input, agent_response, tool or checkpoint;
-//                state is ACTIVE while it runs and DONE when it finishes. Tool steps carry
+//                state is ACTIVE while it runs, then DONE (or ERROR when a tool was denied or failed). Tool steps carry
 //                tool_name and tool_info {name, parameters, output, error}. Reply text comes
 //                as text_delta pieces (ACTIVE ones, then a last piece with DONE).
 //   result       last line: conversation_id, status ("SUCCESS" or "ERROR"), response (the final
@@ -137,7 +137,8 @@ export class AgyStreamParser {
     if (s.state === "ACTIVE") {
       if (this.touchesSecret(params)) this.secretSteps.add(index);
       out.push({ kind: "tool", toolId, name, summary: this.summary(name, params) });
-    } else if (s.state === "DONE") {
+    } else {
+      // DONE, or ERROR when the tool was denied or failed: either way the step is over.
       const error = isObj(info.error) ? (str(info.error.message) ?? "The tool failed.") : null;
       const output = str(info.output) ?? "";
       if (!this.secretSteps.has(index) && !this.touchesSecret(params)) {
