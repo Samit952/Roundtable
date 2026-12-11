@@ -319,3 +319,12 @@
 .flow .react-flow__controls-button svg { fill: currentColor; max-width: 14px; max-height: 14px; }
 .flow .react-flow__arrowhead polyline { stroke: var(--color-rule-2); fill: var(--color-rule-2); }
 .flow .react-flow__edge.flow-edge--preview path { stroke: color-mix(in oklab, var(--color-accent) 60%, var(--color-rule)); stroke-dasharray: 5 4; }
+
+/* The check loop (Step 9) */
+@layer components {
+  .check-settings { display: grid; gap: var(--space-sm); }
+  .check-settings__row { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: var(--space-xs); }
+  .check-settings__one { max-width: 18rem; }
+  .check-list { list-style: none; margin: 0; padding: 0; display: grid; gap: var(--space-xs); }
+  .check-output { margin: 0; max-height: 14rem; overflow: auto; padding: var(--space-xs) var(--space-sm); border: var(--rule-hair) solid var(--color-rule); border-radius: var(--radius-card); background: var(--color-paper-3); font-family: var(--font-outlier); font-size: var(--text-xs); color: var(--color-ink-2); white-space: pre-wrap; overflow-wrap: anywhere; }
+}

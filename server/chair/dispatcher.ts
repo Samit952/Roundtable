@@ -1,7 +1,7 @@
 // Starts queued tasks by themselves (A7, A8): a task from an approved plan, or
 // from "@seat ..." in the chat bar, starts once every task it waits for is
-// Done and its seat is free. "Free" means the seat has no task in Working at
-// this table (a run, or a handoff waiting for the user), so each seat takes one
+// Done and its seat is free. "Free" means the seat has no task in Working or
+// Checking at this table (a run, or a handoff waiting for the user), so each seat takes one
 // queued task per table at a time. Tasks the
 // user makes by hand are never queued: they start only when Start is pressed.
 import type { Database } from "better-sqlite3";
@@ -15,7 +15,8 @@ import type { Starter } from "../runs/starter.js";
 export function readyToStart(tasks: TaskInfo[], enabledSeats: readonly string[]): TaskInfo[] {
   const state = new Map(tasks.map((t) => [t.id, t.state]));
   // A seat is busy while it has a task in Working: a running process, or a handoff waiting for the user.
-  const busy = new Set(tasks.filter((t) => (t.running || t.state === "working") && t.seat).map((t) => t.seat));
+  // A task in Checking counts too: a failed check sends it straight back to the same seat.
+  const busy = new Set(tasks.filter((t) => (t.running || t.state === "working" || t.state === "checking") && t.seat).map((t) => t.seat));
   const out: TaskInfo[] = [];
   for (const t of [...tasks].sort((a, b) => a.id - b.id)) {
     if (!t.queued || t.state !== "todo" || t.running || t.seat === null) continue;

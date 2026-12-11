@@ -9,10 +9,13 @@ import {
   type PasteResultResponse,
   type RunEventsResponse,
   type StartTaskResponse,
+  type TaskChecksResponse,
+  type TaskInfo,
   type TaskRunsResponse,
 } from "../../shared/types.js";
 import { getRun, listRunEvents, listRuns } from "../db/runs.js";
 import { getTask } from "../db/tasks.js";
+import type { CheckLoop } from "../chair/check.js";
 import type { HandoffManager } from "../runs/handoffs.js";
 import { RunError } from "../runs/manager.js";
 import type { Starter } from "../runs/starter.js";
@@ -20,10 +23,44 @@ import type { Starter } from "../runs/starter.js";
 const id = z.coerce.number().int().positive();
 const startBody = z.object({ seat: z.enum(SEAT_IDS).optional() }).optional().default({});
 const pasteBody = z.object({ text: z.string() });
+const feedbackBody = z.object({ text: z.string() });
 const after = z.coerce.number().int().min(0).optional().default(0);
 
-export function runsApi(db: Database, runs: Starter, handoffs: HandoffManager): Hono {
+export function runsApi(db: Database, runs: Starter, handoffs: HandoffManager, checks?: CheckLoop): Hono {
   const api = new Hono();
+
+  // The check loop (Step 9): the check history, "Approve" (push and open the PR) and feedback for another round.
+  api.get("/tasks/:id/checks", (c) => {
+    const taskId = id.safeParse(c.req.param("id"));
+    if (!taskId.success || !getTask(db, taskId.data)) return c.json({ error: "No such task" }, 404);
+    return c.json<TaskChecksResponse>({ checks: checks?.checks(taskId.data) ?? [] });
+  });
+
+  api.post("/tasks/:id/approve", async (c) => {
+    const taskId = id.safeParse(c.req.param("id"));
+    if (!taskId.success || !getTask(db, taskId.data)) return c.json({ error: "No such task" }, 404);
+    if (!checks) return c.json({ error: "The check loop isn't running here" }, 400);
+    try {
+      return c.json<TaskInfo>(await checks.approve(taskId.data));
+    } catch (err) {
+      if (err instanceof RunError) return c.json({ error: err.message }, err.status);
+      throw err;
+    }
+  });
+
+  api.post("/tasks/:id/feedback", async (c) => {
+    const taskId = id.safeParse(c.req.param("id"));
+    if (!taskId.success || !getTask(db, taskId.data)) return c.json({ error: "No such task" }, 404);
+    if (!checks) return c.json({ error: "The check loop isn't running here" }, 400);
+    const body = feedbackBody.safeParse(await c.req.json().catch(() => null));
+    if (!body.success) return c.json({ error: "Write what should change first" }, 400);
+    try {
+      return c.json<TaskInfo>(checks.feedback(taskId.data, body.data.text), 202);
+    } catch (err) {
+      if (err instanceof RunError) return c.json({ error: err.message }, err.status);
+      throw err;
+    }
+  });
 
   api.post("/tasks/:id/start", async (c) => {
     const taskId = id.safeParse(c.req.param("id"));

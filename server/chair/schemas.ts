@@ -149,3 +149,23 @@ export function readFillAnswer(answer: string, enabled: readonly SeatId[], taskI
   const json = extractJson(answer);
   return json.ok ? checkFill(json.value, enabled, taskIds) : json;
 }
+
+/** What the Chair answers when it checks a run (A8). */
+export type CheckVerdict = { pass: boolean; problems: string[]; feedback_for_seat: string };
+
+export const checkSchema = z.object({
+  pass: z.boolean({ error: "pass must be true or false" }),
+  problems: z.array(text(1000, "each problem")).max(20, "Keep problems under 20").default([]).transform((l) => l.filter((p) => p.length > 0)),
+  feedback_for_seat: text(8000, "feedback_for_seat").default(""),
+});
+
+/** Reads the Chair's verdict out of its answer text. A fail must say what to fix. */
+export function readCheckAnswer(answer: string): Checked<CheckVerdict> {
+  const json = extractJson(answer);
+  if (!json.ok) return json;
+  const parsed = checkSchema.safeParse(json.value);
+  if (!parsed.success) return { ok: false, error: describeIssues(parsed.error) };
+  const v = parsed.data;
+  if (!v.pass && v.problems.length === 0 && !v.feedback_for_seat) return { ok: false, error: "A failed check needs problems or feedback_for_seat, so the seat knows what to fix." };
+  return { ok: true, value: v };
+}

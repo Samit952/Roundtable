@@ -4,6 +4,7 @@ import { Hono } from "hono";
 import { streamSSE } from "hono/streaming";
 import { z } from "zod";
 import {
+  CHECKERS,
   SEAT_IDS,
   STATE_LABELS,
   TASK_STATES,
@@ -47,6 +48,7 @@ const updateBody = z.object({
   dependsOn: dependsOn.optional(),
   state: z.enum(TASK_STATES).optional(),
   chairFills: z.boolean().optional(),
+  checker: z.enum(CHECKERS).nullable().optional(),
 });
 
 function firstIssue(err: z.ZodError): string {

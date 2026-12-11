@@ -91,6 +91,10 @@ const table: TableInfo = {
   chairSeat: "claude",
   maxRounds: 3,
   planModel: "haiku",
+  checkModel: "sonnet",
+  checkCommand: null,
+  installFirst: true,
+  checker: "chair",
   createdAt: "",
   seats: [
     { seat: "claude", role: "Website code", enabled: true },
@@ -116,6 +120,7 @@ function taskInfo(id: number, extra: Partial<TaskInfo> = {}): TaskInfo {
     chairFills: false,
     queued: true,
     planId: null,
+    checker: null,
     runId: null,
     running: false,
     createdAt: "",

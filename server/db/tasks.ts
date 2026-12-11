@@ -1,7 +1,7 @@
 // Queries for tasks and their dependencies (task_deps: "task_id waits for depends_on").
 import type { Database } from "better-sqlite3";
 import { AUTOMATIC_SEATS_SQL } from "./runs.js";
-import { SEAT_IDS, TASK_STATES, type SeatId, type TaskInfo, type TaskState } from "../../shared/types.js";
+import { SEAT_IDS, TASK_STATES, type Checker, type SeatId, type TaskInfo, type TaskState } from "../../shared/types.js";
 
 type TaskRow = {
   id: number;
@@ -18,6 +18,7 @@ type TaskRow = {
   chair_fills: number;
   queued: number;
   plan_id: number | null;
+  checker: string | null;
   run_id: number | null;
   running: number;
   created_at: string;
@@ -60,6 +61,7 @@ function toInfo(row: TaskRow, deps: number[]): TaskInfo {
     chairFills: row.chair_fills === 1,
     queued: row.queued === 1,
     planId: row.plan_id,
+    checker: row.checker === "chair" || row.checker === "me" ? row.checker : null,
     runId: row.run_id,
     running: row.running === 1,
     createdAt: row.created_at,
@@ -135,6 +137,7 @@ export type TaskPatch = {
   dependsOn?: number[] | undefined;
   state?: TaskState | undefined;
   chairFills?: boolean | undefined;
+  checker?: Checker | null | undefined;
 };
 
 /** Applies a patch (already validated) and bumps updated_at. Returns null if the task doesn't exist. */
@@ -153,6 +156,7 @@ export function updateTask(db: Database, id: number, patch: TaskPatch): TaskInfo
     if (patch.acceptance !== undefined) set("acceptance", JSON.stringify(patch.acceptance));
     if (patch.state !== undefined) set("state", patch.state);
     if (patch.chairFills !== undefined) set("chair_fills", patch.chairFills ? 1 : 0);
+    if (patch.checker !== undefined) set("checker", patch.checker);
     db.prepare(`UPDATE tasks SET ${sets.join(", ")} WHERE id = ?`).run(...values, id);
     if (patch.dependsOn !== undefined) setDeps(db, id, patch.dependsOn);
   })();

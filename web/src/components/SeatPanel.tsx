@@ -4,6 +4,7 @@ import { useQuery } from "@tanstack/react-query";
 import { SEAT_INFO, type SeatConfig, type SeatId, type TableInfo } from "../../../shared/types.ts";
 import { api } from "../api.ts";
 import { keys } from "../useTableEvents.ts";
+import { CheckSettings } from "./Checks.tsx";
 import { NotesFeed } from "./NotesFeed.tsx";
 import { seatStyle } from "./bits.tsx";
 
@@ -90,6 +91,10 @@ export function SeatPanel({ table }: { table: TableInfo }) {
         <section className="side-block" aria-labelledby="alerts-head">
           <h3 id="alerts-head">Alerts</h3>
           <p className="side-block__empty">No alerts. Usage warnings show here.</p>
+        </section>
+        <section className="side-block" aria-labelledby="checks-head">
+          <h3 id="checks-head">Checks</h3>
+          <CheckSettings key={table.id} table={table} />
         </section>
         <section className="side-block" aria-labelledby="notes-head">
           <h3 id="notes-head">Shared notes</h3>

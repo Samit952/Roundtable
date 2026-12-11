@@ -5,6 +5,7 @@ import { Hono } from "hono";
 import { z } from "zod";
 import {
   CHAIR_SEATS,
+  CHECKERS,
   CHECK_IDS,
   PLAN_MODELS,
   SEAT_IDS,
@@ -39,6 +40,11 @@ const cloneBody = z.object({ url: z.string().trim().min(1, "Paste a GitHub repo 
 const updateBody = z.object({
   chairSeat: z.enum(CHAIR_SEATS).optional(),
   planModel: z.enum(PLAN_MODELS).optional(),
+  checkModel: z.enum(PLAN_MODELS).optional(),
+  checkCommand: z.string().trim().max(300, "Keep the check command under 300 characters").refine((c) => !/[\r\n\0]/.test(c), "The check command must be one line").nullable().optional(),
+  installFirst: z.boolean().optional(),
+  checker: z.enum(CHECKERS).optional(),
+  maxRounds: z.number().int().min(1, "At least 1 round").max(10, "At most 10 rounds").optional(),
   seats: z
     .array(z.object({ seat: z.enum(SEAT_IDS), role: z.string().trim().max(200), enabled: z.boolean() }))
     .max(SEAT_IDS.length)

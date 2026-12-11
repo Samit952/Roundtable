@@ -18,6 +18,7 @@ import { useCreateTask, useStartTask, useStopTask, useUpdateTask } from "../task
 import { useChat, useFill } from "../chairMutations.ts";
 import { navigate, planUrl } from "../router.ts";
 import { ChairFillsTag, SeatBadge, StateChip, formatTime, queuedText, roundText, waitingOnYou } from "./bits.tsx";
+import { CheckHistory, CheckPanel } from "./Checks.tsx";
 import { RunHistory, useTaskRuns } from "./RunHistory.tsx";
 import { TaskForm, seatOptionText, type TaskDraft } from "./TaskForm.tsx";
 
@@ -187,12 +188,11 @@ function TaskView({ table, tasks, task, onClose, onSelect }: { table: TableInfo;
           </p>
         </div>
       )}
-      {task.state === "needs_you" && lastRun?.status === "finished" && !lastRun.error && (
-        <p className="notice notice--ask">
-          {SEAT_INFO[lastRun.seat].mode === "handoff"
-            ? `The answer from ${SEAT_INFO[lastRun.seat].name} is saved. Read it under Runs, then move the task on or start it again.`
-            : `${SEAT_INFO[lastRun.seat].name} finished. Look over the changes${lastRun.branch ? ` on ${lastRun.branch}` : ""}, then move the task on or start it again.`}
-        </p>
+      {task.state === "checking" && (
+        <div className="notice run-bar">
+          <p className="run-bar__text">Checking the work: the check command, then the {task.checker === "me" || (task.checker === null && table.checker === "me") ? "hand-over to you" : "Chair"}. The log under Runs shows each step.</p>
+          <StopCheck table={table} task={task} />
+        </div>
       )}
       {queued && <p className="notice">{queued}</p>}
       {task.chairFills && task.state === "todo" && !task.running && <FillAsk table={table} task={task} />}
@@ -238,6 +238,8 @@ function TaskView({ table, tasks, task, onClose, onSelect }: { table: TableInfo;
           </dl>
         </section>
       )}
+
+      {(task.state === "needs_you" || task.state === "review") && task.runId !== null && <CheckPanel table={table} task={task} />}
 
       {waiting && task.seat && SEAT_INFO[task.seat].mode === "handoff" && <HandoffPanel table={table} task={task} />}
       {waiting && task.seat && SEAT_INFO[task.seat].mode === "hands-on" && <AppPanel table={table} task={task} />}
@@ -344,6 +346,8 @@ function TaskView({ table, tasks, task, onClose, onSelect }: { table: TableInfo;
           <p className="drawer__empty">{task.state === "done" ? "Done is the end of the line." : "Start, above, is the way on from here."}</p>
         )}
       </section>
+
+      <CheckHistory table={table} task={task} />
 
       <section className="task-view__part" aria-labelledby="tv-runs">
         <h3 id="tv-runs">Runs</h3>
@@ -473,6 +477,23 @@ function useRefreshTask(table: TableInfo, taskId: number) {
     void qc.invalidateQueries({ queryKey: keys.tasks(table.id) });
     void qc.invalidateQueries({ queryKey: keys.runs(taskId) });
   };
+}
+
+/** Stops a check that is going (the check command or the Chair's call). The task goes to Failed. */
+function StopCheck({ table, task }: { table: TableInfo; task: TaskInfo }) {
+  const stop = useStopTask(table, task.id);
+  return (
+    <span className="action-slot">
+      <button type="button" className="btn btn--danger btn--small" disabled={stop.isPending} onClick={() => stop.mutate()}>
+        {stop.isPending ? "Stopping" : "Stop the check"}
+      </button>
+      {stop.error && (
+        <span className="inline-error" role="alert">
+          {message(stop.error)}
+        </span>
+      )}
+    </span>
+  );
 }
 
 function CancelWaiting({ table, task }: { table: TableInfo; task: TaskInfo }) {

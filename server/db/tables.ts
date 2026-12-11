@@ -1,6 +1,6 @@
 // Queries for tables (connected projects) and their seats.
 import type { Database } from "better-sqlite3";
-import { CHAIR_SEATS, SEAT_IDS, SEAT_INFO, type ChairSeat, type PlanModel, type SeatConfig, type SeatId, type TableInfo } from "../../shared/types.js";
+import { CHAIR_SEATS, SEAT_IDS, SEAT_INFO, type ChairSeat, type Checker, type PlanModel, type SeatConfig, type SeatId, type TableInfo } from "../../shared/types.js";
 import type { RepoInfo } from "../git/repo.js";
 
 type TableRow = {
@@ -12,6 +12,10 @@ type TableRow = {
   chair_seat: string;
   max_rounds: number;
   plan_model: string;
+  check_model: string;
+  check_command: string | null;
+  install_first: number;
+  checker: string;
   created_at: string;
 };
 type SeatRow = { seat: string; role: string; enabled: number };
@@ -39,6 +43,10 @@ function toInfo(db: Database, row: TableRow): TableInfo {
     chairSeat: isChair(row.chair_seat) ? row.chair_seat : "claude",
     maxRounds: row.max_rounds,
     planModel: row.plan_model,
+    checkModel: row.check_model,
+    checkCommand: row.check_command?.trim() ? row.check_command.trim() : null,
+    installFirst: row.install_first === 1,
+    checker: row.checker === "me" ? "me" : "chair",
     createdAt: row.created_at,
     seats: seatsFor(db, row.id),
   };
@@ -89,12 +97,26 @@ export function createTable(db: Database, repo: RepoInfo, name: string): { table
 export function updateTable(
   db: Database,
   id: number,
-  patch: { chairSeat?: ChairSeat | undefined; seats?: SeatConfig[] | undefined; planModel?: PlanModel | undefined },
+  patch: {
+    chairSeat?: ChairSeat | undefined;
+    seats?: SeatConfig[] | undefined;
+    planModel?: PlanModel | undefined;
+    checkModel?: PlanModel | undefined;
+    checkCommand?: string | null | undefined;
+    installFirst?: boolean | undefined;
+    checker?: Checker | undefined;
+    maxRounds?: number | undefined;
+  },
 ): TableInfo | null {
   if (!getTable(db, id)) return null;
   db.transaction(() => {
     if (patch.chairSeat) db.prepare("UPDATE tables SET chair_seat = ? WHERE id = ?").run(patch.chairSeat, id);
     if (patch.planModel) db.prepare("UPDATE tables SET plan_model = ? WHERE id = ?").run(patch.planModel, id);
+    if (patch.checkModel) db.prepare("UPDATE tables SET check_model = ? WHERE id = ?").run(patch.checkModel, id);
+    if (patch.checkCommand !== undefined) db.prepare("UPDATE tables SET check_command = ? WHERE id = ?").run(patch.checkCommand?.trim() || null, id);
+    if (patch.installFirst !== undefined) db.prepare("UPDATE tables SET install_first = ? WHERE id = ?").run(patch.installFirst ? 1 : 0, id);
+    if (patch.checker) db.prepare("UPDATE tables SET checker = ? WHERE id = ?").run(patch.checker, id);
+    if (patch.maxRounds !== undefined) db.prepare("UPDATE tables SET max_rounds = ? WHERE id = ?").run(patch.maxRounds, id);
     if (patch.seats) {
       const upd = db.prepare("UPDATE seats SET role = ?, enabled = ? WHERE table_id = ? AND seat = ?");
       for (const s of patch.seats) upd.run(s.role, s.enabled ? 1 : 0, id, s.seat satisfies SeatId);
