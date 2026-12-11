@@ -23,6 +23,7 @@ vi.setConfig({ testTimeout: 30_000 });
 const here = path.dirname(fileURLToPath(import.meta.url));
 const fakeClaude = path.join(here, "..", "seats", "fixtures", "fake-claude.mjs");
 const fixture = path.join(here, "..", "seats", "fixtures", "claude-add-line.jsonl");
+const agyFixture = path.join(here, "..", "seats", "fixtures", "agy-add-line.jsonl");
 
 function git(cwd: string, ...args: string[]): string {
   const r = spawnSync("git", args, { cwd, encoding: "utf8" });
@@ -39,6 +40,7 @@ let mode = "replay";
 const runs = new RunManager(db, bus, {
   dataDir,
   findClaude: () => ({ file: process.execPath, prefixArgs: [fakeClaude, fixture, mode] }),
+  findAgy: () => ({ file: process.execPath, prefixArgs: [fakeClaude, agyFixture, mode] }),
   publishDelayMs: 5,
 });
 let tableId = 0;
@@ -200,8 +202,8 @@ describe("RunManager with Claude Code", () => {
   });
 
   it("refuses what it can't start", () => {
-    const agy = newTask("Video", "agy");
-    expect(() => runs.start(agy.id)).toThrow(/can't start the Antigravity CLI/);
+    const research = newTask("Research", "gemini-app");
+    expect(() => runs.start(research.id)).toThrow(/can't start the Gemini app/);
     const checking = newTask("Already checked");
     updateTask(db, checking.id, { state: "working" });
     expect(() => runs.start(checking.id)).toThrow(RunError);
@@ -216,6 +218,81 @@ describe("RunManager with Claude Code", () => {
     expect(getRun(db, run.id)).toMatchObject({ status: "interrupted", error: expect.stringContaining("Roundtable stopped") });
     expect(getTask(db, task.id)?.state).toBe("failed");
     expect(runs.recover()).toBe(0);
+  });
+});
+
+describe("RunManager with the Antigravity CLI", () => {
+  it("runs a task with the settings file, the fixed prompt and the conversation id, and commits on the rt/ branch", async () => {
+    mode = "replay";
+    const task = newTask("Add an agy line", "agy");
+    const { run } = runs.start(task.id);
+    await runs.whenDone(task.id);
+
+    expect(getTask(db, task.id)).toMatchObject({ state: "needs_you", running: false });
+    const finished = getRun(db, run.id) as RunInfo;
+    expect(finished).toMatchObject({
+      status: "finished",
+      exitCode: 0,
+      seat: "agy",
+      sessionId: "b488e917-0533-41fc-9924-87dbda66650c",
+      files: [{ status: "M", path: "README.md" }],
+      error: null,
+      note: expect.stringContaining("Hello from agy"),
+    });
+
+    const wt = path.join(dataDir, "worktrees", String(tableId), `task-${task.id}`);
+    const seenArgs = JSON.parse(readFileSync(path.join(wt, ".roundtable", "seen.json"), "utf8")) as { args: string[]; taskFile: boolean; contextFile: boolean };
+    expect(seenArgs.taskFile && seenArgs.contextFile).toBe(true);
+    expect(seenArgs.args.slice(0, 2)).toEqual(["-p", FIXED_PROMPT]);
+    expect(seenArgs.args).toEqual(
+      expect.arrayContaining(["--output-format", "stream-json", "--mode", "accept-edits", "--settings", ".roundtable/agy-settings.json"]),
+    );
+    expect(seenArgs.args).not.toContain("--dangerously-skip-permissions");
+
+    // The scoped permissions are in the worktree's settings file, which stays out of git.
+    const settings = JSON.parse(readFileSync(path.join(wt, ".roundtable", "agy-settings.json"), "utf8")) as { permissions: { allow: string[]; deny: string[] } };
+    expect(settings.permissions.allow).toContain("command(regex:git( .*)?)");
+    expect(settings.permissions.deny).toContain("command(regex:git push( .*)?)");
+    expect(git(repo, "show", "--name-only", "--format=", getTask(db, task.id)?.branch ?? "")).toBe("README.md");
+    expect(git(repo, "log", "-1", "--format=%s", getTask(db, task.id)?.branch ?? "")).toBe(`rt(agy): Add an agy line`);
+    expect(git(repo, "status", "--porcelain")).toBe("");
+
+    const kinds = events(run.id).map((e) => e.kind);
+    expect(kinds).toEqual(expect.arrayContaining(["session", "tool", "tool_result", "text", "result", "note", "stderr"]));
+    expect(latestNotes(db, tableId).at(-1)).toMatchObject({ seat: "agy", taskId: task.id });
+  });
+
+  it("only passes --dangerously-skip-permissions when the table has opted in", async () => {
+    mode = "replay";
+    db.prepare("UPDATE tables SET skip_permissions = 1 WHERE id = ?").run(tableId);
+    try {
+      const task = newTask("Opted in", "agy");
+      runs.start(task.id);
+      await runs.whenDone(task.id);
+      const wt = path.join(dataDir, "worktrees", String(tableId), `task-${task.id}`);
+      const seenArgs = JSON.parse(readFileSync(path.join(wt, ".roundtable", "seen.json"), "utf8")) as { args: string[] };
+      expect(seenArgs.args).toContain("--dangerously-skip-permissions");
+    } finally {
+      db.prepare("UPDATE tables SET skip_permissions = 0 WHERE id = ?").run(tableId);
+    }
+  });
+
+  it("marks the task Failed when the Antigravity CLI reports an error, and stops it on request", async () => {
+    mode = "fail";
+    const doomed = newTask("Doomed agy", "agy");
+    const { run } = runs.start(doomed.id);
+    await runs.whenDone(doomed.id);
+    expect(getRun(db, run.id)).toMatchObject({ status: "failed", exitCode: 1, error: expect.stringContaining("Something broke") });
+    expect(getTask(db, doomed.id)?.state).toBe("failed");
+
+    mode = "hang";
+    const long = newTask("Long agy job", "agy");
+    const started = runs.start(long.id);
+    await waitFor(() => events(started.run.id).some((e) => e.kind === "session"));
+    expect(runs.stop(long.id)).toBe(true);
+    await runs.whenDone(long.id);
+    expect(getRun(db, started.run.id)?.status).toBe("stopped");
+    expect(getTask(db, long.id)?.state).toBe("failed");
   });
 });
 
@@ -237,16 +314,16 @@ describe("runs API", () => {
     await runs.whenDone(made.json.id);
     expect(getTask(db, made.json.id)?.state).toBe("needs_you");
 
-    const agy = await call<TaskInfo & { startError?: string }>("POST", "/tasks", { tableId, title: "A reel", seat: "agy", start: true });
-    expect(agy.status).toBe(201);
-    expect(agy.json.state).toBe("todo");
-    expect(agy.json.startError).toMatch(/Antigravity CLI/);
+    const handoff = await call<TaskInfo & { startError?: string }>("POST", "/tasks", { tableId, title: "Captions", seat: "gemini-app", start: true });
+    expect(handoff.status).toBe(201);
+    expect(handoff.json.state).toBe("todo");
+    expect(handoff.json.startError).toMatch(/Gemini app/);
   });
 
   it("starts, guards and stops a run, and serves its log", async () => {
     mode = "hang";
     const task = newTask("Over the API", null);
-    expect((await call("POST", `/tasks/${task.id}/start`, { seat: "agy" })).status).toBe(400);
+    expect((await call("POST", `/tasks/${task.id}/start`, { seat: "gemini-app" })).status).toBe(400);
     const started = await call<{ task: TaskInfo; run: RunInfo }>("POST", `/tasks/${task.id}/start`, { seat: "claude" });
     expect(started.status).toBe(202);
     expect((await call("POST", `/tasks/${task.id}/start`)).status).toBe(409);

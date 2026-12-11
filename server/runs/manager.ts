@@ -1,4 +1,4 @@
-// Runs a task with an automatic seat (Step 4: Claude Code), from worktree to
+// Runs a task with an automatic seat (Claude Code, the Antigravity CLI), from worktree to
 // commit, and streams its log. One run per task at a time; several tasks can
 // run at once, each in its own worktree.
 import type { ChildProcess } from "node:child_process";
@@ -11,6 +11,7 @@ import {
   type RunEventData,
   type RunInfo,
   type SeatId,
+  type StartableSeat,
   type TaskInfo,
 } from "../../shared/types.js";
 import {
@@ -35,7 +36,9 @@ import { getTable } from "../db/tables.js";
 import { getTask, listTasks } from "../db/tasks.js";
 import type { EventBus } from "../events.js";
 import { changedFiles, commitLeftovers, commitsAhead, headSha, prepareWorktree, writeRoundtableFile } from "../git/worktrees.js";
-import { ClaudeStreamParser, LineSplitter, clip, extractForTheTeam } from "../seats/claude-stream.js";
+import { AGY_SETTINGS_FILE, agyArgs, agySettings, findAgy, spawnAgy } from "../seats/agy.js";
+import { AgyStreamParser } from "../seats/agy-stream.js";
+import { ClaudeStreamParser, LineSplitter, clip, extractForTheTeam, type SeatResult } from "../seats/claude-stream.js";
 import { claudeArgs, findClaude, spawnClaude, type SeatCommand } from "../seats/claude.js";
 import { redactSecrets } from "../secrets.js";
 import { killTree } from "../system/which.js";
@@ -54,6 +57,8 @@ export type RunManagerOptions = {
   dataDir: string;
   /** Finds the claude program. Tests swap in node + a replay script. */
   findClaude?: () => SeatCommand | null;
+  /** Finds the agy program. Tests swap in node + a replay script. */
+  findAgy?: () => SeatCommand | null;
   /** How long to gather log events before telling the page (ms). */
   publishDelayMs?: number;
 };
@@ -67,6 +72,25 @@ type Active = {
   done: Promise<void>;
 };
 
+/** What the manager needs from a seat's output parser (Claude's and agy's both fit). */
+interface SeatParser {
+  push(chunk: string): RunEventData[];
+  end(): RunEventData[];
+  readonly result: SeatResult | null;
+  readonly lastText: string | null;
+}
+
+/** Everything that differs between the automatic seats. */
+type SeatDriver = {
+  name: string;
+  find: () => SeatCommand | null;
+  parser: () => SeatParser;
+  /** Writes seat-specific files into the worktree's .roundtable folder before the run. */
+  prepare: (worktree: string, o: { checkCommand: string | null }) => void;
+  args: (o: { checkCommand: string | null; skipPermissions: boolean }) => string[];
+  spawn: (cmd: SeatCommand, args: string[], cwd: string) => ChildProcess;
+};
+
 /** stderr lines kept per run; a runaway program can't flood the log. */
 const MAX_STDERR_LINES = 200;
 
@@ -74,14 +98,31 @@ export class RunManager {
   private readonly active = new Map<number, Active>();
   private readonly tableLocks = new Map<number, Promise<unknown>>();
   private readonly publishTimers = new Map<number, NodeJS.Timeout>();
-  private readonly findClaude: () => SeatCommand | null;
+  private readonly drivers: Record<StartableSeat, SeatDriver>;
 
   constructor(
     private readonly db: Database,
     private readonly bus: EventBus,
     private readonly opts: RunManagerOptions,
   ) {
-    this.findClaude = opts.findClaude ?? findClaude;
+    this.drivers = {
+      claude: {
+        name: SEAT_INFO.claude.name,
+        find: opts.findClaude ?? findClaude,
+        parser: () => new ClaudeStreamParser(),
+        prepare: () => undefined,
+        args: ({ checkCommand }) => claudeArgs({ checkCommand }),
+        spawn: spawnClaude,
+      },
+      agy: {
+        name: SEAT_INFO.agy.name,
+        find: opts.findAgy ?? findAgy,
+        parser: () => new AgyStreamParser(),
+        prepare: (worktree, { checkCommand }) => writeRoundtableFile(worktree, AGY_SETTINGS_FILE, agySettings(checkCommand)),
+        args: ({ skipPermissions }) => agyArgs({ skipPermissions }),
+        spawn: spawnAgy,
+      },
+    };
   }
 
   isActive(taskId: number): boolean {
@@ -107,8 +148,7 @@ export class RunManager {
     const seat = task.seat ?? pickedSeat ?? null;
     if (seat === null) throw new RunError("Pick a seat before the task can start", 400);
     if (!canStartSeat(seat)) {
-      const when = SEAT_INFO[seat].mode === "automatic" ? "Its runs come in Step 6" : "Hand-off and hands-on seats come in Step 7";
-      throw new RunError(`Roundtable can't start the ${SEAT_INFO[seat].name} seat by itself yet. ${when}; the task waits in To do.`, 400);
+      throw new RunError(`Roundtable can't start the ${SEAT_INFO[seat].name} seat by itself yet. Hand-off and hands-on seats come in Step 7; the task waits in To do.`, 400);
     }
     if (!table.seats.find((s) => s.seat === seat)?.enabled) throw new RunError("That seat is turned off at this table", 400);
     if (!(STARTABLE_STATES as readonly string[]).includes(task.state)) {
@@ -172,8 +212,9 @@ export class RunManager {
 
   // ---- internals ----
 
-  private async execute(entry: Active, seat: SeatId): Promise<void> {
+  private async execute(entry: Active, seat: StartableSeat): Promise<void> {
     const { taskId, tableId, runId } = entry;
+    const driver = this.drivers[seat];
     try {
       const task = getTask(this.db, taskId);
       const table = getTable(this.db, tableId);
@@ -203,9 +244,11 @@ export class RunManager {
       writeRoundtableFile(wt.path, "CONTEXT.md", contextMarkdown({ table, taskId, notes: latestNotes(this.db, tableId), busy }));
       this.log(entry, { kind: "status", text: "Wrote .roundtable/TASK.md and CONTEXT.md." });
 
-      const cmd = this.findClaude();
-      if (!cmd) throw new Error("Claude Code isn't installed, or Roundtable can't find it. Check the setup list on the welcome page.");
-      const { exitCode, parser, stderrTail } = await this.runClaude(entry, cmd, wt.path, this.checkCommand(tableId));
+      const cmd = driver.find();
+      if (!cmd) throw new Error(`${driver.name} isn't installed, or Roundtable can't find it. Check the setup list on the welcome page.`);
+      const settings = this.tableSettings(tableId);
+      driver.prepare(wt.path, { checkCommand: settings.checkCommand });
+      const { exitCode, parser, stderrTail } = await this.runSeat(entry, driver, cmd, wt.path, settings);
       if (entry.stopped) return this.endStopped(entry);
       const result = parser.result;
 
@@ -237,10 +280,10 @@ export class RunManager {
         const said = result && !result.ok && result.text ? ` It said: ${clip(redactSecrets(result.text), 400)}` : "";
         const tail = !result && stderrTail ? ` Last output: ${stderrTail}` : "";
         const why = !result
-          ? `Claude Code ended without finishing (exit code ${exitCode ?? "none"}).${tail}`
+          ? `${driver.name} ended without finishing (exit code ${exitCode ?? "none"}).${tail}`
           : result.ok
-            ? `Claude Code exited with code ${exitCode ?? "none"}.`
-            : `Claude Code reported an error (${result.subtype}).${said}`;
+            ? `${driver.name} exited with code ${exitCode ?? "none"}.`
+            : `${driver.name} reported an error (${result.subtype}).${said}`;
         this.fail(entry, why);
         endRun(this.db, runId, { status: "failed", exitCode, summary });
         moveTaskIf(this.db, taskId, "working", "failed");
@@ -275,22 +318,23 @@ export class RunManager {
     this.log(entry, { kind: "status", text: `${changed}${commits}` });
   }
 
-  /** Spawns claude, streams its output into the log, and resolves with its exit code. */
-  private runClaude(
+  /** Spawns the seat's program, streams its output into the log, and resolves with its exit code. */
+  private runSeat(
     entry: Active,
+    driver: SeatDriver,
     cmd: SeatCommand,
     cwd: string,
-    checkCommand: string | null,
-  ): Promise<{ exitCode: number | null; parser: ClaudeStreamParser; stderrTail: string }> {
-    const parser = new ClaudeStreamParser();
+    settings: { checkCommand: string | null; skipPermissions: boolean },
+  ): Promise<{ exitCode: number | null; parser: SeatParser; stderrTail: string }> {
+    const parser = driver.parser();
     const lastErr: string[] = [];
     return new Promise((done) => {
       const resolve = (exitCode: number | null) => done({ exitCode, parser, stderrTail: clip(lastErr.join(" "), 400) });
       let child: ChildProcess;
       try {
-        child = spawnClaude(cmd, claudeArgs({ checkCommand }), cwd);
+        child = driver.spawn(cmd, driver.args(settings), cwd);
       } catch (err) {
-        this.fail(entry, `Couldn't start Claude Code: ${(err as Error).message}`);
+        this.fail(entry, `Couldn't start ${driver.name}: ${(err as Error).message}`);
         resolve(null);
         return;
       }
@@ -322,7 +366,7 @@ export class RunManager {
 
       let settled = false;
       child.on("error", (err) => {
-        this.fail(entry, `Claude Code failed to run: ${err.message}`);
+        this.fail(entry, `${driver.name} failed to run: ${err.message}`);
         if (!settled) {
           settled = true;
           resolve(null);
@@ -347,9 +391,12 @@ export class RunManager {
     this.log(entry, { kind: "status", text: "Stopped. The worktree keeps what was done so far; starting again works in the same folder." });
   }
 
-  private checkCommand(tableId: number): string | null {
-    const row = this.db.prepare("SELECT check_command FROM tables WHERE id = ?").get(tableId) as { check_command: string | null } | undefined;
-    return row?.check_command ?? null;
+  /** The table's check command, and its "skip all permission prompts" opt-in (A14 rule 5; only agy reads it so far). */
+  private tableSettings(tableId: number): { checkCommand: string | null; skipPermissions: boolean } {
+    const row = this.db.prepare("SELECT check_command, skip_permissions FROM tables WHERE id = ?").get(tableId) as
+      | { check_command: string | null; skip_permissions: number }
+      | undefined;
+    return { checkCommand: row?.check_command ?? null, skipPermissions: row?.skip_permissions === 1 };
   }
 
   /** Git setup for one table runs one at a time (worktree add takes repo-wide locks). */

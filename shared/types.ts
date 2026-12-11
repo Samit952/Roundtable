@@ -220,8 +220,8 @@ export type ServerEvent =
 
 // ---- Runs (Step 4) ----
 
-/** Seats Roundtable can start by itself today. agy joins in Step 6. */
-export const STARTABLE_SEATS = ["claude"] as const satisfies readonly SeatId[];
+/** Seats Roundtable can start by itself today (the automatic seats). */
+export const STARTABLE_SEATS = ["claude", "agy"] as const satisfies readonly SeatId[];
 export type StartableSeat = (typeof STARTABLE_SEATS)[number];
 
 export function canStartSeat(seat: SeatId | null): seat is StartableSeat {

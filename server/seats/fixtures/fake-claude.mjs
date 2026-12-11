@@ -1,4 +1,4 @@
-// Stands in for `claude` in tests, so a run can be tested end to end without
+// Stands in for `claude` and `agy` in tests (the fixture says which), so a run can be tested end to end without
 // spending any usage. Usage: node fake-claude.mjs <fixture.jsonl> <mode> ...claude args
 //   replay  append a line to README.md, print the recorded output, exit 0
 //   hang    print the first recorded line, then wait to be killed
@@ -29,6 +29,10 @@ if (mode === "replay") {
   setInterval(() => {}, 1000);
 } else {
   process.stdout.write(`${lines[0]}\n`);
-  process.stdout.write(`${JSON.stringify({ type: "result", subtype: "error_during_execution", is_error: true, result: "Something broke", num_turns: 1 })}\n`);
+  const agy = JSON.parse(lines[0]).event !== undefined;
+  const failure = agy
+    ? { event: "result", result: { status: "ERROR", response: "", error: "Something broke", num_turns: 1 } }
+    : { type: "result", subtype: "error_during_execution", is_error: true, result: "Something broke", num_turns: 1 };
+  process.stdout.write(`${JSON.stringify(failure)}\n`);
   process.exit(1);
 }
