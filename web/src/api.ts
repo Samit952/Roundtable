@@ -1,5 +1,8 @@
 // Small fetch wrapper for the Roundtable API. The session token rides in the cookie.
 import type {
+  ApprovePlanResponse,
+  ChatReply,
+  ChatResponse,
   CheckId,
   CheckItem,
   ChecksResponse,
@@ -11,7 +14,10 @@ import type {
   NotesResponse,
   RunInfo,
   TaskRunsResponse,
+  FillPlan,
   PickFolderResponse,
+  Plan,
+  PlanInfo,
   RunEvent,
   RunEventsResponse,
   StartTaskRequest,
@@ -73,5 +79,10 @@ export const api = {
   runEvents: (runId: number, after: number) =>
     request<RunEventsResponse>("GET", `/runs/${runId}/events?after=${after}`).then((r): RunEvent[] => r.events),
   usage: () => request<UsageResponse>("GET", "/usage"),
+  chat: (tableId: number) => request<ChatResponse>("GET", `/chat?tableId=${tableId}`),
+  sendChat: (tableId: number, text: string) => request<ChatReply>("POST", "/chat", { tableId, text }),
+  fill: (tableId: number, taskIds?: number[]) => request<{ plan: PlanInfo }>("POST", "/plans/fill", taskIds ? { tableId, taskIds } : { tableId }),
+  approvePlan: (id: number, draft?: Plan | FillPlan) => request<ApprovePlanResponse>("POST", `/plans/${id}/approve`, draft ? { draft } : {}),
+  cancelPlan: (id: number) => request<PlanInfo>("POST", `/plans/${id}/cancel`),
   pickFolder: () => request<PickFolderResponse>("POST", "/system/pick-folder").then((r) => r.path),
 };

@@ -62,6 +62,11 @@ describe("cmd.exe quoting", () => {
     expect(quoteCmdArg("C:\\dir\\")).toBe('^"C:\\dir\\\\^"');
   });
 
+  it("keeps an empty argument as an empty pair of quotes (--tools \"\")", () => {
+    expect(quoteCmdArg("")).toBe('^"^"');
+    expect(buildCmdLine("C:\\x\\claude.cmd", ["--tools", "", "-p"])).toBe('""C:\\x\\claude.cmd" ^"--tools^" ^"^" ^"-p^""');
+  });
+
   it("refuses quotes and line breaks", () => {
     expect(() => quoteCmdArg('say "hi"')).toThrow();
     expect(() => quoteCmdArg("a\nb")).toThrow();
@@ -82,7 +87,7 @@ describe.skipIf(!isWin)("spawning a real .cmd (Windows)", () => {
   afterAll(() => rmSync(dir, { recursive: true, force: true }));
 
   it("passes arguments with spaces and cmd specials through unchanged", async () => {
-    const args = ["plain", "has space", "C:\\Claude For Fun\\x", "a&b|c", "100%", "%PATH%", "(x)", "<y>", "^z", "trail\\"];
+    const args = ["plain", "", "has space", "C:\\Claude For Fun\\x", "a&b|c", "100%", "%PATH%", "(x)", "<y>", "^z", "trail\\"];
     const r = await runProgram(path.join(dir, "echo-args.cmd"), args);
     expect(r.error).toBeUndefined();
     expect(r.code).toBe(0);

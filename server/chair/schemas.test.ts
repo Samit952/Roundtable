@@ -1,0 +1,183 @@
+import { describe, expect, it } from "vitest";
+import type { SeatId, TableInfo, TaskInfo } from "../../shared/types.js";
+import { readyToStart } from "./dispatcher.js";
+import { fillPrompt, planPrompt, type ChairContext } from "./prompts.js";
+import { checkFill, checkPlan, extractJson, findLoop, readPlanAnswer } from "./schemas.js";
+
+const ON: SeatId[] = ["claude", "agy", "agy-app", "gemini-app"];
+
+const task = (key: string, extra: Record<string, unknown> = {}) => ({
+  key,
+  title: `Task ${key}`,
+  details: "Do it",
+  seat: "claude",
+  why_this_seat: "Code",
+  acceptance: ["It works"],
+  depends_on: [],
+  ...extra,
+});
+
+describe("reading the Chair's answer", () => {
+  it("takes plain JSON, a ```json fence, or JSON after a line of prose", () => {
+    const plan = { summary: "Two things", tasks: [task("t1")] };
+    const json = JSON.stringify(plan);
+    for (const answer of [json, "```json\n" + json + "\n```", `Here is the plan:\n${json}\nHope it helps.`]) {
+      const read = readPlanAnswer(answer, ON);
+      expect(read.ok).toBe(true);
+    }
+  });
+
+  it("says what is wrong with an answer that isn't JSON", () => {
+    expect(extractJson("I can't plan that.")).toEqual({ ok: false, error: "The answer has no JSON object in it." });
+    const broken = extractJson("{ summary: nope }");
+    expect(broken.ok).toBe(false);
+    if (!broken.ok) expect(broken.error).toMatch(/doesn't parse/);
+  });
+
+  it("fills in what the Chair may leave out, and drops empty criteria", () => {
+    const read = checkPlan({ tasks: [{ key: "t1", title: " Add a footer link ", seat: "claude", acceptance: ["Works", "  "] }] }, ON);
+    expect(read).toEqual({
+      ok: true,
+      value: { summary: "", tasks: [{ key: "t1", title: "Add a footer link", details: "", seat: "claude", why_this_seat: "", acceptance: ["Works"], depends_on: [] }] },
+    });
+  });
+});
+
+describe("plan rules", () => {
+  const problem = (raw: unknown, enabled = ON) => {
+    const r = checkPlan(raw, enabled);
+    return r.ok ? null : r.error;
+  };
+
+  it("needs at least one task and a known seat", () => {
+    expect(problem({ summary: "x", tasks: [] })).toMatch(/at least one task/);
+    expect(problem({ tasks: [task("t1", { seat: "codex" })] })).toMatch(/seat must be one of/);
+    expect(problem({ tasks: [task("t1", { title: "" })] })).toMatch(/needs a title/);
+  });
+
+  it("refuses shared keys, unknown or self dependencies, and loops", () => {
+    expect(problem({ tasks: [task("t1"), task("t1")] })).toMatch(/share the key "t1"/);
+    expect(problem({ tasks: [task("t1", { depends_on: ["t9"] })] })).toMatch(/waits for "t9"/);
+    expect(problem({ tasks: [task("t1", { depends_on: ["t1"] })] })).toMatch(/can't wait for itself/);
+    expect(problem({ tasks: [task("t1", { depends_on: ["t2"] }), task("t2", { depends_on: ["t1"] })] })).toMatch(/loop: t1 → t2 → t1/);
+    expect(problem({ tasks: [task("t1"), task("t2", { depends_on: ["t1"] }), task("t3", { depends_on: ["t1", "t2"] })] })).toBeNull();
+  });
+
+  it("refuses seats that are turned off at the table", () => {
+    expect(problem({ tasks: [task("t1", { seat: "chatgpt" })] })).toMatch(/turned off.*chatgpt \(ChatGPT\)/);
+  });
+
+  it("finds loops in longer chains", () => {
+    expect(findLoop([{ key: "a", depends_on: ["b"] }, { key: "b", depends_on: ["c"] }, { key: "c", depends_on: ["a"] }])).toEqual(["a", "b", "c", "a"]);
+    expect(findLoop([{ key: "a", depends_on: [] }, { key: "b", depends_on: ["a"] }])).toBeNull();
+  });
+
+  it("fill answers must cover only the tasks asked about, once each", () => {
+    const fill = (ids: number[]) => ({ summary: "", tasks: ids.map((id) => ({ id, title: "T", seat: "claude" })) });
+    expect(checkFill(fill([4, 7]), ON, [4, 7]).ok).toBe(true);
+    const extra = checkFill(fill([4, 9]), ON, [4, 7]);
+    expect(extra.ok ? null : extra.error).toMatch(/Not these: #9/);
+    const twice = checkFill(fill([4, 4]), ON, [4, 7]);
+    expect(twice.ok ? null : twice.error).toMatch(/once/);
+  });
+});
+
+const table: TableInfo = {
+  id: 1,
+  name: "AI News",
+  path: "C:\\code\\ai-news",
+  githubRepo: "someone/ai-news",
+  baseBranch: "main",
+  chairSeat: "claude",
+  maxRounds: 3,
+  planModel: "haiku",
+  createdAt: "",
+  seats: [
+    { seat: "claude", role: "Website code", enabled: true },
+    { seat: "gemini-app", role: "Research, captions", enabled: true },
+    { seat: "chatgpt", role: "Odd jobs", enabled: false },
+  ],
+};
+
+function taskInfo(id: number, extra: Partial<TaskInfo> = {}): TaskInfo {
+  return {
+    id,
+    tableId: 1,
+    title: `Task ${id}`,
+    details: "",
+    seat: "claude",
+    whyThisSeat: null,
+    state: "todo",
+    acceptance: [],
+    dependsOn: [],
+    round: 0,
+    branch: null,
+    prUrl: null,
+    chairFills: false,
+    queued: true,
+    planId: null,
+    runId: null,
+    running: false,
+    createdAt: "",
+    updatedAt: "",
+    ...extra,
+  };
+}
+
+describe("the Chair's request", () => {
+  const ctx: ChairContext = {
+    table,
+    tasks: [taskInfo(3, { title: "Fix the header", state: "working" }), taskInfo(4, { title: "Old", state: "done" })],
+    notes: [{ seat: "claude", taskId: 3, text: "Moved the nav.\nAPI_KEY=abcdef123456", createdAt: "2026-12-10T10:00:00Z" }],
+    runsToday: { claude: 2, agy: 0, "agy-app": 0, "gemini-app": 0, chatgpt: 0 },
+  };
+
+  it("has the goal, the seats that are on, open tasks and notes, without secrets", () => {
+    const p = planPrompt(ctx, "Add an Instagram link to the footer");
+    expect(p).toContain("# The goal\nAdd an Instagram link to the footer");
+    expect(p).toMatch(/"claude" \(Claude Code\)\. Role: Website code\. .*Runs today: 2\. You sit in this seat as the Chair\./);
+    expect(p).toMatch(/"gemini-app" \(Gemini app\)\. Role: Research, captions/);
+    expect(p).toContain('Turned off, never assign: "chatgpt"');
+    expect(p).toContain("#3 [Working, Claude Code] Fix the header");
+    expect(p).not.toContain("#4 [Done");
+    expect(p).toContain("Moved the nav. / API_KEY=[hidden]");
+    expect(p).not.toContain("abcdef123456");
+    expect(p).toContain("type Plan = {");
+    expect(p).not.toContain("couldn't be used");
+  });
+
+  it("explains what was wrong on the retry", () => {
+    const p = planPrompt(ctx, "Goal", { answer: "not json", problem: "The answer has no JSON object in it." });
+    expect(p).toContain("# Your last answer couldn't be used");
+    expect(p).toContain("The answer has no JSON object in it.");
+    expect(p).toContain("not json");
+  });
+
+  it("lists the one-line tasks to fill in", () => {
+    const p = fillPrompt(ctx, [taskInfo(7, { title: "Captions for tonight…", details: "Captions for tonight's reel about the footer", seat: null, chairFills: true })]);
+    expect(p).toContain("- #7: Captions for tonight's reel about the footer");
+    expect(p).toContain("Include every task above exactly once: 7.");
+    expect(p).toContain("type Fill = {");
+  });
+});
+
+describe("which queued tasks start", () => {
+  const ids = (list: TaskInfo[]) => list.map((t) => t.id);
+  const on = ["claude", "gemini-app"];
+
+  it("starts queued tasks whose seat can run, one per seat, oldest first", () => {
+    const tasks = [taskInfo(1), taskInfo(2), taskInfo(3, { seat: "gemini-app" }), taskInfo(4, { queued: false })];
+    expect(ids(readyToStart(tasks, on))).toEqual([1]);
+  });
+
+  it("waits while the seat is busy or a dependency isn't Done", () => {
+    expect(ids(readyToStart([taskInfo(1, { state: "working", running: true }), taskInfo(2)], on))).toEqual([]);
+    expect(ids(readyToStart([taskInfo(1, { state: "checking", queued: false }), taskInfo(2, { dependsOn: [1] })], on))).toEqual([]);
+    expect(ids(readyToStart([taskInfo(1, { state: "done", queued: false }), taskInfo(2, { dependsOn: [1] })], on))).toEqual([2]);
+  });
+
+  it("skips tasks that aren't in To do or whose seat is off", () => {
+    expect(ids(readyToStart([taskInfo(1, { state: "failed" }), taskInfo(2, { seat: null })], on))).toEqual([]);
+    expect(ids(readyToStart([taskInfo(1)], ["gemini-app"]))).toEqual([]);
+  });
+});

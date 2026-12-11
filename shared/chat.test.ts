@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { parseChat, quickDraft, titleFrom } from "./quickTask.ts";
+import { parseChat, quickDraft, titleFrom } from "./chat.js";
 
 describe("one-line tasks", () => {
   it("keeps a short request as the title", () => {
@@ -17,6 +17,8 @@ describe("one-line tasks", () => {
     const long = quickDraft("Write three caption ideas for tonight's reel about the new footer", "gemini-app");
     expect(long.details).toBe("Write three caption ideas for tonight's reel about the new footer");
     expect(long.seat).toBe("gemini-app");
+    // "@seat ..." skips the Chair, so the task isn't tagged for it.
+    expect(long.chairFills).toBe(false);
   });
 
   it("reads @seat at the start of a chat message", () => {
@@ -29,6 +31,6 @@ describe("one-line tasks", () => {
   it("explains a bad message instead of guessing", () => {
     expect(parseChat("   ").ok).toBe(false);
     expect(parseChat("@claude")).toEqual({ ok: false, error: "Say what @claude should do." });
-    expect(parseChat("@codex do it")).toEqual({ ok: false, error: "No seat called @codex. Try @claude or @agy." });
+    expect(parseChat("@codex do it")).toEqual({ ok: false, error: "No seat called @codex. Try @claude, @agy, @gemini or @chatgpt." });
   });
 });

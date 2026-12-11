@@ -6,6 +6,7 @@ import { z } from "zod";
 import {
   CHAIR_SEATS,
   CHECK_IDS,
+  PLAN_MODELS,
   SEAT_IDS,
   type CheckId,
   type CheckItem,
@@ -37,6 +38,7 @@ const connectBody = z.object({ path: folderPath });
 const cloneBody = z.object({ url: z.string().trim().min(1, "Paste a GitHub repo link").max(300), parentDir: folderPath });
 const updateBody = z.object({
   chairSeat: z.enum(CHAIR_SEATS).optional(),
+  planModel: z.enum(PLAN_MODELS).optional(),
   seats: z
     .array(z.object({ seat: z.enum(SEAT_IDS), role: z.string().trim().max(200), enabled: z.boolean() }))
     .max(SEAT_IDS.length)

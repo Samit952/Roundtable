@@ -66,6 +66,7 @@ Facts checked on 2026-12-09 (re-check before going public, these change):
 - **Antigravity allows this.** The official FAQ (antigravity.google/docs/faq) says running the unmodified Antigravity CLI in headless mode (`agy -p`) is permitted, including calling it from another harness. It forbids using Antigravity credentials or OAuth tokens inside third-party software, using it as a raw model proxy, and sharing or pooling one subscription between people. **So Roundtable only ever starts the official `agy` program. It never reads, copies or stores any token.** The same rule applies to `claude`.
 - **Claude Code** reports exact usage (`rate_limits.five_hour` and `rate_limits.seven_day`, each with `used_percentage` and `resets_at`) to status-line scripts for Pro/Max subscribers. **Headless `stream-json` includes it too** (seen in Step 4, Claude Code 2.1.341): a `rate_limit_event` line with `rate_limit_info.unifiedWindows.five_hour` and `.seven_day`, each with `utilization` (0 to 1), `resetsAt` (unix seconds) and `status`. Roundtable saves these as `rate_limit` run events for Step 10.
 - **Claude Code headless details** (Step 4, 2.1.341): the first `stream-json` line is `system/init` with `session_id`; the last is `result` with `subtype`, `is_error`, `result` (the final text), `num_turns`, `duration_ms` and `permission_denials`. With stdin left open, `claude -p` waits 3 s for input, so Roundtable closes it. `--allowedTools` takes a list, so the prompt must come before it (Roundtable puts it right after `-p`).
+- **Claude Code as the Chair** (Step 5, 2.1.345): `claude -p "<fixed line>" --model haiku --output-format json --tools "" --no-session-persistence --strict-mcp-config --setting-sources "" --disable-slash-commands`, with the whole request on stdin. `-p` reads stdin as context before the prompt argument. `--output-format json` prints one object; Roundtable reads only `result`, `is_error` and `subtype` (the object also has fields such as `credential_expires_at`, which are never stored or logged). No tools, no MCP servers, no settings files and no slash commands cut a planning call from about 82K tokens of context to under 1K (measured: $0.016 down to $0.0001 per call on Haiku). A real Haiku plan for the Step 5 goal took about 5 s.
 - **Antigravity CLI headless flags** (from antigravity.google/docs/cli/headless): `-p`/`--print`, `--output-format text|json|stream-json`, `--continue`, `--conversation <id>`, `--model <slug>` (list with `agy models`), `--json-schema`, `--print-timeout`, `--sandbox`, `permissions.allow` in `settings.json`, and `--dangerously-skip-permissions` (we do not use it by default). It needs one interactive `agy` sign-in first.
 
 ### A6. The screen
@@ -97,7 +98,7 @@ Roundtable opens at `http://localhost:4545` (port configurable).
 
 **Middle: Workflow.** A live graph (React Flow). A goal node fans out to task nodes. Edges show order ("13 waits for 12"). Each task node shows its seat, a live status color, and its round number in the check loop ("round 2 of 3"). Clicking a node opens the task drawer (full log, diff summary, check results, buttons). Under the graph sits a collapsible live log of the selected task.
 
-**Middle bottom: Chat bar.** Talk to the Chair by default ("Add an Instagram link to the footer and make tonight's reel"). The Chair answers with a plan of tasks to approve. Start a message with `@claude`, `@agy`, `@gemini` or `@chatgpt` to send it straight to one seat as a quick task with no planning. Replies and plans show above the bar as a thread. Until the Chair exists (Steps 3 and 4), the bar makes the same one-line tasks as New task: Enter adds what you typed, and `@claude …` or `@agy …` picks the seat and starts the task at once (from Step 4; `@agy` can start once Step 6 exists).
+**Middle bottom: Chat bar.** Talk to the Chair by default ("Add an Instagram link to the footer and make tonight's reel"). The Chair answers with a plan of tasks to approve. Start a message with `@claude`, `@agy`, `@gemini` or `@chatgpt` to send it straight to one seat as a quick task with no planning. Replies and plans show above the bar as a thread. Until the Chair existed (Steps 3 and 4), the bar made one-line tasks. Since Step 5: Enter sends the message to the Chair, which plans in the background ("Planning" in the thread, with Cancel) and answers with a summary and a plan shown in the graph. `@seat …` makes a quick task for that seat with no planning; it is queued, so it starts as soon as the seat is free. The thread keeps the latest 60 messages, and has the "Plans with" model picker (Haiku, Sonnet, Opus).
 
 **Right: Seats & usage.** One card per seat: role, mode (automatic / hands-on / handoff), signed-in status, usage meter, and "I hit the limit" for seats whose usage Roundtable can't read (see A10). Below: alerts, then the latest shared notes.
 
@@ -129,6 +130,8 @@ stateDiagram-v2
 
 Handoff tasks use the same states. "Working" means "waiting for you to paste or to commit in the Antigravity app", and the card says so.
 
+**Queued tasks** (Step 5): tasks from an approved plan (goal or fill) and `@seat …` quick tasks are queued. A queued task in To do starts by itself once every task it waits for is **Done** (until Step 9 that means moved to Done by hand) and its seat is free. Free means the seat has no run going at that table, so each seat works through one queued task per table at a time. Tasks made by hand are never queued; they start only with Start. Starting clears the queue mark, so a task that fails and goes back to To do doesn't restart by itself. Queued tasks for seats Roundtable can't run yet wait in To do and say so.
+
 Automatic seats (Step 4): **only the runner moves a task into Working**; there is no hand move into Working. **Start** (on the task card for To do tasks, and in the drawer) moves a task to Working and starts a run, from any state with a Working arrow (To do, Checking, Needs you, Review) and from Failed (through To do). A task with no seat yet starts with the automatic seat you pick (Claude Code). A finished run goes through Checking to **Needs you**, so you are the check until the Step 9 check loop exists; a failed one goes to Failed, with the reason saved on the run and shown in the drawer. **Stop** kills the run's process tree and moves the task to Failed (the run is marked stopped). Starting again reuses the same worktree and branch. While a run is going, the task can't be moved by hand or deleted. Runs cut off by a Roundtable restart are marked interrupted and their tasks go to Failed (Step 13 will resume them instead).
 
 ### A8. The Chair: planning and the check loop
@@ -151,6 +154,10 @@ type Plan = {
 ```
 
 The plan shows as a preview in the workflow graph. Nothing starts until you press **Approve** (or edit and approve). Planning uses the Chair's cheapest good model (setting; default for Claude: Haiku).
+
+How it's built (Step 5): the request (goal, project, enabled seats with roles, modes and runs today, open tasks, latest notes, the schema as a TypeScript type) goes to `claude -p` on **stdin**, with tools turned off (see A5), in Roundtable's own folder `<data>\chair\<table-id>`, never the repo. The answer is read as JSON (a ```json fence or a line of prose around it is tolerated) and checked with zod: unique keys, `depends_on` only to keys in the plan, no loops, only seats turned on at the table. A bad answer gets **one** more call that quotes it and says what was wrong; a second bad answer, an error from Claude Code, or a timeout (3 minutes) fails the plan with that reason in the thread. Approving runs in one transaction that moves the plan from ready to approved first, so a double click or a second tab can't make the tasks twice. An edited plan is checked again on approve. Plans cut off by a restart are marked failed. Picking the Antigravity CLI as Chair answers "not yet" until Step 6.
+
+**Filling in one-line tasks** (A6): "Fill them in" in the task list, or "Ask the Chair" in the task's drawer, sends the tagged tasks to the Chair, which answers `{ summary, tasks: [{ id, title, details, seat, why_this_seat, acceptance }] }`. The draft is reviewed and edited like a plan. Approving writes it into tasks that are still tagged and in To do (others are left alone and named), clears the tag, and queues them.
 
 **Assigning by usage.** The Chair sees every seat's usage. Rules it is told to follow, also enforced in code: don't assign to a seat above its stop threshold (default 90%), prefer the seat whose role fits, and when two fit, prefer the one with more usage left.
 
@@ -242,7 +249,7 @@ Handoff tasks get the same check: when you paste the result back (or when commit
 
 **Windows gotchas to handle from the start**
 - `claude`, `agy`, `npm`, `gh` are often `.cmd` or `.ps1` shims. PowerShell may refuse `.ps1` (that's the "running scripts is disabled" error). Find the real path with `where.exe <name>`, prefer the `.exe` or `.cmd`, and spawn `.cmd` files through `cmd.exe /d /s /c` (Node refuses to spawn `.cmd` directly without a shell since 2024).
-- **Never put the task text on the command line.** Windows command lines have length and quoting limits. The prompt is always the same short line: `Read .roundtable/TASK.md and .roundtable/CONTEXT.md, then do the task.` The real content lives in those files.
+- **Never put the task text on the command line.** Windows command lines have length and quoting limits. The prompt is always the same short line: `Read .roundtable/TASK.md and .roundtable/CONTEXT.md, then do the task.` The real content lives in those files. The Chair, which has no tools and so can't read a file, gets its whole request on stdin instead; its command line is fixed flags only (no `--json-schema` or `--system-prompt` text, which a `.cmd` shim couldn't pass).
 - Paths with spaces (`OneDrive\Desktop\Claude For Fun\...`): always quote, and test with such a path.
 - Kill a run's whole process tree with `taskkill /pid <pid> /T /F`.
 - npm 12 blocks package install scripts unless `allowScripts` in package.json allows them. `better-sqlite3` 13 ships prebuilt binaries (win32-x64 included), so its `node-gyp rebuild` fallback is denied there on purpose (no Visual Studio Build Tools needed). esbuild's postinstall is allowed.
@@ -261,7 +268,7 @@ Roundtable/
       agy.ts            # automatic seat: spawn agy -p, parse stream-json
       handoff.ts        # gemini-app, chatgpt: build prompts, take pasted results
       agyApp.ts         # open folder in Antigravity app, watch commits
-    chair/              # plan.ts, check.ts, prompts.ts, schemas.ts
+    chair/              # chair.ts (plan, fill, approve), dispatcher.ts (queued tasks), runner.ts, prompts.ts, schemas.ts; check.ts in Step 9
     git/                # worktrees.ts, github.ts (gh wrapper), issues-sync.ts
     usage/              # meters.ts, alerts.ts, claude-usage.ts
     notify/ntfy.ts
@@ -289,9 +296,9 @@ interface Seat {
 }
 ```
 
-**Database tables**: `tables` (projects), `seats` (per table: role, enabled, thresholds), `tasks`, `task_deps`, `runs` (pid, session_id, round, status, timestamps), `run_events` (log lines), `checks`, `notes`, `usage_readings`, `alerts_sent`, `settings`.
+**Database tables**: `tables` (projects), `seats` (per table: role, enabled, thresholds), `tasks`, `task_deps`, `plans` (the Chair's goal and fill plans), `chat_messages`, `runs` (pid, session_id, round, status, timestamps), `run_events` (log lines), `checks`, `notes`, `usage_readings`, `alerts_sent`, `settings`.
 
-**API (all under `/api`, token required)**: `GET/POST /tables`, `POST /tables/:id/detect`, `GET /tasks?tableId=`, `POST /tasks` (`start: true` starts it at once, for `@claude` quick tasks), `GET/PATCH/DELETE /tasks/:id` (PATCH also moves a task, only along the A7 arrows), `POST /tasks/:id/start|stop|approve|feedback|paste-result|move-seat|hit-limit`, `GET /tasks/:id/runs` (each run with its branch, files changed, note and error), `GET /runs/:id/events?after=` (a run's log, from an event id on), `GET /notes?tableId=` (the shared notes feed, newest first), `POST /chat` (to the Chair or `@seat`), `POST /plans/:id/approve`, `GET /seats`, `GET /usage` (what Roundtable counts itself, for now runs today per seat), `GET/PUT /settings`, `GET /events?tableId=` (SSE stream: each event names what changed, `tasks`, `table`, `run` or `notes`, and the page refetches it).
+**API (all under `/api`, token required)**: `GET/POST /tables`, `POST /tables/:id/detect`, `GET /tasks?tableId=`, `POST /tasks` (`start: true` starts it at once), `GET/PATCH/DELETE /tasks/:id` (PATCH also moves a task, only along the A7 arrows), `POST /tasks/:id/start|stop|approve|feedback|paste-result|move-seat|hit-limit`, `GET /tasks/:id/runs` (each run with its branch, files changed, note and error), `GET /runs/:id/events?after=` (a run's log, from an event id on), `GET /notes?tableId=` (the shared notes feed, newest first), `GET /chat?tableId=` (latest messages plus open and mentioned plans), `POST /chat` (to the Chair or `@seat`), `GET /plans/:id`, `POST /plans/:id/approve` (optional edited `draft`), `POST /plans/:id/cancel`, `POST /plans/fill` (one-line tasks to fill in), `GET /seats`, `GET /usage` (what Roundtable counts itself, for now runs today per seat), `GET/PUT /settings`, `GET /events?tableId=` (SSE stream: each event names what changed, `tasks`, `table`, `run`, `notes` or `chat`, and the page refetches it).
 
 **Start command**: `npm start` builds the web app and starts the server, which opens the browser at the right URL with the token. Later: `npx roundtable` (check the npm name before publishing; fall back to `roundtable-ai`).
 
@@ -353,7 +360,7 @@ Prompt:
 
 Done when: a small real task on a test repo ("add a line to README") runs, shows a live log, ends in a commit on an rt/ branch, and your own folder is untouched.
 
-### Step 5. The Chair plans, and the workflow graph
+### Step 5. The Chair plans, and the workflow graph ✅ done
 
 Prompt:
 > Build Step 5 from PLAN.md: the Chair (A8 planning). The chat bar sends goals to the Chair seat (setting, default Claude Code, planning model default Haiku). Use the Plan schema, validate with zod, retry once on invalid JSON. Show the plan as a preview in the workflow graph with Approve / Edit / Cancel. Approving creates the tasks with dependencies, and tasks start when their dependencies are done and their seat is free. `@seat message` in the chat bar makes a direct quick task with no planning. Show the Chair's replies as a thread above the chat bar.

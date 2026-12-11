@@ -1,16 +1,23 @@
 // A tiny history-API router: "/" is the welcome page, "/table/:id" a table.
-// On a table, ?task=<id> opens that task's drawer and ?task=new the new-task form.
+// On a table, ?task=<id> opens that task's drawer, ?task=new the new-task form,
+// and ?plan=<id> the Chair's plan for review and editing.
 import { useEffect, useState } from "react";
 
 export type DrawerRoute = number | "new" | null;
-export type Route = { page: "welcome" } | { page: "table"; id: number; task: DrawerRoute };
+export type Route = { page: "welcome" } | { page: "table"; id: number; task: DrawerRoute; plan: number | null };
 
 export function parseRoute(pathname: string, search = ""): Route {
   const m = /^\/table\/(\d+)\/?$/.exec(pathname);
   if (!m?.[1]) return { page: "welcome" };
-  const task = new URLSearchParams(search).get("task");
+  const query = new URLSearchParams(search);
+  const task = query.get("task");
+  const plan = query.get("plan");
   const drawer: DrawerRoute = task === "new" ? "new" : task && /^\d+$/.test(task) ? Number(task) : null;
-  return { page: "table", id: Number(m[1]), task: drawer };
+  return { page: "table", id: Number(m[1]), task: drawer, plan: drawer === null && plan && /^\d+$/.test(plan) ? Number(plan) : null };
+}
+
+export function planUrl(tableId: number, planId: number): string {
+  return `/table/${tableId}?plan=${planId}`;
 }
 
 export function tableUrl(id: number, task: DrawerRoute = null): string {

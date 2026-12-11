@@ -3,7 +3,7 @@
 import type { TaskInfo } from "../../shared/types.ts";
 
 export const NODE_W = 248;
-export const NODE_H = 96;
+export const NODE_H = 120;
 export const COL_GAP = 72;
 export const ROW_GAP = 24;
 
@@ -62,6 +62,23 @@ export function layout(tasks: Pick<TaskInfo, "id" | "dependsOn">[]): Placed[] {
       out.push({ id: t.id, rank: r, row, x: r * (NODE_W + COL_GAP), y: top });
     });
   }
+  return out;
+}
+
+/**
+ * Positions for a plan's tasks (keyed by plan key), laid out like tasks and
+ * placed under the table's own boxes. `belowY` is the bottom of those boxes,
+ * or null when the table has none.
+ */
+export function layoutPreview(tasks: { key: string; depends_on: string[] }[], belowY: number | null): Map<string, { x: number; y: number }> {
+  const idOf = new Map(tasks.map((t, i) => [t.key, i + 1]));
+  const placed = layout(tasks.map((t, i) => ({ id: i + 1, dependsOn: t.depends_on.map((d) => idOf.get(d)).filter((d): d is number => d !== undefined) })));
+  const top = belowY === null ? 0 : belowY + ROW_GAP * 3;
+  const out = new Map<string, { x: number; y: number }>();
+  tasks.forEach((t, i) => {
+    const p = placed.find((q) => q.id === i + 1);
+    out.set(t.key, { x: p?.x ?? 0, y: top + (p?.y ?? 0) });
+  });
   return out;
 }
 

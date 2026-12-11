@@ -1,0 +1,151 @@
+// The Chair answers in JSON (A8). These schemas check every answer, and every
+// plan the user edits, before anything is saved. Pure code, tested directly.
+import { z } from "zod";
+import { SEAT_IDS, SEAT_INFO, type FillPlan, type Plan, type SeatId } from "../../shared/types.js";
+
+export const MAX_PLAN_TASKS = 12;
+
+const text = (max: number, what: string) => z.string().trim().max(max, `Keep ${what} under ${max} characters`);
+const title = z.string().trim().min(1, "Every task needs a title").max(200, "Keep each title under 200 characters");
+const seat = z.enum(SEAT_IDS, { error: `seat must be one of: ${SEAT_IDS.join(", ")}` });
+const acceptance = z
+  .array(text(500, "each criterion"))
+  .max(20, "Keep acceptance under 20 criteria")
+  .transform((list) => list.filter((c) => c.length > 0));
+
+const planTask = z.object({
+  key: z.string().trim().min(1, "Every task needs a key").max(20, "Keep keys short, like t1"),
+  title,
+  details: text(20_000, "details").default(""),
+  seat,
+  why_this_seat: text(300, "why_this_seat").default(""),
+  acceptance: acceptance.default([]),
+  depends_on: z.array(z.string().trim()).max(MAX_PLAN_TASKS).default([]),
+});
+
+export const planSchema = z
+  .object({
+    summary: text(2000, "the summary").default(""),
+    tasks: z.array(planTask).min(1, "A plan needs at least one task").max(MAX_PLAN_TASKS, `Keep a plan to ${MAX_PLAN_TASKS} tasks or fewer`),
+  })
+  .superRefine((plan, ctx) => {
+    const keys = new Set<string>();
+    for (const t of plan.tasks) {
+      if (keys.has(t.key)) ctx.addIssue({ code: "custom", message: `Two tasks share the key "${t.key}"` });
+      keys.add(t.key);
+    }
+    for (const t of plan.tasks) {
+      for (const d of t.depends_on) {
+        if (d === t.key) ctx.addIssue({ code: "custom", message: `Task ${t.key} can't wait for itself` });
+        else if (!keys.has(d)) ctx.addIssue({ code: "custom", message: `Task ${t.key} waits for "${d}", which isn't a task in this plan` });
+      }
+    }
+    const loop = findLoop(plan.tasks);
+    if (loop) ctx.addIssue({ code: "custom", message: `Tasks wait for each other in a loop: ${loop.join(" → ")}` });
+  });
+
+const fillTask = z.object({
+  id: z.coerce.number().int().positive(),
+  title,
+  details: text(20_000, "details").default(""),
+  seat,
+  why_this_seat: text(300, "why_this_seat").default(""),
+  acceptance: acceptance.default([]),
+});
+
+export const fillSchema = z.object({
+  summary: text(2000, "the summary").default(""),
+  tasks: z.array(fillTask).min(1, "Fill in at least one task").max(50),
+});
+
+/** A loop in depends_on, as the keys around it, or null. */
+export function findLoop(tasks: { key: string; depends_on: string[] }[]): string[] | null {
+  const deps = new Map(tasks.map((t) => [t.key, t.depends_on]));
+  const state = new Map<string, "visiting" | "done">();
+  const path: string[] = [];
+  const visit = (key: string): string[] | null => {
+    if (state.get(key) === "done") return null;
+    if (state.get(key) === "visiting") return [...path.slice(path.indexOf(key)), key];
+    state.set(key, "visiting");
+    path.push(key);
+    for (const d of deps.get(key) ?? []) {
+      if (!deps.has(d)) continue;
+      const loop = visit(d);
+      if (loop) return loop;
+    }
+    path.pop();
+    state.set(key, "done");
+    return null;
+  };
+  for (const t of tasks) {
+    const loop = visit(t.key);
+    if (loop) return loop;
+  }
+  return null;
+}
+
+export type Checked<T> = { ok: true; value: T } | { ok: false; error: string };
+
+/** Up to five zod problems in one line each, with where they are. */
+export function describeIssues(err: z.ZodError): string {
+  return err.issues
+    .slice(0, 5)
+    .map((i) => (i.path.length > 0 ? `${i.path.join(".")}: ${i.message}` : i.message))
+    .join("\n");
+}
+
+/**
+ * The JSON object in an answer. Models sometimes wrap it in a ```json fence or
+ * add a line before it, so take the outermost {...}.
+ */
+export function extractJson(answer: string): Checked<unknown> {
+  let body = answer.trim();
+  const fence = /```(?:json)?\s*\n?([\s\S]*?)```/i.exec(body);
+  if (fence?.[1]) body = fence[1].trim();
+  const start = body.indexOf("{");
+  const end = body.lastIndexOf("}");
+  if (start === -1 || end <= start) return { ok: false, error: "The answer has no JSON object in it." };
+  try {
+    return { ok: true, value: JSON.parse(body.slice(start, end + 1)) as unknown };
+  } catch (err) {
+    return { ok: false, error: `The JSON doesn't parse: ${(err as Error).message}` };
+  }
+}
+
+function seatsProblem(tasks: { seat: SeatId }[], enabled: readonly SeatId[]): string | null {
+  const off = [...new Set(tasks.map((t) => t.seat).filter((s) => !enabled.includes(s)))];
+  if (off.length === 0) return null;
+  return `These seats are turned off at this table, so they can't take tasks: ${off.map((s) => `${s} (${SEAT_INFO[s].name})`).join(", ")}. Use only: ${enabled.join(", ")}.`;
+}
+
+/** Checks a goal plan: the schema, then that every seat is on at this table. */
+export function checkPlan(raw: unknown, enabled: readonly SeatId[]): Checked<Plan> {
+  const parsed = planSchema.safeParse(raw);
+  if (!parsed.success) return { ok: false, error: describeIssues(parsed.error) };
+  const off = seatsProblem(parsed.data.tasks, enabled);
+  return off ? { ok: false, error: off } : { ok: true, value: parsed.data };
+}
+
+/** Checks a fill plan: the schema, the seats, and that it fills exactly the tasks asked about. */
+export function checkFill(raw: unknown, enabled: readonly SeatId[], taskIds: readonly number[]): Checked<FillPlan> {
+  const parsed = fillSchema.safeParse(raw);
+  if (!parsed.success) return { ok: false, error: describeIssues(parsed.error) };
+  const ids = parsed.data.tasks.map((t) => t.id);
+  const unknown = ids.filter((id) => !taskIds.includes(id));
+  if (unknown.length > 0) return { ok: false, error: `Only fill in the tasks you were given (${taskIds.map((i) => `#${i}`).join(", ")}). Not these: ${unknown.map((i) => `#${i}`).join(", ")}.` };
+  if (new Set(ids).size !== ids.length) return { ok: false, error: "Each task should appear once." };
+  const off = seatsProblem(parsed.data.tasks, enabled);
+  return off ? { ok: false, error: off } : { ok: true, value: parsed.data };
+}
+
+/** Reads a goal plan out of the Chair's answer text. */
+export function readPlanAnswer(answer: string, enabled: readonly SeatId[]): Checked<Plan> {
+  const json = extractJson(answer);
+  return json.ok ? checkPlan(json.value, enabled) : json;
+}
+
+/** Reads a fill plan out of the Chair's answer text. */
+export function readFillAnswer(answer: string, enabled: readonly SeatId[], taskIds: readonly number[]): Checked<FillPlan> {
+  const json = extractJson(answer);
+  return json.ok ? checkFill(json.value, enabled, taskIds) : json;
+}

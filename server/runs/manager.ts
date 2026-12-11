@@ -118,7 +118,7 @@ export class RunManager {
     const run = this.db.transaction(() => {
       // Start skips the Chair, so a one-line task stops waiting for it.
       this.db
-        .prepare("UPDATE tasks SET seat = ?, state = 'working', chair_fills = 0, updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now') WHERE id = ?")
+        .prepare("UPDATE tasks SET seat = ?, state = 'working', chair_fills = 0, queued = 0, updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now') WHERE id = ?")
         .run(seat, taskId);
       return createRun(this.db, { taskId, seat, round: Math.max(1, task.round) });
     })();

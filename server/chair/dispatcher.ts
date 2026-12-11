@@ -1,0 +1,84 @@
+// Starts queued tasks by themselves (A7, A8): a task from an approved plan, or
+// from "@seat ..." in the chat bar, starts once every task it waits for is
+// Done and its seat is free. "Free" means the seat has no run going at this
+// table, so each seat works on one queued task per table at a time. Tasks the
+// user makes by hand are never queued: they start only when Start is pressed.
+import type { Database } from "better-sqlite3";
+import { canStartSeat, type TaskInfo } from "../../shared/types.js";
+import { getTable, listTables } from "../db/tables.js";
+import { listTasks } from "../db/tasks.js";
+import type { EventBus } from "../events.js";
+import type { RunManager } from "../runs/manager.js";
+
+/** The queued tasks that should start now, one per free seat, oldest first. Pure, tested directly. */
+export function readyToStart(tasks: TaskInfo[], enabledSeats: readonly string[]): TaskInfo[] {
+  const state = new Map(tasks.map((t) => [t.id, t.state]));
+  const busy = new Set(tasks.filter((t) => t.running && t.seat).map((t) => t.seat));
+  const out: TaskInfo[] = [];
+  for (const t of [...tasks].sort((a, b) => a.id - b.id)) {
+    if (!t.queued || t.state !== "todo" || t.running || !canStartSeat(t.seat)) continue;
+    if (!enabledSeats.includes(t.seat) || busy.has(t.seat)) continue;
+    // A task that was deleted no longer has a row in task_deps, so it can't block anything.
+    if (!t.dependsOn.every((d) => state.get(d) === "done" || !state.has(d))) continue;
+    busy.add(t.seat);
+    out.push(t);
+  }
+  return out;
+}
+
+export class Dispatcher {
+  private readonly timers = new Map<number, NodeJS.Timeout>();
+  private readonly unsubscribe: () => void;
+
+  constructor(
+    private readonly db: Database,
+    private readonly runs: RunManager,
+    bus: EventBus,
+    private readonly delayMs = 50,
+  ) {
+    // Every task change (an approval, a run ending, a hand move to Done) may free a seat or a task.
+    this.unsubscribe = bus.subscribe((e) => {
+      if (e.type === "tasks") this.schedule(e.tableId);
+    });
+  }
+
+  /** Looks at every table (on startup). */
+  tickAll(): number {
+    return listTables(this.db).reduce((n, t) => n + this.tick(t.id), 0);
+  }
+
+  /** Starts what is ready at one table. Returns how many started. */
+  tick(tableId: number): number {
+    const table = getTable(this.db, tableId);
+    if (!table) return 0;
+    const enabled = table.seats.filter((s) => s.enabled).map((s) => s.seat);
+    let started = 0;
+    for (const task of readyToStart(listTasks(this.db, tableId), enabled)) {
+      if (this.runs.isActive(task.id)) continue;
+      try {
+        this.runs.start(task.id);
+        started++;
+      } catch (err) {
+        // Checks failed (the seat was turned off meanwhile, ...). It stays queued and is tried on the next change.
+        console.error(`Couldn't start task ${task.id} by itself:`, err instanceof Error ? err.message : err);
+      }
+    }
+    return started;
+  }
+
+  stop(): void {
+    this.unsubscribe();
+    for (const t of this.timers.values()) clearTimeout(t);
+    this.timers.clear();
+  }
+
+  /** Many changes arrive together (a run start publishes too); look once, a moment later. */
+  private schedule(tableId: number): void {
+    if (this.timers.has(tableId)) return;
+    const timer = setTimeout(() => {
+      this.timers.delete(tableId);
+      this.tick(tableId);
+    }, this.delayMs);
+    this.timers.set(tableId, timer);
+  }
+}

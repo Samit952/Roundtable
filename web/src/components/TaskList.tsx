@@ -1,6 +1,7 @@
 import { SEAT_INFO, STATE_LABELS, STATE_ORDER, type TableInfo, type TaskInfo } from "../../../shared/types.ts";
+import { useChat, useFill } from "../chairMutations.ts";
 import { isPending, useStartTask } from "../taskMutations.ts";
-import { ChairFillsTag, SeatBadge, isAutomaticTask, waitingOnYou } from "./bits.tsx";
+import { ChairFillsTag, SeatBadge, isAutomaticTask, queuedText, waitingOnYou } from "./bits.tsx";
 
 /**
  * Start, right on the card, for a To do task with an automatic seat. A task with
@@ -26,6 +27,37 @@ function CardStart({ table, task }: { table: TableInfo; task: TaskInfo }) {
           {start.error.message}
         </span>
       )}
+    </div>
+  );
+}
+
+/** One-line tasks the Chair hasn't been asked about yet: offer to fill them all in at once. */
+function FillBar({ tableId, tasks }: { tableId: number; tasks: TaskInfo[] }) {
+  const chat = useChat(tableId);
+  const fill = useFill(tableId);
+  const asked = new Set<number>();
+  for (const p of chat.data?.plans ?? []) {
+    if (p.kind !== "fill" || (p.status !== "planning" && p.status !== "ready")) continue;
+    for (const m of p.goal.matchAll(/#(\d+)/g)) asked.add(Number(m[1]));
+    for (const t of p.draft?.tasks ?? []) asked.add(t.id);
+  }
+  const waiting = tasks.filter((t) => t.chairFills && t.state === "todo" && !t.running && !isPending(t) && !asked.has(t.id));
+  if (waiting.length === 0 || !chat.data) return null;
+  return (
+    <div className="fill-bar">
+      <p>
+        {waiting.length === 1 ? "1 one-line task waits" : `${waiting.length} one-line tasks wait`} for the Chair to fill in the details.
+      </p>
+      <span className="action-slot">
+        <button type="button" className="btn btn--small" disabled={fill.isPending} aria-busy={fill.isPending ? "true" : undefined} onClick={() => fill.mutate(waiting.map((t) => t.id))}>
+          {fill.isPending ? "Asking" : "Fill them in"}
+        </button>
+        {fill.error && (
+          <span className="inline-error" role="alert">
+            {fill.error.message}
+          </span>
+        )}
+      </span>
     </div>
   );
 }
@@ -64,9 +96,10 @@ export function TaskList({ table, tasks, error, selected, onSelect, onNew }: Pro
         {tasks && tasks.length === 0 && (
           <div className="empty">
             <p>No tasks yet.</p>
-            <p className="empty__hint">Type what you want done in the bar under the workflow, or use New task.</p>
+            <p className="empty__hint">Ask the Chair for something in the bar under the workflow, or use New task.</p>
           </div>
         )}
+        {table && tasks && tasks.length > 0 && <FillBar tableId={table.id} tasks={tasks} />}
         {tasks && tasks.length > 0 && (
           <div className="task-groups">
             {STATE_ORDER.map((state) => {
@@ -107,7 +140,9 @@ export function TaskList({ table, tasks, error, selected, onSelect, onNew }: Pro
                             </a>
                           )}
                         </div>
+                        {t.whyThisSeat && <p className="task-card__why">{t.whyThisSeat}</p>}
                         {waitingOnYou(t) && <p className="task-card__note">{waitingOnYou(t)}</p>}
+                        {queuedText(t, tasks) && <p className="task-card__queued">{queuedText(t, tasks)}</p>}
                         {t.running && t.seat && <p className="task-card__running">{SEAT_INFO[t.seat].name} is working on it</p>}
                         {table && t.state === "todo" && !t.running && !isPending(t) && isAutomaticTask(t) && <CardStart table={table} task={t} />}
                       </li>

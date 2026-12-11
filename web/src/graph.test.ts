@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { dependents, layout, ranks } from "./graph.ts";
+import { NODE_H, dependents, layout, layoutPreview, ranks } from "./graph.ts";
 
 const t = (id: number, dependsOn: number[] = []) => ({ id, dependsOn });
 
@@ -39,5 +39,13 @@ describe("workflow graph layout", () => {
     const tasks = [t(1), t(2, [1]), t(3, [2]), t(4)];
     expect([...dependents(tasks, 1)].sort()).toEqual([2, 3]);
     expect(dependents(tasks, 4).size).toBe(0);
+  });
+
+  it("lays a plan's tasks out by key, below the table's own boxes", () => {
+    const spots = layoutPreview([{ key: "t1", depends_on: [] }, { key: "t2", depends_on: ["t1"] }, { key: "t3", depends_on: [] }], 300);
+    expect(spots.get("t1")?.y).toBeGreaterThan(300);
+    expect(spots.get("t2")?.x).toBeGreaterThan(spots.get("t1")?.x ?? 0);
+    expect((spots.get("t3")?.y ?? 0) - (spots.get("t1")?.y ?? 0)).toBeGreaterThanOrEqual(NODE_H);
+    expect(layoutPreview([{ key: "a", depends_on: [] }], null).get("a")).toEqual({ x: 0, y: 0 });
   });
 });
