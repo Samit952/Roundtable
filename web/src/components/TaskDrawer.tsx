@@ -189,7 +189,9 @@ function TaskView({ table, tasks, task, onClose, onSelect }: { table: TableInfo;
       )}
       {task.state === "needs_you" && lastRun?.status === "finished" && !lastRun.error && (
         <p className="notice notice--ask">
-          {SEAT_INFO[lastRun.seat].name} finished. Look over the changes{lastRun.branch ? ` on ${lastRun.branch}` : ""}, then move the task on or start it again.
+          {SEAT_INFO[lastRun.seat].mode === "handoff"
+            ? `The answer from ${SEAT_INFO[lastRun.seat].name} is saved. Read it under Runs, then move the task on or start it again.`
+            : `${SEAT_INFO[lastRun.seat].name} finished. Look over the changes${lastRun.branch ? ` on ${lastRun.branch}` : ""}, then move the task on or start it again.`}
         </p>
       )}
       {queued && <p className="notice">{queued}</p>}
@@ -574,6 +576,7 @@ function AppPanel({ table, task }: { table: TableInfo; task: TaskInfo }) {
     },
   });
   const done = useMutation({ mutationFn: () => api.taskDone(task.id), onSuccess: refresh });
+  const folder = useTaskRuns(task.id).data?.[0]?.worktreePath ?? null;
   return (
     <section className="task-view__part" aria-labelledby="tv-app">
       <h3 id="tv-app">Work in the Antigravity app</h3>
@@ -592,8 +595,16 @@ function AppPanel({ table, task }: { table: TableInfo; task: TaskInfo }) {
       {open.data && (
         <p className={open.data.opened ? "run-bar__text" : "inline-error"} role="status">
           {open.data.message}
-          {!open.data.opened && ` The folder path is copied: ${open.data.path}`}
+          {!open.data.opened && " The folder path is copied."}
         </p>
+      )}
+      {folder && (
+        <div className="actions">
+          <code className="run__code">{folder}</code>
+          <button type="button" className="btn btn--text btn--small" onClick={() => void copyText(folder)}>
+            Copy folder path
+          </button>
+        </div>
       )}
       {(open.error || done.error) && (
         <p className="inline-error" role="alert">

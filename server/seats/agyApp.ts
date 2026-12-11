@@ -1,8 +1,8 @@
 // The Antigravity app seat (A5): hands-on. Roundtable makes the task's folder,
 // opens it in the app, and watches the rt/ branch for the user's commits.
-import { spawn, type ChildProcess } from "node:child_process";
+import type { ChildProcess } from "node:child_process";
 import type { OpenAppResponse } from "../../shared/types.js";
-import { firstExisting, freshEnv, which } from "../system/which.js";
+import { firstExisting, freshEnv, spawnProgram, which } from "../system/which.js";
 import { antigravityAppCandidates } from "./detect.js";
 
 /** The app's program, or null when it isn't installed (it has no launcher on PATH: PLAN.md Part D Q4). */
@@ -17,7 +17,7 @@ export type OpenOptions = {
 };
 
 function launchDetached(file: string, args: string[]): ChildProcess {
-  const child = spawn(file, args, { detached: true, stdio: "ignore", windowsHide: false });
+  const child = spawnProgram(file, args, { detached: true, stdio: "ignore", windowsHide: false });
   child.unref();
   return child;
 }
@@ -48,7 +48,7 @@ export function openInAntigravity(folder: string, opts: OpenOptions = {}): Promi
       resolve({ opened: false, path: folder, message: `The Antigravity app wouldn't start (${err.message}). Open the folder in it yourself.` });
     });
     child.once("spawn", () => {
-      resolve({ opened: true, path: folder, message: "Opened the folder in the Antigravity app." });
+      resolve({ opened: true, path: folder, message: "Asked the Antigravity app to open the folder. If it shows something else, use Copy folder path and open it from the app." });
     });
   });
 }
