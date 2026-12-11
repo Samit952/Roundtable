@@ -39,12 +39,14 @@ export class LineSplitter {
   }
 }
 
-export type ClaudeResult = {
+/** How a run ended, as the seat's own output said. Both seats' parsers give this shape. */
+export type SeatResult = {
   ok: boolean;
   subtype: string;
   text: string;
   denied: string[];
 };
+export type ClaudeResult = SeatResult;
 
 type Json = Record<string, unknown>;
 
