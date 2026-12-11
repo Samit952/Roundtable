@@ -101,7 +101,7 @@ const HOW_TO_PLAN = [
   "# How to plan",
   "- Use as few tasks as the goal needs (often 1 to 3). One task is one seat's piece of work.",
   "- Don't split one code change into several tasks for the same seat; a seat can do a whole change in one go.",
-  "- Only use depends_on when a task really needs another task's result first. Independent tasks run at the same time.",
+  "- Only use depends_on when a task really needs another task's result first. Tasks for different seats run at the same time; one seat does its tasks one after another.",
   "- Details and acceptance criteria must be concrete enough that someone who never saw the goal can do and check the work.",
   "- Never ask anyone to read, print or copy .env files or other secrets.",
 ];

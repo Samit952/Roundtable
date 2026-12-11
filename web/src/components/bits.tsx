@@ -48,7 +48,7 @@ export function isAutomaticTask(task: Pick<TaskInfo, "seat">): boolean {
  */
 export function queuedText(task: Pick<TaskInfo, "queued" | "state" | "seat" | "dependsOn">, tasks: Pick<TaskInfo, "id" | "state">[]): string | null {
   if (!task.queued || task.state !== "todo" || !task.seat) return null;
-  if (!canStartSeat(task.seat)) return `Roundtable can't run the ${SEAT_INFO[task.seat].name} by itself yet. Move it by hand for now.`;
+  if (!canStartSeat(task.seat)) return `Roundtable can't run the ${SEAT_INFO[task.seat].name} by itself yet, so this waits in To do until it can.`;
   const open = task.dependsOn.filter((d) => tasks.find((t) => t.id === d)?.state !== "done");
   if (open.length > 0) return `Starts by itself once ${open.map((d) => `#${d}`).join(" and ")} ${open.length === 1 ? "is" : "are"} done.`;
   return `Starts as soon as ${SEAT_INFO[task.seat].name} is free.`;
