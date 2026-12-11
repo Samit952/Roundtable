@@ -180,3 +180,67 @@ export function fillPrompt(ctx: ChairContext, tasks: TaskInfo[], retry?: Retry):
     ...retrySection(retry),
   ]);
 }
+
+const CHECK_TYPE = `type Check = {
+  pass: boolean;                // true only when every "done when" item is met and nothing is broken
+  problems: string[];           // what is wrong or missing, one short item each; [] when it passes
+  feedback_for_seat: string;    // when it fails: what the seat must change, in plain steps; "" when it passes
+};`;
+
+export type CheckRequest = {
+  table: TableInfo;
+  task: TaskInfo;
+  round: number;
+  seat: SeatId;
+  /** The seat's own final message (or the pasted answer, for a chat-app handoff). */
+  summary: string | null;
+  /** The check command and its result, when one ran. */
+  command: { line: string; passed: boolean; output: string } | null;
+  /** What the branch changes against its base, trimmed (secret files left out). */
+  diff: { stat: string; patch: string; truncated: boolean };
+};
+
+/** The request for checking a finished run (A8 step 2). */
+export function checkPrompt(req: CheckRequest, retry?: Retry): string {
+  const { task } = req;
+  const lines = [
+    "You are the Chair at a Roundtable: a team of AI seats working on one project. A seat finished a task. You check its work: does it meet every \"done when\" item, without breaking anything? You don't fix anything yourself, and you have no tools.",
+    "",
+    `# Task ${task.id}: ${task.title}`,
+    task.details.trim() || task.title,
+    "",
+    "## Done when",
+    ...(task.acceptance.length > 0 ? task.acceptance.map((c) => `- ${c}`) : ["- The task above is done and nothing else is broken."]),
+    "",
+    `Seat: ${SEAT_INFO[req.seat].name}. Round ${req.round} of ${req.table.maxRounds}.`,
+    "",
+    "# The project's check command",
+  ];
+  if (req.command) {
+    lines.push(`\`${req.command.line}\` ${req.command.passed ? "passed" : "FAILED"}. The end of its output:`, "```", req.command.output || "(no output)", "```");
+    if (!req.command.passed) lines.push("A failed check command means the check fails.");
+  } else {
+    lines.push("None is set for this table.");
+  }
+  lines.push("", "# What the seat said when it finished", req.summary?.trim() ? clip(req.summary.trim(), 4000) : "(nothing)");
+  lines.push("", "# What the branch changes");
+  if (!req.diff.stat.trim() && !req.diff.patch.trim()) {
+    lines.push(SEAT_INFO[req.seat].mode === "handoff" ? "Nothing: this seat answers in chat, so judge the answer above." : "Nothing: the branch has no changes.");
+  } else {
+    lines.push("```", req.diff.stat.trim(), "```", "", "```diff", req.diff.patch.trim(), "```");
+    if (req.diff.truncated) lines.push("(The diff was cut short to fit. Judge what you can see; don't fail it only for the part you can't.)");
+  }
+  lines.push(
+    "",
+    "# How to check",
+    "- Pass when the work does what the task asks and meets each \"done when\" item. Small style choices are not problems.",
+    "- Fail when an item is not met, something is clearly broken, or the check command failed. Then say exactly what to change.",
+    "- The seat works on its own branch and Roundtable opens the pull request; never ask for git steps.",
+    "",
+    "# Your answer",
+    "Answer with one JSON object of this TypeScript type, and nothing else: no prose, no code fence.",
+    CHECK_TYPE,
+    ...retrySection(retry),
+  );
+  return finish(lines);
+}

@@ -56,6 +56,7 @@ export function useCreateTask(table: TableInfo) {
         chairFills: draft.chairFills ?? false,
         queued: false,
         planId: null,
+        checker: null,
         runId: null,
         running: false,
         createdAt: now,
@@ -97,6 +98,7 @@ export function useUpdateTask(table: TableInfo, taskId: number) {
           if (patch.dependsOn !== undefined) next.dependsOn = patch.dependsOn;
           if (patch.state !== undefined) next.state = patch.state;
           if (patch.chairFills !== undefined) next.chairFills = patch.chairFills;
+          if (patch.checker !== undefined) next.checker = patch.checker;
           return next;
         }),
       );

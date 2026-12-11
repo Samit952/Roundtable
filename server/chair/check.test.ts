@@ -1,0 +1,293 @@
+// The check loop end to end (Step 9): real git with a local bare repo as origin,
+// a fake Claude Code seat, a fake Chair, and a fake `gh`. No usage spent, nothing
+// pushed anywhere but a folder in the temp dir.
+import { spawnSync } from "node:child_process";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
+import type { CheckInfo, TaskInfo } from "../../shared/types.js";
+import { createApp } from "../app.js";
+import { openDb } from "../db/index.js";
+import { listRunEvents } from "../db/runs.js";
+import { createTable, updateTable } from "../db/tables.js";
+import { createTask, getTask } from "../db/tasks.js";
+import { EventBus } from "../events.js";
+import { isRtBranch, parsePrUrl, trimDiff } from "../git/github.js";
+import { HandoffManager } from "../runs/handoffs.js";
+import { RunManager } from "../runs/manager.js";
+import { makeStarter } from "../runs/starter.js";
+import { TOKEN_HEADER, allowedHosts, generateToken } from "../security.js";
+import type { RunResult } from "../system/which.js";
+import { CheckLoop, prBody } from "./check.js";
+import { readCheckAnswer } from "./schemas.js";
+import { claudeChairCall } from "./runner.js";
+
+vi.setConfig({ testTimeout: 60_000 });
+
+const here = path.dirname(fileURLToPath(import.meta.url));
+const fixtures = path.join(here, "..", "seats", "fixtures");
+
+function git(cwd: string, ...args: string[]): string {
+  const r = spawnSync("git", args, { cwd, encoding: "utf8" });
+  if (r.status !== 0) throw new Error(`git ${args.join(" ")}: ${r.stderr}`);
+  return r.stdout.trim();
+}
+
+const root = mkdtempSync(path.join(tmpdir(), "rt check "));
+const origin = path.join(root, "origin.git");
+const repo = path.join(root, "Demo Site");
+const dataDir = path.join(root, "data dir");
+const db = openDb(":memory:");
+const bus = new EventBus();
+
+let answersFile = "";
+let scenario = 0;
+function answers(list: unknown[]): string {
+  const dir = path.join(root, `answers ${scenario++}`);
+  mkdirSync(dir, { recursive: true });
+  answersFile = path.join(dir, "answers.json");
+  writeFileSync(answersFile, JSON.stringify(list));
+  return dir;
+}
+const verdict = (v: unknown) => ({ result: JSON.stringify(v) });
+
+/** A fake gh: records every call; PR #5 is open until `merged` is set. */
+const ghCalls: string[][] = [];
+let merged = false;
+const ok = (stdout: string): RunResult => ({ code: 0, stdout, stderr: "", timedOut: false });
+async function fakeGh(args: string[]): Promise<RunResult> {
+  ghCalls.push(args);
+  const endpoint = args.find((a) => a.startsWith("repos/") || a === "user") ?? "";
+  if (endpoint.includes("pulls?state=open")) return ok("[]");
+  if (endpoint === "repos/me/demo/pulls") return ok(JSON.stringify({ html_url: "https://github.com/me/demo/pull/5", number: 5 }));
+  if (endpoint === "user") return ok("me\n");
+  if (endpoint.endsWith("requested_reviewers")) return { code: 1, stdout: "", stderr: "Review cannot be requested from pull request author.", timedOut: false };
+  if (endpoint === "repos/me/demo/pulls/5") return ok(JSON.stringify({ state: merged ? "closed" : "open", merged }));
+  return { code: 1, stdout: "", stderr: "unknown", timedOut: false };
+}
+
+const runs = new RunManager(db, bus, {
+  dataDir,
+  findClaude: () => ({ file: process.execPath, prefixArgs: [path.join(fixtures, "fake-claude.mjs"), path.join(fixtures, "claude-add-line.jsonl"), "replay"] }),
+  publishDelayMs: 5,
+});
+const handoffs = new HandoffManager(db, bus, runs, { dataDir });
+const checks = new CheckLoop(db, bus, runs, {
+  dataDir,
+  call: claudeChairCall(() => ({ file: process.execPath, prefixArgs: [path.join(fixtures, "fake-chair.mjs"), answersFile] })),
+  gh: (args) => fakeGh(args),
+  timeoutMs: 10_000,
+});
+const starter = makeStarter(db, runs, handoffs, checks);
+checks.attach(starter);
+
+const token = generateToken();
+const app = createApp({ token, hosts: allowedHosts(4545), version: "test", db, bus, runs, handoffs, checks });
+const headers = { host: "127.0.0.1:4545", [TOKEN_HEADER]: token, "content-type": "application/json" };
+async function call<T>(method: string, url: string, body?: unknown): Promise<{ status: number; json: T }> {
+  const res = await app.request(`/api${url}`, { method, headers, ...(body ? { body: JSON.stringify(body) } : {}) });
+  return { status: res.status, json: (await res.json()) as T };
+}
+
+let tableId = 0;
+beforeAll(() => {
+  spawnSync("git", ["init", "-q", "--bare", "-b", "main", origin]);
+  spawnSync("git", ["init", "-q", "-b", "main", repo]);
+  git(repo, "config", "user.name", "Test");
+  git(repo, "config", "user.email", "test@example.com");
+  git(repo, "config", "core.autocrlf", "false");
+  writeFileSync(path.join(repo, "README.md"), "# Demo\n");
+  // Passes once README has two lines from the seat: so round 1 fails and round 2 passes.
+  writeFileSync(path.join(repo, "check.mjs"), 'import { readFileSync } from "node:fs";\nconst n = readFileSync("README.md", "utf8").split("Hello from Roundtable.").length - 1;\nconsole.log(`hello lines: ${n}`);\nprocess.exit(n >= 2 ? 0 : 1);\n');
+  git(repo, "add", ".");
+  git(repo, "commit", "-q", "-m", "init");
+  git(repo, "remote", "add", "origin", origin);
+  git(repo, "push", "-q", "origin", "main");
+  tableId = createTable(db, { root: repo, githubRepo: "me/demo", baseBranch: "main" }, "Demo Site").table.id;
+});
+
+afterAll(() => {
+  checks.shutdown();
+  runs.shutdown();
+  db.close();
+  rmSync(root, { recursive: true, force: true });
+});
+
+function newTask(title: string, extra: Partial<{ acceptance: string[] }> = {}): TaskInfo {
+  return createTask(db, { tableId, title, details: "Add the hello line.", seat: "claude", acceptance: extra.acceptance ?? ["README has the hello line"], dependsOn: [] });
+}
+
+/** Waits until the task is out of Working and Checking, with nothing running. */
+async function settle(taskId: number): Promise<TaskInfo> {
+  const until = Date.now() + 40_000;
+  for (;;) {
+    await runs.whenDone(taskId);
+    await checks.whenDone(taskId);
+    const t = getTask(db, taskId);
+    if (t && t.state !== "working" && t.state !== "checking" && !runs.isActive(taskId) && !checks.isChecking(taskId)) return t;
+    if (Date.now() > until) throw new Error(`still ${t?.state}`);
+    await new Promise((r) => setTimeout(r, 20));
+  }
+}
+
+function logText(runId: number): string {
+  return listRunEvents(db, runId)
+    .map((e) => ("text" in e ? e.text : ""))
+    .join("\n");
+}
+
+describe("the check loop", () => {
+  it("fails round 1 on the check command, resumes the same session with feedback, passes round 2, opens a PR, and moves to Done once merged", async () => {
+    updateTable(db, tableId, { checkCommand: "node check.mjs", checker: "chair", maxRounds: 3 });
+    const dir = answers([verdict({ pass: false, problems: ["The check command fails"], feedback_for_seat: "Add one more hello line." }), verdict({ pass: true, problems: [], feedback_for_seat: "" })]);
+    const task = newTask("Hello twice");
+    runs.start(task.id);
+    const done = await settle(task.id);
+
+    expect(done).toMatchObject({ state: "review", round: 2, prUrl: "https://github.com/me/demo/pull/5" });
+    const history = checks.checks(task.id);
+    expect(history.map((c) => [c.round, c.commandPassed, c.pass])).toEqual([
+      [2, true, true],
+      [1, false, false],
+    ]);
+    expect(history[1]?.commandOutput).toContain("hello lines: 1");
+
+    // Round 2 resumed the same session, with the feedback in TASK.md.
+    const wt = path.join(dataDir, "worktrees", String(tableId), `task-${task.id}`);
+    const seen = JSON.parse(readFileSync(path.join(wt, ".roundtable", "seen.json"), "utf8")) as { args: string[] };
+    expect(seen.args).toEqual(expect.arrayContaining(["--resume", "3ce7b656-5aaf-4165-8209-0fb2920c763f"]));
+    expect(readFileSync(path.join(wt, ".roundtable", "TASK.md"), "utf8")).toMatch(/Feedback from the last check[\s\S]*Add one more hello line[\s\S]*The check command fails/);
+
+    // The Chair saw the task, the failing command and the diff; secrets and git steps aside.
+    const first = JSON.parse(readFileSync(path.join(dir, "call-0.json"), "utf8")) as { input: string; args: string[] };
+    expect(first.input).toContain("README has the hello line");
+    expect(first.input).toContain("`node check.mjs` FAILED");
+    expect(first.input).toContain("+Hello from Roundtable.");
+    expect(first.args).toEqual(expect.arrayContaining(["--model", "sonnet", "--tools", ""]));
+
+    // The branch went to origin (only the rt/ branch), and the PR was opened from a file.
+    const branch = done.branch ?? "";
+    expect(git(origin, "branch", "--list", branch)).toContain(branch);
+    expect(git(origin, "log", "-1", "--format=%s", "main")).toBe("init");
+    const create = ghCalls.find((a) => a.includes("repos/me/demo/pulls") && a.includes("POST")) ?? [];
+    const prFile = create[create.indexOf("--input") + 1] ?? "";
+    const pr = JSON.parse(readFileSync(prFile, "utf8")) as { title: string; head: string; base: string; body: string };
+    expect(pr).toMatchObject({ title: "Hello twice", head: branch, base: "main" });
+    expect(pr.body).toContain("Made with [Roundtable]");
+    expect(logText(done.runId ?? 0)).toMatch(/doesn't let you request your own review/);
+
+    // Not merged yet: stays in Review. Merged: Done, and the worktree is gone.
+    expect(await checks.tick()).toBe(0);
+    merged = true;
+    expect(await checks.tick()).toBe(1);
+    expect(getTask(db, task.id)?.state).toBe("done");
+    expect(existsSync(wt)).toBe(false);
+    merged = false;
+  });
+
+  it("stops after the last round and waits for the user, who can send feedback or approve", async () => {
+    updateTable(db, tableId, { checkCommand: null, maxRounds: 1 });
+    answers([verdict({ pass: false, problems: ["Wrong line"], feedback_for_seat: "Use a different line." })]);
+    const task = newTask("One round only");
+    runs.start(task.id);
+    let t = await settle(task.id);
+    expect(t).toMatchObject({ state: "needs_you", round: 1 });
+
+    // Feedback from the user starts round 2 (resuming), then the Chair's fail sends it back to Needs you.
+    const fb = await call<TaskInfo>("POST", `/tasks/${task.id}/feedback`, { text: "Please also mention the date." });
+    expect(fb.status).toBe(202);
+    expect(fb.json.state).toBe("working");
+    t = await settle(task.id);
+    expect(t).toMatchObject({ state: "needs_you", round: 2 });
+    const history = (await call<{ checks: CheckInfo[] }>("GET", `/tasks/${task.id}/checks`)).json.checks;
+    expect(history.map((c) => c.source)).toEqual(["check", "user", "check"]);
+
+    // Approve pushes and opens the PR.
+    const approved = await call<TaskInfo>("POST", `/tasks/${task.id}/approve`);
+    expect(approved.status).toBe(200);
+    expect(approved.json).toMatchObject({ state: "review", prUrl: "https://github.com/me/demo/pull/5" });
+    expect((await call("POST", `/tasks/${task.id}/approve`)).status).toBe(400);
+  });
+
+  it("with Checker = Me, waits in Needs you after the check command, without asking the Chair", async () => {
+    updateTable(db, tableId, { checkCommand: "node check.mjs", checker: "me", maxRounds: 3 });
+    const dir = answers([verdict({ pass: true })]);
+    const task = newTask("Checked by me");
+    runs.start(task.id);
+    const t = await settle(task.id);
+    expect(t.state).toBe("needs_you");
+    expect(checks.checks(task.id)[0]).toMatchObject({ checker: "me", pass: null, commandPassed: false });
+    expect(existsSync(path.join(dir, "call-0.json"))).toBe(false);
+    updateTable(db, tableId, { checker: "chair" });
+  });
+
+  it("when the Chair can't answer, the task waits for the user with the reason", async () => {
+    updateTable(db, tableId, { checkCommand: null, maxRounds: 3 });
+    answers([{ exit: 1, stderr: "boom" }]);
+    const task = newTask("Chair down");
+    runs.start(task.id);
+    const t = await settle(task.id);
+    expect(t.state).toBe("needs_you");
+    expect(checks.checks(task.id)[0]).toMatchObject({ pass: null, error: expect.stringContaining("boom") });
+  });
+
+  it("on startup, a task left in Checking goes to Needs you", () => {
+    const task = newTask("Cut off mid-check");
+    db.prepare("UPDATE tasks SET state = 'checking' WHERE id = ?").run(task.id);
+    expect(checks.recover()).toBeGreaterThanOrEqual(1);
+    expect(getTask(db, task.id)?.state).toBe("needs_you");
+  });
+
+  it("saves the table's check settings over the API", async () => {
+    const res = await call<{ checkCommand: string | null; checker: string; maxRounds: number; checkModel: string }>("PATCH", `/tables/${tableId}`, {
+      checkCommand: "npm.cmd run check",
+      checker: "me",
+      maxRounds: 2,
+      checkModel: "opus",
+    });
+    expect(res.status).toBe(200);
+    expect(res.json).toMatchObject({ checkCommand: "npm.cmd run check", checker: "me", maxRounds: 2, checkModel: "opus" });
+    expect((await call("PATCH", `/tables/${tableId}`, { maxRounds: 0 })).status).toBe(400);
+    expect((await call("PATCH", `/tables/${tableId}`, { checkCommand: "a\nb" })).status).toBe(400);
+    expect((await call<{ checkCommand: string | null }>("PATCH", `/tables/${tableId}`, { checkCommand: "" })).json.checkCommand).toBeNull();
+  });
+});
+
+describe("check helpers", () => {
+  it("reads the Chair's verdict, and a fail must say what to fix", () => {
+    expect(readCheckAnswer('{"pass":true,"problems":[],"feedback_for_seat":""}')).toEqual({ ok: true, value: { pass: true, problems: [], feedback_for_seat: "" } });
+    expect(readCheckAnswer('{"pass":false}').ok).toBe(false);
+    expect(readCheckAnswer('{"pass":"yes"}').ok).toBe(false);
+  });
+
+  it("leaves secret files out of the diff and trims it", () => {
+    const patch = [
+      "diff --git a/.env b/.env\n+API_KEY=hunter2\n",
+      "diff --git a/a.txt b/a.txt\n+hello\n",
+      `diff --git a/big.txt b/big.txt\n+${"x".repeat(200)}\n`,
+    ].join("");
+    const out = trimDiff(patch, 100, 10_000);
+    expect(out.patch).not.toContain("hunter2");
+    expect(out.patch).toContain("[.env: a secret file, left out]");
+    expect(out.patch).toContain("+hello");
+    expect(out.truncated).toBe(true);
+  });
+
+  it("only pushes rt/ branches, and reads PR links", () => {
+    expect(isRtBranch("rt/12-add-a-footer", "main")).toBe(true);
+    expect(isRtBranch("main", "main")).toBe(false);
+    expect(isRtBranch("rt/../main", "main")).toBe(false);
+    expect(parsePrUrl("https://github.com/me/demo/pull/5")).toEqual({ repo: "me/demo", number: 5 });
+    expect(parsePrUrl("https://evil.example/me/demo/pull/5")).toBeNull();
+  });
+
+  it("writes a PR body with the task, the checks and the Roundtable line", () => {
+    const task = newTask("Body test", { acceptance: ["It works"] });
+    const body = prBody(task, null, "Changed README.", 3);
+    expect(body).toContain("- [x] It works");
+    expect(body).toContain("## For the team");
+    expect(body).toContain("Made with [Roundtable]");
+  });
+});

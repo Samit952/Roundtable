@@ -18,6 +18,7 @@ import { RunError, RunManager } from "./runs/manager.js";
 import { makeStarter } from "./runs/starter.js";
 import { GitError } from "./git/repo.js";
 import { Chair, ChairError } from "./chair/chair.js";
+import type { CheckLoop } from "./chair/check.js";
 import { detectAll, detectOne } from "./seats/detect.js";
 import { pickFolder } from "./system/pick-folder.js";
 import { TOKEN_COOKIE, hostCheck, tokenAuth, tokensMatch } from "./security.js";
@@ -37,6 +38,8 @@ export type AppOptions = {
   handoffs?: HandoffManager;
   /** Plans with the Chair. Made from the bus when omitted. */
   chair?: Chair;
+  /** The check loop (Step 9). Without it, finished runs wait in Needs you and approve/feedback answer 400. */
+  checks?: CheckLoop;
   /** Folder of the built web app. Omit in dev (Vite serves the page). */
   webDist?: string | undefined;
 };
@@ -49,7 +52,7 @@ export function createApp(opts: AppOptions): Hono {
   const bus = opts.bus ?? new EventBus();
   const runs = opts.runs ?? new RunManager(opts.db, bus, { dataDir: dataDir() });
   const handoffs = opts.handoffs ?? new HandoffManager(opts.db, bus, runs, { dataDir: dataDir() });
-  const starter = makeStarter(opts.db, runs, handoffs);
+  const starter = makeStarter(opts.db, runs, handoffs, opts.checks);
   const chair = opts.chair ?? new Chair(opts.db, bus, { dataDir: dataDir() });
 
   app.use("*", hostCheck(opts.hosts));
@@ -100,7 +103,7 @@ export function createApp(opts: AppOptions): Hono {
       },
     }),
   );
-  api.route("/", runsApi(opts.db, starter, handoffs));
+  api.route("/", runsApi(opts.db, starter, handoffs, opts.checks));
   api.route("/", notesApi(opts.db, bus));
   api.route("/", chatApi(opts.db, chair));
   api.route("/", usageApi(opts.db));

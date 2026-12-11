@@ -51,9 +51,10 @@ export function queuedText(task: Pick<TaskInfo, "queued" | "state" | "seat" | "d
   return `${what} as soon as ${SEAT_INFO[task.seat].name} is free.`;
 }
 
-/** "round 2 of 3", only once the check loop has started. */
+/** "round 2 of 3", once a run has started. Past the limit (rounds you asked for), just "round 4". */
 export function roundText(round: number, maxRounds: number): string | null {
-  return round > 0 ? `round ${round} of ${maxRounds}` : null;
+  if (round <= 0) return null;
+  return round <= maxRounds ? `round ${round} of ${maxRounds}` : `round ${round}`;
 }
 
 export function formatTime(iso: string): string {

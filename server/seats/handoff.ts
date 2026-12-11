@@ -105,7 +105,7 @@ function fenceFor(text: string): string {
 }
 
 /** The whole prompt, ready to paste (pure, tested). */
-export function buildHandoffPrompt(o: { seat: SeatId; task: TaskInfo; context: string; files: PromptFile[]; projectName: string }): string {
+export function buildHandoffPrompt(o: { seat: SeatId; task: TaskInfo; context: string; files: PromptFile[]; projectName: string; feedback?: string | null }): string {
   const { task } = o;
   const name = SEAT_INFO[o.seat].name;
   const lines = [
@@ -119,6 +119,8 @@ export function buildHandoffPrompt(o: { seat: SeatId; task: TaskInfo; context: s
   ];
   if (task.acceptance.length > 0) for (const c of task.acceptance) lines.push(`- ${redactSecrets(c)}`);
   else lines.push("- The task above is done and the answer is clear enough to use as it is.");
+
+  if (o.feedback?.trim()) lines.push("", "## Feedback on the last answer", "Fix these in your new answer:", "", redactSecrets(o.feedback).trim());
 
   lines.push("", "## Team context", "", redactSecrets(o.context).trim());
 

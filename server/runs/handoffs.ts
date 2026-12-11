@@ -31,6 +31,7 @@ import {
   waitingRunFor,
   waitingRuns,
 } from "../db/runs.js";
+import { pendingFeedback } from "../db/checks.js";
 import { getTable } from "../db/tables.js";
 import { getTask } from "../db/tasks.js";
 import type { EventBus } from "../events.js";
@@ -86,13 +87,14 @@ export class HandoffManager {
     const { task, seat } = checkStart(this.db, taskId, pickedSeat);
     if (SEAT_INFO[seat].mode === "automatic") throw new RunError(`${SEAT_INFO[seat].name} runs by itself; Start works through the run manager.`, 400);
 
+    const round = Math.max(1, task.round);
     const run = this.db.transaction(() => {
       // An earlier handoff run nobody answered (the task was moved by hand) is over.
       this.db.prepare("UPDATE runs SET status = 'stopped', ended_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now') WHERE task_id = ? AND status = 'running'").run(taskId);
       this.db
-        .prepare("UPDATE tasks SET seat = ?, state = 'working', chair_fills = 0, queued = 0, updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now') WHERE id = ?")
-        .run(seat, taskId);
-      return createRun(this.db, { taskId, seat, round: Math.max(1, task.round) });
+        .prepare("UPDATE tasks SET seat = ?, state = 'working', chair_fills = 0, queued = 0, round = ?, updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now') WHERE id = ?")
+        .run(seat, round, taskId);
+      return createRun(this.db, { taskId, seat, round });
     })();
 
     this.log(run, task.tableId, { kind: "status", text: `Starting ${SEAT_INFO[seat].name}.` });
@@ -114,11 +116,11 @@ export class HandoffManager {
     if (!table) throw new RunError("No such table", 404);
     const context = await buildContext(this.db, task.tableId, taskId);
     const files = await taskFiles(worktree, task);
-    const prompt = buildHandoffPrompt({ seat: run.seat, task, context, files, projectName: table.name });
+    const prompt = buildHandoffPrompt({ seat: run.seat, task, context, files, projectName: table.name, feedback: pendingFeedback(this.db, taskId) });
     return { seat: run.seat, prompt, files: files.map((f) => f.path), openUrl: HANDOFF_URLS[run.seat] ?? null, answered: false };
   }
 
-  /** The pasted answer: saved as a file and a note, and the task goes to Needs you (until the check loop, Step 9). */
+  /** The pasted answer: saved as a file and a note, and the task goes on to the check (A8). */
   paste(taskId: number, text: string): { task: TaskInfo; run: RunInfo } {
     const answer = text.trim();
     if (!answer) throw new RunError("Paste the answer first", 400);
@@ -136,8 +138,8 @@ export class HandoffManager {
     this.bus.publish({ type: "notes", tableId: task.tableId });
 
     endRun(this.db, run.id, { status: "finished", exitCode: 0, summary: clip(clean, 4000) });
-    moveTaskIf(this.db, taskId, "working", "needs_you");
-    this.log(run, task.tableId, { kind: "status", text: "Got the answer. The task waits in Needs you: look it over." });
+    const went = this.runs.finished(taskId, run.id);
+    this.log(run, task.tableId, { kind: "status", text: went === "checking" ? "Got the answer. Checking it now." : "Got the answer. The task waits in Needs you: look it over." });
     this.tasksChanged(task.tableId);
     return this.result(taskId, run.id);
   }
@@ -278,7 +280,7 @@ export class HandoffManager {
 
       if (SEAT_INFO[seat].mode === "hands-on") {
         // The Antigravity app's own agent can read these two files, like the automatic seats do.
-        writeRoundtableFile(wt.path, "TASK.md", taskMarkdown(task, { seat, branch: wt.branch, round: run.round, maxRounds: table.maxRounds }));
+        writeRoundtableFile(wt.path, "TASK.md", taskMarkdown(task, { seat, branch: wt.branch, round: run.round, maxRounds: table.maxRounds, feedback: pendingFeedback(this.db, taskId) }));
         writeRoundtableFile(wt.path, "CONTEXT.md", await buildContext(this.db, tableId, taskId));
         this.log(run, tableId, { kind: "status", text: "Wrote .roundtable/TASK.md and CONTEXT.md. Open the folder in the Antigravity app and work there, then commit on the branch." });
       } else {
@@ -322,8 +324,8 @@ export class HandoffManager {
       this.bus.publish({ type: "notes", tableId });
 
       if (endRun(this.db, run.id, { status: "finished", exitCode: 0 })) {
-        moveTaskIf(this.db, task.id, "working", "needs_you");
-        this.log(run, tableId, { kind: "status", text: "Finished. The task waits in Needs you: look over the changes." });
+        const went = this.runs.finished(task.id, run.id);
+        if (went === "needs_you") this.log(run, tableId, { kind: "status", text: "Finished. The task waits in Needs you: look over the changes." });
       }
       this.quiet.delete(run.id);
       this.tasksChanged(tableId);

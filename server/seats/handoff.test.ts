@@ -92,7 +92,7 @@ describe("the prompt", () => {
   const task: TaskInfo = {
     id: 7, tableId: 1, title: "Write captions", details: "Three ideas. token=abcdefghijklmnop12345", seat: "gemini-app", whyThisSeat: null,
     state: "working", acceptance: ["Under 100 characters"], dependsOn: [], round: 1, branch: null, prUrl: null, chairFills: false,
-    queued: false, planId: null, runId: null, running: false, createdAt: "", updatedAt: "",
+    queued: false, planId: null, checker: null, runId: null, running: false, createdAt: "", updatedAt: "",
   };
 
   it("holds the task, the done-when list, the context and the files, with secrets hidden and fences that hold", () => {

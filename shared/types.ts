@@ -131,6 +131,14 @@ export type TableInfo = {
   maxRounds: number;
   /** The model the Chair plans with (A8: the cheapest good one, default Haiku). */
   planModel: string;
+  /** The model the Chair checks with (A8: stronger than planning, default Sonnet). */
+  checkModel: string;
+  /** The project's own test command, run in the worktree after every run (A8). Null = none. */
+  checkCommand: string | null;
+  /** Run `npm ci` first when the worktree has package.json but no node_modules (A12). */
+  installFirst: boolean;
+  /** Who checks finished runs by default: the Chair, or the user (A8). */
+  checker: Checker;
   createdAt: string;
   seats: SeatConfig[];
 };
@@ -139,7 +147,17 @@ export type TablesResponse = { tables: TableInfo[] };
 
 export type ConnectRequest = { path: string };
 export type CloneRequest = { url: string; parentDir: string };
-export type UpdateTableRequest = { chairSeat?: ChairSeat; seats?: SeatConfig[]; planModel?: PlanModel };
+export type UpdateTableRequest = {
+  chairSeat?: ChairSeat;
+  seats?: SeatConfig[];
+  planModel?: PlanModel;
+  checkModel?: PlanModel;
+  /** "" or null clears it. */
+  checkCommand?: string | null;
+  installFirst?: boolean;
+  checker?: Checker;
+  maxRounds?: number;
+};
 
 /** POST /tables answers either with the table or with "this folder needs git init first". */
 export type ConnectResponse = { table: TableInfo } | { needsInit: true; path: string };
@@ -169,6 +187,8 @@ export type TaskInfo = {
   queued: boolean;
   /** The Chair's plan this task came from. */
   planId: number | null;
+  /** Who checks this task's runs. Null = the table's setting. */
+  checker: Checker | null;
   /** The task's latest run, if it has had one. */
   runId: number | null;
   /** True while a seat process is working on it (Stop is possible). */
@@ -203,6 +223,8 @@ export type UpdateTaskRequest = {
   /** A move; must be allowed by TASK_TRANSITIONS. */
   state?: TaskState;
   chairFills?: boolean;
+  /** null = use the table's setting. */
+  checker?: Checker | null;
 };
 
 // ---- Live updates (GET /api/events, Server-Sent Events) ----
@@ -239,6 +261,36 @@ export function canStartSeat(seat: SeatId | null): seat is SeatId {
  * plus Failed (which goes back through To do). Starting again reuses the worktree.
  */
 export const STARTABLE_STATES = ["todo", "failed", "checking", "needs_you", "review"] as const satisfies readonly TaskState[];
+
+/** Who checks a finished run (A8). */
+export const CHECKERS = ["chair", "me"] as const;
+export type Checker = (typeof CHECKERS)[number];
+
+/** One round's check (A8): the check command's result plus the Checker's verdict, or the user's own feedback. */
+export type CheckInfo = {
+  id: number;
+  taskId: number;
+  runId: number | null;
+  round: number;
+  /** "check": the check loop. "user": feedback the user sent from the drawer. */
+  source: "check" | "user";
+  command: string | null;
+  /** null = no check command ran. */
+  commandPassed: boolean | null;
+  /** The command's output, trimmed to its end. */
+  commandOutput: string | null;
+  checker: Checker;
+  /** null = no verdict yet (waiting for the user, or the Chair couldn't answer). */
+  pass: boolean | null;
+  problems: string[];
+  feedback: string | null;
+  /** Why no verdict came (the Chair failed, ...). */
+  error: string | null;
+  createdAt: string;
+};
+
+export type TaskChecksResponse = { checks: CheckInfo[] };
+export type FeedbackRequest = { text: string };
 
 export type RunStatus = "running" | "finished" | "failed" | "stopped" | "interrupted";
 

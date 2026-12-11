@@ -32,6 +32,7 @@ import {
   setTaskWorktree,
   taskWorktree,
 } from "../db/runs.js";
+import { pendingFeedback } from "../db/checks.js";
 import { getTable } from "../db/tables.js";
 import { getTask } from "../db/tasks.js";
 import type { EventBus } from "../events.js";
@@ -97,6 +98,18 @@ type Active = {
   child: ChildProcess | null;
   stopped: boolean;
   done: Promise<void>;
+  /** Resume the seat's last session (a check-loop round), not a fresh one. */
+  resume: boolean;
+};
+
+/** Called when a run finished well and its task moved to Checking (the check loop, Step 9). */
+export type AfterRun = (taskId: number, runId: number) => void;
+
+export type StartOptions = {
+  /** Resume the seat's last session with the feedback in TASK.md (A8 step 4). */
+  resume?: boolean;
+  /** The round this run is (default: the task's round, at least 1). */
+  round?: number;
 };
 
 /** What the manager needs from a seat's output parser (Claude's and agy's both fit). */
@@ -114,7 +127,7 @@ type SeatDriver = {
   parser: () => SeatParser;
   /** Writes seat-specific files into the worktree's .roundtable folder before the run. */
   prepare: (worktree: string, o: { checkCommand: string | null }) => void;
-  args: (o: { checkCommand: string | null; skipPermissions: boolean }) => string[];
+  args: (o: { checkCommand: string | null; skipPermissions: boolean; resumeId: string | null }) => string[];
   spawn: (cmd: SeatCommand, args: string[], cwd: string) => ChildProcess;
 };
 
@@ -138,7 +151,7 @@ export class RunManager {
         find: opts.findClaude ?? findClaude,
         parser: () => new ClaudeStreamParser(),
         prepare: () => undefined,
-        args: ({ checkCommand }) => claudeArgs({ checkCommand }),
+        args: ({ checkCommand, resumeId }) => claudeArgs({ checkCommand, resumeSessionId: resumeId }),
         spawn: spawnClaude,
       },
       agy: {
@@ -146,14 +159,34 @@ export class RunManager {
         find: opts.findAgy ?? findAgy,
         parser: () => new AgyStreamParser(),
         prepare: (worktree, { checkCommand }) => writeRoundtableFile(worktree, AGY_SETTINGS_FILE, agySettings(checkCommand)),
-        args: ({ skipPermissions }) => agyArgs({ skipPermissions }),
+        args: ({ skipPermissions, resumeId }) => agyArgs({ skipPermissions, resumeConversationId: resumeId }),
         spawn: spawnAgy,
       },
     };
   }
 
+  private afterRun: AfterRun | null = null;
+
   isActive(taskId: number): boolean {
     return this.active.has(taskId);
+  }
+
+  /** Attaches the check loop: finished runs go to Checking and then to it. Without one they wait in Needs you. */
+  setAfterRun(fn: AfterRun | null): void {
+    this.afterRun = fn;
+  }
+
+  /**
+   * A run finished well (any seat): Working → Checking and on to the check loop,
+   * or Working → Needs you when no check loop is attached. Returns where it went.
+   */
+  finished(taskId: number, runId: number): "checking" | "needs_you" | null {
+    if (this.afterRun) {
+      if (!moveTaskIf(this.db, taskId, "working", "checking")) return null;
+      this.afterRun(taskId, runId);
+      return "checking";
+    }
+    return moveTaskIf(this.db, taskId, "working", "needs_you") ? "needs_you" : null;
   }
 
   /** Resolves when the task's current run has fully ended (tests). */
@@ -165,22 +198,23 @@ export class RunManager {
    * Starts a run. Checks and the move to Working happen at once; the worktree,
    * the process and the log follow in the background.
    */
-  start(taskId: number, pickedSeat?: SeatId): { task: TaskInfo; run: RunInfo } {
+  start(taskId: number, pickedSeat?: SeatId, opts: StartOptions = {}): { task: TaskInfo; run: RunInfo } {
     if (this.active.has(taskId)) throw new RunError("This task is already running", 409);
     const { task, seat } = checkStart(this.db, taskId, pickedSeat);
     if (!isAutomaticSeat(seat)) {
       throw new RunError(`The ${SEAT_INFO[seat].name} isn't started by a program. Its tasks wait for you in Working (hand-off and hands-on seats).`, 400);
     }
 
+    const round = opts.round ?? Math.max(1, task.round);
     const run = this.db.transaction(() => {
       // Start skips the Chair, so a one-line task stops waiting for it.
       this.db
-        .prepare("UPDATE tasks SET seat = ?, state = 'working', chair_fills = 0, queued = 0, updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now') WHERE id = ?")
-        .run(seat, taskId);
-      return createRun(this.db, { taskId, seat, round: Math.max(1, task.round) });
+        .prepare("UPDATE tasks SET seat = ?, state = 'working', chair_fills = 0, queued = 0, round = ?, updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now') WHERE id = ?")
+        .run(seat, round, taskId);
+      return createRun(this.db, { taskId, seat, round });
     })();
 
-    const entry: Active = { taskId, tableId: task.tableId, runId: run.id, child: null, stopped: false, done: Promise.resolve() };
+    const entry: Active = { taskId, tableId: task.tableId, runId: run.id, child: null, stopped: false, done: Promise.resolve(), resume: opts.resume === true };
     this.active.set(taskId, entry);
     this.log(entry, { kind: "status", text: `Starting ${SEAT_INFO[seat].name}.` });
     entry.done = this.execute(entry, seat);
@@ -256,7 +290,8 @@ export class RunManager {
       if (entry.stopped) return this.endStopped(entry);
 
       const run = getRun(this.db, runId);
-      writeRoundtableFile(wt.path, "TASK.md", taskMarkdown(task, { seat, branch: wt.branch, round: run?.round ?? 1, maxRounds: table.maxRounds }));
+      const feedback = pendingFeedback(this.db, taskId);
+      writeRoundtableFile(wt.path, "TASK.md", taskMarkdown(task, { seat, branch: wt.branch, round: run?.round ?? 1, maxRounds: table.maxRounds, feedback }));
       writeRoundtableFile(wt.path, "CONTEXT.md", await buildContext(this.db, tableId, taskId));
       this.log(entry, { kind: "status", text: "Wrote .roundtable/TASK.md and CONTEXT.md." });
 
@@ -264,8 +299,18 @@ export class RunManager {
       if (!cmd) throw new Error(`${driver.name} isn't installed, or Roundtable can't find it. Check the setup list on the welcome page.`);
       const settings = this.tableSettings(tableId);
       driver.prepare(wt.path, { checkCommand: settings.checkCommand });
-      const { exitCode, parser, stderrTail } = await this.runSeat(entry, driver, cmd, wt.path, settings);
+      // A check-loop round resumes the seat's last session (claude --resume, agy --conversation).
+      const resumeId = entry.resume ? this.lastSession(taskId, runId, seat) : null;
+      if (resumeId) this.log(entry, { kind: "status", text: "Resuming the seat's last session with the check's feedback." });
+      let outcome = await this.runSeat(entry, driver, cmd, wt.path, { ...settings, resumeId });
       if (entry.stopped) return this.endStopped(entry);
+      if (resumeId && !(outcome.exitCode === 0 && outcome.parser.result?.ok)) {
+        // The session may be gone (cleaned up, another computer): start fresh, the feedback is in TASK.md.
+        this.log(entry, { kind: "status", text: "Couldn't resume the last session, so the seat starts a fresh one. The feedback is in TASK.md." });
+        outcome = await this.runSeat(entry, driver, cmd, wt.path, { ...settings, resumeId: null });
+        if (entry.stopped) return this.endStopped(entry);
+      }
+      const { exitCode, parser, stderrTail } = outcome;
       const result = parser.result;
 
       if (result && result.denied.length > 0) {
@@ -294,9 +339,9 @@ export class RunManager {
       const summary = result?.text ? clip(redactSecrets(result.text), 4000) : null;
       if (exitCode === 0 && result?.ok) {
         endRun(this.db, runId, { status: "finished", exitCode, summary });
-        // Working → Checking → Needs you (A7): until the check loop exists (Step 9), you are the check.
-        moveTaskIf(this.db, taskId, "working", "needs_you");
-        this.log(entry, { kind: "status", text: "Finished. The task waits in Needs you: look over the changes." });
+        // Working → Checking (A7): the check loop takes it from here, or you are the check.
+        const went = this.finished(taskId, runId);
+        if (went === "needs_you") this.log(entry, { kind: "status", text: "Finished. The task waits in Needs you: look over the changes." });
       } else {
         const said = result && !result.ok && result.text ? ` It said: ${clip(redactSecrets(result.text), 400)}` : "";
         const tail = !result && stderrTail ? ` Last output: ${stderrTail}` : "";
@@ -346,7 +391,7 @@ export class RunManager {
     driver: SeatDriver,
     cmd: SeatCommand,
     cwd: string,
-    settings: { checkCommand: string | null; skipPermissions: boolean },
+    settings: { checkCommand: string | null; skipPermissions: boolean; resumeId: string | null },
   ): Promise<{ exitCode: number | null; parser: SeatParser; stderrTail: string }> {
     const parser = driver.parser();
     const lastErr: string[] = [];
@@ -411,6 +456,14 @@ export class RunManager {
     endRun(this.db, entry.runId, { status: "stopped" });
     moveTaskIf(this.db, entry.taskId, "working", "failed");
     this.log(entry, { kind: "status", text: "Stopped. The worktree keeps what was done so far; starting again works in the same folder." });
+  }
+
+  /** The session id of the task's latest earlier run by this seat (to resume it). */
+  private lastSession(taskId: number, runId: number, seat: SeatId): string | null {
+    const row = this.db
+      .prepare("SELECT session_id FROM runs WHERE task_id = ? AND id <> ? AND seat = ? AND session_id IS NOT NULL ORDER BY id DESC LIMIT 1")
+      .get(taskId, runId, seat) as { session_id: string } | undefined;
+    return row?.session_id ?? null;
   }
 
   /** The table's check command, and its "skip all permission prompts" opt-in (A14 rule 5; only agy reads it so far). */
