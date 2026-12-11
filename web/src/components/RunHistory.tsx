@@ -35,7 +35,7 @@ function RunDetail({ run, number, open }: { run: RunInfo; number: number; open: 
       <summary className="run__head">
         <span className="run__title">Run {number}</span>
         <span className="run-status" data-status={run.status}>
-          {STATUS_TEXT[run.status]}
+          {run.status === "running" && SEAT_INFO[run.seat].mode !== "automatic" ? "Waiting for you" : STATUS_TEXT[run.status]}
         </span>
         <span className="run__when">
           {formatTime(run.startedAt)}

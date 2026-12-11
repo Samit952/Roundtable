@@ -2,17 +2,29 @@
 import type { Database } from "better-sqlite3";
 import { Hono } from "hono";
 import { z } from "zod";
-import { STARTABLE_SEATS, type NotesResponse, type RunEventsResponse, type StartTaskResponse, type TaskRunsResponse } from "../../shared/types.js";
+import {
+  SEAT_IDS,
+  type HandoffResponse,
+  type NotesResponse,
+  type OpenAppResponse,
+  type PasteResultResponse,
+  type RunEventsResponse,
+  type StartTaskResponse,
+  type TaskRunsResponse,
+} from "../../shared/types.js";
 import { getRun, listNotes, listRunEvents, listRuns } from "../db/runs.js";
 import { getTable } from "../db/tables.js";
 import { getTask } from "../db/tasks.js";
-import { RunError, type RunManager } from "../runs/manager.js";
+import type { HandoffManager } from "../runs/handoffs.js";
+import { RunError } from "../runs/manager.js";
+import type { Starter } from "../runs/starter.js";
 
 const id = z.coerce.number().int().positive();
-const startBody = z.object({ seat: z.enum(STARTABLE_SEATS).optional() }).optional().default({});
+const startBody = z.object({ seat: z.enum(SEAT_IDS).optional() }).optional().default({});
+const pasteBody = z.object({ text: z.string() });
 const after = z.coerce.number().int().min(0).optional().default(0);
 
-export function runsApi(db: Database, runs: RunManager): Hono {
+export function runsApi(db: Database, runs: Starter, handoffs: HandoffManager): Hono {
   const api = new Hono();
 
   api.post("/tasks/:id/start", async (c) => {
@@ -20,7 +32,7 @@ export function runsApi(db: Database, runs: RunManager): Hono {
     if (!taskId.success) return c.json({ error: "No such task" }, 404);
     const raw: unknown = await c.req.json().catch(() => undefined);
     const body = startBody.safeParse(raw);
-    if (!body.success) return c.json({ error: "Roundtable can only start Claude Code tasks by itself for now" }, 400);
+    if (!body.success) return c.json({ error: "That isn't a seat Roundtable knows" }, 400);
     try {
       return c.json<StartTaskResponse>(runs.start(taskId.data, body.data.seat), 202);
     } catch (err) {
@@ -34,6 +46,54 @@ export function runsApi(db: Database, runs: RunManager): Hono {
     if (!taskId.success || !getTask(db, taskId.data)) return c.json({ error: "No such task" }, 404);
     if (!runs.stop(taskId.data)) return c.json({ error: "Nothing is running for this task" }, 409);
     return c.json({ ok: true });
+  });
+
+  // Handoff seats (Gemini app, ChatGPT): the prompt to copy, and the answer pasted back.
+  api.get("/tasks/:id/handoff", async (c) => {
+    const taskId = id.safeParse(c.req.param("id"));
+    if (!taskId.success || !getTask(db, taskId.data)) return c.json({ error: "No such task" }, 404);
+    try {
+      return c.json<HandoffResponse>(await handoffs.handoff(taskId.data));
+    } catch (err) {
+      if (err instanceof RunError) return c.json({ error: err.message }, err.status);
+      throw err;
+    }
+  });
+
+  api.post("/tasks/:id/paste-result", async (c) => {
+    const taskId = id.safeParse(c.req.param("id"));
+    if (!taskId.success || !getTask(db, taskId.data)) return c.json({ error: "No such task" }, 404);
+    const body = pasteBody.safeParse(await c.req.json().catch(() => null));
+    if (!body.success) return c.json({ error: "Paste the answer first" }, 400);
+    try {
+      return c.json<PasteResultResponse>(handoffs.paste(taskId.data, body.data.text));
+    } catch (err) {
+      if (err instanceof RunError) return c.json({ error: err.message }, err.status);
+      throw err;
+    }
+  });
+
+  // Antigravity app seat: open the task's folder in the app, and "I'm done".
+  api.post("/tasks/:id/open-app", async (c) => {
+    const taskId = id.safeParse(c.req.param("id"));
+    if (!taskId.success || !getTask(db, taskId.data)) return c.json({ error: "No such task" }, 404);
+    try {
+      return c.json<OpenAppResponse>(await handoffs.openApp(taskId.data));
+    } catch (err) {
+      if (err instanceof RunError) return c.json({ error: err.message }, err.status);
+      throw err;
+    }
+  });
+
+  api.post("/tasks/:id/done", async (c) => {
+    const taskId = id.safeParse(c.req.param("id"));
+    if (!taskId.success || !getTask(db, taskId.data)) return c.json({ error: "No such task" }, 404);
+    try {
+      return c.json<PasteResultResponse>(await handoffs.finish(taskId.data));
+    } catch (err) {
+      if (err instanceof RunError) return c.json({ error: err.message }, err.status);
+      throw err;
+    }
   });
 
   api.get("/tasks/:id/runs", (c) => {

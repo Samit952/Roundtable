@@ -7,7 +7,7 @@ import {
   SEAT_INFO,
   STARTABLE_STATES,
   STATE_LABELS,
-  canStartSeat,
+  isAutomaticSeat,
   type RunEventData,
   type RunInfo,
   type SeatId,
@@ -51,6 +51,24 @@ export class RunError extends Error {
   ) {
     super(message);
   }
+}
+
+/**
+ * The checks every start shares (automatic, handoff and hands-on seats): the task
+ * and its table exist, a seat is chosen and turned on, and the task's state allows a run.
+ */
+export function checkStart(db: Database, taskId: number, pickedSeat?: SeatId): { task: TaskInfo; seat: SeatId } {
+  const task = getTask(db, taskId);
+  if (!task) throw new RunError("No such task", 404);
+  const table = getTable(db, task.tableId);
+  if (!table) throw new RunError("No such table", 404);
+  const seat = task.seat ?? pickedSeat ?? null;
+  if (seat === null) throw new RunError("Pick a seat before the task can start", 400);
+  if (!table.seats.find((s) => s.seat === seat)?.enabled) throw new RunError("That seat is turned off at this table", 400);
+  if (!(STARTABLE_STATES as readonly string[]).includes(task.state)) {
+    throw new RunError(`A task in ${STATE_LABELS[task.state]} can't start.`, 400);
+  }
+  return { task, seat };
 }
 
 export type RunManagerOptions = {
@@ -139,20 +157,10 @@ export class RunManager {
    * the process and the log follow in the background.
    */
   start(taskId: number, pickedSeat?: SeatId): { task: TaskInfo; run: RunInfo } {
-    const task = getTask(this.db, taskId);
-    if (!task) throw new RunError("No such task", 404);
     if (this.active.has(taskId)) throw new RunError("This task is already running", 409);
-    const table = getTable(this.db, task.tableId);
-    if (!table) throw new RunError("No such table", 404);
-
-    const seat = task.seat ?? pickedSeat ?? null;
-    if (seat === null) throw new RunError("Pick a seat before the task can start", 400);
-    if (!canStartSeat(seat)) {
-      throw new RunError(`Roundtable can't start the ${SEAT_INFO[seat].name} seat by itself yet. Hand-off and hands-on seats come in Step 7; the task waits in To do.`, 400);
-    }
-    if (!table.seats.find((s) => s.seat === seat)?.enabled) throw new RunError("That seat is turned off at this table", 400);
-    if (!(STARTABLE_STATES as readonly string[]).includes(task.state)) {
-      throw new RunError(`A task in ${STATE_LABELS[task.state]} can't start.`, 400);
+    const { task, seat } = checkStart(this.db, taskId, pickedSeat);
+    if (!isAutomaticSeat(seat)) {
+      throw new RunError(`The ${SEAT_INFO[seat].name} isn't started by a program. Its tasks wait for you in Working (hand-off and hands-on seats).`, 400);
     }
 
     const run = this.db.transaction(() => {
@@ -399,8 +407,8 @@ export class RunManager {
     return { checkCommand: row?.check_command ?? null, skipPermissions: row?.skip_permissions === 1 };
   }
 
-  /** Git setup for one table runs one at a time (worktree add takes repo-wide locks). */
-  private withTableLock<T>(tableId: number, fn: () => Promise<T>): Promise<T> {
+  /** Git setup for one table runs one at a time (the handoff manager shares this lock). (worktree add takes repo-wide locks). */
+  withTableLock<T>(tableId: number, fn: () => Promise<T>): Promise<T> {
     const prev = this.tableLocks.get(tableId) ?? Promise.resolve();
     const next = prev.then(fn, fn);
     this.tableLocks.set(

@@ -1,23 +1,23 @@
 // The task drawer: a side sheet over the right column. Shows one task, edits it,
 // moves it along the A7 states, deletes it, or makes a new one.
-import { useMutation } from "@tanstack/react-query";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import {
   SEAT_INFO,
   STARTABLE_STATES,
   STATE_LABELS,
   TASK_TRANSITIONS,
-  canStartSeat,
-  type StartableSeat,
+  type SeatId,
   type TableInfo,
   type TaskInfo,
   type TaskState,
 } from "../../../shared/types.ts";
 import { api } from "../api.ts";
+import { keys } from "../useTableEvents.ts";
 import { useCreateTask, useStartTask, useStopTask, useUpdateTask } from "../taskMutations.ts";
 import { useChat, useFill } from "../chairMutations.ts";
 import { navigate, planUrl } from "../router.ts";
-import { ChairFillsTag, SeatBadge, StateChip, formatTime, isAutomaticTask, queuedText, roundText, waitingOnYou } from "./bits.tsx";
+import { ChairFillsTag, SeatBadge, StateChip, formatTime, queuedText, roundText, waitingOnYou } from "./bits.tsx";
 import { RunHistory, useTaskRuns } from "./RunHistory.tsx";
 import { TaskForm, seatOptionText, type TaskDraft } from "./TaskForm.tsx";
 
@@ -153,8 +153,8 @@ function TaskView({ table, tasks, task, onClose, onSelect }: { table: TableInfo;
     move.mutate({ state: s });
   };
 
-  // Tasks for an automatic seat (or with no seat yet) start a real run; only the runner sets Working.
-  const canStart = isAutomaticTask(task) && !task.running && (STARTABLE_STATES as readonly TaskState[]).includes(task.state);
+  // Only the runner sets Working: Start runs an automatic seat, or makes a handoff / hands-on task wait for you.
+  const canStart = !task.running && (STARTABLE_STATES as readonly TaskState[]).includes(task.state);
   const onStart = () => {
     start.reset();
     if (task.seat === null) setPickingSeat(true);
@@ -237,6 +237,9 @@ function TaskView({ table, tasks, task, onClose, onSelect }: { table: TableInfo;
         </section>
       )}
 
+      {waiting && task.seat && SEAT_INFO[task.seat].mode === "handoff" && <HandoffPanel table={table} task={task} />}
+      {waiting && task.seat && SEAT_INFO[task.seat].mode === "hands-on" && <AppPanel table={table} task={task} />}
+
       {(task.running || canStart) && (
         <section className="task-view__part" aria-labelledby="tv-run">
           <h3 id="tv-run">Run</h3>
@@ -267,7 +270,11 @@ function TaskView({ table, tasks, task, onClose, onSelect }: { table: TableInfo;
               <p className="run-bar__text">
                 {task.seat === null
                   ? "No seat yet. Start asks which automatic seat should take it."
-                  : `${SEAT_INFO[task.seat].name} works on an rt/ branch in its own folder. Your folder stays as it is.`}
+                  : SEAT_INFO[task.seat].mode === "automatic"
+                    ? `${SEAT_INFO[task.seat].name} works on an rt/ branch in its own folder. Your folder stays as it is.`
+                    : SEAT_INFO[task.seat].mode === "handoff"
+                      ? `Start prepares a prompt for the ${SEAT_INFO[task.seat].name}. You paste it there, then paste the answer back here.`
+                      : `Start makes the task's own folder on an rt/ branch, ready to open in the ${SEAT_INFO[task.seat].name}.`}
               </p>
               <span className="action-slot">
                 <button
@@ -381,19 +388,18 @@ function TaskView({ table, tasks, task, onClose, onSelect }: { table: TableInfo;
 }
 
 /**
- * Starting a task with no seat asks which automatic seat should take it, right
- * here. Claude Code is picked already. Seats Roundtable can't run yet are listed
- * but can't be chosen.
+ * Starting a task with no seat asks which seat should take it, right here.
+ * Claude Code is picked already.
  */
 function SeatPicker({ table, busy, error, onStart, onCancel }: {
   table: TableInfo;
   busy: boolean;
   error: string | null;
-  onStart: (seat: StartableSeat) => void;
+  onStart: (seat: SeatId) => void;
   onCancel: () => void;
 }) {
-  const seats = table.seats.filter((s) => SEAT_INFO[s.seat].mode === "automatic");
-  const [seat, setSeat] = useState<StartableSeat | "">(seats.some((s) => s.seat === "claude") ? "claude" : "");
+  const seats = table.seats.filter((s) => s.enabled);
+  const [seat, setSeat] = useState<SeatId | "">(seats.some((s) => s.seat === "claude") ? "claude" : "");
   const [missing, setMissing] = useState(false);
   const problem = missing ? "Choose a seat first." : error;
   return (
@@ -421,15 +427,14 @@ function SeatPicker({ table, busy, error, onStart, onCancel }: {
           aria-invalid={missing ? "true" : undefined}
           aria-describedby={problem ? "start-seat-error" : undefined}
           onChange={(e) => {
-            setSeat(e.target.value as StartableSeat | "");
+            setSeat(e.target.value as SeatId | "");
             setMissing(false);
           }}
         >
           <option value="">Choose a seat</option>
           {seats.map((s) => (
-            <option key={s.seat} value={s.seat} disabled={!canStartSeat(s.seat)}>
+            <option key={s.seat} value={s.seat}>
               {seatOptionText(s)}
-              {canStartSeat(s.seat) ? "" : " (can't run yet)"}
             </option>
           ))}
         </select>
@@ -446,6 +451,156 @@ function SeatPicker({ table, busy, error, onStart, onCancel }: {
         </p>
       )}
     </form>
+  );
+}
+
+/** Copies text to the clipboard. False when the browser says no. */
+async function copyText(text: string): Promise<boolean> {
+  try {
+    await navigator.clipboard.writeText(text);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/** What both waiting panels share: refetch the task list and the run history after a change. */
+function useRefreshTask(table: TableInfo, taskId: number) {
+  const qc = useQueryClient();
+  return () => {
+    void qc.invalidateQueries({ queryKey: keys.tasks(table.id) });
+    void qc.invalidateQueries({ queryKey: keys.runs(taskId) });
+  };
+}
+
+function CancelWaiting({ table, task }: { table: TableInfo; task: TaskInfo }) {
+  const stop = useStopTask(table, task.id);
+  return (
+    <span className="action-slot">
+      <button type="button" className="btn btn--text btn--small" disabled={stop.isPending} onClick={() => stop.mutate()}>
+        Cancel this
+      </button>
+      {stop.error && (
+        <span className="inline-error" role="alert">
+          {message(stop.error)}
+        </span>
+      )}
+    </span>
+  );
+}
+
+/** A handoff task (Gemini app, ChatGPT): the prompt to copy, and a box for the answer. */
+function HandoffPanel({ table, task }: { table: TableInfo; task: TaskInfo }) {
+  const seatName = task.seat ? SEAT_INFO[task.seat].name : "the chat app";
+  const refresh = useRefreshTask(table, task.id);
+  const handoff = useQuery({ queryKey: ["handoff", task.id, task.runId], queryFn: () => api.handoff(task.id), retry: false, staleTime: Infinity });
+  const [copied, setCopied] = useState<"yes" | "no" | null>(null);
+  const [answer, setAnswer] = useState("");
+  const save = useMutation({ mutationFn: () => api.pasteResult(task.id, answer), onSuccess: refresh });
+
+  return (
+    <section className="task-view__part" aria-labelledby="tv-handoff">
+      <h3 id="tv-handoff">Hand it over</h3>
+      {handoff.isPending && <p className="drawer__empty">Getting the prompt ready.</p>}
+      {handoff.error && (
+        <p className="inline-error" role="alert">
+          {message(handoff.error)}
+        </p>
+      )}
+      {handoff.data && (
+        <>
+          <p className="run-bar__text">
+            1. Copy this prompt. 2. Paste it into {seatName}. 3. Paste its answer below.
+            {handoff.data.files.length > 0 ? ` It holds ${handoff.data.files.join(", ")}.` : ""}
+          </p>
+          <label className="field__label" htmlFor="handoff-prompt">
+            Prompt for {seatName}
+          </label>
+          <textarea id="handoff-prompt" className="input textarea" readOnly rows={6} value={handoff.data.prompt} onFocus={(e) => e.currentTarget.select()} />
+          <div className="actions">
+            <button
+              type="button"
+              className="btn btn--primary btn--small"
+              onClick={() => void copyText(handoff.data.prompt).then((ok) => setCopied(ok ? "yes" : "no"))}
+            >
+              {copied === "yes" ? "Copied" : "Copy the prompt"}
+            </button>
+            {handoff.data.openUrl && (
+              <a className="btn btn--small" href={handoff.data.openUrl} target="_blank" rel="noopener noreferrer">
+                Open {seatName}
+              </a>
+            )}
+          </div>
+          {copied === "no" && <p className="inline-error" role="status">Your browser wouldn't copy it. Click in the box and press Ctrl+C.</p>}
+        </>
+      )}
+
+      <form
+        className="task-view__part"
+        onSubmit={(e) => {
+          e.preventDefault();
+          save.mutate();
+        }}
+      >
+        <label className="field__label" htmlFor="handoff-answer">
+          Paste the answer
+        </label>
+        <textarea id="handoff-answer" className="input textarea" rows={5} value={answer} onChange={(e) => setAnswer(e.target.value)} />
+        <div className="actions">
+          <button type="submit" className="btn btn--primary btn--small" disabled={save.isPending || answer.trim() === ""} aria-busy={save.isPending ? "true" : undefined}>
+            {save.isPending ? "Saving" : "Save the answer"}
+          </button>
+          <CancelWaiting table={table} task={task} />
+        </div>
+        {save.error && (
+          <p className="inline-error" role="alert">
+            {message(save.error)}
+          </p>
+        )}
+      </form>
+    </section>
+  );
+}
+
+/** The Antigravity app seat: open the task's folder there, work, then say you're done (or commit and wait). */
+function AppPanel({ table, task }: { table: TableInfo; task: TaskInfo }) {
+  const refresh = useRefreshTask(table, task.id);
+  const open = useMutation({
+    mutationFn: async () => {
+      const res = await api.openApp(task.id);
+      // No app to open: put the folder path on the clipboard instead.
+      if (!res.opened) await copyText(res.path);
+      return res;
+    },
+  });
+  const done = useMutation({ mutationFn: () => api.taskDone(task.id), onSuccess: refresh });
+  return (
+    <section className="task-view__part" aria-labelledby="tv-app">
+      <h3 id="tv-app">Work in the Antigravity app</h3>
+      <p className="run-bar__text">
+        Open this task's folder in the app and work there. Commit on {task.branch ?? "its rt/ branch"} when you like. Roundtable moves the task on once new commits stay quiet for 5 minutes, or press I'm done.
+      </p>
+      <div className="actions">
+        <button type="button" className="btn btn--primary btn--small" disabled={open.isPending} onClick={() => open.mutate()}>
+          {open.isPending ? "Opening" : "Open in Antigravity"}
+        </button>
+        <button type="button" className="btn btn--small" disabled={done.isPending} onClick={() => done.mutate()}>
+          {done.isPending ? "Finishing" : "I'm done"}
+        </button>
+        <CancelWaiting table={table} task={task} />
+      </div>
+      {open.data && (
+        <p className={open.data.opened ? "run-bar__text" : "inline-error"} role="status">
+          {open.data.message}
+          {!open.data.opened && ` The folder path is copied: ${open.data.path}`}
+        </p>
+      )}
+      {(open.error || done.error) && (
+        <p className="inline-error" role="alert">
+          {message(open.error ?? done.error)}
+        </p>
+      )}
+    </section>
   );
 }
 

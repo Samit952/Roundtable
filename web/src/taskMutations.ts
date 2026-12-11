@@ -1,7 +1,7 @@
 // Task changes show at once (optimistic) and roll back if the server says no.
 // The server's answer, then a refetch, always has the last word.
 import { useMutation, useQueryClient, type QueryClient } from "@tanstack/react-query";
-import type { CreateTaskRequest, SeatId, StartableSeat, TableInfo, TaskInfo, UpdateTaskRequest } from "../../shared/types.ts";
+import type { CreateTaskRequest, SeatId, TableInfo, TaskInfo, UpdateTaskRequest } from "../../shared/types.ts";
 import { api } from "./api.ts";
 import { keys } from "./useTableEvents.ts";
 
@@ -112,11 +112,11 @@ export function useUpdateTask(table: TableInfo, taskId: number) {
   });
 }
 
-/** Starts a run (Claude Code for now). `seat` picks one for a task that has none. */
+/** Starts a run, or a handoff for a seat the user carries work to. `seat` picks one for a task that has none. */
 export function useStartTask(table: TableInfo, taskId: number) {
   const qc = useQueryClient();
   const key = keys.tasks(table.id);
-  return useMutation<TaskInfo, Error, { seat?: StartableSeat } | undefined>({
+  return useMutation<TaskInfo, Error, { seat?: SeatId } | undefined>({
     mutationFn: async (body) => {
       await ensureSeatOn(qc, table, body?.seat);
       return (await api.startTask(taskId, body ?? {})).task;

@@ -12,7 +12,9 @@ import { tasksApi } from "./api/tasks.js";
 import { usageApi } from "./api/usage.js";
 import { EventBus } from "./events.js";
 import { dataDir } from "./paths.js";
+import { HandoffManager } from "./runs/handoffs.js";
 import { RunError, RunManager } from "./runs/manager.js";
+import { makeStarter } from "./runs/starter.js";
 import { GitError } from "./git/repo.js";
 import { Chair, ChairError } from "./chair/chair.js";
 import { detectAll, detectOne } from "./seats/detect.js";
@@ -30,6 +32,8 @@ export type AppOptions = {
   bus?: EventBus;
   /** Starts and stops seat runs. Made from the bus when omitted. */
   runs?: RunManager;
+  /** Handoff and hands-on seats (Step 7). Made from the bus and the run manager when omitted. */
+  handoffs?: HandoffManager;
   /** Plans with the Chair. Made from the bus when omitted. */
   chair?: Chair;
   /** Folder of the built web app. Omit in dev (Vite serves the page). */
@@ -43,6 +47,8 @@ export function createApp(opts: AppOptions): Hono {
   const app = new Hono();
   const bus = opts.bus ?? new EventBus();
   const runs = opts.runs ?? new RunManager(opts.db, bus, { dataDir: dataDir() });
+  const handoffs = opts.handoffs ?? new HandoffManager(opts.db, bus, runs, { dataDir: dataDir() });
+  const starter = makeStarter(opts.db, runs, handoffs);
   const chair = opts.chair ?? new Chair(opts.db, bus, { dataDir: dataDir() });
 
   app.use("*", hostCheck(opts.hosts));
@@ -82,10 +88,10 @@ export function createApp(opts: AppOptions): Hono {
   api.route(
     "/",
     tasksApi(opts.db, bus, {
-      isRunning: (id) => runs.isActive(id),
+      isRunning: (id) => starter.isActive(id),
       start: (id) => {
         try {
-          return { task: runs.start(id).task };
+          return { task: starter.start(id).task };
         } catch (err) {
           if (err instanceof RunError) return { error: err.message };
           throw err;
@@ -93,7 +99,7 @@ export function createApp(opts: AppOptions): Hono {
       },
     }),
   );
-  api.route("/", runsApi(opts.db, runs));
+  api.route("/", runsApi(opts.db, starter, handoffs));
   api.route("/", chatApi(opts.db, chair));
   api.route("/", usageApi(opts.db));
   api.all("*", (c) => c.json({ error: "Not found" }, 404));

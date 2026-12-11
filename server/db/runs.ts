@@ -1,6 +1,6 @@
 // Queries for runs, their log events, and shared notes.
 import type { Database } from "better-sqlite3";
-import { SEAT_IDS, type ChangedFile, type NoteInfo, type RunEvent, type RunEventData, type RunInfo, type RunStatus, type SeatId } from "../../shared/types.js";
+import { SEAT_IDS, STARTABLE_SEATS, type ChangedFile, type NoteInfo, type RunEvent, type RunEventData, type RunInfo, type RunStatus, type SeatId } from "../../shared/types.js";
 import type { NoteLine } from "../runs/task-files.js";
 
 type RunRow = {
@@ -35,6 +35,9 @@ function parseFiles(json: string): ChangedFile[] {
     return [];
   }
 }
+
+/** `('claude', 'agy')`: seats with a process Roundtable starts. Built from the shared list, so it can't drift. */
+export const AUTOMATIC_SEATS_SQL = `(${STARTABLE_SEATS.map((s) => `'${s}'`).join(", ")})`;
 
 const NOW = "strftime('%Y-%m-%dT%H:%M:%fZ', 'now')";
 const STATUSES: readonly RunStatus[] = ["running", "finished", "failed", "stopped", "interrupted"];
@@ -121,12 +124,32 @@ export function addRunError(db: Database, id: number, text: string): void {
   db.prepare("UPDATE runs SET error = CASE WHEN error IS NULL THEN ? ELSE error || char(10) || ? END WHERE id = ?").run(text, text, id);
 }
 
-/** Runs still marked running (after a crash or restart, their processes are gone). */
+/**
+ * Runs of the automatic seats still marked running (after a crash or restart,
+ * their processes are gone). Handoff and hands-on runs also stay `running` while
+ * they wait for the user, but they have no process to lose: see waitingRuns.
+ */
 export function runningRuns(db: Database): (RunInfo & { tableId: number })[] {
   const rows = db
-    .prepare(`SELECT r.*, NULL AS note, t.table_id FROM runs r JOIN tasks t ON t.id = r.task_id WHERE r.status = 'running'`)
+    .prepare(`SELECT r.*, NULL AS note, t.table_id FROM runs r JOIN tasks t ON t.id = r.task_id WHERE r.status = 'running' AND r.seat IN ${AUTOMATIC_SEATS_SQL}`)
     .all() as (RunRow & { table_id: number })[];
   return rows.map((r) => ({ ...toRun(r), tableId: r.table_id }));
+}
+
+/** Runs waiting for the user: a handoff for a chat app, or work by hand in the Antigravity app (A7). */
+export function waitingRuns(db: Database): (RunInfo & { tableId: number })[] {
+  const rows = db
+    .prepare(`SELECT r.*, NULL AS note, t.table_id FROM runs r JOIN tasks t ON t.id = r.task_id WHERE r.status = 'running' AND r.seat NOT IN ${AUTOMATIC_SEATS_SQL} ORDER BY r.id`)
+    .all() as (RunRow & { table_id: number })[];
+  return rows.map((r) => ({ ...toRun(r), tableId: r.table_id }));
+}
+
+/** The task's run that is waiting for the user, if any. */
+export function waitingRunFor(db: Database, taskId: number): RunInfo | null {
+  const row = db
+    .prepare(`${SELECT_RUN} WHERE r.task_id = ? AND r.status = 'running' AND r.seat NOT IN ${AUTOMATIC_SEATS_SQL} ORDER BY r.id DESC LIMIT 1`)
+    .get(taskId) as RunRow | undefined;
+  return row ? toRun(row) : null;
 }
 
 // ---- Events ----

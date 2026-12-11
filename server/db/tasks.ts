@@ -1,5 +1,6 @@
 // Queries for tasks and their dependencies (task_deps: "task_id waits for depends_on").
 import type { Database } from "better-sqlite3";
+import { AUTOMATIC_SEATS_SQL } from "./runs.js";
 import { SEAT_IDS, TASK_STATES, type SeatId, type TaskInfo, type TaskState } from "../../shared/types.js";
 
 type TaskRow = {
@@ -69,7 +70,7 @@ function toInfo(row: TaskRow, deps: number[]): TaskInfo {
 /** Task columns plus its latest run and whether a run is going. */
 const SELECT_TASK = `SELECT t.*,
   (SELECT MAX(r.id) FROM runs r WHERE r.task_id = t.id) AS run_id,
-  EXISTS (SELECT 1 FROM runs r WHERE r.task_id = t.id AND r.status = 'running') AS running
+  EXISTS (SELECT 1 FROM runs r WHERE r.task_id = t.id AND r.status = 'running' AND r.seat IN ${AUTOMATIC_SEATS_SQL}) AS running
   FROM tasks t`;
 
 function depsOf(db: Database, taskId: number): number[] {
