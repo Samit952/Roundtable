@@ -82,11 +82,11 @@ describe("AgyStreamParser edge cases", () => {
     expect(parser.result).toMatchObject({ ok: true, denied: ["Bash"] });
   });
 
-  it("shows a failed tool's error message", () => {
+  it("shows a denied or failed tool's error message (the step ends in state ERROR)", () => {
     const { events } = parseAll(
       line({
         event: "step_update",
-        step_update: { step_index: 3, state: "DONE", step_type: "tool", tool_name: "run_command", tool_info: { name: "run_command", parameters: { CommandLine: "npm test" }, error: { type: "X", message: "exit 1" } } },
+        step_update: { step_index: 3, state: "ERROR", step_type: "tool", tool_name: "run_command", tool_info: { name: "run_command", parameters: { CommandLine: "npm test" }, error: { type: "X", message: "exit 1" } } },
       }),
     );
     expect(events).toEqual([{ kind: "tool_result", toolId: "step-3", text: "exit 1", isError: true }]);
@@ -126,16 +126,21 @@ describe("agy command line and settings", () => {
 
   it("allows git, npm and node and the check command, and denies git push", () => {
     const { allow, deny } = agyPermissions("npm.cmd run check");
-    expect(allow).toEqual([
-      "command(regex:git( .*)?)",
-      "command(regex:npm( .*)?)",
-      "command(regex:npm\\.cmd( .*)?)",
-      "command(regex:node( .*)?)",
-      "command(regex:npm\\.cmd run check( .*)?)",
-    ]);
-    expect(deny).toContain("command(regex:git push( .*)?)");
+    expect(allow).toHaveLength(5);
+    expect(deny).toContain("command(regex:git( .*)? push( .*)?)");
     // A check command with odd characters is left out rather than turned into a rule.
     expect(agyPermissions("npm test && rm -rf /").allow).toHaveLength(4);
+    // agy matches the whole command line against a rule, so a rule must not let a chain through.
+    const whole = (rule: string) => new RegExp(`^(?:${rule.replace(/^command\(regex:/, "").replace(/\)$/, "")})$`);
+    const allowed = allow.map(whole);
+    const ok = (cmd: string) => allowed.some((r) => r.test(cmd));
+    for (const good of ["git status", "git log --oneline -5", "npm.cmd run check", "npm test", "node x.js", "git"]) expect(ok(good)).toBe(true);
+    for (const bad of ["git status; echo x", "git log && del a", "git log | more", "git log $(whoami)", "git log `id`", "git log > out.txt", "node x.js\nrm y", "powershell -c x", "del README.md"]) {
+      expect(ok(bad), bad).toBe(false);
+    }
+    const pushed = deny.filter((r) => r.startsWith("command(regex:")).map(whole);
+    for (const push of ["git push", "git push origin main", "git -C . push", "git -c a=b push --force"]) expect(pushed.some((r) => r.test(push)), push).toBe(true);
+    expect(pushed.some((r) => r.test("git status"))).toBe(false);
     expect(JSON.parse(agySettings(null))).toMatchObject({ agentMode: "accept-edits", permissions: { allow: expect.any(Array) } });
   });
 });

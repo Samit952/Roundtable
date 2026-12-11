@@ -21,18 +21,27 @@ function escapeRegex(text: string): string {
 const SIMPLE_COMMAND = /^[\w .:/\\=-]{1,200}$/;
 
 /**
+ * What may follow an allowed program's name. On Windows agy matches a rule
+ * against the whole command line (not each command in a chain, as Claude Code
+ * does), so `git( .*)?` would also allow `git status; anything`. The tail
+ * therefore leaves out everything that chains or nests commands (; & | $
+ * backtick, parentheses, braces, < > and line breaks): one plain command only.
+ */
+export const PLAIN_TAIL = "[^;&|<>`$(){}\\r\\n]*";
+
+/**
  * A14 rule 5 for agy: file edits inside the worktree (agy allows those by
  * itself), and terminal commands limited to git, npm, node and the table's
- * check command. Anything else needs a prompt that headless mode can't show,
- * so agy denies it softly and the run says so. On Windows agy matches whole
- * command lines, so each rule is a regex over the line. `git push` is denied
- * on top (Roundtable and the user push, never a seat).
+ * check command, each as one plain command. Anything else needs a prompt that
+ * headless mode can't show, so agy denies it softly and the run says so.
+ * `git push` is denied on top (Roundtable and the user push, never a seat).
  */
 export function agyPermissions(checkCommand?: string | null): { allow: string[]; deny: string[] } {
-  const allow = ["git", "npm", "npm\\.cmd", "node"].map((p) => `command(regex:${p}( .*)?)`);
+  const rule = (program: string) => `command(regex:${program}( ${PLAIN_TAIL})?)`;
+  const allow = ["git", "npm", "npm\\.cmd", "node"].map(rule);
   const check = checkCommand?.trim();
-  if (check && SIMPLE_COMMAND.test(check)) allow.push(`command(regex:${escapeRegex(check)}( .*)?)`);
-  return { allow, deny: ["command(regex:git push( .*)?)", "command(sudo)"] };
+  if (check && SIMPLE_COMMAND.test(check)) allow.push(rule(escapeRegex(check)));
+  return { allow, deny: ["command(regex:git( .*)? push( .*)?)", "command(sudo)"] };
 }
 
 /** The settings JSON for one run, passed with `--settings <file>`. It is for this session only; agy never saves it. */
