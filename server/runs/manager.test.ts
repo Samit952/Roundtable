@@ -16,6 +16,7 @@ import { EventBus } from "../events.js";
 import { TOKEN_HEADER, allowedHosts, generateToken } from "../security.js";
 import { PLAIN_TAIL } from "../seats/agy.js";
 import { FIXED_PROMPT } from "./task-files.js";
+import { HandoffManager } from "./handoffs.js";
 import { RunError, RunManager } from "./manager.js";
 
 // Real git and real processes: slower than the unit tests.
@@ -44,6 +45,7 @@ const runs = new RunManager(db, bus, {
   findAgy: () => ({ file: process.execPath, prefixArgs: [fakeClaude, agyFixture, mode] }),
   publishDelayMs: 5,
 });
+const handoffs = new HandoffManager(db, bus, runs, { dataDir });
 let tableId = 0;
 
 beforeAll(() => {
@@ -204,7 +206,7 @@ describe("RunManager with Claude Code", () => {
 
   it("refuses what it can't start", () => {
     const research = newTask("Research", "gemini-app");
-    expect(() => runs.start(research.id)).toThrow(/can't start the Gemini app/);
+    expect(() => runs.start(research.id)).toThrow(/isn't started by a program/);
     const checking = newTask("Already checked");
     updateTask(db, checking.id, { state: "working" });
     expect(() => runs.start(checking.id)).toThrow(RunError);
@@ -299,7 +301,7 @@ describe("RunManager with the Antigravity CLI", () => {
 
 describe("runs API", () => {
   const token = generateToken();
-  const app = createApp({ token, hosts: allowedHosts(4545), version: "test", db, bus, runs });
+  const app = createApp({ token, hosts: allowedHosts(4545), version: "test", db, bus, runs, handoffs });
   const headers = { host: "127.0.0.1:4545", [TOKEN_HEADER]: token, "content-type": "application/json" };
   const call = async <T>(method: string, url: string, body?: unknown) => {
     const res = await app.request(`/api${url}`, { method, headers, ...(body ? { body: JSON.stringify(body) } : {}) });
@@ -315,16 +317,17 @@ describe("runs API", () => {
     await runs.whenDone(made.json.id);
     expect(getTask(db, made.json.id)?.state).toBe("needs_you");
 
-    const handoff = await call<TaskInfo & { startError?: string }>("POST", "/tasks", { tableId, title: "Captions", seat: "gemini-app", start: true });
-    expect(handoff.status).toBe(201);
-    expect(handoff.json.state).toBe("todo");
-    expect(handoff.json.startError).toMatch(/Gemini app/);
+    // The task is kept even when it can't start: no seat yet, so there is nothing to start.
+    const seatless = await call<TaskInfo & { startError?: string }>("POST", "/tasks", { tableId, title: "No seat yet", seat: null, start: true });
+    expect(seatless.status).toBe(201);
+    expect(seatless.json.state).toBe("todo");
+    expect(seatless.json.startError).toMatch(/Pick a seat/);
   });
 
   it("starts, guards and stops a run, and serves its log", async () => {
     mode = "hang";
     const task = newTask("Over the API", null);
-    expect((await call("POST", `/tasks/${task.id}/start`, { seat: "gemini-app" })).status).toBe(400);
+    expect((await call("POST", `/tasks/${task.id}/start`, { seat: "nobody" })).status).toBe(400);
     const started = await call<{ task: TaskInfo; run: RunInfo }>("POST", `/tasks/${task.id}/start`, { seat: "claude" });
     expect(started.status).toBe(202);
     expect((await call("POST", `/tasks/${task.id}/start`)).status).toBe(409);

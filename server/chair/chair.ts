@@ -7,7 +7,6 @@ import type { Database } from "better-sqlite3";
 import { parseChat, quickDraft } from "../../shared/chat.js";
 import {
   SEAT_INFO,
-  canStartSeat,
   type ChatMessage,
   type FillPlan,
   type Plan,
@@ -189,9 +188,13 @@ export class Chair {
       const created = createTask(this.db, { tableId: table.id, ...draft });
       this.db.prepare(`UPDATE tasks SET queued = 1, updated_at = ${NOW} WHERE id = ?`).run(created.id);
       const message = addMessage(this.db, { tableId: table.id, role: "user", text: `@${seat} ${text}`, taskId: created.id });
-      const reply = canStartSeat(seat)
-        ? `Added #${created.id} for ${SEAT_INFO[seat].name}. It starts as soon as ${SEAT_INFO[seat].name} is free.`
-        : `Added #${created.id} for ${SEAT_INFO[seat].name}. Roundtable can't run that seat by itself yet, so it waits in To do.`;
+      const mode = SEAT_INFO[seat].mode;
+      const reply =
+        mode === "automatic"
+          ? `Added #${created.id} for ${SEAT_INFO[seat].name}. It starts as soon as ${SEAT_INFO[seat].name} is free.`
+          : mode === "handoff"
+            ? `Added #${created.id} for ${SEAT_INFO[seat].name}. When it's that seat's turn, the prompt is ready to copy in the task.`
+            : `Added #${created.id} for ${SEAT_INFO[seat].name}. When it's that seat's turn, its folder is ready to open in the app.`;
       addMessage(this.db, { tableId: table.id, role: "chair", text: reply, taskId: created.id });
       return { message, task: created };
     })();

@@ -220,12 +220,18 @@ export type ServerEvent =
 
 // ---- Runs (Step 4) ----
 
-/** Seats Roundtable can start by itself today (the automatic seats). */
+/** Seats Roundtable drives by itself (A5): a program it starts and reads. */
 export const STARTABLE_SEATS = ["claude", "agy"] as const satisfies readonly SeatId[];
 export type StartableSeat = (typeof STARTABLE_SEATS)[number];
 
-export function canStartSeat(seat: SeatId | null): seat is StartableSeat {
+/** True for the automatic seats (a program Roundtable starts and reads). */
+export function isAutomaticSeat(seat: SeatId | null): seat is StartableSeat {
   return seat !== null && (STARTABLE_SEATS as readonly string[]).includes(seat);
+}
+
+/** Every seat can take a task now: automatic ones run it, hands-on and handoff ones wait for the user (A7). */
+export function canStartSeat(seat: SeatId | null): seat is SeatId {
+  return seat !== null;
 }
 
 /**
@@ -294,10 +300,37 @@ export type RunEventData =
 export type RunEventKind = RunEventData["kind"];
 export type RunEvent = RunEventData & { id: number; runId: number; ts: string };
 
-export type StartTaskRequest = { seat?: StartableSeat };
+export type StartTaskRequest = { seat?: SeatId };
 export type StartTaskResponse = { task: TaskInfo; run: RunInfo };
 export type TaskRunsResponse = { runs: RunInfo[] };
 export type RunEventsResponse = { events: RunEvent[] };
+
+// ---- Handoffs and the Antigravity app (Step 7, A5) ----
+
+/** Where the user pastes a handoff prompt (a handoff seat's chat page). */
+export const HANDOFF_URLS: Partial<Record<SeatId, string>> = {
+  "gemini-app": "https://gemini.google.com/app",
+  chatgpt: "https://chatgpt.com/",
+};
+
+/** GET /tasks/:id/handoff: the copy-ready prompt for a handoff task that is waiting for the user. */
+export type HandoffResponse = {
+  seat: SeatId;
+  /** Everything the seat needs, in one piece to paste. */
+  prompt: string;
+  /** Files whose contents are in the prompt. */
+  files: string[];
+  /** Where to paste it. */
+  openUrl: string | null;
+  /** True once the user pasted the answer back. */
+  answered: boolean;
+};
+
+export type PasteResultRequest = { text: string };
+export type PasteResultResponse = { task: TaskInfo; run: RunInfo };
+
+/** POST /tasks/:id/open-app: opened the task's folder in the Antigravity app, or says what to do instead. */
+export type OpenAppResponse = { opened: boolean; path: string; message: string };
 
 /** git's name-status letter: A added, M modified, D deleted, R renamed, ... */
 export type ChangedFile = { status: string; path: string };

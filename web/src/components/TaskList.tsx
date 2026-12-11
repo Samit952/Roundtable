@@ -1,7 +1,7 @@
 import { SEAT_INFO, STATE_LABELS, STATE_ORDER, type TableInfo, type TaskInfo } from "../../../shared/types.ts";
 import { useChat, useFill } from "../chairMutations.ts";
 import { isPending, useStartTask } from "../taskMutations.ts";
-import { ChairFillsTag, SeatBadge, isAutomaticTask, queuedText, waitingOnYou } from "./bits.tsx";
+import { ChairFillsTag, SeatBadge, queuedText, waitingOnYou } from "./bits.tsx";
 
 /**
  * Start, right on the card, for a To do task with an automatic seat. A task with
@@ -144,7 +144,7 @@ export function TaskList({ table, tasks, error, selected, onSelect, onNew }: Pro
                         {waitingOnYou(t) && <p className="task-card__note">{waitingOnYou(t)}</p>}
                         {queuedText(t, tasks) && <p className="task-card__queued">{queuedText(t, tasks)}</p>}
                         {t.running && t.seat && <p className="task-card__running">{SEAT_INFO[t.seat].name} is working on it</p>}
-                        {table && t.state === "todo" && !t.running && !isPending(t) && isAutomaticTask(t) && <CardStart table={table} task={t} />}
+                        {table && t.state === "todo" && !t.running && !isPending(t) && <CardStart table={table} task={t} />}
                       </li>
                     ))}
                   </ul>

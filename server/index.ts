@@ -3,7 +3,9 @@ import { serve } from "@hono/node-server";
 import { AUTH_PATH, createApp } from "./app.js";
 import { openDb } from "./db/index.js";
 import { EventBus } from "./events.js";
+import { HandoffManager } from "./runs/handoffs.js";
 import { RunManager } from "./runs/manager.js";
+import { makeStarter } from "./runs/starter.js";
 import { Chair } from "./chair/chair.js";
 import { Dispatcher } from "./chair/dispatcher.js";
 import { dataDir, packageVersion, webDistDir } from "./paths.js";
@@ -30,10 +32,15 @@ const db = openDb(dbFile);
 const bus = new EventBus();
 const runs = new RunManager(db, bus, { dataDir: dataDir() });
 const interrupted = runs.recover();
+// Gemini app, ChatGPT and the Antigravity app: waiting for the user, so a restart loses nothing.
+const handoffs = new HandoffManager(db, bus, runs, { dataDir: dataDir() });
+const cutOff = handoffs.recover();
+handoffs.watch();
+const starter = makeStarter(db, runs, handoffs);
 const chair = new Chair(db, bus, { dataDir: dataDir() });
 chair.recover();
 // Starts queued tasks (approved plans, "@seat ...") once they are ready.
-const dispatcher = new Dispatcher(db, runs, bus);
+const dispatcher = new Dispatcher(db, starter, bus);
 
 const app = createApp({
   token,
@@ -42,6 +49,7 @@ const app = createApp({
   db,
   bus,
   runs,
+  handoffs,
   chair,
   webDist: dev ? undefined : webDistDir,
 });
@@ -51,6 +59,7 @@ const server = serve({ fetch: app.fetch, hostname: HOST, port }, () => {
   console.log(`Roundtable ${packageVersion} on http://${HOST}:${port}`);
   console.log(`Database: ${dbFile}`);
   if (interrupted > 0) console.log(`${interrupted} run(s) were cut off when Roundtable last stopped. Their tasks are in Failed; start them again.`);
+  if (cutOff > 0) console.log(`${cutOff} handoff task(s) were cut off while their folder was being made. They are in Failed; start them again.`);
   const started = dispatcher.tickAll();
   if (started > 0) console.log(`Started ${started} queued task(s).`);
   if (!dev) {
@@ -71,6 +80,7 @@ server.on("error", (err: NodeJS.ErrnoException) => {
 function shutdown(): void {
   dispatcher.stop();
   chair.shutdown();
+  handoffs.shutdown();
   runs.shutdown();
   server.close();
   db.close();

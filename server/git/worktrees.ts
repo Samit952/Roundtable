@@ -138,11 +138,10 @@ export async function prepareWorktree(o: PrepareOptions): Promise<PreparedWorktr
   return { path: dir, branch, startPoint, reused: false, notes };
 }
 
-/** Writes a file into the worktree's .roundtable/ folder. */
+/** Writes a file into the worktree's .roundtable/ folder (`name` may include a subfolder, like results/run-4.md). */
 export function writeRoundtableFile(worktree: string, name: string, content: string): string {
-  const dir = path.join(worktree, RT_DIR);
-  mkdirSync(dir, { recursive: true });
-  const file = path.join(dir, name);
+  const file = path.join(worktree, RT_DIR, name);
+  mkdirSync(path.dirname(file), { recursive: true });
   writeFileSync(file, content, "utf8");
   return file;
 }

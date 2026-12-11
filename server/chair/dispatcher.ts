@@ -1,22 +1,24 @@
 // Starts queued tasks by themselves (A7, A8): a task from an approved plan, or
 // from "@seat ..." in the chat bar, starts once every task it waits for is
-// Done and its seat is free. "Free" means the seat has no run going at this
-// table, so each seat works on one queued task per table at a time. Tasks the
+// Done and its seat is free. "Free" means the seat has no task in Working at
+// this table (a run, or a handoff waiting for the user), so each seat takes one
+// queued task per table at a time. Tasks the
 // user makes by hand are never queued: they start only when Start is pressed.
 import type { Database } from "better-sqlite3";
-import { canStartSeat, type TaskInfo } from "../../shared/types.js";
+import type { TaskInfo } from "../../shared/types.js";
 import { getTable, listTables } from "../db/tables.js";
 import { listTasks } from "../db/tasks.js";
 import type { EventBus } from "../events.js";
-import type { RunManager } from "../runs/manager.js";
+import type { Starter } from "../runs/starter.js";
 
 /** The queued tasks that should start now, one per free seat, oldest first. Pure, tested directly. */
 export function readyToStart(tasks: TaskInfo[], enabledSeats: readonly string[]): TaskInfo[] {
   const state = new Map(tasks.map((t) => [t.id, t.state]));
-  const busy = new Set(tasks.filter((t) => t.running && t.seat).map((t) => t.seat));
+  // A seat is busy while it has a task in Working: a running process, or a handoff waiting for the user.
+  const busy = new Set(tasks.filter((t) => (t.running || t.state === "working") && t.seat).map((t) => t.seat));
   const out: TaskInfo[] = [];
   for (const t of [...tasks].sort((a, b) => a.id - b.id)) {
-    if (!t.queued || t.state !== "todo" || t.running || !canStartSeat(t.seat)) continue;
+    if (!t.queued || t.state !== "todo" || t.running || t.seat === null) continue;
     if (!enabledSeats.includes(t.seat) || busy.has(t.seat)) continue;
     // A task that was deleted no longer has a row in task_deps, so it can't block anything.
     if (!t.dependsOn.every((d) => state.get(d) === "done" || !state.has(d))) continue;
@@ -32,7 +34,7 @@ export class Dispatcher {
 
   constructor(
     private readonly db: Database,
-    private readonly runs: RunManager,
+    private readonly runs: Pick<Starter, "isActive" | "start">,
     bus: EventBus,
     private readonly delayMs = 50,
   ) {

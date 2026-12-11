@@ -165,9 +165,15 @@ describe("which queued tasks start", () => {
   const ids = (list: TaskInfo[]) => list.map((t) => t.id);
   const on = ["claude", "gemini-app"];
 
-  it("starts queued tasks whose seat can run, one per seat, oldest first", () => {
+  it("starts queued tasks, one per seat, oldest first (handoff seats too)", () => {
     const tasks = [taskInfo(1), taskInfo(2), taskInfo(3, { seat: "gemini-app" }), taskInfo(4, { queued: false })];
-    expect(ids(readyToStart(tasks, on))).toEqual([1]);
+    expect(ids(readyToStart(tasks, on))).toEqual([1, 3]);
+  });
+
+  it("keeps a handoff seat busy while a task waits for the user in Working", () => {
+    const waiting = taskInfo(1, { seat: "gemini-app", state: "working", queued: false });
+    expect(ids(readyToStart([waiting, taskInfo(2, { seat: "gemini-app" })], on))).toEqual([]);
+    expect(ids(readyToStart([waiting, taskInfo(2)], on))).toEqual([2]);
   });
 
   it("waits while the seat is busy or a dependency isn't Done", () => {
