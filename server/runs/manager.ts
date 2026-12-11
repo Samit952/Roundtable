@@ -8,6 +8,7 @@ import {
   STARTABLE_STATES,
   STATE_LABELS,
   isAutomaticSeat,
+  type ChangedFile,
   type RunEventData,
   type RunInfo,
   type SeatId,
@@ -21,7 +22,6 @@ import {
   createRun,
   endRun,
   getRun,
-  latestNotes,
   moveTaskIf,
   runningRuns,
   setRunPid,
@@ -33,7 +33,7 @@ import {
   taskWorktree,
 } from "../db/runs.js";
 import { getTable } from "../db/tables.js";
-import { getTask, listTasks } from "../db/tasks.js";
+import { getTask } from "../db/tasks.js";
 import type { EventBus } from "../events.js";
 import { changedFiles, commitLeftovers, commitsAhead, headSha, prepareWorktree, writeRoundtableFile } from "../git/worktrees.js";
 import { AGY_SETTINGS_FILE, agyArgs, agySettings, findAgy, spawnAgy } from "../seats/agy.js";
@@ -42,7 +42,16 @@ import { ClaudeStreamParser, LineSplitter, clip, extractForTheTeam, type SeatRes
 import { claudeArgs, findClaude, spawnClaude, type SeatCommand } from "../seats/claude.js";
 import { redactSecrets } from "../secrets.js";
 import { killTree } from "../system/which.js";
-import { contextMarkdown, taskMarkdown } from "./task-files.js";
+import { buildContext } from "./context.js";
+import { taskMarkdown } from "./task-files.js";
+
+/** The note for a finished run whose reply had no "For the team" block. */
+export function fallbackNote(title: string, branch: string, files: string[]): string {
+  const shown = files.slice(0, 8).map((f) => `\`${f}\``).join(", ");
+  const more = files.length > 8 ? `, and ${files.length - 8} more` : "";
+  const changed = files.length === 0 ? "It changed no files." : `It changed ${shown}${more}.`;
+  return `Finished "${title}" on \`${branch}\` (no "For the team" note). ${changed}`;
+}
 
 export class RunError extends Error {
   constructor(
@@ -248,8 +257,7 @@ export class RunManager {
 
       const run = getRun(this.db, runId);
       writeRoundtableFile(wt.path, "TASK.md", taskMarkdown(task, { seat, branch: wt.branch, round: run?.round ?? 1, maxRounds: table.maxRounds }));
-      const busy = listTasks(this.db, tableId).filter((t) => t.state === "working");
-      writeRoundtableFile(wt.path, "CONTEXT.md", contextMarkdown({ table, taskId, notes: latestNotes(this.db, tableId), busy }));
+      writeRoundtableFile(wt.path, "CONTEXT.md", await buildContext(this.db, tableId, taskId));
       this.log(entry, { kind: "status", text: "Wrote .roundtable/TASK.md and CONTEXT.md." });
 
       const cmd = driver.find();
@@ -264,19 +272,24 @@ export class RunManager {
         const names = [...new Set(result.denied)].join(", ");
         this.log(entry, { kind: "status", text: `Not allowed: ${names}. Seats may read and edit files and run git, npm and node.` });
       }
-      const note = extractForTheTeam(result?.text || parser.lastText || "");
+      const commit = await commitLeftovers(wt.path, `rt(${seat}): ${task.title}`);
+      if (commit.committed) this.log(entry, { kind: "status", text: `Committed the leftover changes (${commit.sha}).` });
+      else if (commit.reason === "failed") this.fail(entry, `Couldn't commit the leftover changes: ${commit.error}`);
+      const files = await this.recordChanges(entry, wt.path, wt.branch, wt.startPoint);
+
+      // The shared note (A9): the seat's own "For the team" block, or, when a run that
+      // finished left none, a plain one built from what it changed, so the others still hear about it.
+      const said = extractForTheTeam(result?.text || parser.lastText || "");
+      const finished = exitCode === 0 && result?.ok === true;
+      const note = said ?? (finished ? fallbackNote(task.title, wt.branch, files.map((f) => f.path)) : null);
       if (note) {
         addNote(this.db, { tableId, taskId, runId, seat, text: note });
         this.log(entry, { kind: "note", text: note });
+        if (!said) this.log(entry, { kind: "status", text: 'No "For the team" note in the reply, so Roundtable wrote a short one from the files it changed.' });
         this.bus.publish({ type: "notes", tableId });
       } else {
         this.log(entry, { kind: "status", text: 'No "For the team" note in the reply, so no shared note was saved.' });
       }
-
-      const commit = await commitLeftovers(wt.path, `rt(${seat}): ${task.title}`);
-      if (commit.committed) this.log(entry, { kind: "status", text: `Committed the leftover changes (${commit.sha}).` });
-      else if (commit.reason === "failed") this.fail(entry, `Couldn't commit the leftover changes: ${commit.error}`);
-      await this.recordChanges(entry, wt.path, wt.branch, wt.startPoint);
 
       const summary = result?.text ? clip(redactSecrets(result.text), 4000) : null;
       if (exitCode === 0 && result?.ok) {
@@ -315,7 +328,7 @@ export class RunManager {
   }
 
   /** Saves which files the run changed, and logs the commit count. */
-  private async recordChanges(entry: Active, worktree: string, branch: string, startPoint: string): Promise<void> {
+  private async recordChanges(entry: Active, worktree: string, branch: string, startPoint: string): Promise<ChangedFile[]> {
     const head = await headSha(worktree);
     const base = runBaseSha(this.db, entry.runId);
     const files = base && head ? await changedFiles(worktree, base, head) : [];
@@ -324,6 +337,7 @@ export class RunManager {
     const commits = ahead === null ? "" : ` ${branch} has ${ahead === 0 ? "no new commits" : ahead === 1 ? "1 new commit" : `${ahead} new commits`}.`;
     const changed = files.length === 0 ? "This run changed no files." : `This run changed ${files.length === 1 ? "1 file" : `${files.length} files`}.`;
     this.log(entry, { kind: "status", text: `${changed}${commits}` });
+    return files;
   }
 
   /** Spawns the seat's program, streams its output into the log, and resolves with its exit code. */

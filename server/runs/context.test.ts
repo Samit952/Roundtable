@@ -1,0 +1,104 @@
+// CONTEXT.md (A9): who else is working, on which files, and the latest notes. Real git, paths with spaces.
+import { spawnSync } from "node:child_process";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import type { TableInfo } from "../../shared/types.js";
+import { openDb } from "../db/index.js";
+import { addNote, createRun, setRunWorktree, setTaskWorktree } from "../db/runs.js";
+import { createTable } from "../db/tables.js";
+import { createTask } from "../db/tasks.js";
+import { buildContext, parsePorcelainZ, touchedFiles } from "./context.js";
+import { contextMarkdown } from "./task-files.js";
+
+function git(cwd: string, ...args: string[]): string {
+  const r = spawnSync("git", args, { cwd, encoding: "utf8" });
+  if (r.status !== 0) throw new Error(`git ${args.join(" ")}: ${r.stderr}`);
+  return r.stdout.trim();
+}
+
+const root = mkdtempSync(path.join(tmpdir(), "rt context "));
+const repo = path.join(root, "My Site");
+const db = openDb(":memory:");
+let tableId = 0;
+
+beforeAll(() => {
+  spawnSync("git", ["init", "-q", "-b", "main", repo]);
+  git(repo, "config", "user.name", "Test");
+  git(repo, "config", "user.email", "test@example.com");
+  git(repo, "config", "core.autocrlf", "false");
+  writeFileSync(path.join(repo, "README.md"), "# Site\n");
+  writeFileSync(path.join(repo, "index.html"), "<p>hi</p>\n");
+  git(repo, "add", ".");
+  git(repo, "commit", "-q", "-m", "init");
+  tableId = createTable(db, { root: repo, githubRepo: null, baseBranch: "main" }, "My Site").table.id;
+});
+
+afterAll(() => {
+  db.close();
+  rmSync(root, { recursive: true, force: true });
+});
+
+describe("parsePorcelainZ", () => {
+  it("reads changed, new and renamed paths", () => {
+    expect(parsePorcelainZ(" M README.md\0?? new file.txt\0R  b.md\0a.md\0A  src/x.ts\0")).toEqual(["README.md", "new file.txt", "b.md", "src/x.ts"]);
+    expect(parsePorcelainZ("")).toEqual([]);
+  });
+});
+
+describe("contextMarkdown", () => {
+  it("names the files each busy seat is changing", () => {
+    const table = { name: "Site", chairSeat: "claude", seats: [{ seat: "claude", role: "Code", enabled: true }] } as TableInfo;
+    const md = contextMarkdown({
+      table,
+      taskId: 1,
+      notes: [],
+      busy: [
+        { id: 2, title: "Footer", seat: "claude", branch: "rt/2-footer", files: ["a.ts", "b.ts"], moreFiles: 3 },
+        { id: 3, title: "Reel", seat: "agy", branch: "rt/3-reel", files: [] },
+        { id: 4, title: "Captions", seat: "gemini-app", branch: "rt/4-captions" },
+      ],
+    });
+    expect(md).toContain("  Changing: `a.ts`, `b.ts`, and 3 more");
+    expect(md).toContain("  Not changing any files yet.");
+    expect(md).toContain('Gemini app: task 4, "Captions" on `rt/4-captions`\n\n');
+    expect(md).toContain("Stay out of the files above");
+  });
+});
+
+describe("touchedFiles and buildContext", () => {
+  it("lists what another seat's worktree changed, committed or not, without .roundtable", async () => {
+    const wt = path.join(root, "work tree 2");
+    git(repo, "worktree", "add", "-q", "-b", "rt/2-footer", wt, "main");
+    const base = git(wt, "rev-parse", "HEAD");
+    writeFileSync(path.join(wt, "index.html"), "<p>footer</p>\n");
+    git(wt, "commit", "-q", "-am", "footer");
+    writeFileSync(path.join(wt, "README.md"), "# Site\nmore\n");
+    mkdirSync(path.join(wt, "css"));
+    writeFileSync(path.join(wt, "css", "new style.css"), "a{}\n");
+    mkdirSync(path.join(wt, ".roundtable"));
+    writeFileSync(path.join(wt, ".roundtable", "TASK.md"), "x");
+    // .roundtable/ is ignored in real worktrees; here it isn't, and is still left out.
+    expect(await touchedFiles(wt, base)).toEqual(["README.md", "css/new style.css", "index.html"]);
+
+    // A Claude Code task in Working with that worktree, and the task asking for context.
+    const busy = createTask(db, { tableId, title: "Footer", details: "", seat: "claude", acceptance: [], dependsOn: [] });
+    db.prepare("UPDATE tasks SET state = 'working' WHERE id = ?").run(busy.id);
+    setTaskWorktree(db, busy.id, wt, "rt/2-footer");
+    const run = createRun(db, { taskId: busy.id, seat: "claude", round: 1 });
+    setRunWorktree(db, run.id, { path: wt, branch: "rt/2-footer", baseSha: base });
+    // A handoff in Working edits nothing, so no files are listed for it.
+    const chat = createTask(db, { tableId, title: "Captions", details: "", seat: "gemini-app", acceptance: [], dependsOn: [] });
+    db.prepare("UPDATE tasks SET state = 'working' WHERE id = ?").run(chat.id);
+    setTaskWorktree(db, chat.id, wt, "rt/9-captions");
+    addNote(db, { tableId, taskId: busy.id, seat: "claude", text: "Moved the footer into index.html." });
+
+    const me = createTask(db, { tableId, title: "Reel", details: "", seat: "agy", acceptance: [], dependsOn: [] });
+    const md = await buildContext(db, tableId, me.id);
+    expect(md).toContain(`Claude Code: task ${busy.id}, "Footer" on \`rt/2-footer\`\n  Changing: \`README.md\`, \`css/new style.css\`, \`index.html\``);
+    expect(md).toMatch(new RegExp(`Gemini app: task ${chat.id}, "Captions" on \`rt/9-captions\`\\n(?! {2}Changing)`));
+    expect(md).toContain("Moved the footer into index.html.");
+    expect(md).not.toContain('"Reel"');
+  });
+});

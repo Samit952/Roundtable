@@ -8,7 +8,8 @@ import { redactSecrets } from "../secrets.js";
 export const FIXED_PROMPT = "Read .roundtable/TASK.md and .roundtable/CONTEXT.md, then do the task.";
 
 export type NoteLine = { seat: SeatId | null; taskId: number | null; text: string; createdAt: string };
-export type BusyTask = Pick<TaskInfo, "id" | "title" | "seat" | "branch">;
+/** Another task in Working. `files` is what its branch is changing (left out for chat-app handoffs). */
+export type BusyTask = Pick<TaskInfo, "id" | "title" | "seat" | "branch"> & { files?: string[]; moreFiles?: number };
 
 export function taskMarkdown(task: TaskInfo, opts: { seat: SeatId; branch: string; round: number; maxRounds: number; feedback?: string | null }): string {
   const lines = [`# Task ${task.id}: ${task.title}`, ""];
@@ -49,7 +50,12 @@ export function contextMarkdown(opts: { table: TableInfo; taskId: number; notes:
   for (const t of others) {
     const who = t.seat ? SEAT_INFO[t.seat].name : "Unassigned";
     lines.push(`- ${who}: task ${t.id}, "${t.title}"${t.branch ? ` on \`${t.branch}\`` : ""}`);
+    if (t.files) {
+      const more = t.moreFiles ? `, and ${t.moreFiles} more` : "";
+      lines.push(t.files.length === 0 ? "  Not changing any files yet." : `  Changing: ${t.files.map((f) => `\`${f}\``).join(", ")}${more}`);
+    }
   }
+  if (others.some((t) => t.files && t.files.length > 0)) lines.push("", "Stay out of the files above if you can, or keep your edits to them small.");
 
   lines.push("", "## Latest team notes");
   if (opts.notes.length === 0) lines.push("- No notes yet.");

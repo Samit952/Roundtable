@@ -7,6 +7,7 @@ import type { Database } from "better-sqlite3";
 import type { HealthResponse } from "../shared/types.js";
 import { tablesApi, type ApiDeps } from "./api/tables.js";
 import { chatApi } from "./api/chat.js";
+import { notesApi } from "./api/notes.js";
 import { runsApi } from "./api/runs.js";
 import { tasksApi } from "./api/tasks.js";
 import { usageApi } from "./api/usage.js";
@@ -100,6 +101,7 @@ export function createApp(opts: AppOptions): Hono {
     }),
   );
   api.route("/", runsApi(opts.db, starter, handoffs));
+  api.route("/", notesApi(opts.db, bus));
   api.route("/", chatApi(opts.db, chair));
   api.route("/", usageApi(opts.db));
   api.all("*", (c) => c.json({ error: "Not found" }, 404));
