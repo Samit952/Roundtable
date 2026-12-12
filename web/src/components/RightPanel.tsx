@@ -211,12 +211,12 @@ function windowSub(w: UsageWindow | null): string | undefined {
 
 /**
  * The 5-hour and weekly meters (A10). Claude Code reports them with every run, the
- * Antigravity CLI through `agy usage`. The Codex CLI doesn't tell other programs,
- * so its card shows runs today only.
+ * Antigravity CLI through `agy usage`, the Codex CLI in its session files. Codex
+ * shows nothing until a run has numbers (an API-key login never has any).
  */
 function UsageMeters({ seat, reading, alertAt, stopAt }: { seat: SeatConfig["seat"]; reading: SeatUsage | null | undefined; alertAt: number; stopAt: number }) {
-  if (seat === "codex") return null;
   if (reading === undefined) return null;
+  if (seat === "codex" && reading === null) return null;
   const empty = seat === "claude" ? "After its first run" : "Not read yet";
   const pct = (w: UsageWindow | null) => (w ? (w.reset ? 0 : w.pct) : null);
   return (
