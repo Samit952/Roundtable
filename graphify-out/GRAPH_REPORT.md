@@ -1,17 +1,17 @@
 # Graph Report - Roundtable  (2026-12-12)
 
 ## Corpus Check
-- 200 files · ~156,027 words
+- 200 files · ~156,183 words
 - Verdict: corpus is large enough that graph structure adds value.
 - Unclassified: 7 file(s) not represented in the graph (top: (none) 3, .jsonl 3, .zip 1)
 
 ## Summary
-- 1994 nodes · 6002 edges · 86 communities (78 shown, 8 thin omitted)
+- 1994 nodes · 6004 edges · 86 communities (78 shown, 8 thin omitted)
 - Extraction: 98% EXTRACTED · 2% INFERRED · 0% AMBIGUOUS · INFERRED: 148 edges (avg confidence: 0.85)
 - Token cost: 0 input · 0 output
 
 ## Graph Freshness
-- Built from commit: `0fd9885f`
+- Built from commit: `b0020b02`
 - Run `git rev-parse HEAD` and compare to check if the graph is stale.
 - Run `graphify update .` after code changes (no API cost).
 
@@ -454,7 +454,7 @@ _Questions this graph is uniquely positioned to answer:_
 - **Should `shared/types.ts` be split into smaller, more focused modules?**
   _Cohesion score 0.10256410256410256 - nodes in this community are weakly interconnected._
 - **Why does `vitest` connect `ref_node_path` to `github.ts`, `schemas.ts`, `detect.ts`, `which.ts`, `check.test.ts`, `api/tasks.ts`, `server/index.ts`, `chair.test.ts`, `manager.test.ts`, `devDependencies`, `app.ts`, `readings.ts`, `web/src/components/ActionCard.tsx`, `notes.test.ts`, `task-files.ts`, `web/src/components/Dialogs.tsx`, `package.json`, `EventBus`, `redactSecrets`, `components/Workflow.tsx`, `limit-rules.ts`, `worktrees.ts`, `qr.ts`, `manager.ts`, `notifier.ts`, `claude-bridge.ts`, `db/tables.ts`, `WakeDetector`, `api/usage.test.ts`?**
-  _High betweenness centrality (0.042) - this node is a cross-community bridge._
+  _High betweenness centrality (0.041) - this node is a cross-community bridge._
 - **Should `github.ts` be split into smaller, more focused modules?**
   _Cohesion score 0.11724137931034483 - nodes in this community are weakly interconnected._
 - **Why does `better-sqlite3` connect `ref_node_path` to `checks.ts`, `db/runs.ts`, `api/tasks.ts`, `server/index.ts`, `chair.ts`, `usage/limits.ts`, `app.ts`, `dependencies`, `api/tables.ts`, `package.json`, `EventBus`, `manager.ts`, `api/runs.ts`, `notifier.ts`, `db/tables.ts`, `git/issues.ts`, `api/usage.test.ts`, `service.ts`, `check.ts`?**
