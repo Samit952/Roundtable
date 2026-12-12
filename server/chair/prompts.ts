@@ -245,7 +245,10 @@ export function checkPrompt(req: CheckRequest, retry?: Retry): string {
     lines.push(`\`${req.command.line}\` ${req.command.passed ? "passed" : "FAILED"}. The end of its output:`, "```", req.command.output || "(no output)", "```");
     if (!req.command.passed) lines.push("A failed check command means the check fails.");
   } else {
-    lines.push("None is set for this table.");
+    lines.push(
+      "None is set for this table, so nothing has run the tests or the linter, and the seat may not be allowed to run them either.",
+      "Judge the code itself. Don't fail the work only because a test or lint result can't be shown; if that is the only gap, pass it and say in a problem that a check command would prove it.",
+    );
   }
   lines.push("", "# What the seat said when it finished", req.summary?.trim() ? clip(req.summary.trim(), 4000) : "(nothing)");
   lines.push("", "# What the branch changes");
