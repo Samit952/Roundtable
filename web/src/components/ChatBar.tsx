@@ -1,14 +1,18 @@
-// The chat bar under the workflow, with the Chair's thread above it (A6, A8).
-// A message goes to the Chair, who answers with a plan to approve. "@claude …",
-// "@agy …", "@gemini …" or "@chatgpt …" skips planning: a quick task for that seat.
+// The chat bar under the workflow, with the Chair's thread above it (A6, A8), in the
+// prototype's look (prototype/src/components/ChatBar.tsx). A message goes to the Chair,
+// who answers with a plan to approve. "@claude …", "@agy …", "@gemini …" or "@chatgpt …"
+// skips planning: a quick task for that seat.
 import { useMutation, useQueryClient } from "@tanstack/react-query";
-import { useEffect, useRef, useState, type FormEvent } from "react";
+import { useEffect, useRef, useState, type RefObject } from "react";
+import { ChevronDown, Crown, SendHorizontal } from "lucide-react";
 import { parseChat } from "../../../shared/chat.ts";
-import { PLAN_MODELS, SEAT_INFO, type ChatMessage, type PlanInfo, type PlanModel, type TableInfo } from "../../../shared/types.ts";
+import { PLAN_MODELS, type ChatMessage, type PlanInfo, type PlanModel, type SeatId, type TableInfo } from "../../../shared/types.ts";
 import { api } from "../api.ts";
 import { useCancelPlan, useChat, useSendChat } from "../chairMutations.ts";
+import { cx, errorText, seatColor } from "../lib/meta.ts";
 import { navigate, planUrl, tableUrl } from "../router.ts";
 import { keys } from "../useTableEvents.ts";
+import { Kbd } from "./ui.tsx";
 
 const MODEL_NAMES: Record<PlanModel, string> = { haiku: "Haiku", sonnet: "Sonnet", opus: "Opus" };
 
@@ -20,25 +24,22 @@ const PLAN_STATUS: Record<PlanInfo["status"], string> = {
   failed: "Failed",
 };
 
-export function ChatBar({ table }: { table: TableInfo | undefined }) {
+const mentions: { tag: string; seat: SeatId }[] = [
+  { tag: "@claude", seat: "claude" },
+  { tag: "@agy", seat: "agy" },
+  { tag: "@gemini", seat: "gemini-app" },
+  { tag: "@chatgpt", seat: "chatgpt" },
+];
+
+export function ChatBar({ table, inputRef }: { table: TableInfo | undefined; inputRef: RefObject<HTMLTextAreaElement | null> }) {
   if (!table) {
     return (
-      <form className="chatbar" aria-busy="true" onSubmit={(e) => e.preventDefault()}>
-        <div className="chatbar__row">
-          <input className="input" type="text" aria-label="Ask the Chair" disabled />
-          <button type="submit" className="btn" disabled>
-            Send
-          </button>
-        </div>
-      </form>
+      <div className="shrink-0 border-t border-line px-3 pt-2 pb-3 sm:px-4" aria-busy="true">
+        <div className="h-[52px] rounded-lg border border-line bg-raised" />
+      </div>
     );
   }
-  return (
-    <div className="chair-area">
-      <Thread table={table} />
-      <ChatBarReady table={table} />
-    </div>
-  );
+  return <ChatBarReady table={table} inputRef={inputRef} />;
 }
 
 function ModelPicker({ table }: { table: TableInfo }) {
@@ -49,118 +50,59 @@ function ModelPicker({ table }: { table: TableInfo }) {
   });
   const value = (PLAN_MODELS as readonly string[]).includes(table.planModel) ? table.planModel : "haiku";
   return (
-    <span className="thread__model">
-      <label htmlFor="plan-model">Plans with</label>
-      <select
-        id="plan-model"
-        className="input select thread__select"
-        value={value}
-        disabled={save.isPending}
-        onChange={(e) => save.mutate(e.target.value as PlanModel)}
-      >
-        {PLAN_MODELS.map((m) => (
-          <option key={m} value={m}>
-            {MODEL_NAMES[m]}
-          </option>
-        ))}
-      </select>
+    <label className="flex shrink-0 items-center gap-1 text-xs text-ink-3">
+      <span className="hidden sm:inline">Plans with</span>
+      <span className="relative">
+        <select
+          aria-label="Planning model"
+          value={value}
+          disabled={save.isPending}
+          onChange={(e) => save.mutate(e.target.value as PlanModel)}
+          className="h-7 appearance-none rounded border border-line bg-raised pr-6 pl-2 text-xs text-ink-2"
+        >
+          {PLAN_MODELS.map((m) => (
+            <option key={m} value={m}>
+              {MODEL_NAMES[m]}
+            </option>
+          ))}
+        </select>
+        <ChevronDown size={12} className="pointer-events-none absolute top-2 right-1.5" aria-hidden="true" />
+      </span>
       {save.error && (
-        <span className="inline-error" role="alert">
-          {save.error.message}
+        <span className="text-danger" role="alert">
+          {errorText(save.error)}
         </span>
       )}
-    </span>
+    </label>
   );
 }
 
-function Thread({ table }: { table: TableInfo }) {
+function ChatBarReady({ table, inputRef }: { table: TableInfo; inputRef: RefObject<HTMLTextAreaElement | null> }) {
   const chat = useChat(table.id);
   const cancel = useCancelPlan(table.id);
-  const listRef = useRef<HTMLOListElement>(null);
+  const send = useSendChat(table);
+  const [text, setText] = useState("");
+  const [problem, setProblem] = useState<string | null>(null);
+  const [threadOpen, setThreadOpen] = useState(false);
+  const threadBox = useRef<HTMLDivElement>(null);
   const messages = chat.data?.messages ?? [];
   const plans = new Map((chat.data?.plans ?? []).map((p) => [p.id, p]));
   const planning = (chat.data?.plans ?? []).filter((p) => p.status === "planning");
-  const shown = new Set<number>();
-
-  // New messages scroll into view.
   const count = messages.length + planning.length;
+
   useEffect(() => {
-    const el = listRef.current;
-    if (el) el.scrollTop = el.scrollHeight;
-  }, [count]);
+    if (threadBox.current) threadBox.current.scrollTop = threadBox.current.scrollHeight;
+  }, [count, threadOpen]);
 
-  return (
-    <section className="thread" aria-labelledby="thread-head">
-      <div className="thread__head">
-        <h3 id="thread-head">Chair</h3>
-        <span className="thread__who">{SEAT_INFO[table.chairSeat].name}</span>
-        {table.chairSeat === "claude" && <ModelPicker table={table} />}
-      </div>
-      {chat.error ? (
-        <p className="inline-error" role="alert">
-          {chat.error.message}
-        </p>
-      ) : messages.length === 0 && planning.length === 0 ? (
-        <p className="thread__empty">Tell the Chair what you want done. It answers with a plan of tasks, and nothing starts until you approve it.</p>
-      ) : (
-        <ol ref={listRef} className="thread__list" aria-live="polite" tabIndex={0} aria-label="Messages with the Chair">
-          {messages.map((m) => {
-            // The Chair's first answer about a plan carries the plan's state and the way to it.
-            const plan = m.role === "chair" && m.planId !== null && !shown.has(m.planId) ? plans.get(m.planId) : undefined;
-            if (plan?.draft) shown.add(plan.id);
-            return <Message key={m.id} message={m} plan={plan?.draft ? plan : undefined} table={table} />;
-          })}
-          {planning.map((p) => (
-            <li key={`planning-${p.id}`} className="msg msg--chair msg--planning">
-              <span className="msg__who">Chair</span>
-              <span className="msg__text">
-                <span className="msg__pulse">{p.kind === "goal" ? "Planning" : "Filling in the details"}</span>
-                <button type="button" className="btn btn--text btn--small" disabled={cancel.isPending} onClick={() => cancel.mutate(p.id)}>
-                  Cancel
-                </button>
-              </span>
-            </li>
-          ))}
-        </ol>
-      )}
-    </section>
-  );
-}
+  // Grow the box with its text, up to a few lines.
+  useEffect(() => {
+    const el = inputRef.current;
+    if (!el) return;
+    el.style.height = "0px";
+    el.style.height = `${Math.min(el.scrollHeight, 140)}px`;
+  }, [text, inputRef]);
 
-function Message({ message, plan, table }: { message: ChatMessage; plan: PlanInfo | undefined; table: TableInfo }) {
-  const isChair = message.role === "chair";
-  return (
-    <li className={isChair ? "msg msg--chair" : "msg msg--user"}>
-      <span className="msg__who">{isChair ? "Chair" : "You"}</span>
-      <span className="msg__text">
-        {message.text}
-        {plan && (
-          <span className="msg__plan">
-            <span className="state-chip" data-plan={plan.status}>
-              {PLAN_STATUS[plan.status]}
-            </span>
-            <button type="button" className="link-btn" onClick={() => navigate(planUrl(table.id, plan.id))}>
-              {plan.status === "ready" ? "Review the plan" : "See the plan"}
-            </button>
-          </span>
-        )}
-        {message.taskId !== null && isChair && (
-          <button type="button" className="link-btn msg__task" onClick={() => navigate(tableUrl(table.id, message.taskId))}>
-            Open #{message.taskId}
-          </button>
-        )}
-      </span>
-    </li>
-  );
-}
-
-function ChatBarReady({ table }: { table: TableInfo }) {
-  const [text, setText] = useState("");
-  const [problem, setProblem] = useState<string | null>(null);
-  const send = useSendChat(table);
-
-  function submit(e: FormEvent) {
-    e.preventDefault();
+  const submit = () => {
     const parsed = parseChat(text);
     if (!parsed.ok) {
       setProblem(parsed.error);
@@ -169,43 +111,163 @@ function ChatBarReady({ table }: { table: TableInfo }) {
     const typed = text;
     setText(""); // the message shows in the thread at once
     setProblem(null);
+    setThreadOpen(true);
     send.mutate(typed, {
       onError: (err) => {
         setText(typed); // give the words back
         setProblem(err.message);
       },
     });
-  }
+  };
 
-  const help = problem ?? "Enter sends it to the Chair. Start with @claude, @agy, @gemini or @chatgpt to skip planning.";
+  const showMentions = /(^|\s)@\w*$/.test(text);
+  const last = messages.at(-1);
+  const shown = new Set<number>();
+
   return (
-    <form className="chatbar" onSubmit={submit} noValidate>
-      <label htmlFor="chatbar-input" className="visually-hidden">
-        Ask the Chair, or start with @seat
-      </label>
-      <div className="chatbar__row">
-        <input
-          id="chatbar-input"
-          className="input"
-          type="text"
-          autoComplete="off"
+    <div className="shrink-0 border-t border-line bg-bg/80 px-3 pt-2 pb-3 backdrop-blur sm:px-4">
+      <div className="mb-2 flex items-center gap-2">
+        <button
+          type="button"
+          aria-expanded={threadOpen}
+          aria-controls="chair-thread"
+          onClick={() => setThreadOpen((o) => !o)}
+          className="flex min-w-0 flex-1 items-center gap-2 rounded px-1 py-1 text-left text-xs text-ink-3 hover:text-ink-2"
+        >
+          <ChevronDown size={14} className={cx("shrink-0 transition-transform", !threadOpen && "-rotate-90")} aria-hidden="true" />
+          <span className="shrink-0 font-medium text-ink-2">Chair thread</span>
+          {!threadOpen && <span className="truncate">{planning.length > 0 ? "Planning…" : last ? last.text : "Tell the Chair what you want done"}</span>}
+        </button>
+        {table.chairSeat === "claude" && <ModelPicker table={table} />}
+      </div>
+
+      {threadOpen && (
+        <div id="chair-thread" ref={threadBox} className="scroll-quiet anim-fade-up mb-2 max-h-56 space-y-2 overflow-y-auto rounded-lg border border-line bg-surface p-3" aria-live="polite">
+          {chat.error ? (
+            <p className="text-sm text-danger" role="alert">
+              {errorText(chat.error)}
+            </p>
+          ) : messages.length === 0 && planning.length === 0 ? (
+            <p className="text-sm text-ink-3">Tell the Chair what you want done. It answers with a plan of tasks, and nothing starts until you approve it.</p>
+          ) : (
+            messages.map((m) => {
+              // The Chair's first answer about a plan carries the plan's state and the way to it.
+              const plan = m.role === "chair" && m.planId !== null && !shown.has(m.planId) ? plans.get(m.planId) : undefined;
+              if (plan?.draft) shown.add(plan.id);
+              return <Message key={m.id} message={m} plan={plan?.draft ? plan : undefined} table={table} />;
+            })
+          )}
+          {planning.map((p) => (
+            <p key={p.id} className="flex items-center gap-2 text-xs text-ink-3">
+              <span className="anim-spin inline-block size-3 rounded-full border-2 border-line-strong border-t-ink" aria-hidden="true" />
+              {p.kind === "goal" ? "The Chair is planning" : "The Chair is filling in the details"}
+              <button type="button" className="rounded px-1 text-xs font-medium text-ink-2 underline underline-offset-2 hover:text-ink" disabled={cancel.isPending} onClick={() => cancel.mutate(p.id)}>
+                Cancel
+              </button>
+            </p>
+          ))}
+        </div>
+      )}
+
+      {showMentions && (
+        <div className="mb-2 flex flex-wrap gap-1.5" aria-label="Send straight to a seat">
+          {mentions.map((m) => (
+            <button
+              key={m.tag}
+              type="button"
+              onClick={() => {
+                setText((v) => v.replace(/@\w*$/, `${m.tag} `));
+                inputRef.current?.focus();
+              }}
+              className="inline-flex items-center gap-1.5 rounded-full border border-line bg-raised px-2.5 py-1 text-xs hover:border-line-strong"
+            >
+              <span className="size-1.5 rounded-full" style={{ background: seatColor(m.seat) }} aria-hidden="true" />
+              {m.tag}
+            </button>
+          ))}
+        </div>
+      )}
+
+      <form
+        onSubmit={(e) => {
+          e.preventDefault();
+          submit();
+        }}
+        noValidate
+        className="flex items-end gap-2 rounded-lg border border-line bg-raised p-1.5 pl-3 shadow-[var(--shadow)] focus-within:border-line-strong focus-within:outline-2 focus-within:outline-offset-2 focus-within:outline-ring"
+      >
+        <label htmlFor="chat-input" className="visually-hidden">
+          Ask the Chair, or start with @claude, @agy, @gemini or @chatgpt to send to one seat
+        </label>
+        <textarea
+          id="chat-input"
+          ref={inputRef}
+          rows={1}
           maxLength={20_000}
-          placeholder="Ask the Chair, or @claude @agy @gemini …"
           value={text}
           aria-invalid={problem ? "true" : undefined}
-          aria-describedby="chatbar-help"
+          aria-describedby={problem ? "chat-problem" : undefined}
           onChange={(e) => {
             setText(e.target.value);
             setProblem(null);
           }}
+          onKeyDown={(e) => {
+            if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
+              e.preventDefault();
+              submit();
+            }
+            if (e.key === "Escape") e.currentTarget.blur();
+          }}
+          placeholder="Ask the Chair, or @claude @agy …"
+          className="max-h-36 flex-1 resize-none bg-transparent py-2 text-base text-ink outline-none placeholder:text-ink-3 focus-visible:outline-none"
         />
-        <button type="submit" className="btn btn--primary" disabled={send.isPending} aria-busy={send.isPending ? "true" : undefined}>
-          Send
+        <span className="mb-2.5 hidden sm:inline">
+          <Kbd>/</Kbd>
+        </span>
+        <button
+          type="submit"
+          disabled={!text.trim() || send.isPending}
+          aria-busy={send.isPending ? "true" : undefined}
+          aria-label="Send"
+          className="grid size-9 shrink-0 place-items-center rounded-md bg-invert text-invert-ink transition-opacity disabled:opacity-30"
+        >
+          <SendHorizontal size={17} />
         </button>
+      </form>
+      {problem && (
+        <p id="chat-problem" className="mt-1.5 text-xs text-danger" role="alert">
+          {problem}
+        </p>
+      )}
+    </div>
+  );
+}
+
+function Message({ message: m, plan, table }: { message: ChatMessage; plan: PlanInfo | undefined; table: TableInfo }) {
+  const isChair = m.role === "chair";
+  return (
+    <div className={cx("flex", isChair ? "justify-start" : "justify-end")}>
+      <div className={cx("max-w-[85%] rounded-lg px-3 py-2 text-sm whitespace-pre-wrap [overflow-wrap:anywhere]", isChair ? "border border-line text-ink-2" : "bg-raised text-ink")}>
+        {isChair && (
+          <span className="mb-0.5 flex items-center gap-1 text-xs font-medium" style={{ color: "var(--seat-chair)" }}>
+            <Crown size={12} aria-hidden="true" /> Chair
+          </span>
+        )}
+        {m.text}
+        {plan && (
+          <span className="mt-1 flex flex-wrap items-center gap-2 whitespace-normal">
+            <span className="text-xs text-ink-3">{PLAN_STATUS[plan.status]}</span>
+            <button type="button" onClick={() => navigate(planUrl(table.id, plan.id))} className="text-xs font-medium text-ink underline underline-offset-2">
+              {plan.status === "ready" ? "Review the plan" : "See the plan"}
+            </button>
+          </span>
+        )}
+        {isChair && m.taskId !== null && (
+          <button type="button" onClick={() => navigate(tableUrl(table.id, m.taskId))} className="mt-1 block text-xs font-medium text-ink underline underline-offset-2">
+            Open #{m.taskId}
+          </button>
+        )}
       </div>
-      <p id="chatbar-help" className={problem ? "chatbar__help inline-error" : "chatbar__help"} role={problem ? "alert" : "status"}>
-        {help}
-      </p>
-    </form>
+    </div>
   );
 }

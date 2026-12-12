@@ -1,0 +1,45 @@
+/* The table screen in the prototype's look: motion, dialogs and the workflow graph. Tokens in tokens.css. */
+.tabular { font-variant-numeric: tabular-nums; }
+.scroll-quiet { scrollbar-width: thin; scrollbar-color: var(--line-strong) transparent; }
+
+/* Motion: small and calm, transform and opacity only. Everything stops under reduced motion. */
+@keyframes rt-fade-up { from { opacity: 0; transform: translateY(6px); } to { opacity: 1; transform: none; } }
+@keyframes rt-slide-in { from { opacity: 0; transform: translateX(16px); } to { opacity: 1; transform: none; } }
+@keyframes rt-pulse { 0%, 100% { opacity: 1; } 50% { opacity: 0.35; } }
+@keyframes rt-spin { to { transform: rotate(360deg); } }
+.anim-fade-up { animation: rt-fade-up 220ms var(--ease-out) both; }
+.anim-slide-in { animation: rt-slide-in 240ms var(--ease-out) both; }
+.anim-pulse { animation: rt-pulse 1.8s ease-in-out infinite; }
+.anim-spin { animation: rt-spin 1.2s linear infinite; }
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { animation-duration: 0.001ms !important; animation-iteration-count: 1 !important; transition-duration: 0.001ms !important; scroll-behavior: auto !important; }
+  .react-flow__edge.animated .react-flow__edge-path { animation: none; }
+}
+
+/* Native <dialog> */
+dialog.rt-dialog { background: transparent; border: 0; padding: 0; max-width: none; max-height: none; color: inherit; }
+dialog.rt-dialog::backdrop { background: var(--scrim); backdrop-filter: blur(2px); }
+dialog.rt-dialog[open] > * { animation: rt-fade-up 200ms var(--ease-out) both; }
+
+/* React Flow, tuned to the palette */
+.react-flow {
+  --xy-background-color: transparent;
+  --xy-edge-stroke: var(--line-strong);
+  --xy-edge-stroke-width: 1.5;
+  --xy-attribution-background-color: transparent;
+  color: var(--ink);
+}
+.react-flow__attribution { display: none; }
+.react-flow__node { cursor: default; }
+.react-flow__edge-path { stroke: var(--line-strong); stroke-width: 1.5; }
+.react-flow__edge.rt-edge-active .react-flow__edge-path { stroke: var(--edge-color, var(--ink-2)); }
+.react-flow__edge.rt-edge-done .react-flow__edge-path { stroke: var(--ink-3); }
+.react-flow__edge.rt-edge-loop .react-flow__edge-path { stroke-dasharray: 4 4; }
+.react-flow__edge.animated .react-flow__edge-path { stroke-dasharray: 5 5; animation: dashdraw 0.9s linear infinite; }
+.react-flow__controls { box-shadow: none; border: 1px solid var(--line); border-radius: 10px; overflow: hidden; }
+.react-flow__controls-button { background: var(--raised); border-bottom: 1px solid var(--line); color: var(--ink-2); fill: var(--ink-2); width: 30px; height: 30px; }
+.react-flow__controls-button:hover { background: var(--sunken); }
+.react-flow__controls-button:focus-visible { outline: 2px solid var(--ring); outline-offset: -2px; }
+.react-flow__controls-button svg { fill: currentColor; }
+.react-flow__handle { opacity: 0; pointer-events: none; }
+.react-flow__node:focus-visible { outline: 2px solid var(--ring); outline-offset: 2px; border-radius: 6px; }

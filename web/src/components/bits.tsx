@@ -1,31 +1,20 @@
 import type { CSSProperties } from "react";
-import { SEAT_INFO, STATE_LABELS, type SeatId, type TaskInfo, type TaskState } from "../../../shared/types.ts";
+import { SEAT_INFO, type SeatId, type TaskInfo, type TaskState } from "../../../shared/types.ts";
+import { StateBadge } from "./ui.tsx";
 
 export function seatStyle(seat: SeatId | null): CSSProperties {
   return { "--seat-color": seat ? `var(--seat-${seat})` : "var(--color-muted)" } as CSSProperties;
 }
 
-/** The seat's swatch and name; "Chair picks" when no seat is set yet. */
-export function SeatBadge({ seat }: { seat: SeatId | null }) {
-  return (
-    <span className="seat-badge" style={seatStyle(seat)}>
-      <span className="swatch" aria-hidden="true" />
-      {seat ? SEAT_INFO[seat].name : "Chair picks"}
-    </span>
-  );
-}
+export { SeatBadge } from "./ui.tsx";
 
 /** A one-line task: the Chair fills in the title, details, seat and done-when later. */
 export function ChairFillsTag({ task }: { task: Pick<TaskInfo, "chairFills"> }) {
-  return task.chairFills ? <span className="tag-chair">Chair will fill in the details</span> : null;
+  return task.chairFills ? <span className="text-xs text-ink-3 italic">Chair will fill in the details</span> : null;
 }
 
 export function StateChip({ state }: { state: TaskState }) {
-  return (
-    <span className="state-chip" data-state={state}>
-      {STATE_LABELS[state]}
-    </span>
-  );
+  return <StateBadge state={state} />;
 }
 
 /** A7: a handoff or hands-on task in Working is waiting for the user. */

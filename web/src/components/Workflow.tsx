@@ -1,6 +1,7 @@
 // The workflow graph (A6 middle): tasks as nodes, "waits for" as edges.
 import {
   Background,
+  BackgroundVariant,
   Controls,
   Handle,
   MarkerType,
@@ -11,12 +12,12 @@ import {
   type Node,
   type NodeProps,
 } from "@xyflow/react";
-import "@xyflow/react/dist/base.css";
 import { useEffect, useMemo } from "react";
 import type { Plan, PlanTask, TaskInfo } from "../../../shared/types.ts";
 import { NODE_H, NODE_W, layoutPreview, layout } from "../graph.ts";
-import { ChairFillsTag, SeatBadge, StateChip, roundText, waitingOnYou } from "./bits.tsx";
-import { PreviewNodeBody } from "./PlanReview.tsx";
+import { cx, seatColor } from "../lib/meta.ts";
+import { roundText, waitingOnYou } from "./bits.tsx";
+import { SeatBadge, StateBadge } from "./ui.tsx";
 
 type TaskNodeData = { task: TaskInfo; maxRounds: number };
 type TaskNode = Node<TaskNodeData, "task">;
@@ -28,10 +29,19 @@ type AnyNode = TaskNode | PreviewNode;
 const PREVIEW_PREFIX = "plan:";
 
 function PreviewNodeView({ data }: NodeProps<PreviewNode>) {
+  const color = seatColor(data.task.seat);
   return (
-    <div className="flow-node flow-node--preview" style={{ width: NODE_W, minHeight: NODE_H }}>
+    <div
+      className="rounded-md border border-dashed bg-surface px-3 py-2.5 text-left transition-transform duration-200 hover:-translate-y-px"
+      style={{ width: NODE_W, minHeight: NODE_H, borderColor: `color-mix(in oklab, ${color} 60%, transparent)` }}
+    >
       <Handle type="target" position={Position.Left} isConnectable={false} />
-      <PreviewNodeBody task={data.task} />
+      <div className="flex items-center justify-between gap-2">
+        <SeatBadge seat={data.task.seat} />
+        <span className="text-xs text-ink-3">Planned</span>
+      </div>
+      <p className="mt-2 line-clamp-2 text-sm font-semibold text-ink">{data.task.title}</p>
+      {data.task.why_this_seat && <p className="mt-1 line-clamp-1 text-xs text-ink-3">{data.task.why_this_seat}</p>}
       <Handle type="source" position={Position.Right} isConnectable={false} />
     </div>
   );
@@ -40,23 +50,42 @@ function PreviewNodeView({ data }: NodeProps<PreviewNode>) {
 function TaskNodeView({ data, selected }: NodeProps<TaskNode>) {
   const { task, maxRounds } = data;
   const round = roundText(task.round, maxRounds);
+  const color = seatColor(task.seat);
+  const live = task.state === "working" || task.state === "checking";
+  const wait = waitingOnYou(task);
   return (
-    <div className="flow-node" data-state={task.state} data-selected={selected ? "true" : undefined} style={{ width: NODE_W, minHeight: NODE_H }}>
-      <Handle type="target" position={Position.Left} isConnectable={false} />
-      <div className="flow-node__top">
-        <SeatBadge seat={task.seat} />
-        <StateChip state={task.state} />
-      </div>
-      <p className="flow-node__title">
-        <span className="task-card__id">{task.id < 0 ? "Saving" : `#${task.id}`}</span> {task.title}
-      </p>
-      {task.chairFills && (
-        <p className="flow-node__tag">
-          <ChairFillsTag task={task} />
-        </p>
+    <div
+      className={cx(
+        "cursor-pointer rounded-md border bg-raised px-3 py-2.5 text-left transition-[border-color,box-shadow,opacity,transform] duration-200 hover:-translate-y-px",
+        task.state === "done" && "opacity-70",
+        task.state === "failed" && "border-[color-mix(in_oklab,var(--danger)_55%,transparent)]",
+        task.state === "todo" && "border-dashed",
+        !live && task.state !== "failed" && "border-line-strong",
       )}
-      {round && <p className="flow-node__round">{round}</p>}
-      {waitingOnYou(task) && <p className="flow-node__wait">{waitingOnYou(task)}</p>}
+      style={{
+        width: NODE_W,
+        minHeight: NODE_H,
+        ...(selected
+          ? { borderColor: "var(--ink-2)", boxShadow: "0 0 0 3px color-mix(in oklab, var(--ink-2) 18%, transparent), var(--shadow)" }
+          : task.state === "needs_you" || wait
+            ? { borderColor: "var(--attention)", boxShadow: "0 0 0 3px var(--attention-soft)" }
+            : live
+              ? { borderColor: color, boxShadow: `0 0 0 3px color-mix(in oklab, ${color} 16%, transparent)` }
+              : {}),
+      }}
+    >
+      <Handle type="target" position={Position.Left} isConnectable={false} />
+      <div className="flex items-center justify-between gap-2">
+        <SeatBadge seat={task.seat} />
+        <StateBadge state={task.state} />
+      </div>
+      <p className="mt-2 line-clamp-2 text-sm font-semibold text-ink">
+        <span className="tabular mr-1 font-normal text-ink-3">{task.id < 0 ? "…" : task.id}</span>
+        {task.title}
+      </p>
+      {task.chairFills && task.state === "todo" && <p className="mt-1 text-xs text-ink-3 italic">Chair will fill in the details</p>}
+      {round && <p className="tabular mt-1 text-xs text-ink-3">{round}</p>}
+      {wait && <p className="mt-1 text-xs text-attention">{wait}</p>}
       <Handle type="source" position={Position.Right} isConnectable={false} />
     </div>
   );
@@ -110,7 +139,8 @@ export function Workflow({ tasks, maxRounds, selected, onSelect, preview, onPrev
           type: "smoothstep",
           selectable: false,
           deletable: false,
-          markerEnd: { type: MarkerType.ArrowClosed, width: 16, height: 16 },
+          className: tasks.find((x) => x.id === d)?.state === "done" ? "rt-edge-done" : undefined,
+          markerEnd: { type: MarkerType.ArrowClosed, width: 14, height: 14, color: "var(--ink-3)" },
           ariaLabel: `Task ${task.id} waits for task ${d}`,
         })),
     );
@@ -132,8 +162,8 @@ export function Workflow({ tasks, maxRounds, selected, onSelect, preview, onPrev
         type: "smoothstep",
         selectable: false,
         deletable: false,
-        className: "flow-edge--preview",
-        markerEnd: { type: MarkerType.ArrowClosed, width: 16, height: 16 },
+        className: "rt-edge-loop",
+        markerEnd: { type: MarkerType.ArrowClosed, width: 14, height: 14, color: "var(--ink-3)" },
         ariaLabel: `Planned: ${task.title} waits for another planned task`,
       })),
     );
@@ -141,7 +171,7 @@ export function Workflow({ tasks, maxRounds, selected, onSelect, preview, onPrev
   }, [tasks, maxRounds, selected, preview]);
 
   return (
-    <div className="flow">
+    <div className="absolute inset-0">
       <ReactFlow<AnyNode, Edge>
         nodes={nodes}
         edges={edges}
@@ -168,7 +198,7 @@ export function Workflow({ tasks, maxRounds, selected, onSelect, preview, onPrev
         maxZoom={1.5}
         proOptions={{ hideAttribution: true }}
       >
-        <Background gap={24} size={1} />
+        <Background variant={BackgroundVariant.Dots} gap={18} size={1.4} color="var(--dot)" />
         <Controls showInteractive={false} position="bottom-right" />
         <FitOnCountChange count={tasks.length + (preview?.tasks.length ?? 0)} />
       </ReactFlow>

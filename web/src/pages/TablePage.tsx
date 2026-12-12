@@ -1,181 +1,189 @@
-// The main screen (A6): tasks on the left, the workflow and chat bar in the
-// middle, seats and usage on the right. ?task= in the URL opens the drawer.
+// The main screen (A6), in the prototype's layout (prototype/src/App.tsx): tasks on the
+// left, the picked task's workflow and the chat bar in the middle, seats, usage and
+// notes on the right. Under 1024px the three become bottom tabs.
+// ?task=<id> picks a task, &tab= opens its details, ?task=new the new-task dialog,
+// ?plan=<id> the plan editor.
 import { useQuery } from "@tanstack/react-query";
-import { useCallback } from "react";
-import type { PlanInfo, TableInfo, TaskInfo } from "../../../shared/types.ts";
+import { useCallback, useEffect, useRef, useState } from "react";
+import { Gauge, ListTodo, Workflow as WorkflowIcon } from "lucide-react";
 import { api } from "../api.ts";
-import { readyPlan, useChat } from "../chairMutations.ts";
-import { PlanBar, PlanEditor } from "../components/PlanReview.tsx";
-import { ChatBar } from "../components/ChatBar.tsx";
-import { RunLog } from "../components/RunLog.tsx";
-import { SeatPanel } from "../components/SeatPanel.tsx";
+import { useChat } from "../chairMutations.ts";
+import { HelpDialog, NewTaskDialog, SettingsDialog } from "../components/Dialogs.tsx";
+import { Middle } from "../components/Middle.tsx";
+import { PlanEditor } from "../components/PlanReview.tsx";
+import { RightPanel } from "../components/RightPanel.tsx";
 import { Shell } from "../components/Shell.tsx";
 import { DrawerShell, TaskDrawer } from "../components/TaskDrawer.tsx";
 import { TaskList } from "../components/TaskList.tsx";
-import { Workflow } from "../components/Workflow.tsx";
-import { navigate, planUrl, tableUrl, type DrawerRoute } from "../router.ts";
-import { keys, useTableEvents, type LiveStatus } from "../useTableEvents.ts";
+import { TopBar } from "../components/TopBar.tsx";
+import { isTyping, useMediaQuery } from "../lib/hooks.ts";
+import { cx } from "../lib/meta.ts";
+import { navigate, tableUrl, type DrawerTab, type TaskRoute } from "../router.ts";
+import { keys, useTableEvents } from "../useTableEvents.ts";
 
-const LIVE_TEXT: Record<LiveStatus, string> = { connecting: "Connecting", live: "Live", reconnecting: "Reconnecting" };
+type MobileTab = "tasks" | "workflow" | "usage";
 
 function errorText(err: unknown): string | null {
   return err ? (err instanceof Error ? err.message : "Couldn't load this") : null;
 }
 
-function TableBar({ table, tables, live }: { table: TableInfo | undefined; tables: TableInfo[] | undefined; live: LiveStatus }) {
-  return (
-    <div className="tablebar">
-      {table && (
-        <>
-          <label className="visually-hidden" htmlFor="table-picker">
-            Table
-          </label>
-          <select
-            id="table-picker"
-            className="input select tablebar__picker"
-            value={table.id}
-            onChange={(e) => navigate(tableUrl(Number(e.target.value)))}
-          >
-            {(tables ?? [table]).map((t) => (
-              <option key={t.id} value={t.id}>
-                {t.name}
-              </option>
-            ))}
-          </select>
-          <span className="chip chip--cool tablebar__branch">{table.baseBranch}</span>
-          <span className="chip tablebar__repo">{table.githubRepo ?? "Local only"}</span>
-        </>
-      )}
-      <span className="live" data-live={live} role="status">
-        {LIVE_TEXT[live]}
-      </span>
-    </div>
-  );
-}
-
-function WorkflowArea({ tasks, error, table, selected, onSelect, plan }: {
-  tasks: TaskInfo[] | undefined;
-  error: string | null;
-  table: TableInfo | undefined;
-  selected: number | null;
-  onSelect: (id: number) => void;
-  /** The newest plan waiting for approval. */
-  plan: PlanInfo | null;
-}) {
-  const selectedTask = tasks?.find((t) => t.id === selected);
-  const preview = plan?.kind === "goal" ? plan.draft : null;
-  return (
-    <section className="col col--flow" aria-labelledby="flow-head">
-      <div className="col__head">
-        <h2 id="flow-head">Workflow</h2>
-      </div>
-      <div className="flow-wrap">
-        {error && (
-          <div className="flow-state">
-            <div className="notice notice--error" role="alert">
-              <p>{error}</p>
-            </div>
-          </div>
-        )}
-        {!error && (!tasks || !table) && <div className="flow-state" aria-busy="true"><span className="skeleton skeleton--node" /></div>}
-        {tasks && table && tasks.length === 0 && !preview && (
-          <div className="flow-state">
-            <div className="empty empty--flow">
-              <p>Nothing on the table yet.</p>
-              <p className="empty__hint">
-                Ask the Chair for something in the bar below. Its plan shows here as boxes, with arrows for what waits on what, and nothing starts until you approve.
-              </p>
-            </div>
-          </div>
-        )}
-        {tasks && table && (tasks.length > 0 || preview) && (
-          <Workflow
-            tasks={tasks}
-            maxRounds={table.maxRounds}
-            selected={selected}
-            onSelect={onSelect}
-            preview={preview}
-            onPreview={() => plan && navigate(planUrl(table.id, plan.id))}
-          />
-        )}
-        {table && plan && <PlanBar key={plan.id} table={table} plan={plan} />}
-      </div>
-      <details className="livelog">
-        <summary>
-          Live log{selectedTask ? ` for #${selectedTask.id}` : ""}
-          {selectedTask?.running && <span className="livelog__running">running</span>}
-        </summary>
-        {selectedTask?.runId != null ? (
-          <div className="livelog__body">
-            <RunLog runId={selectedTask.runId} running={selectedTask.running} label={`Live log of task ${selectedTask.id}`} />
-          </div>
-        ) : (
-          <p className="livelog__empty">
-            {selectedTask ? "Nothing has run for this task yet." : "Pick a task to follow its log."} Logs stream here while a seat works.
-          </p>
-        )}
-      </details>
-      <ChatBar table={table} />
-    </section>
-  );
-}
-
-export function TablePage({ id, drawer, plan }: { id: number; drawer: DrawerRoute; plan: number | null }) {
+export function TablePage({ id, task, tab, plan }: { id: number; task: TaskRoute; tab: DrawerTab | null; plan: number | null }) {
   const live = useTableEvents(id);
   const table = useQuery({ queryKey: keys.table(id), queryFn: () => api.table(id) });
   const tables = useQuery({ queryKey: keys.tables, queryFn: api.tables });
   const tasks = useQuery({ queryKey: keys.tasks(id), queryFn: () => api.tasks(id) });
   const chat = useChat(id);
-  const waiting = readyPlan(chat.data?.plans);
-  const openPlan = plan !== null ? chat.data?.plans.find((p) => p.id === plan) : undefined;
+  const plans = chat.data?.plans ?? [];
+  // The plan shown over the overview: the newest one waiting for you, else one being planned.
+  const shownPlan = [...plans].reverse().find((p) => p.status === "ready" && p.draft !== null) ?? [...plans].reverse().find((p) => p.status === "planning") ?? null;
+  const openPlan = plan !== null ? plans.find((p) => p.id === plan) : undefined;
 
-  const select = useCallback((task: number) => navigate(tableUrl(id, task)), [id]);
+  const wide = useMediaQuery("(min-width: 1024px)");
+  const narrow = useMediaQuery("(max-width: 640px)");
+  const [mobileTab, setMobileTab] = useState<MobileTab>("workflow");
+  const [helpOpen, setHelpOpen] = useState(false);
+  const [settingsOpen, setSettingsOpen] = useState(false);
+  const chatRef = useRef<HTMLTextAreaElement>(null);
+
+  const selected = typeof task === "number" ? task : null;
+  const selectedTask = selected !== null ? tasks.data?.find((t) => t.id === selected) : undefined;
+
+  const select = useCallback(
+    (taskId: number) => {
+      navigate(tableUrl(id, taskId));
+      setMobileTab("workflow");
+    },
+    [id],
+  );
   const openNew = useCallback(() => navigate(tableUrl(id, "new")), [id]);
-  const close = useCallback(() => navigate(tableUrl(id)), [id]);
-  const selected = typeof drawer === "number" ? drawer : null;
+  const overview = useCallback(() => navigate(tableUrl(id)), [id]);
+  const closeDrawer = useCallback(() => navigate(selected !== null ? tableUrl(id, selected) : tableUrl(id)), [id, selected]);
+  const openDrawer = useCallback((t: DrawerTab) => selected !== null && navigate(tableUrl(id, selected, t)), [id, selected]);
+
+  const anyDialog = task === "new" || helpOpen || settingsOpen || tab !== null || plan !== null;
+
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (isTyping(e) || e.metaKey || e.ctrlKey || e.altKey || anyDialog) return;
+      if (e.key === "n" || e.key === "N") {
+        e.preventDefault();
+        openNew();
+      } else if (e.key === "/") {
+        e.preventDefault();
+        setMobileTab("workflow");
+        requestAnimationFrame(() => chatRef.current?.focus());
+      } else if (e.key === "?") {
+        e.preventDefault();
+        setHelpOpen(true);
+      }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [anyDialog, openNew]);
 
   if (table.error) {
     return (
       <Shell>
-        <div className="page">
-          <div className="notice notice--error" role="alert">
-            <p>{errorText(table.error)}</p>
-            <div className="actions">
-              <button type="button" className="btn" onClick={() => navigate("/")}>
-                Back to the welcome page
-              </button>
-            </div>
+        <div className="mx-auto max-w-xl p-6">
+          <div className="rounded-md border border-[color-mix(in_oklab,var(--danger)_35%,transparent)] bg-danger-soft p-4" role="alert">
+            <p className="text-sm">{errorText(table.error)}</p>
+            <button type="button" className="mt-3 h-9 rounded-md border border-line bg-raised px-3 text-sm font-medium" onClick={() => navigate("/")}>
+              Back to the welcome page
+            </button>
           </div>
         </div>
       </Shell>
     );
   }
 
+  const needsYou = (tasks.data ?? []).filter((t) => t.state === "needs_you").length;
+  const tasksCol = <TaskList table={table.data} tasks={tasks.data} error={errorText(tasks.error)} selected={selected} onSelect={select} onNew={openNew} />;
+  const middle = (
+    <Middle
+      table={table.data}
+      tasks={tasks.data}
+      error={errorText(tasks.error)}
+      task={selectedTask}
+      plan={shownPlan}
+      vertical={narrow}
+      chatRef={chatRef}
+      onSelect={select}
+      onOverview={overview}
+      onOpenDrawer={openDrawer}
+    />
+  );
+  const right = <RightPanel table={table.data} tasks={tasks.data} onSelect={select} />;
+
   return (
-    <Shell app bar={<TableBar table={table.data} tables={tables.data} live={live} />}>
-      <div className="screen">
-        <TaskList table={table.data} tasks={tasks.data} error={errorText(tasks.error)} selected={selected} onSelect={select} onNew={openNew} />
-        <WorkflowArea tasks={tasks.data} error={errorText(tasks.error)} table={table.data} selected={selected} onSelect={select} plan={waiting} />
-        {table.data ? (
-          <SeatPanel table={table.data} />
-        ) : (
-          <section className="col col--seats" aria-busy="true">
-            <span className="skeleton skeleton--card" />
-          </section>
-        )}
-        {drawer !== null && table.data && tasks.data && (
-          <TaskDrawer table={table.data} tasks={tasks.data} open={drawer} onClose={close} onSelect={select} />
-        )}
-        {plan !== null && table.data && tasks.data && chat.data && (
-          <DrawerShell heading={openPlan ? (openPlan.kind === "goal" ? "The Chair's plan" : "The Chair's details") : "Plan not found"} onClose={close}>
-            {openPlan ? (
-              <PlanEditor key={openPlan.id} table={table.data} plan={openPlan} tasks={tasks.data} onDone={close} />
-            ) : (
-              <p className="drawer__empty">This plan is no longer in the thread.</p>
-            )}
-          </DrawerShell>
-        )}
-      </div>
-    </Shell>
+    <div className="flex h-dvh flex-col overflow-hidden">
+      <a href="#main" className="visually-hidden focus:not-sr-only focus:fixed focus:top-2 focus:left-2 focus:z-[70] focus:rounded focus:bg-raised focus:px-3 focus:py-2">
+        Skip to the workflow
+      </a>
+      <TopBar table={table.data} tables={tables.data} tasks={tasks.data} live={live} onSettings={() => setSettingsOpen(true)} onHelp={() => setHelpOpen(true)} />
+
+      {wide ? (
+        <div className="grid min-h-0 flex-1 grid-cols-[290px_minmax(0,1fr)_310px] xl:grid-cols-[320px_minmax(0,1fr)_340px]">
+          <div className="min-h-0 border-r border-line">{tasksCol}</div>
+          <main id="main" className="min-h-0">
+            {middle}
+          </main>
+          <div className="min-h-0 border-l border-line">{right}</div>
+        </div>
+      ) : (
+        <>
+          <main id="main" className="min-h-0 flex-1">
+            <div className={cx("h-full", mobileTab !== "tasks" && "hidden")}>{tasksCol}</div>
+            <div className={cx("h-full", mobileTab !== "workflow" && "hidden")}>{middle}</div>
+            <div className={cx("h-full", mobileTab !== "usage" && "hidden")}>{right}</div>
+          </main>
+          <nav aria-label="Sections" className="grid shrink-0 grid-cols-3 border-t border-line bg-surface pb-[env(safe-area-inset-bottom)]">
+            {(
+              [
+                ["tasks", "Tasks", ListTodo, needsYou],
+                ["workflow", "Workflow", WorkflowIcon, 0],
+                ["usage", "Seats", Gauge, 0],
+              ] as const
+            ).map(([key, label, Icon, count]) => (
+              <button
+                key={key}
+                type="button"
+                aria-current={mobileTab === key ? "page" : undefined}
+                onClick={() => setMobileTab(key)}
+                className={cx("relative flex h-14 flex-col items-center justify-center gap-0.5 text-xs font-medium transition-colors", mobileTab === key ? "text-ink" : "text-ink-3")}
+              >
+                <span className="relative">
+                  <Icon size={20} aria-hidden="true" />
+                  {count > 0 && (
+                    <span className="tabular absolute -top-1.5 -right-3 grid h-4 min-w-4 place-items-center rounded-full bg-attention px-1 text-xs leading-none font-semibold text-attention-ink">
+                      {count}
+                    </span>
+                  )}
+                </span>
+                {label}
+                {mobileTab === key && <span className="absolute top-0 h-0.5 w-10 rounded-full bg-ink" aria-hidden="true" />}
+              </button>
+            ))}
+          </nav>
+        </>
+      )}
+
+      {selected !== null && tab !== null && table.data && tasks.data && (
+        <TaskDrawer table={table.data} tasks={tasks.data} taskId={selected} tab={tab} onTab={openDrawer} onClose={closeDrawer} onSelect={select} />
+      )}
+      {plan !== null && table.data && tasks.data && chat.data && (
+        <DrawerShell
+          label="The Chair's plan"
+          onClose={overview}
+          head={<h2 className="text-lg font-semibold">{openPlan ? (openPlan.kind === "goal" ? "The Chair's plan" : "The Chair's details") : "Plan not found"}</h2>}
+        >
+          <div className="scroll-quiet flex-1 overflow-y-auto p-4">
+            {openPlan ? <PlanEditor key={openPlan.id} table={table.data} plan={openPlan} tasks={tasks.data} onDone={overview} /> : <p className="text-sm text-ink-3">This plan is no longer in the thread.</p>}
+          </div>
+        </DrawerShell>
+      )}
+      <NewTaskDialog open={task === "new"} table={table.data} tasks={tasks.data} onClose={overview} onCreated={select} />
+      <HelpDialog open={helpOpen} onClose={() => setHelpOpen(false)} />
+      <SettingsDialog open={settingsOpen} table={table.data} onClose={() => setSettingsOpen(false)} />
+    </div>
   );
 }

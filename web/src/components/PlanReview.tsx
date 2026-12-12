@@ -1,5 +1,5 @@
-// The Chair's plan, waiting for approval (A8): a bar over the workflow graph
-// with Approve / Edit / Cancel, and the editor in the drawer (?plan=<id>).
+// The Chair's plan editor (A8), in the details drawer (?plan=<id>). The plan's
+// summary with Approve / Edit / Cancel sits over the graph (Middle.tsx).
 // Nothing starts until the user approves.
 import { useState } from "react";
 import {
@@ -14,58 +14,9 @@ import {
   type TaskInfo,
 } from "../../../shared/types.ts";
 import { useApprovePlan, useCancelPlan } from "../chairMutations.ts";
-import { navigate, planUrl } from "../router.ts";
-import { SeatBadge } from "./bits.tsx";
 
 function message(err: unknown): string {
   return err instanceof Error ? err.message : "Something went wrong";
-}
-
-function taskList(ids: number[]): string {
-  const tags = ids.map((id) => `#${id}`);
-  return tags.length <= 1 ? (tags[0] ?? "") : `${tags.slice(0, -1).join(", ")} and ${tags.at(-1)}`;
-}
-
-/** Over the graph while a plan waits: what it is, and the three ways on. */
-export function PlanBar({ table, plan }: { table: TableInfo; plan: PlanInfo }) {
-  const approve = useApprovePlan(table.id);
-  const cancel = useCancelPlan(table.id);
-  const count = plan.draft?.tasks.length ?? 0;
-  const title =
-    plan.kind === "goal"
-      ? `The Chair's plan: ${count === 1 ? "1 task" : `${count} tasks`}`
-      : `The Chair filled in ${taskList(plan.draft?.tasks.map((t) => t.id) ?? [])}`;
-  const error = approve.error ?? cancel.error;
-  return (
-    <div className="plan-bar" role="region" aria-label="Plan waiting for approval">
-      <div className="plan-bar__text">
-        <p className="plan-bar__title">{title}</p>
-        {plan.draft?.summary && <p className="plan-bar__summary">{plan.draft.summary}</p>}
-        {error && (
-          <p className="inline-error" role="alert">
-            {message(error)}
-          </p>
-        )}
-      </div>
-      <div className="actions plan-bar__actions">
-        <button
-          type="button"
-          className="btn btn--primary btn--small"
-          disabled={approve.isPending || cancel.isPending}
-          aria-busy={approve.isPending ? "true" : undefined}
-          onClick={() => approve.mutate({ id: plan.id })}
-        >
-          {approve.isPending ? "Approving" : "Approve"}
-        </button>
-        <button type="button" className="btn btn--small" onClick={() => navigate(planUrl(table.id, plan.id))}>
-          Edit
-        </button>
-        <button type="button" className="btn btn--text btn--small" disabled={approve.isPending || cancel.isPending} onClick={() => cancel.mutate(plan.id)}>
-          Cancel
-        </button>
-      </div>
-    </div>
-  );
 }
 
 // ---- the editor ----
@@ -292,19 +243,5 @@ export function PlanEditor({ table, plan, tasks, onDone }: { table: TableInfo; p
         )}
       </div>
     </div>
-  );
-}
-
-/** A planned task as a ghost box in the graph: dashed, not on the table yet. */
-export function PreviewNodeBody({ task }: { task: PlanTask }) {
-  return (
-    <>
-      <div className="flow-node__top">
-        <SeatBadge seat={task.seat} />
-        <span className="tag-chair">Planned</span>
-      </div>
-      <p className="flow-node__title">{task.title}</p>
-      {task.why_this_seat && <p className="flow-node__why">{task.why_this_seat}</p>}
-    </>
   );
 }
