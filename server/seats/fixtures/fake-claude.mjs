@@ -3,6 +3,7 @@
 //   replay  append a line to README.md, print the recorded output, exit 0
 //   quiet   the same, but the reply has no "For the team" block
 //   hang    print the first recorded line, then wait to be killed
+//   busy    print the first two lines (a tool call starts), then wait to be killed
 //   fail    print the first line and an error result, exit 1
 // It writes what it was given to .roundtable/seen.json for the test to check.
 import { appendFileSync, existsSync, readFileSync, writeFileSync } from "node:fs";
@@ -25,8 +26,9 @@ if (mode === "replay" || mode === "quiet") {
   }
   process.stderr.write("a harmless warning on stderr\n");
   process.exit(0);
-} else if (mode === "hang") {
+} else if (mode === "hang" || mode === "busy") {
   process.stdout.write(`${lines[0]}\n`);
+  if (mode === "busy") process.stdout.write(`${lines[1]}\n`);
   setInterval(() => {}, 1000);
 } else {
   process.stdout.write(`${lines[0]}\n`);
