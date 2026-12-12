@@ -141,3 +141,47 @@ export function claudeStatusUsage(file: unknown, now: Date = new Date()): SeatUs
   if (!fiveHour && !weekly) return null;
   return { fiveHour, weekly, readAt, source: "Claude Code's status line" };
 }
+
+/** A window's length in minutes, from Codex's `window_minutes`. Up to 5 hours counts as the 5-hour window. */
+const CODEX_FIVE_HOUR_MAX_MINUTES = 300;
+
+/**
+ * The Codex CLI's usage from the `token_count` lines of a session's rollout file
+ * (codex-sessions.ts). Each line looks like
+ * `{"timestamp":"...","type":"event_msg","payload":{"type":"token_count","info":{...},
+ * "rate_limits":{"limit_id":"codex","primary":{"used_percent":12.0,"window_minutes":300,
+ * "resets_at":1796887200},"secondary":{...}}}}` (codex-rs protocol RateLimitSnapshot:
+ * `used_percent` 0 to 100, `resets_at` unix seconds). A ChatGPT Plus plan has a
+ * 5-hour primary and a weekly secondary; the free plan has only a weekly one, so
+ * windows are told apart by length, not by name. Limits for one model (another
+ * `limit_id`) are skipped. The newest line with windows wins. Null when none has any:
+ * an API-key login reports no plan limits.
+ */
+export function codexUsage(lines: string[], now: Date = new Date()): SeatUsage | null {
+  for (let i = lines.length - 1; i >= 0; i--) {
+    let e: unknown;
+    try {
+      e = JSON.parse(lines[i] ?? "");
+    } catch {
+      continue;
+    }
+    if (!isObj(e) || !isObj(e.payload) || e.payload.type !== "token_count") continue;
+    const limits = e.payload.rate_limits;
+    if (!isObj(limits)) continue;
+    if (limits.limit_id != null && limits.limit_id !== "codex") continue;
+    let fiveHour: UsageWindow | null = null;
+    let weekly: UsageWindow | null = null;
+    for (const key of ["primary", "secondary"]) {
+      const w = isObj(limits[key]) ? limits[key] : null;
+      const pct = w ? num(w.used_percent) : null;
+      if (!w || pct === null) continue;
+      const window = windowFrom(pct / 100, toIso(w.resets_at), now);
+      const minutes = num(w.window_minutes);
+      if (minutes !== null && minutes <= CODEX_FIVE_HOUR_MAX_MINUTES) fiveHour ??= window;
+      else weekly ??= window;
+    }
+    if (!fiveHour && !weekly) continue;
+    return { fiveHour, weekly, readAt: toIso(e.timestamp) ?? now.toISOString(), source: "Codex CLI's last run" };
+  }
+  return null;
+}
