@@ -66,7 +66,7 @@ const checks = new CheckLoop(db, bus, runs, demo ? { dataDir: dir, call: demoCha
 const stuckChecks = checks.recover();
 // The demo leaves the bridge out: turning it on would change Claude Code's real settings file.
 const bridge = demo ? undefined : new ClaudeBridge({ dataDir: dir });
-const usage = new UsageService(db, bus, bridge ? { claudeStatusFile: bridge.usageFile } : { readAgy: () => Promise.resolve(demoAgyUsage()) });
+const usage = new UsageService(db, bus, bridge ? { claudeStatusFile: bridge.usageFile } : { readAgy: () => Promise.resolve(demoAgyUsage()), codexSessionsDir: null });
 void usage.refreshAgy(true);
 // Usage limits (A10): a seat out of usage holds or moves its tasks, and alerts fire once per window.
 const limits = new LimitService(db, bus, usage);

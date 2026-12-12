@@ -2,7 +2,8 @@
 // the Checker (the Chair, or the user) judge it, then either push the branch and
 // open the pull request (pass) or send the feedback back to the same seat,
 // resuming its session (fail), up to the table's max rounds. It also watches
-// open pull requests and moves merged ones to Done. Roundtable merges only with
+// open pull requests and moves merged ones to Done. A PR that conflicts with the
+// base branch is fixed by itself (see fixConflict). Roundtable merges only with
 // the table's auto-merge opt-in, after a final recheck (see autoMerge).
 import path from "node:path";
 import type { Database } from "better-sqlite3";
@@ -12,7 +13,7 @@ import { addRunEvent, getRun, moveTaskIf, taskWorktree } from "../db/runs.js";
 import { getTable, listTables } from "../db/tables.js";
 import { getTask, listTasks } from "../db/tasks.js";
 import type { EventBus } from "../events.js";
-import { branchDiff, ciState, mergePr, parsePrUrl, prDetails, publishBranch, realGh, removeWorktree, type GhRunner, type PrDetails } from "../git/github.js";
+import { branchDiff, ciState, mergeBaseIntoBranch, mergePr, parsePrUrl, prDetails, publishBranch, realGh, removeWorktree, type GhRunner, type PrDetails } from "../git/github.js";
 import { RunError, type RunManager } from "../runs/manager.js";
 import type { Starter } from "../runs/starter.js";
 import { clip } from "../seats/claude-stream.js";
@@ -47,6 +48,22 @@ export const POLL_MS = 30_000;
 
 const NOW = "strftime('%Y-%m-%dT%H:%M:%fZ', 'now')";
 
+/** How many times Roundtable sends a conflicting PR back to its seat before it leaves it to you. */
+export const MAX_CONFLICT_FIXES = 2;
+/** The start of the feedback a conflict fix leaves, so the tries can be counted from the checks. */
+export const CONFLICT_FEEDBACK = "GitHub says this pull request conflicts with";
+
+/** What the seat is told when merging the base branch left conflicts in its worktree. */
+export function conflictFeedback(baseBranch: string, files: string[]): string {
+  return [
+    `${CONFLICT_FEEDBACK} ${baseBranch}: other work was merged there since this branch started.`,
+    `Roundtable has started merging origin/${baseBranch} into this branch. These files have conflict markers (<<<<<<<, =======, >>>>>>>):`,
+    ...files.slice(0, 30).map((f) => `- ${f}`),
+    "",
+    "Resolve every conflict so both sides' changes still work (keep the base branch's new work and this task's work). Remove all the markers, run the project's checks, and make sure nothing else changed. Don't start a new merge, rebase or reset: finish this one. Your changes are committed for you when you finish, which completes the merge.",
+  ].join("\n");
+}
+
 /** The pull request's text (A12): task, done-when, check results, the seat's note, and the Roundtable line. */
 export function prBody(task: TaskInfo, check: CheckInfo | null, note: string | null, maxRounds: number): string {
   const lines = ["## Task", "", task.details.trim() || task.title, "", "## Done when", ""];
@@ -69,6 +86,8 @@ export class CheckLoop {
   private readonly closedSeen = new Set<number>();
   /** The last auto-merge line logged per task, so each reason is said once. */
   private readonly autoMergeSaid = new Map<number, string>();
+  /** The last conflict line logged per task, so each is said once. */
+  private readonly conflictSaid = new Map<number, string>();
   private ticking: Promise<number> | null = null;
   private timer: NodeJS.Timeout | null = null;
   private starter: Starter | null = null;
@@ -203,8 +222,12 @@ export class CheckLoop {
         if (task.state !== "review" || !task.prUrl || this.active.has(task.id)) continue;
         try {
           const pr = await prDetails(this.gh, task.prUrl, table.path);
-          if (pr?.state === "open" && table.autoMerge && (await this.autoMerge(table, task, pr))) {
+          if (pr?.state === "open" && (pr.mergeableState === "dirty" || pr.mergeableState === "behind")) {
+            await this.fixConflict(table, task, pr.mergeableState);
+          } else if (pr?.state === "open" && table.autoMerge && (await this.autoMerge(table, task, pr))) {
             merged += (await this.markMerged(table, task)) ? 1 : 0;
+          } else if (pr?.state === "open" && !table.autoMerge && (pr.mergeableState === "clean" || pr.mergeableState === "has_hooks")) {
+            this.cleanAfterFix(task);
           } else if (pr?.state === "merged") {
             merged += (await this.markMerged(table, task)) ? 1 : 0;
           } else if (pr?.state === "closed" && !this.closedSeen.has(task.id)) {
@@ -223,6 +246,7 @@ export class CheckLoop {
   private async markMerged(table: TableInfo, task: TaskInfo): Promise<boolean> {
     if (!moveTaskIf(this.db, task.id, "review", "done")) return false;
     this.autoMergeSaid.delete(task.id);
+    this.conflictSaid.delete(task.id);
     this.note(task, "The pull request was merged on GitHub. Done.");
     this.tasksChanged(table.id);
     const wt = taskWorktree(this.db, task.id).path;
@@ -278,8 +302,84 @@ export class CheckLoop {
       return false;
     }
     const result = await mergePr(this.gh, task.prUrl ?? "", pr.headSha, table.path);
-    say(result.merged ? `Auto-merge: the check passed and GitHub's checks are ${ci.state === "none" ? "not set up (none to wait for)" : "green"}. ${result.message}` : `Auto-merge failed. ${result.message}`);
+    say(
+      result.merged
+        ? `Auto-merge: the check passed, GitHub's checks are ${ci.state === "none" ? "not set up (none to wait for)" : "green"}, and GitHub says it merges cleanly with no conflicts (${pr.mergeableState}, commit ${pr.headSha.slice(0, 7)}). ${result.message}`
+        : `Auto-merge failed. ${result.message}`,
+    );
     return result.merged;
+  }
+
+  /**
+   * A PR that conflicts with its base branch ("dirty"), or that GitHub wants updated
+   * first ("behind"), usually because another task's PR was merged. Roundtable
+   * merges origin/<base> into the task's branch in its worktree. With no conflicts
+   * it pushes that merge itself. With conflicts it sends the task back to its seat
+   * (resuming its session) with the conflicted files listed; the usual check then
+   * runs and pushes the result, and the next look at the PR shows whether GitHub
+   * now says it merges cleanly. After MAX_CONFLICT_FIXES tries it leaves it to you.
+   */
+  private async fixConflict(table: TableInfo, task: TaskInfo, state: "dirty" | "behind"): Promise<void> {
+    const say = (text: string) => {
+      if (this.conflictSaid.get(task.id) === text) return;
+      this.conflictSaid.set(task.id, text);
+      this.note(task, text);
+    };
+    const what = state === "dirty" ? `the pull request conflicts with ${table.baseBranch}` : `GitHub wants the pull request updated with ${table.baseBranch} first`;
+    const wt = taskWorktree(this.db, task.id);
+    if (!wt.path || !wt.branch) return say(`GitHub says ${what}, and this task has no worktree left to fix it in. Fix it on GitHub, or send feedback.`);
+    if (!task.seat || !isAutomaticSeat(task.seat) || !this.starter) return say(`GitHub says ${what}. Fix it on GitHub, or send feedback.`);
+    const tries = (
+      this.db.prepare("SELECT COUNT(*) AS n FROM checks WHERE task_id = ? AND feedback LIKE ?").get(task.id, `${CONFLICT_FEEDBACK}%`) as { n: number }
+    ).n;
+    if (tries >= MAX_CONFLICT_FIXES) {
+      return say(`GitHub still says ${what}, after ${tries} tries to fix it. It waits for you: fix it on GitHub, or send feedback.`);
+    }
+
+    const merge = await mergeBaseIntoBranch(wt.path, table.baseBranch);
+    if (merge.outcome === "failed") return say(`GitHub says ${what}, and Roundtable couldn't merge ${table.baseBranch} into the branch to fix it: ${merge.message}`);
+    if (merge.outcome === "merged") {
+      const result = await publishBranch({
+        worktree: wt.path,
+        branch: wt.branch,
+        baseBranch: table.baseBranch,
+        githubRepo: table.githubRepo,
+        title: task.title.replace(/[\r\n]+/g, " ").trim(),
+        body: "",
+        gh: this.gh,
+      });
+      this.conflictSaid.delete(task.id);
+      this.note(task, `GitHub said ${what}. Roundtable merged origin/${table.baseBranch} into the branch with no conflicts.`);
+      for (const m of result.messages) this.note(task, m);
+      this.note(task, "GitHub checks the pull request again now; Roundtable looks at it again within a minute.");
+      return;
+    }
+
+    // Conflicts: the merge stays in progress in the worktree, and the seat finishes it.
+    const round = Math.max(1, task.round) + 1;
+    createCheck(this.db, { taskId: task.id, runId: task.runId, round: Math.max(1, task.round), checker: "chair", source: "check", pass: false, feedback: conflictFeedback(table.baseBranch, merge.files) });
+    this.db.prepare(`UPDATE tasks SET round = ?, updated_at = ${NOW} WHERE id = ?`).run(round, task.id);
+    this.note(
+      task,
+      `GitHub says ${what}. Roundtable merged origin/${table.baseBranch} into the branch; these files conflict: ${merge.files.join(", ") || "(none listed)"}. Sending it back to ${seatLabel(task.seat)} to resolve them (try ${tries + 1} of ${MAX_CONFLICT_FIXES}). Then it's checked and pushed as usual.`,
+    );
+    this.conflictSaid.delete(task.id);
+    try {
+      this.starter.start(task.id, undefined, { resume: true, round });
+    } catch (err) {
+      this.note(task, `Couldn't start the fix: ${err instanceof Error ? err.message : String(err)}`);
+    }
+    this.tasksChanged(table.id);
+  }
+
+  /** After a conflict fix, with auto-merge off: say once that GitHub now says it merges cleanly. */
+  private cleanAfterFix(task: TaskInfo): void {
+    const fixed = this.db.prepare("SELECT 1 FROM checks WHERE task_id = ? AND feedback LIKE ? LIMIT 1").get(task.id, `${CONFLICT_FEEDBACK}%`);
+    if (!fixed) return;
+    const text = "No conflicts now: GitHub says the pull request merges cleanly. Merge it on GitHub (or turn on Auto-merge for this table).";
+    if (this.conflictSaid.get(task.id) === text) return;
+    this.conflictSaid.set(task.id, text);
+    this.note(task, text);
   }
 
   // ---- internals ----

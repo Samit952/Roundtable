@@ -6,7 +6,7 @@ import path from "node:path";
 import { isSecretFile, redactSecrets } from "../secrets.js";
 import { runProgram, which, type RunResult } from "../system/which.js";
 import { git } from "./repo.js";
-import { RT_DIR } from "./worktrees.js";
+import { RT_DIR, filesWithConflictMarkers } from "./worktrees.js";
 
 /** Runs `gh` with these arguments. Tests swap in a fake. Null = gh isn't installed. */
 export type GhRunner = ((args: string[], cwd: string) => Promise<RunResult>) | null;
@@ -40,6 +40,36 @@ export async function commitsAheadOf(worktree: string, ref: string): Promise<num
   const r = await git(["rev-list", "--count", `${ref}..HEAD`], { cwd: worktree });
   const n = Number(r.stdout.trim());
   return r.code === 0 && Number.isInteger(n) ? n : 0;
+}
+
+/**
+ * Merges the latest origin/<base> into the task's branch in its worktree, to fix a
+ * PR that conflicts. "merged": done and committed, nothing to resolve. "conflicts":
+ * the merge is left in progress with markers in `files`, for the seat to finish.
+ * "failed": nothing changed (a merge already in progress, uncommitted work, no remote).
+ */
+export async function mergeBaseIntoBranch(worktree: string, baseBranch: string): Promise<{ outcome: "merged" | "conflicts" | "failed"; files: string[]; message: string }> {
+  const busy = await git(["rev-parse", "--verify", "--quiet", "MERGE_HEAD"], { cwd: worktree });
+  if (busy.code === 0) {
+    // A fix from before that the seat didn't finish: send the same files back.
+    const left = await filesWithConflictMarkers(worktree);
+    if (left.length > 0) return { outcome: "conflicts", files: left, message: `${left.length} file(s) still conflict.` };
+    return { outcome: "failed", files: [], message: "a merge is already in progress in the worktree" };
+  }
+  const status = await git(["status", "--porcelain", "--untracked-files=no"], { cwd: worktree });
+  if (status.code !== 0) return { outcome: "failed", files: [], message: lastLine(status) };
+  if (status.stdout.trim()) return { outcome: "failed", files: [], message: "the worktree has uncommitted changes" };
+  const fetched = await git(["fetch", "origin", baseBranch], { cwd: worktree, timeoutMs: 2 * 60_000 });
+  if (fetched.code !== 0) return { outcome: "failed", files: [], message: `couldn't fetch ${baseBranch}: ${lastLine(fetched)}` };
+  const merge = await git(["merge", "--no-edit", "--no-ff", `origin/${baseBranch}`], { cwd: worktree, timeoutMs: 2 * 60_000 });
+  if (merge.code === 0) return { outcome: "merged", files: [], message: `Merged origin/${baseBranch}.` };
+  const conflicted = await git(["diff", "--name-only", "--diff-filter=U"], { cwd: worktree });
+  const files = conflicted.stdout.split(/\r?\n/).map((f) => f.trim()).filter(Boolean);
+  if (files.length === 0) {
+    await git(["merge", "--abort"], { cwd: worktree });
+    return { outcome: "failed", files: [], message: lastLine(merge) };
+  }
+  return { outcome: "conflicts", files, message: `${files.length} file(s) conflict.` };
 }
 
 // ---- The diff the Chair checks ----
