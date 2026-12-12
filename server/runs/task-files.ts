@@ -30,7 +30,8 @@ export function taskMarkdown(task: TaskInfo, opts: { seat: SeatId; branch: strin
     "- Commit your work on this branch if you like. Anything left uncommitted is committed for you when you finish.",
     "- Never read, print or copy `.env` files or other secrets.",
     "- Don't edit anything in `.roundtable/`.",
-    "- Other seats work on the same project at the same time, on their own branches, and all of it gets merged. To keep merges clean: put new code in new files where you can; in files others also change (CONTEXT.md lists them), add to them in small pieces (a new function, an import, a line) instead of rewriting, moving or reformatting what is there.",
+    "- Other seats work on the same project at the same time, on their own branches, and all of it gets merged. To keep merges clean, put new code in new files where you can, and add to shared files in small pieces (a new function, an import, a line) instead of rewriting, moving or reformatting what is there.",
+    "- Files another seat is changing (CONTEXT.md lists them) are taken: don't edit them. If your task needs a change in one, do everything else first, then add a `## Waiting on files` block to your reply, one line per file: `- path/to/file: what you need there`. Roundtable saves your work, waits until that seat's work is merged, brings it into your branch, and gives you the file back to finish.",
     "",
     "## When you finish",
     "End your reply with a short block that starts with the heading `## For the team`: what you changed, and anything the other seats must know (1 to 5 lines).",
@@ -59,7 +60,7 @@ export function contextMarkdown(opts: { table: TableInfo; taskId: number; notes:
     }
   }
   if (others.some((t) => t.files && t.files.length > 0)) {
-    lines.push("", "Stay out of the files above if you can. Where you must change one, keep your edits small and add rather than rewrite, so both changes merge cleanly.");
+    lines.push("", "The files above are taken: don't edit them. If you need a change in one, list it under `## Waiting on files` in your reply (see TASK.md), and you get the file once that work is merged.");
   }
 
   lines.push("", "## Latest team notes");
@@ -72,4 +73,26 @@ export function contextMarkdown(opts: { table: TableInfo; taskId: number; notes:
   }
   lines.push("");
   return lines.join("\n");
+}
+
+/** A file a seat set aside because another task is changing it, and what it needs there. */
+export type FileWait = { path: string; need: string };
+
+/**
+ * The `## Waiting on files` block of a seat's reply: one `- path: what I need` line
+ * per file (backticks and Windows slashes allowed). Empty when there is none.
+ */
+export function extractWaitingOnFiles(text: string): FileWait[] {
+  const lines = text.split(/\r?\n/);
+  const start = lines.findIndex((l) => /^\s{0,3}#{1,6}\s*waiting on files\s*:?\s*$/i.test(l));
+  if (start < 0) return [];
+  const out: FileWait[] = [];
+  for (const line of lines.slice(start + 1)) {
+    if (/^\s{0,3}#{1,6}\s/.test(line)) break;
+    const m = /^\s*[-*]\s+`?([^`:\s][^`:]*?)`?\s*(?::|—|-)\s*(.+)$/.exec(line);
+    if (!m?.[1] || !m[2]) continue;
+    const path = m[1].trim().replace(/\\/g, "/").replace(/^\.\//, "");
+    if (path && !path.startsWith("..") && out.length < 20) out.push({ path, need: m[2].trim().slice(0, 1000) });
+  }
+  return out;
 }

@@ -55,10 +55,10 @@ const WAITING_TO_MERGE = new Set(["checking", "needs_you", "review"]);
 
 /** The other tasks in Working, and finished ones not merged yet, each with the files it is changing. */
 async function busyTasks(db: Database, tableId: number, taskId: number): Promise<BusyTask[]> {
-  const working = listTasks(db, tableId).filter((t) => t.id !== taskId && (t.state === "working" || (WAITING_TO_MERGE.has(t.state) && t.branch)));
+  const working = listTasks(db, tableId).filter((t) => t.id !== taskId && t.branch && (t.state === "working" || t.state === "todo" || WAITING_TO_MERGE.has(t.state)) && (t.state !== "todo" || taskWorktree(db, t.id).path));
   return Promise.all(
     working.map(async (t): Promise<BusyTask> => {
-      const base: BusyTask = { id: t.id, title: t.title, seat: t.seat, branch: t.branch, ...(t.state === "working" ? {} : { waitingToMerge: true }) };
+      const base: BusyTask = { id: t.id, title: t.title, seat: t.seat, branch: t.branch, ...(WAITING_TO_MERGE.has(t.state) ? { waitingToMerge: true } : {}) };
       const wt = taskWorktree(db, t.id).path;
       if (!wt) return base;
       const all = await touchedFiles(wt, branchStart(db, t.id)).catch(() => null);
@@ -74,4 +74,20 @@ export async function buildContext(db: Database, tableId: number, taskId: number
   if (!table) throw new Error("The table was deleted");
   const busy = await busyTasks(db, tableId, taskId);
   return contextMarkdown({ table, taskId, notes: latestNotes(db, tableId), busy });
+}
+
+/**
+ * Which other unmerged tasks are changing each path (A waits for B, file by file).
+ * Tasks in Working, To do with a worktree, or finished but not merged yet.
+ */
+export async function fileOwners(db: Database, tableId: number, taskId: number, paths: string[]): Promise<Map<string, number[]>> {
+  const owners = new Map<string, number[]>(paths.map((p) => [p, []]));
+  const others = listTasks(db, tableId).filter((t) => t.id !== taskId && (t.state === "working" || t.state === "todo" || WAITING_TO_MERGE.has(t.state)));
+  for (const t of others) {
+    const wt = taskWorktree(db, t.id).path;
+    if (!wt) continue;
+    const files = new Set(await touchedFiles(wt, branchStart(db, t.id)).catch(() => []));
+    for (const p of paths) if (files.has(p)) owners.get(p)?.push(t.id);
+  }
+  return owners;
 }
