@@ -58,11 +58,13 @@ describe("contextMarkdown", () => {
         { id: 2, title: "Footer", seat: "claude", branch: "rt/2-footer", files: ["a.ts", "b.ts"], moreFiles: 3 },
         { id: 3, title: "Reel", seat: "agy", branch: "rt/3-reel", files: [] },
         { id: 4, title: "Captions", seat: "agy", branch: "rt/4-captions" },
+        { id: 5, title: "Voice", seat: "codex", branch: "rt/5-voice", files: ["core.py"], waitingToMerge: true },
       ],
     });
+    expect(md).toContain("Codex CLI: task 5, \"Voice\" on `rt/5-voice` (finished; its pull request isn't merged yet");
     expect(md).toContain("  Changing: `a.ts`, `b.ts`, and 3 more");
     expect(md).toContain("  Not changing any files yet.");
-    expect(md).toContain('Antigravity CLI: task 4, "Captions" on `rt/4-captions`\n\n');
+    expect(md).toContain('Antigravity CLI: task 4, "Captions" on `rt/4-captions`\n- Codex');
     expect(md).toContain("Stay out of the files above");
   });
 });

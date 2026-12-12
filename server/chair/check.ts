@@ -162,17 +162,40 @@ export class CheckLoop {
    * Feedback from the user (Needs you or Review → Working): saved as a check,
    * then the next round starts with it in TASK.md, resuming the seat's session.
    * A task whose seat was retired starts fresh with the seat you pick first.
+   * A task with a pull request first gets the latest base branch merged into its
+   * branch (seats can't fetch or merge: no network, or no git), so a "fix the
+   * conflict" round has the conflict to fix; the conflicted files are added to the feedback.
    */
-  feedback(taskId: number, text: string): TaskInfo {
+  async feedback(taskId: number, text: string): Promise<TaskInfo> {
     const words = text.trim();
     if (!words) throw new RunError("Write what should change first", 400);
     if (words.length > 8000) throw new RunError("Keep the feedback under 8,000 characters", 400);
-    const task = this.guard(taskId);
+    let task = this.guard(taskId);
     if (task.state !== "needs_you" && task.state !== "review") throw new RunError("Feedback goes to a task in Needs you or Review.", 400);
     if (!task.seat) throw new RunError("Pick a seat first", 400);
     if (!this.starter) throw new RunError("Runs aren't available here", 400);
+    let full = words;
+    const table = getTable(this.db, task.tableId);
+    const wt = taskWorktree(this.db, taskId);
+    if (table && task.prUrl && wt.path && isAutomaticSeat(task.seat)) {
+      this.active.set(taskId, { done: Promise.resolve(), abort: new AbortController() });
+      try {
+        const merge = await mergeBaseIntoBranch(wt.path, table.baseBranch);
+        if (merge.outcome === "conflicts") {
+          full = `${words}\n\n${conflictFeedback(table.baseBranch, merge.files)}`;
+          this.note(task, `Merged origin/${table.baseBranch} into the branch first; these files conflict: ${merge.files.join(", ")}. They're listed in the feedback.`);
+        } else if (merge.outcome === "merged") {
+          this.note(task, `Merged origin/${table.baseBranch} into the branch first, with no conflicts.`);
+        } else {
+          this.note(task, `Couldn't merge ${table.baseBranch} into the branch first: ${merge.message}`);
+        }
+      } finally {
+        this.active.delete(taskId);
+      }
+      task = getTask(this.db, taskId) ?? task;
+    }
     const round = Math.max(1, task.round) + 1;
-    createCheck(this.db, { taskId, runId: task.runId, round: Math.max(1, task.round), checker: "me", source: "user", pass: false, feedback: redactSecrets(words) });
+    createCheck(this.db, { taskId, runId: task.runId, round: Math.max(1, task.round), checker: "me", source: "user", pass: false, feedback: redactSecrets(full) });
     this.db.prepare(`UPDATE tasks SET round = ?, updated_at = ${NOW} WHERE id = ?`).run(round, taskId);
     const started = isAutomaticSeat(task.seat) ? this.runs.start(taskId, undefined, { resume: true, round }) : this.starter.start(taskId);
     return started.task;
