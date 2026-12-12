@@ -37,7 +37,7 @@ type Props = {
 export function Middle({ table, tasks, error, task, plan, vertical, chatRef, onSelect, onOverview, onOpenDrawer }: Props) {
   return (
     <section aria-label="Workflow" className="flex h-full flex-col">
-      <div className="scroll-quiet flex flex-1 flex-col gap-3 overflow-y-auto p-3 sm:p-4">
+      <div className="scroll-quiet flex flex-1 flex-col gap-3 overflow-y-auto p-3 sm:p-4" data-tour="workflow">
         {error && (
           <p className="rounded-md border border-[color-mix(in_oklab,var(--danger)_35%,transparent)] bg-danger-soft px-3 py-2.5 text-sm" role="alert">
             {error}

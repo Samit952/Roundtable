@@ -456,7 +456,7 @@ Prompt:
 
 Done when: start a task, put the PC to sleep for a minute, wake it, and the task continues and finishes. Also kill the server mid-task, start it again, and the task resumes.
 
-### Step 14. Polish and first impression
+### Step 14. Polish and first impression ✅ done
 
 Design target: `prototype/` is a clickable mockup of the whole screen made with Claude Duet (fake data, no server; run it with `npm.cmd run prototype`). It shows every state in A6 and A7 in dark and light. Restyle `web/` to match it, lifting its components over and wiring them to the real API in place of `prototype/src/state/store.tsx` (see "The seam" in `prototype/README.md`). Its demo data in `prototype/src/data/fixtures.ts` can seed the demo mode below.
 
@@ -466,6 +466,8 @@ Prompt:
 > Build Step 14 from PLAN.md: polish pass with the Hallmark skill, matching the design in `prototype/`. Empty states that teach ("No tasks yet. Ask the Chair for something in the bar below"), a 30-second first-run tour, keyboard shortcuts (N new task, / focus chat, ? help), loading and error states, light theme, reduced motion, and a demo mode (`npm start -- --demo`) with fake seats and a fake plan for screenshots and the LinkedIn video. Write README.md: what it is, a screenshot, a 5-minute install, the seats table, safety rules, FAQ.
 
 Done when: someone who has never seen it can install it from the README and run a first task without asking you anything.
+
+**Built (2026-12-12):** the first-run tour (`web/src/components/Tour.tsx`: five stops, chat, workflow, tasks, seats and usage, settings; it opens once on the first table and again from the help dialog's "Take the tour"; Esc and the arrow keys work, and it respects reduced motion). Demo mode: `npm.cmd start -- --demo` (or `ROUNDTABLE_DEMO=1`) runs on port 4546 from its own folder, `%LOCALAPPDATA%\Roundtable\demo`, which is wiped and seeded on every start (`server/demo/demo.ts`): the "AI-News-Website" table with a small git repo, tasks in every state with runs, notes and usage, and three queued tasks (one per seat) that start by themselves. The seats are one node script (`server/demo/seat-script.ts`) that writes a file in the worktree and prints each program's real output format, so the live log, notes, check loop and the move to Review all run for real. The Chair is a fake that plans any goal into three tasks, fills one-line tasks and passes every check. No `claude`, `agy`, `codex` or `gh` is started, GitHub Issues sync is off, the usage bridge is left out (it would change Claude Code's real settings file) and keep-awake does nothing. The top bar shows a Demo badge (`/api/health` says `demo: true`). README.md is written. Empty states, loading states, shortcuts, the light theme and reduced motion were already in from the restyle. The screenshot in the README (`docs/screenshot.png`) still needs taking, in demo mode.
 
 ### Step 15. Going public
 

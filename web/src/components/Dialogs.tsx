@@ -37,7 +37,7 @@ function NewTaskBody({ table, tasks, onClose, onCreated }: { table: TableInfo; t
   );
 }
 
-export function HelpDialog({ open, onClose }: { open: boolean; onClose: () => void }) {
+export function HelpDialog({ open, onClose, onTour }: { open: boolean; onClose: () => void; onTour?: () => void }) {
   const rows: [string[], string][] = [
     [["N"], "New task"],
     [["/"], "Ask the Chair"],
@@ -59,6 +59,14 @@ export function HelpDialog({ open, onClose }: { open: boolean; onClose: () => vo
           </li>
         ))}
       </ul>
+      {onTour && (
+        <div className="mt-4 flex items-center justify-between gap-3 border-t border-line pt-4">
+          <p className="text-sm text-ink-3">New here? Five stops, about 30 seconds.</p>
+          <Button size="sm" onClick={onTour}>
+            Take the tour
+          </Button>
+        </div>
+      )}
     </Dialog>
   );
 }
