@@ -218,6 +218,8 @@ Design notes: limits and alert levels are per seat for the whole app (`seat_limi
 - Each push links to the PR on GitHub when there is one, so tapping it opens the GitHub app, where **Merge** is one tap. Roundtable requests the user's review on every PR, so GitHub's own notification fires too.
 - Opening the Roundtable screen from the phone is later (Tailscale).
 
+**Built (Step 11, 2026-12-12):** `server/notify/` sends each push as JSON to the server's root URL (any text in the title, a `click` link to the PR, tags and priority). Off until you turn it on in Settings, which shows the QR code (made in `web/src/lib/qr.ts`, no extra package), the topic with Copy and "New topic", Send test, the events and the server. The topic is `roundtable-` plus 24 random characters. "Handoff ready to paste" is gone with the handoffs. A task push fires when a task moves into Review (PR ready, the push opens the PR), Needs you or Failed, and "all done" once every task of a plan is Done; usage alerts and "out of usage" come from `LimitService.onAlert`. Pushes go out one at a time and never block work; the last failure shows in Settings. Tasks already in those states when Roundtable starts send nothing.
+
 ### A12. Git and GitHub
 
 - A table must be a git repo. If the chosen folder isn't one, the welcome page offers "Make this a git repo" (runs `git init`, only after you click).
@@ -431,7 +433,7 @@ Done when: the meters show real Claude numbers, a fake threshold (set to 1%) fir
 
 Built: `server/usage/limit-rules.ts` (pure rules: when a seat is out, limit text and its reset time, which seat to move to, which alerts are due), `server/usage/limits.ts` (`LimitService`: the start gate, Move/Wait/Ask, release of waiting tasks, run failures, alerts), `server/usage/claude-bridge.ts` (the opt-in status-line bridge with backup and Turn off), `server/db/limits.ts` and migration 007. Routes: `GET/PUT /usage/settings`, `GET /alerts`, `POST /alerts/:id/dismiss`, `POST /seats/:seat/limit`, `POST /tasks/:id/move-seat`, `POST /tasks/:id/wait`, `GET/POST/DELETE /usage/bridge`; `PATCH /tables/:id` takes `limitFallback`. The page: the Alerts banner and "I hit the limit" on the right panel, the "Waiting for limit" card with Move and Wait, and in Settings "When a seat runs out", the alert levels, "Stop assigning at" and the usage bridge. Not tested on Windows yet: real limit messages from the three CLIs, the bridge with a real Claude Code status line.
 
-### Step 11. Phone notifications
+### Step 11. Phone notifications ✅ done
 
 Prompt:
 > Build Step 11 from PLAN.md (A11): ntfy notifications with a random topic, a QR code and "send test" in Settings, a toggle per event, a PR link in each push, and a custom server URL option.

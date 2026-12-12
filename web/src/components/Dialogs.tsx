@@ -8,6 +8,7 @@ import { cx, errorText } from "../lib/meta.ts";
 import { useCreateTask } from "../taskMutations.ts";
 import { keys } from "../useTableEvents.ts";
 import { TaskForm } from "./TaskForm.tsx";
+import { NotifySettingsSection } from "./NotifySettings.tsx";
 import { UsageSettingsSection } from "./UsageSettings.tsx";
 import { Button, Dialog, InlineError, Kbd } from "./ui.tsx";
 
@@ -174,7 +175,8 @@ function SettingsBody({ table }: { table: TableInfo }) {
       </form>
       {save.error && <InlineError>{errorText(save.error)}</InlineError>}
       <UsageSettingsSection />
-      <p className="text-xs text-ink-3">Seats and their roles are set on the welcome page. Phone notifications come in a later step.</p>
+      <NotifySettingsSection />
+      <p className="text-xs text-ink-3">Seats and their roles are set on the welcome page.</p>
     </div>
   );
 }

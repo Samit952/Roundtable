@@ -587,3 +587,30 @@ export type ApprovePlanResponse = { plan: PlanInfo; tasks: TaskInfo[] };
 
 /** POST /plans/fill: ask the Chair to fill in one-line tasks. No ids = every one waiting. */
 export type FillRequest = { tableId: number; taskIds?: number[] };
+
+// ---- Phone notifications (Step 11, A11) ----
+
+export const NOTIFY_EVENTS = ["pr_ready", "needs_you", "task_failed", "plan_done", "usage_alert", "seat_out"] as const;
+export type NotifyEvent = (typeof NOTIFY_EVENTS)[number];
+
+/** GET /notify: ntfy settings. The topic is a long random name, because anyone who knows it can read the pushes. */
+export type NotifySettings = {
+  on: boolean;
+  /** The ntfy server, https://ntfy.sh unless you run your own. */
+  server: string;
+  topic: string;
+  /** server + "/" + topic: open it (or scan its QR code) on the phone to subscribe. */
+  subscribeUrl: string;
+  events: Record<NotifyEvent, boolean>;
+  /** The last push that failed, so Settings can say why. Cleared by the next one that works. */
+  lastError: string | null;
+  lastSentAt: string | null;
+};
+
+export type UpdateNotifySettingsRequest = {
+  on?: boolean;
+  server?: string;
+  events?: Partial<Record<NotifyEvent, boolean>>;
+  /** Make a new random topic (the old one stops getting pushes). */
+  newTopic?: boolean;
+};
