@@ -206,6 +206,22 @@ describe("RunManager with Claude Code", () => {
     expect(events(run.id).at(-1)).toMatchObject({ kind: "error", text: expect.stringContaining("error_during_execution") });
   });
 
+  it("hands a failed run's error text to the limit hook and logs its line", async () => {
+    mode = "fail";
+    const heard: string[] = [];
+    runs.setLimitHook((_taskId, seat, text) => {
+      heard.push(`${seat}: ${text}`);
+      return "Claude Code hit its usage limit. Out until 4:00 PM.";
+    });
+    const task = newTask("Limited");
+    const { run } = runs.start(task.id);
+    await runs.whenDone(task.id);
+    runs.setLimitHook(null);
+    expect(heard).toHaveLength(1);
+    expect(heard[0]).toMatch(/^claude: .*Something broke/s);
+    expect(events(run.id).at(-1)).toMatchObject({ kind: "status", text: "Claude Code hit its usage limit. Out until 4:00 PM." });
+  });
+
   it("starts a one-line task with no seat when Claude Code is picked, and clears the Chair tag", async () => {
     mode = "replay";
     const task = newTask("Quick one", null, { chairFills: true });

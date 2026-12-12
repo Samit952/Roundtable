@@ -136,7 +136,9 @@ export function tasksApi(db: Database, bus: EventBus, opts: TaskRunHooks = NO_RU
       (p.dependsOn !== undefined ? depsProblem(current.tableId, taskId, p.dependsOn) : null);
     if (problem) return c.json({ error: problem }, 400);
 
-    const task = updateTask(db, taskId, p);
+    // Back to To do from Waiting for limit: it waits for you now, not for the seat.
+    const unqueue = current.state === "waiting_for_limit" && p.state === "todo";
+    const task = updateTask(db, taskId, unqueue ? { ...p, queued: false } : p);
     changed(current.tableId);
     return c.json(task);
   });

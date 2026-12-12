@@ -30,7 +30,7 @@ describe("migration 006: Codex in, the handoff seats out", () => {
     db.prepare("INSERT INTO checks (task_id, run_id, round, checker, pass) VALUES (1, 1, 1, 'chair', 1)").run();
     db.prepare("INSERT INTO notes (table_id, task_id, seat, text) VALUES (1, 2, 'gemini-app', 'Found three sources')").run();
 
-    expect(migrate(db, all)).toEqual([6]);
+    expect(migrate(db, all.filter((m) => m.version <= 6))).toEqual([6]);
     expect(db.pragma("foreign_keys", { simple: true })).toBe(1);
 
     const seats = db.prepare("SELECT seat, role, enabled FROM seats ORDER BY seat").all();

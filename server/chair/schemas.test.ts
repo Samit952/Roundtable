@@ -97,6 +97,7 @@ const table: TableInfo = {
   installFirst: true,
   checker: "chair",
   autoMerge: false,
+  limitFallback: "ask",
   createdAt: "",
   seats: [
     { seat: "claude", role: "Website code", enabled: true },
@@ -123,6 +124,7 @@ function taskInfo(id: number, extra: Partial<TaskInfo> = {}): TaskInfo {
     queued: true,
     planId: null,
     checker: null,
+    limitFallback: null,
     runId: null,
     running: false,
     createdAt: "",

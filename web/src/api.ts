@@ -1,6 +1,13 @@
 // Small fetch wrapper for the Roundtable API. The session token rides in the cookie.
 import type {
   AgentsResponse,
+  AlertsResponse,
+  SeatId,
+  SeatOut,
+  UpdateUsageSettingsRequest,
+  UsageAlert,
+  UsageBridgeInfo,
+  UsageSettings,
   ApprovePlanResponse,
   ChatReply,
   ChatResponse,
@@ -89,6 +96,16 @@ export const api = {
   runEvents: (runId: number, after: number) =>
     request<RunEventsResponse>("GET", `/runs/${runId}/events?after=${after}`).then((r): RunEvent[] => r.events),
   usage: () => request<UsageResponse>("GET", "/usage"),
+  usageSettings: () => request<UsageSettings>("GET", "/usage/settings"),
+  saveUsageSettings: (body: UpdateUsageSettingsRequest) => request<UsageSettings>("PUT", "/usage/settings", body),
+  alerts: () => request<AlertsResponse>("GET", "/alerts").then((r): UsageAlert[] => r.alerts),
+  dismissAlert: (id: number) => request<{ ok: true }>("POST", `/alerts/${id}/dismiss`),
+  /** "I hit the limit" with when it comes back, or null for "It's back". */
+  seatLimit: (seat: SeatId, until: string | null) => request<{ out: SeatOut | null }>("POST", `/seats/${seat}/limit`, { until }),
+  moveSeat: (taskId: number, seat: SeatId) => request<TaskInfo>("POST", `/tasks/${taskId}/move-seat`, { seat }),
+  waitForLimit: (taskId: number) => request<TaskInfo>("POST", `/tasks/${taskId}/wait`),
+  usageBridge: () => request<UsageBridgeInfo>("GET", "/usage/bridge"),
+  setUsageBridge: (on: boolean) => request<UsageBridgeInfo>(on ? "POST" : "DELETE", "/usage/bridge"),
   /** Ask GitHub about the PRs in Review now (merged ones move to Done). */
   refreshPrs: () => request<{ merged: number }>("POST", "/prs/refresh"),
   chat: (tableId: number) => request<ChatResponse>("GET", `/chat?tableId=${tableId}`),

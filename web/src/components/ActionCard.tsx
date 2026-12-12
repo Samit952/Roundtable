@@ -1,10 +1,10 @@
 // The card above the graph that asks for the one thing a task needs from you
 // (prototype/src/components/ActionCard.tsx): the check loop's approval, the merge,
 // a retry or a start. Backed by the real API.
-import { useMutation, useQueryClient } from "@tanstack/react-query";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState, type ReactNode } from "react";
 import { ArrowRight, ArrowUpRight, Check, Hourglass, Play, ScanSearch, Sparkles } from "lucide-react";
-import { SEAT_INFO, type SeatId, type TableInfo, type TaskInfo } from "../../../shared/types.ts";
+import { SEAT_INFO, type SeatId, type SeatUsage, type TableInfo, type TaskInfo } from "../../../shared/types.ts";
 import { api } from "../api.ts";
 import { useChat, useFill } from "../chairMutations.ts";
 import { cx, errorText, prNumber } from "../lib/meta.ts";
@@ -340,17 +340,131 @@ function TodoCard({ table, task: t, tasks }: { table: TableInfo; task: TaskInfo;
   );
 }
 
+/** The highest % a seat used in a window that hasn't reset, or null when it reports none. */
+function highestUse(u: SeatUsage | null | undefined): number | null {
+  const live = [u?.fiveHour, u?.weekly].filter((w) => w && !w.reset).map((w) => w?.pct ?? 0);
+  return live.length > 0 ? Math.max(...live) : null;
+}
+
+/** "3:40 PM" today, else "Fri 3:40 PM". */
+function whenText(iso: string | null): string {
+  if (!iso) return "when its limit resets";
+  const d = new Date(iso);
+  const sameDay = d.toDateString() === new Date().toDateString();
+  return d.toLocaleString(undefined, sameDay ? { hour: "numeric", minute: "2-digit" } : { weekday: "short", hour: "numeric", minute: "2-digit" });
+}
+
+/**
+ * A task whose seat is out of usage (A10). The table's rule "Ask me" holds it here
+ * with Move and Wait; "Wait" (the table's or this card's) starts it by itself once the
+ * seat is back. Moving picks the seat with the most room first.
+ */
 function LimitCard({ table, task: t }: { table: TableInfo; task: TaskInfo }) {
-  const move = useUpdateTask(table, t.id);
+  const qc = useQueryClient();
+  const usage = useQuery({ queryKey: keys.usage, queryFn: api.usage });
+  const [picking, setPicking] = useState(false);
+  const refresh = () => void qc.invalidateQueries({ queryKey: keys.tasks(table.id) });
+  const move = useMutation({ mutationFn: (seat: SeatId) => api.moveSeat(t.id, seat), onSuccess: refresh });
+  const wait = useMutation({ mutationFn: () => api.waitForLimit(t.id), onSuccess: refresh });
+  const back = useUpdateTask(table, t.id);
+  const seatName = t.seat ? SEAT_INFO[t.seat].name : "The seat";
+  const out = t.seat ? usage.data?.out[t.seat] : null;
+  const rule = t.limitFallback ?? table.limitFallback;
+  const error = move.error ?? wait.error ?? back.error;
+
+  const options = table.seats
+    .filter((s) => s.enabled && s.seat !== t.seat && !usage.data?.out[s.seat])
+    .map((s) => ({ s, used: highestUse(usage.data?.seats[s.seat]) }))
+    .filter((o) => (o.used ?? 0) < (usage.data?.stopAt ?? 90))
+    .sort((a, b) => (a.used ?? 50) - (b.used ?? 50));
+
+  const picker = (
+    <div className="mt-3">
+      {options.length === 0 ? (
+        <p className="text-sm text-ink-2">Every other seat is off, out of usage or nearly full. Wait for {seatName}, or turn on another seat.</p>
+      ) : (
+        <>
+          <p className="mb-2 text-sm font-medium text-ink">Which seat? The one with the most room is first.</p>
+          <ul className="space-y-1.5">
+            {options.map((o, i) => (
+              <li key={o.s.seat}>
+                <button
+                  type="button"
+                  disabled={move.isPending}
+                  onClick={() => move.mutate(o.s.seat)}
+                  className="flex w-full items-center gap-3 rounded-md border border-line bg-raised px-3 py-2.5 text-left transition-colors hover:border-line-strong disabled:opacity-60"
+                >
+                  <SeatDot seat={o.s.seat} size={10} />
+                  <span className="flex-1">
+                    <span className="block text-sm font-medium text-ink">
+                      {SEAT_INFO[o.s.seat].name}
+                      {i === 0 && <span className="ml-2 text-xs font-normal text-ink-3">Suggested</span>}
+                    </span>
+                    <span className="block text-xs text-ink-2">
+                      {o.s.role || SEAT_INFO[o.s.seat].defaultRole}. {o.used === null ? "Doesn't report its usage." : `${Math.round(o.used)}% used.`}
+                    </span>
+                  </span>
+                  <ArrowRight size={16} className="text-ink-3" aria-hidden="true" />
+                </button>
+              </li>
+            ))}
+          </ul>
+        </>
+      )}
+      <button type="button" className="mt-2 rounded px-1 text-sm text-ink-2 underline-offset-2 hover:underline" onClick={() => setPicking(false)}>
+        Back
+      </button>
+    </div>
+  );
+
+  const errorLine = error && (
+    <div className="mt-2">
+      <InlineError>{errorText(error)}</InlineError>
+    </div>
+  );
+
+  if (rule !== "ask" && !picking) {
+    return (
+      <Card tone="neutral" icon={<Hourglass size={18} className="text-ink-2" />} title={`Waiting for ${seatName} to come back ${out ? whenText(out.until) : "soon"}`}>
+        <p className="mt-1 text-sm text-ink-2">
+          {out ? "It starts by itself the moment the seat has usage again." : "The seat is back. It starts in a moment."}
+          {rule === "move" && " No other seat had room to take it."}
+        </p>
+        <div className="mt-3 flex flex-wrap gap-2">
+          <Button size="sm" onClick={() => setPicking(true)}>
+            Move to another seat instead
+          </Button>
+          <Button size="sm" variant="ghost" disabled={back.isPending} onClick={() => back.mutate({ state: "todo" })}>
+            Back to To do
+          </Button>
+        </div>
+        {errorLine}
+      </Card>
+    );
+  }
+
   return (
-    <Card tone="neutral" icon={<Hourglass size={18} className="text-ink-2" />} title={`Waiting for ${t.seat ? SEAT_INFO[t.seat].name : "the seat"} to come back`}>
-      <p className="mt-1 text-sm text-ink-2">It waits for the seat's limit to reset. Move it back to To do to pick another seat or start it by hand.</p>
-      <div className="mt-3">
-        <Button disabled={move.isPending} onClick={() => move.mutate({ state: "todo" })}>
-          Back to To do
-        </Button>
-      </div>
-      {move.error && <div className="mt-2"><InlineError>{errorText(move.error)}</InlineError></div>}
+    <Card tone="attention" icon={<Hourglass size={18} className="text-attention" />} title={`${seatName} is out of usage until ${out ? whenText(out.until) : "its limit resets"}.`}>
+      <p className="mt-1 text-sm text-ink-2">
+        {rule === "ask"
+          ? `The table's limit rule is "Ask me", so this task is holding. Move it to another seat, or wait for the reset. If you do neither, it starts when the seat is back.`
+          : "Pick the seat to take it over. It starts there by itself."}
+      </p>
+      {!picking ? (
+        <div className="mt-3 flex flex-wrap gap-2">
+          <Button variant="primary" icon={<ArrowRight size={16} />} onClick={() => setPicking(true)}>
+            Move to another seat
+          </Button>
+          {rule === "ask" && (
+            <Button icon={<Hourglass size={16} />} disabled={wait.isPending} onClick={() => wait.mutate()}>
+              Wait
+            </Button>
+          )}
+        </div>
+      ) : (
+        picker
+      )}
+      {errorLine}
     </Card>
   );
 }

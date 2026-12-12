@@ -2,12 +2,13 @@
 // backed by the real API.
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { useState, type ReactNode } from "react";
-import { CHAIR_SEATS, PLAN_MODELS, SEAT_INFO, type ChairSeat, type Checker, type PlanModel, type TableInfo, type TaskInfo, type UpdateTableRequest } from "../../../shared/types.ts";
+import { CHAIR_SEATS, PLAN_MODELS, SEAT_INFO, type ChairSeat, type Checker, type LimitRule, type PlanModel, type TableInfo, type TaskInfo, type UpdateTableRequest } from "../../../shared/types.ts";
 import { api } from "../api.ts";
 import { cx, errorText } from "../lib/meta.ts";
 import { useCreateTask } from "../taskMutations.ts";
 import { keys } from "../useTableEvents.ts";
 import { TaskForm } from "./TaskForm.tsx";
+import { UsageSettingsSection } from "./UsageSettings.tsx";
 import { Button, Dialog, InlineError, Kbd } from "./ui.tsx";
 
 /* "+ New task": one big box, the rest under "More options" (A6). */
@@ -59,6 +60,12 @@ export function HelpDialog({ open, onClose }: { open: boolean; onClose: () => vo
     </Dialog>
   );
 }
+
+const LIMIT_HINTS: Record<LimitRule, string> = {
+  ask: "Its tasks hold, and you pick: move or wait",
+  move: "Its tasks go to the seat with the most room",
+  wait: "Its tasks start by themselves once it's back",
+};
 
 const MODEL_NAMES: Record<PlanModel, string> = { haiku: "Haiku", sonnet: "Sonnet", opus: "Opus" };
 
@@ -115,6 +122,19 @@ function SettingsBody({ table }: { table: TableInfo }) {
           onChange={(v) => save.mutate({ autoMerge: v === "on" })}
         />
       </Row>
+      <Row label="When a seat runs out" hint={LIMIT_HINTS[table.limitFallback]}>
+        <Segmented
+          label="When a seat runs out"
+          value={table.limitFallback}
+          options={[
+            ["ask", "Ask me"],
+            ["move", "Move it"],
+            ["wait", "Wait"],
+          ]}
+          seg={seg}
+          onChange={(v) => save.mutate({ limitFallback: v as LimitRule })}
+        />
+      </Row>
       <Row label="Rounds before it asks you" hint="Then the task moves to Needs you">
         <Segmented label="Rounds" value={String(table.maxRounds)} options={[1, 2, 3, 4, 5].map((n) => [String(n), String(n)] as const)} seg={seg} onChange={(v) => save.mutate({ maxRounds: Number(v) })} />
       </Row>
@@ -153,7 +173,8 @@ function SettingsBody({ table }: { table: TableInfo }) {
         </div>
       </form>
       {save.error && <InlineError>{errorText(save.error)}</InlineError>}
-      <p className="text-xs text-ink-3">Seats and their roles are set on the welcome page. Usage alerts and phone notifications come in later steps.</p>
+      <UsageSettingsSection />
+      <p className="text-xs text-ink-3">Seats and their roles are set on the welcome page. Phone notifications come in a later step.</p>
     </div>
   );
 }

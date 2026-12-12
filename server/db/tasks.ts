@@ -1,7 +1,8 @@
 // Queries for tasks and their dependencies (task_deps: "task_id waits for depends_on").
 import type { Database } from "better-sqlite3";
 import { AUTOMATIC_SEATS_SQL } from "./runs.js";
-import { SEAT_IDS, TASK_STATES, type Checker, type SeatId, type TaskInfo, type TaskState } from "../../shared/types.js";
+import { SEAT_IDS, TASK_STATES, type Checker, type LimitRule, type SeatId, type TaskInfo, type TaskState } from "../../shared/types.js";
+import { asLimitRule } from "./tables.js";
 
 type TaskRow = {
   id: number;
@@ -19,6 +20,7 @@ type TaskRow = {
   queued: number;
   plan_id: number | null;
   checker: string | null;
+  limit_fallback: string | null;
   run_id: number | null;
   running: number;
   created_at: string;
@@ -62,6 +64,7 @@ function toInfo(row: TaskRow, deps: number[]): TaskInfo {
     queued: row.queued === 1,
     planId: row.plan_id,
     checker: row.checker === "chair" || row.checker === "me" ? row.checker : null,
+    limitFallback: asLimitRule(row.limit_fallback),
     runId: row.run_id,
     running: row.running === 1,
     createdAt: row.created_at,
@@ -138,6 +141,8 @@ export type TaskPatch = {
   state?: TaskState | undefined;
   chairFills?: boolean | undefined;
   checker?: Checker | null | undefined;
+  limitFallback?: LimitRule | null | undefined;
+  queued?: boolean | undefined;
 };
 
 /** Applies a patch (already validated) and bumps updated_at. Returns null if the task doesn't exist. */
@@ -157,6 +162,8 @@ export function updateTask(db: Database, id: number, patch: TaskPatch): TaskInfo
     if (patch.state !== undefined) set("state", patch.state);
     if (patch.chairFills !== undefined) set("chair_fills", patch.chairFills ? 1 : 0);
     if (patch.checker !== undefined) set("checker", patch.checker);
+    if (patch.limitFallback !== undefined) set("limit_fallback", patch.limitFallback);
+    if (patch.queued !== undefined) set("queued", patch.queued ? 1 : 0);
     db.prepare(`UPDATE tasks SET ${sets.join(", ")} WHERE id = ?`).run(...values, id);
     if (patch.dependsOn !== undefined) setDeps(db, id, patch.dependsOn);
   })();
