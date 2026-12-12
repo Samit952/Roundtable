@@ -10,7 +10,7 @@ export const FIXED_PROMPT = "Read .roundtable/TASK.md and .roundtable/CONTEXT.md
 
 export type NoteLine = { seat: AnySeatId | null; taskId: number | null; text: string; createdAt: string };
 /** Another task in Working. `files` is what its branch is changing. */
-export type BusyTask = Pick<TaskInfo, "id" | "title" | "seat" | "branch"> & { files?: string[]; moreFiles?: number };
+export type BusyTask = Pick<TaskInfo, "id" | "title" | "seat" | "branch"> & { files?: string[]; moreFiles?: number; waitingToMerge?: boolean };
 
 export function taskMarkdown(task: TaskInfo, opts: { seat: SeatId; branch: string; round: number; maxRounds: number; feedback?: string | null; interrupted?: boolean }): string {
   const lines = [`# Task ${task.id}: ${task.title}`, ""];
@@ -30,6 +30,8 @@ export function taskMarkdown(task: TaskInfo, opts: { seat: SeatId; branch: strin
     "- Commit your work on this branch if you like. Anything left uncommitted is committed for you when you finish.",
     "- Never read, print or copy `.env` files or other secrets.",
     "- Don't edit anything in `.roundtable/`.",
+    "- Other seats work on the same project at the same time, on their own branches, and all of it gets merged. To keep merges clean, put new code in new files where you can, and add to shared files in small pieces (a new function, an import, a line) instead of rewriting, moving or reformatting what is there.",
+    "- Files another seat is changing (CONTEXT.md lists them) are taken: don't edit them. If your task needs a change in one, do everything else first, then add a `## Waiting on files` block to your reply, one line per file: `- path/to/file: what you need there`. Roundtable saves your work, waits until that seat's work is merged, brings it into your branch, and gives you the file back to finish.",
     "",
     "## When you finish",
     "End your reply with a short block that starts with the heading `## For the team`: what you changed, and anything the other seats must know (1 to 5 lines).",
@@ -46,18 +48,20 @@ export function contextMarkdown(opts: { table: TableInfo; taskId: number; notes:
     lines.push(`- ${SEAT_INFO[s.seat].name}${chair}: ${s.role || SEAT_INFO[s.seat].defaultRole}`);
   }
 
-  lines.push("", "## Working right now");
+  lines.push("", "## Working right now, or waiting to merge");
   const others = opts.busy.filter((t) => t.id !== opts.taskId);
   if (others.length === 0) lines.push("- Nobody else.");
   for (const t of others) {
     const who = t.seat ? SEAT_INFO[t.seat].name : "Unassigned";
-    lines.push(`- ${who}: task ${t.id}, "${t.title}"${t.branch ? ` on \`${t.branch}\`` : ""}`);
+    lines.push(`- ${who}: task ${t.id}, "${t.title}"${t.branch ? ` on \`${t.branch}\`` : ""}${t.waitingToMerge ? " (finished; its pull request isn't merged yet, so this lands on the base branch soon)" : ""}`);
     if (t.files) {
       const more = t.moreFiles ? `, and ${t.moreFiles} more` : "";
       lines.push(t.files.length === 0 ? "  Not changing any files yet." : `  Changing: ${t.files.map((f) => `\`${f}\``).join(", ")}${more}`);
     }
   }
-  if (others.some((t) => t.files && t.files.length > 0)) lines.push("", "Stay out of the files above if you can, or keep your edits to them small.");
+  if (others.some((t) => t.files && t.files.length > 0)) {
+    lines.push("", "The files above are taken: don't edit them. If you need a change in one, list it under `## Waiting on files` in your reply (see TASK.md), and you get the file once that work is merged.");
+  }
 
   lines.push("", "## Latest team notes");
   if (opts.notes.length === 0) lines.push("- No notes yet.");
@@ -69,4 +73,26 @@ export function contextMarkdown(opts: { table: TableInfo; taskId: number; notes:
   }
   lines.push("");
   return lines.join("\n");
+}
+
+/** A file a seat set aside because another task is changing it, and what it needs there. */
+export type FileWait = { path: string; need: string };
+
+/**
+ * The `## Waiting on files` block of a seat's reply: one `- path: what I need` line
+ * per file (backticks and Windows slashes allowed). Empty when there is none.
+ */
+export function extractWaitingOnFiles(text: string): FileWait[] {
+  const lines = text.split(/\r?\n/);
+  const start = lines.findIndex((l) => /^\s{0,3}#{1,6}\s*waiting on files\s*:?\s*$/i.test(l));
+  if (start < 0) return [];
+  const out: FileWait[] = [];
+  for (const line of lines.slice(start + 1)) {
+    if (/^\s{0,3}#{1,6}\s/.test(line)) break;
+    const m = /^\s*[-*]\s+`?([^`:\s][^`:]*?)`?\s*(?::|—|-)\s*(.+)$/.exec(line);
+    if (!m?.[1] || !m[2]) continue;
+    const path = m[1].trim().replace(/\\/g, "/").replace(/^\.\//, "");
+    if (path && !path.startsWith("..") && out.length < 20) out.push({ path, need: m[2].trim().slice(0, 1000) });
+  }
+  return out;
 }

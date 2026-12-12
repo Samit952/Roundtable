@@ -10,7 +10,7 @@ import { addNote, createRun, setRunWorktree, setTaskWorktree } from "../db/runs.
 import { createTable } from "../db/tables.js";
 import { createTask } from "../db/tasks.js";
 import { buildContext, parsePorcelainZ, touchedFiles } from "./context.js";
-import { contextMarkdown } from "./task-files.js";
+import { contextMarkdown, extractWaitingOnFiles } from "./task-files.js";
 
 function git(cwd: string, ...args: string[]): string {
   const r = spawnSync("git", args, { cwd, encoding: "utf8" });
@@ -58,12 +58,26 @@ describe("contextMarkdown", () => {
         { id: 2, title: "Footer", seat: "claude", branch: "rt/2-footer", files: ["a.ts", "b.ts"], moreFiles: 3 },
         { id: 3, title: "Reel", seat: "agy", branch: "rt/3-reel", files: [] },
         { id: 4, title: "Captions", seat: "agy", branch: "rt/4-captions" },
+        { id: 5, title: "Voice", seat: "codex", branch: "rt/5-voice", files: ["core.py"], waitingToMerge: true },
       ],
     });
+    expect(md).toContain("Codex CLI: task 5, \"Voice\" on `rt/5-voice` (finished; its pull request isn't merged yet");
     expect(md).toContain("  Changing: `a.ts`, `b.ts`, and 3 more");
     expect(md).toContain("  Not changing any files yet.");
-    expect(md).toContain('Antigravity CLI: task 4, "Captions" on `rt/4-captions`\n\n');
-    expect(md).toContain("Stay out of the files above");
+    expect(md).toContain('Antigravity CLI: task 4, "Captions" on `rt/4-captions`\n- Codex');
+    expect(md).toContain("The files above are taken: don't edit them");
+  });
+});
+
+describe("extractWaitingOnFiles", () => {
+  it("reads one file per line from the block, in any common form", () => {
+    const text = ["Done.", "", "## Waiting on files", "- `assistant/core.py`: call speak() after respond()", "- assistant\\ears.py - add a hook", "* README.md: a line", "", "## For the team", "- not-a-file: x"].join("\n");
+    expect(extractWaitingOnFiles(text)).toEqual([
+      { path: "assistant/core.py", need: "call speak() after respond()" },
+      { path: "assistant/ears.py", need: "add a hook" },
+      { path: "README.md", need: "a line" },
+    ]);
+    expect(extractWaitingOnFiles("## For the team\n- a: b")).toEqual([]);
   });
 });
 
