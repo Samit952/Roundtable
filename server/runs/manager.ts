@@ -108,6 +108,12 @@ type Active = {
 /** Called when a run finished well and its task moved to Checking (the check loop, Step 9). */
 export type AfterRun = (taskId: number, runId: number) => void;
 
+/**
+ * Called when a run failed, with everything it said about why (A10). When that reads
+ * as "out of usage" the hook marks the seat out, follows the limit rule and returns a line for the log.
+ */
+export type LimitHook = (taskId: number, seat: SeatId, text: string) => string | null;
+
 export type StartOptions = {
   /** Resume the seat's last session with the feedback in TASK.md (A8 step 4). */
   resume?: boolean;
@@ -177,6 +183,7 @@ export class RunManager {
   }
 
   private afterRun: AfterRun | null = null;
+  private limitHook: LimitHook | null = null;
 
   isActive(taskId: number): boolean {
     return this.active.has(taskId);
@@ -185,6 +192,11 @@ export class RunManager {
   /** Attaches the check loop: finished runs go to Checking and then to it. Without one they wait in Needs you. */
   setAfterRun(fn: AfterRun | null): void {
     this.afterRun = fn;
+  }
+
+  /** Attaches the usage limits (Step 10): a failed run that hit its limit follows the table's limit rule. */
+  setLimitHook(fn: LimitHook | null): void {
+    this.limitHook = fn;
   }
 
   /**
@@ -361,6 +373,7 @@ export class RunManager {
         this.fail(entry, why);
         endRun(this.db, runId, { status: "failed", exitCode, summary });
         moveTaskIf(this.db, taskId, "working", "failed");
+        this.checkLimit(entry, seat, [why, stderrTail, result?.text ?? "", parser.lastText ?? ""].join(" \n"));
       }
     } catch (err) {
       if (entry.stopped) return this.endStopped(entry);
@@ -371,6 +384,17 @@ export class RunManager {
       this.active.delete(taskId);
       this.flushPublish(entry);
       this.tasksChanged(tableId);
+    }
+  }
+
+  /** A failed run that hit its usage limit: the limit hook takes it from here. Never throws. */
+  private checkLimit(entry: Active, seat: SeatId, text: string): void {
+    if (!this.limitHook) return;
+    try {
+      const line = this.limitHook(entry.taskId, seat, text);
+      if (line) this.log(entry, { kind: "status", text: line });
+    } catch (err) {
+      console.error("Usage limit hook failed:", err instanceof Error ? err.message : err);
     }
   }
 

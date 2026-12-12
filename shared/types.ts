@@ -174,6 +174,8 @@ export type TableInfo = {
   checker: Checker;
   /** Merge the PR by itself once the check passed and GitHub's checks are green (opt-in, A12). */
   autoMerge: boolean;
+  /** What happens to a task whose seat is out of usage (A10): ask, move it, or wait. */
+  limitFallback: LimitRule;
   createdAt: string;
   seats: SeatConfig[];
 };
@@ -193,6 +195,7 @@ export type UpdateTableRequest = {
   checker?: Checker;
   maxRounds?: number;
   autoMerge?: boolean;
+  limitFallback?: LimitRule;
 };
 
 /** POST /tables answers either with the table or with "this folder needs git init first". */
@@ -225,6 +228,8 @@ export type TaskInfo = {
   planId: number | null;
   /** Who checks this task's runs. Null = the table's setting. */
   checker: Checker | null;
+  /** This task's own answer to "its seat is out of usage" (the limit card's Wait). Null = the table's rule. */
+  limitFallback: LimitRule | null;
   /** The task's latest run, if it has had one. */
   runId: number | null;
   /** True while a seat process is working on it (Stop is possible). */
@@ -275,8 +280,10 @@ export type ServerEvent =
   | { type: "notes"; tableId: number }
   /** The chat thread or a plan changed. */
   | { type: "chat"; tableId: number }
-  /** New usage numbers (a run reported them, or agy usage was read). */
-  | { type: "usage" };
+  /** New usage numbers (a run reported them, or agy usage was read), or a seat ran out or came back. */
+  | { type: "usage" }
+  /** A usage alert fired or was dismissed. */
+  | { type: "alerts" };
 
 // ---- Runs (Step 4) ----
 
@@ -443,8 +450,63 @@ export type SeatUsage = {
 export type UsageResponse = {
   runsToday: Record<SeatId, number>;
   seats: Record<SeatId, SeatUsage | null>;
+  /** Seats out of usage right now (A10), and until when. null = it has usage. */
+  out: Record<SeatId, SeatOut | null>;
   /** Assign nothing new to a seat at or above this % (A10 "stop assigning at"). */
   stopAt: number;
+  /** The alert levels per seat, in %, lowest first (A10, default 75 and 90). */
+  alertLevels: Record<SeatId, number[]>;
+};
+
+/** What happens to a task whose seat is out of usage (A10 "limit fallback"). */
+export const LIMIT_RULES = ["ask", "move", "wait"] as const;
+export type LimitRule = (typeof LIMIT_RULES)[number];
+
+/** A seat with no usage left: you said so ("I hit the limit"), a run hit its limit, or a meter is full. */
+export type SeatOut = {
+  /** When it comes back (ISO). null = when its window resets, not known yet. */
+  until: string | null;
+  /** In plain words: "You said so", "A run hit its limit", "Weekly at 100%". */
+  reason: string;
+  /** You ("I hit the limit") or a run's limit message set it, so "It's back" clears it. A full meter clears when its window resets. */
+  manual: boolean;
+};
+
+/** The usage settings (A10), the same for every table: usage is per AI account. */
+export type UsageSettings = {
+  stopAt: number;
+  alertLevels: Record<SeatId, number[]>;
+};
+export type UpdateUsageSettingsRequest = { stopAt?: number; alertLevels?: Partial<Record<SeatId, number[]>> };
+
+/** POST /seats/:seat/limit: "I hit the limit" with a return time, or null for "It's back". */
+export type HitLimitRequest = { until: string | null };
+
+/** One usage alert on the right panel (A10): fires once per level per window. */
+export type UsageAlert = {
+  id: number;
+  seat: SeatId;
+  /** The level in % it passed; 100 for "out of usage". */
+  level: number;
+  text: string;
+  createdAt: string;
+  /** When its window resets; the alert goes away then. */
+  expiresAt: string | null;
+};
+export type AlertsResponse = { alerts: UsageAlert[] };
+
+/** POST /tasks/:id/move-seat: hand a task waiting for a limit to another seat. */
+export type MoveSeatRequest = { seat: SeatId };
+
+/** The opt-in Claude Code usage bridge (A10): a status line that saves usage between runs. */
+export type UsageBridgeInfo = {
+  installed: boolean;
+  /** Claude Code's settings file that the bridge changes. */
+  settingsPath: string;
+  /** The status line command you had before, which the bridge still runs. */
+  previousCommand: string | null;
+  /** Where the original settings file was copied before the change. */
+  backupPath: string | null;
 };
 
 // ---- The Chair (Step 5, A8) ----

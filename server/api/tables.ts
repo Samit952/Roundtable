@@ -7,6 +7,7 @@ import {
   CHAIR_SEATS,
   CHECKERS,
   CHECK_IDS,
+  LIMIT_RULES,
   PLAN_MODELS,
   SEAT_IDS,
   type CheckId,
@@ -46,6 +47,7 @@ const updateBody = z.object({
   checker: z.enum(CHECKERS).optional(),
   maxRounds: z.number().int().min(1, "At least 1 round").max(10, "At most 10 rounds").optional(),
   autoMerge: z.boolean().optional(),
+  limitFallback: z.enum(LIMIT_RULES).optional(),
   seats: z
     .array(z.object({ seat: z.enum(SEAT_IDS), role: z.string().trim().max(200), enabled: z.boolean() }))
     .max(SEAT_IDS.length)

@@ -9,6 +9,8 @@ import { Chair } from "./chair/chair.js";
 import { CheckLoop } from "./chair/check.js";
 import { Dispatcher } from "./chair/dispatcher.js";
 import { UsageService } from "./usage/service.js";
+import { LimitService } from "./usage/limits.js";
+import { ClaudeBridge } from "./usage/claude-bridge.js";
 import { dataDir, packageVersion, webDistDir } from "./paths.js";
 import { allowedHosts, generateToken } from "./security.js";
 import { openBrowser } from "./system/open-browser.js";
@@ -36,11 +38,15 @@ const interrupted = runs.recover();
 // The check loop (A8): finished runs are checked, then pushed as PRs or sent back with feedback.
 const checks = new CheckLoop(db, bus, runs, { dataDir: dataDir() });
 const stuckChecks = checks.recover();
-const starter = makeStarter(runs, checks);
+const bridge = new ClaudeBridge({ dataDir: dataDir() });
+const usage = new UsageService(db, bus, { claudeStatusFile: bridge.usageFile });
+void usage.refreshAgy(true);
+// Usage limits (A10): a seat out of usage holds or moves its tasks, and alerts fire once per window.
+const limits = new LimitService(db, bus, usage);
+runs.setLimitHook((taskId, seat, text) => limits.runFailed(taskId, seat, text));
+const starter = makeStarter(runs, checks, limits);
 checks.attach(starter);
 checks.watch();
-const usage = new UsageService(db, bus);
-void usage.refreshAgy(true);
 const chair = new Chair(db, bus, { dataDir: dataDir(), usage });
 chair.recover();
 // Starts queued tasks (approved plans, "@seat ...") once they are ready.
@@ -56,6 +62,8 @@ const app = createApp({
   chair,
   checks,
   usage,
+  limits,
+  bridge,
   webDist: dev ? undefined : webDistDir,
 });
 
@@ -65,6 +73,8 @@ const server = serve({ fetch: app.fetch, hostname: HOST, port }, () => {
   console.log(`Database: ${dbFile}`);
   if (interrupted > 0) console.log(`${interrupted} run(s) were cut off when Roundtable last stopped. Their tasks are in Failed; start them again.`);
   if (stuckChecks > 0) console.log(`${stuckChecks} task(s) were cut off while being checked. They wait in Needs you.`);
+  limits.tick();
+  limits.watch();
   const started = dispatcher.tickAll();
   if (started > 0) console.log(`Started ${started} queued task(s).`);
   if (!dev) {
@@ -84,6 +94,7 @@ server.on("error", (err: NodeJS.ErrnoException) => {
 
 function shutdown(): void {
   dispatcher.stop();
+  limits.stop();
   checks.shutdown();
   chair.shutdown();
   runs.shutdown();

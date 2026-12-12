@@ -20,6 +20,8 @@ import { Chair, ChairError } from "./chair/chair.js";
 import type { CheckLoop } from "./chair/check.js";
 import { detectAll, detectOne } from "./seats/detect.js";
 import { UsageService } from "./usage/service.js";
+import { LimitService } from "./usage/limits.js";
+import type { ClaudeBridge } from "./usage/claude-bridge.js";
 import { pickFolder } from "./system/pick-folder.js";
 import { TOKEN_COOKIE, hostCheck, tokenAuth, tokensMatch } from "./security.js";
 
@@ -36,6 +38,10 @@ export type AppOptions = {
   runs?: RunManager;
   /** Usage meters (A10). Made from the bus when omitted. */
   usage?: UsageService;
+  /** Usage limits and alerts (A10). Made from the usage meters when omitted (without its background timer). */
+  limits?: LimitService;
+  /** The opt-in Claude Code usage bridge. Omitted: its routes answer 404. */
+  bridge?: ClaudeBridge;
   /** Plans with the Chair. Made from the bus when omitted. */
   chair?: Chair;
   /** The check loop (Step 9). Without it, finished runs wait in Needs you and approve/feedback answer 400. */
@@ -51,8 +57,9 @@ export function createApp(opts: AppOptions): Hono {
   const app = new Hono();
   const bus = opts.bus ?? new EventBus();
   const runs = opts.runs ?? new RunManager(opts.db, bus, { dataDir: dataDir() });
-  const starter = makeStarter(runs, opts.checks);
   const usage = opts.usage ?? new UsageService(opts.db, bus);
+  const limits = opts.limits ?? new LimitService(opts.db, bus, usage);
+  const starter = makeStarter(runs, opts.checks, limits);
   const chair = opts.chair ?? new Chair(opts.db, bus, { dataDir: dataDir(), usage });
 
   app.use("*", hostCheck(opts.hosts));
@@ -106,7 +113,7 @@ export function createApp(opts: AppOptions): Hono {
   api.route("/", runsApi(opts.db, starter, opts.checks));
   api.route("/", notesApi(opts.db, bus));
   api.route("/", chatApi(opts.db, chair));
-  api.route("/", usageApi(usage));
+  api.route("/", usageApi({ db: opts.db, usage, limits, bridge: opts.bridge ?? null }));
   api.all("*", (c) => c.json({ error: "Not found" }, 404));
   app.route("/api", api);
 

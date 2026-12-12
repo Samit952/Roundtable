@@ -1,0 +1,138 @@
+// Queries for usage limits (A10): the usage settings, a seat being out of
+// usage, and the alerts that fired. All per seat, across every table.
+import type { Database } from "better-sqlite3";
+import { SEAT_IDS, type SeatId, type UsageAlert, type UsageSettings } from "../../shared/types.js";
+
+/** Assign nothing new to a seat at or above this % (A10 default). */
+export const DEFAULT_STOP_AT = 90;
+/** Alert levels per seat (A10 default). */
+export const DEFAULT_ALERT_LEVELS = [75, 90];
+
+const STOP_AT_KEY = "usage.stopAt";
+
+function isSeat(s: string): s is SeatId {
+  return (SEAT_IDS as readonly string[]).includes(s);
+}
+
+/** A tidy list of levels: whole numbers from 1 to 100, no repeats, lowest first. */
+export function cleanLevels(levels: unknown): number[] {
+  if (!Array.isArray(levels)) return [...DEFAULT_ALERT_LEVELS];
+  const ok = levels.filter((n): n is number => typeof n === "number" && Number.isFinite(n)).map((n) => Math.round(n));
+  return [...new Set(ok.filter((n) => n >= 1 && n <= 100))].sort((a, b) => a - b);
+}
+
+type LimitRow = { seat: string; alert_levels: string; out_until: string | null; out_reason: string | null; out_manual: number };
+
+function limitRows(db: Database): Map<SeatId, LimitRow> {
+  const rows = db.prepare("SELECT * FROM seat_limits").all() as LimitRow[];
+  return new Map(rows.filter((r) => isSeat(r.seat)).map((r) => [r.seat as SeatId, r]));
+}
+
+export function getUsageSettings(db: Database): UsageSettings {
+  const row = db.prepare("SELECT value FROM settings WHERE key = ?").get(STOP_AT_KEY) as { value: string } | undefined;
+  let stopAt = DEFAULT_STOP_AT;
+  if (row) {
+    const v: unknown = JSON.parse(row.value);
+    if (typeof v === "number" && v >= 1 && v <= 100) stopAt = Math.round(v);
+  }
+  const rows = limitRows(db);
+  const alertLevels = Object.fromEntries(
+    SEAT_IDS.map((s) => {
+      const r = rows.get(s);
+      return [s, r ? cleanLevels(JSON.parse(r.alert_levels) as unknown) : [...DEFAULT_ALERT_LEVELS]];
+    }),
+  ) as Record<SeatId, number[]>;
+  return { stopAt, alertLevels };
+}
+
+function ensureRow(db: Database, seat: SeatId): void {
+  db.prepare("INSERT OR IGNORE INTO seat_limits (seat) VALUES (?)").run(seat);
+}
+
+export function saveUsageSettings(db: Database, patch: { stopAt?: number | undefined; alertLevels?: Partial<Record<SeatId, number[]>> | undefined }): UsageSettings {
+  db.transaction(() => {
+    if (patch.stopAt !== undefined) {
+      db.prepare("INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value").run(
+        STOP_AT_KEY,
+        JSON.stringify(Math.round(patch.stopAt)),
+      );
+    }
+    for (const seat of SEAT_IDS) {
+      const levels = patch.alertLevels?.[seat];
+      if (!levels) continue;
+      ensureRow(db, seat);
+      db.prepare("UPDATE seat_limits SET alert_levels = ? WHERE seat = ?").run(JSON.stringify(cleanLevels(levels)), seat);
+    }
+  })();
+  return getUsageSettings(db);
+}
+
+/** A seat marked out of usage by you or by a run that hit its limit. */
+export type SavedOut = { until: string; reason: string; manual: boolean };
+
+export function savedOuts(db: Database): Partial<Record<SeatId, SavedOut>> {
+  const out: Partial<Record<SeatId, SavedOut>> = {};
+  for (const [seat, r] of limitRows(db)) {
+    if (r.out_until) out[seat] = { until: r.out_until, reason: r.out_reason ?? "", manual: r.out_manual === 1 };
+  }
+  return out;
+}
+
+/** Marks a seat out until a time, or (null) clears it. */
+export function setSavedOut(db: Database, seat: SeatId, out: SavedOut | null): void {
+  ensureRow(db, seat);
+  db.prepare("UPDATE seat_limits SET out_until = ?, out_reason = ?, out_manual = ? WHERE seat = ?").run(
+    out?.until ?? null,
+    out?.reason ?? null,
+    out?.manual ? 1 : 0,
+    seat,
+  );
+}
+
+// ---- Alerts ----
+
+type AlertRow = { id: number; seat: string; level: number; text: string; sent_at: string; expires_at: string | null };
+
+function toAlert(r: AlertRow): UsageAlert {
+  return { id: r.id, seat: r.seat as SeatId, level: r.level, text: r.text, createdAt: r.sent_at, expiresAt: r.expires_at };
+}
+
+/**
+ * Saves an alert once per seat, window and level. Returns it when it is new,
+ * null when that level already fired in that window.
+ */
+export function addAlert(
+  db: Database,
+  a: { seat: SeatId; period: string; periodKey: string; level: number; text: string; expiresAt: string | null },
+): UsageAlert | null {
+  const res = db
+    .prepare("INSERT OR IGNORE INTO alerts_sent (seat, period, period_key, level, text, expires_at) VALUES (?, ?, ?, ?, ?, ?)")
+    .run(a.seat, a.period, a.periodKey, a.level, a.text, a.expiresAt);
+  if (res.changes === 0) return null;
+  const id = Number(res.lastInsertRowid);
+  // A higher level replaces the lower ones of the same window on the panel.
+  db.prepare("UPDATE alerts_sent SET dismissed = 1 WHERE seat = ? AND period = ? AND period_key = ? AND level < ? AND dismissed = 0").run(
+    a.seat,
+    a.period,
+    a.periodKey,
+    a.level,
+  );
+  return toAlert(db.prepare("SELECT * FROM alerts_sent WHERE id = ?").get(id) as AlertRow);
+}
+
+/** Alerts not dismissed whose window hasn't reset, newest first. */
+export function activeAlerts(db: Database, now: Date = new Date()): UsageAlert[] {
+  const rows = db
+    .prepare("SELECT * FROM alerts_sent WHERE dismissed = 0 AND text <> '' AND (expires_at IS NULL OR expires_at > ?) ORDER BY id DESC LIMIT 20")
+    .all(now.toISOString()) as AlertRow[];
+  return rows.filter((r) => isSeat(r.seat)).map(toAlert);
+}
+
+export function dismissAlert(db: Database, id: number): boolean {
+  return db.prepare("UPDATE alerts_sent SET dismissed = 1 WHERE id = ? AND dismissed = 0").run(id).changes > 0;
+}
+
+/** Hides a seat's "out of usage" alerts once it is back. */
+export function dismissOutAlerts(db: Database, seat: SeatId): number {
+  return db.prepare("UPDATE alerts_sent SET dismissed = 1 WHERE seat = ? AND period = 'out' AND dismissed = 0").run(seat).changes;
+}

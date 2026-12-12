@@ -10,6 +10,7 @@ import { getTable, listTables } from "../db/tables.js";
 import { listTasks } from "../db/tasks.js";
 import type { EventBus } from "../events.js";
 import type { Starter } from "../runs/starter.js";
+import { LimitWait } from "../usage/limits.js";
 
 /** The queued tasks that should start now, one per free seat, oldest first. Pure, tested directly. */
 export function readyToStart(tasks: TaskInfo[], enabledSeats: readonly string[]): TaskInfo[] {
@@ -62,6 +63,8 @@ export class Dispatcher {
         this.runs.start(task.id);
         started++;
       } catch (err) {
+        // Its seat is out of usage: the task moved to Waiting for limit and starts when the seat is back.
+        if (err instanceof LimitWait) continue;
         // Checks failed (the seat was turned off meanwhile, ...). It stays queued and is tried on the next change.
         console.error(`Couldn't start task ${task.id} by itself:`, err instanceof Error ? err.message : err);
       }
