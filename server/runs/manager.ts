@@ -2,11 +2,13 @@
 // commit, and streams its log. One run per task at a time; several tasks can
 // run at once, each in its own worktree.
 import type { ChildProcess } from "node:child_process";
+import { existsSync } from "node:fs";
 import type { Database } from "better-sqlite3";
 import {
   SEAT_INFO,
   STARTABLE_STATES,
   STATE_LABELS,
+  type AnySeatId,
   type ChangedFile,
   type RunEventData,
   type RunInfo,
@@ -22,6 +24,7 @@ import {
   endRun,
   getRun,
   moveTaskIf,
+  resumeStreak,
   runningRuns,
   setRunPid,
   runBaseSha,
@@ -46,6 +49,7 @@ import { redactSecrets } from "../secrets.js";
 import { killTree } from "../system/which.js";
 import { buildContext } from "./context.js";
 import { taskMarkdown } from "./task-files.js";
+import { resumeDecision, type ResumeDecision, type ResumeReason } from "./resume.js";
 
 /** The note for a finished run whose reply had no "For the team" block. */
 export function fallbackNote(title: string, branch: string, files: string[]): string {
@@ -92,7 +96,21 @@ export type RunManagerOptions = {
   findCodex?: () => SeatCommand | null;
   /** How long to gather log events before telling the page (ms). */
   publishDelayMs?: number;
+  /** After a wake, how long a run may stay silent before it counts as stuck (ms, A13). */
+  stallMs?: number;
 };
+
+/** Why a run picks up where an earlier one was cut off (A13). */
+export type Interruption = "restart" | "wake";
+
+/** A run that was cut off when Roundtable last stopped (see recover()). */
+export type RecoveredRun = { taskId: number; tableId: number; runId: number; seat: AnySeatId };
+
+/** Starts a task again after an interruption. The server passes the starter, so the usage limits still apply. */
+export type Resumer = (taskId: number, why: Interruption) => void;
+
+/** After a wake, a run silent this long is stuck: its program is restarted with resume. */
+const DEFAULT_STALL_MS = 3 * 60 * 1000;
 
 type Active = {
   taskId: number;
@@ -103,6 +121,15 @@ type Active = {
   done: Promise<void>;
   /** Resume the seat's last session (a check-loop round), not a fresh one. */
   resume: boolean;
+  /** This run picks up after an interruption (A13): resume the session, with "You were interrupted". */
+  interrupted: Interruption | null;
+  startedAt: number;
+  /** When the seat last printed anything. */
+  lastOutputAt: number;
+  /** Killed because it went quiet after a wake. */
+  wakeStalled: boolean;
+  /** Set when a failed run should be resumed once it has fully ended. */
+  resumeAfter: Interruption | null;
 };
 
 /** Called when a run finished well and its task moved to Checking (the check loop, Step 9). */
@@ -119,6 +146,8 @@ export type StartOptions = {
   resume?: boolean;
   /** The round this run is (default: the task's round, at least 1). */
   round?: number;
+  /** Picks up after an interruption (A13): resumes the last session and says "You were interrupted". */
+  interrupted?: Interruption;
 };
 
 /** What the manager needs from a seat's output parser (Claude's and agy's both fit). */
@@ -184,6 +213,12 @@ export class RunManager {
 
   private afterRun: AfterRun | null = null;
   private limitHook: LimitHook | null = null;
+  private resumer: Resumer = (taskId, why) => {
+    this.start(taskId, undefined, { interrupted: why });
+  };
+  /** When the computer last woke up (ms), or 0. */
+  private lastWakeAt = 0;
+  private readonly stallTimers = new Set<NodeJS.Timeout>();
 
   isActive(taskId: number): boolean {
     return this.active.has(taskId);
@@ -212,6 +247,11 @@ export class RunManager {
     return moveTaskIf(this.db, taskId, "working", "needs_you") ? "needs_you" : null;
   }
 
+  /** How a task is started again after an interruption. The server passes the starter (limits, checks). */
+  setResumer(fn: Resumer): void {
+    this.resumer = fn;
+  }
+
   /** Resolves when the task's current run has fully ended (tests). */
   async whenDone(taskId: number): Promise<void> {
     await this.active.get(taskId)?.done;
@@ -231,12 +271,27 @@ export class RunManager {
       this.db
         .prepare("UPDATE tasks SET seat = ?, state = 'working', chair_fills = 0, queued = 0, round = ?, updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now') WHERE id = ?")
         .run(seat, round, taskId);
-      return createRun(this.db, { taskId, seat, round });
+      return createRun(this.db, { taskId, seat, round, resumedAfter: opts.interrupted ?? null });
     })();
 
-    const entry: Active = { taskId, tableId: task.tableId, runId: run.id, child: null, stopped: false, done: Promise.resolve(), resume: opts.resume === true };
+    const now = Date.now();
+    const entry: Active = {
+      taskId,
+      tableId: task.tableId,
+      runId: run.id,
+      child: null,
+      stopped: false,
+      done: Promise.resolve(),
+      resume: opts.resume === true,
+      interrupted: opts.interrupted ?? null,
+      startedAt: now,
+      lastOutputAt: now,
+      wakeStalled: false,
+      resumeAfter: null,
+    };
     this.active.set(taskId, entry);
-    this.log(entry, { kind: "status", text: `Starting ${SEAT_INFO[seat].name}.` });
+    const why = opts.interrupted === "restart" ? " Roundtable stopped while the last run was going, so this one picks up where it left off." : opts.interrupted === "wake" ? " The computer slept while the last run was going, so this one picks up where it left off." : "";
+    this.log(entry, { kind: "status", text: `Starting ${SEAT_INFO[seat].name}.${why}` });
     entry.done = this.execute(entry, seat);
     this.tasksChanged(task.tableId);
 
@@ -259,22 +314,85 @@ export class RunManager {
 
   /**
    * On startup: runs still marked running lost their process when Roundtable
-   * stopped. Mark them interrupted and their tasks Failed, so Start works again.
-   * (Step 13 will resume them instead.)
+   * stopped. Mark them interrupted and their tasks Failed, and return them, so
+   * resumeAfterRestart() can pick them back up once everything is wired.
    */
-  recover(): number {
+  recover(): RecoveredRun[] {
     const stale = runningRuns(this.db);
-    const text = "Roundtable stopped while this was running. The worktree keeps the work so far; start the task again to carry on.";
+    const text = "Roundtable stopped while this was running. The worktree keeps the work so far.";
     for (const run of stale) {
       endRun(this.db, run.id, { status: "interrupted", error: text });
       addRunEvent(this.db, run.id, { kind: "error", text });
       moveTaskIf(this.db, run.taskId, "working", "failed");
     }
-    return stale.length;
+    return stale.map((r) => ({ taskId: r.taskId, tableId: r.tableId, runId: r.id, seat: r.seat }));
+  }
+
+  /**
+   * Picks the runs recover() found back up (A13): each resumes its seat's session
+   * with "You were interrupted", unless the resume rules say no. Returns how many started.
+   */
+  resumeAfterRestart(recovered: RecoveredRun[]): number {
+    let started = 0;
+    for (const r of recovered) {
+      const decision = this.resumable(r.taskId, "restart");
+      if (!decision.resume) {
+        this.note(r, `Not picking it back up: ${decision.why}. Start the task again to carry on.`);
+        continue;
+      }
+      try {
+        this.resumer(r.taskId, "restart");
+        if (this.active.has(r.taskId)) started++;
+        this.note(r, "Picking it back up in a new run.");
+      } catch (err) {
+        this.note(r, `Couldn't pick it back up: ${err instanceof Error ? err.message : String(err)}`);
+      }
+    }
+    return started;
+  }
+
+  /** Should this task's interrupted run be picked back up? Reads the task, its worktree and its resume streak. */
+  resumable(taskId: number, reason: ResumeReason, sinceWakeMs?: number, stopped = false): ResumeDecision {
+    const task = getTask(this.db, taskId);
+    if (!task) return { resume: false, why: "the task was deleted" };
+    const wt = taskWorktree(this.db, taskId).path;
+    return resumeDecision({
+      reason,
+      taskState: task.state,
+      stopped,
+      attempts: resumeStreak(this.db, taskId),
+      hasWorktree: wt !== null && existsSync(wt),
+      ...(sinceWakeMs !== undefined ? { sinceWakeMs } : {}),
+    });
+  }
+
+  /**
+   * The computer just woke up (A13). Runs that were going while it slept either
+   * die (their failure is resumed, see execute) or go quiet: one that prints
+   * nothing for a while after the wake is restarted with resume.
+   */
+  noteWake(at = Date.now()): void {
+    this.lastWakeAt = at;
+    for (const entry of this.active.values()) {
+      if (entry.startedAt >= at || entry.stopped) continue;
+      this.log(entry, { kind: "status", text: "The computer woke up from sleep. Watching that this run is still going." });
+      const timer = setTimeout(() => {
+        this.stallTimers.delete(timer);
+        // Not started yet (still getting the worktree ready), or printed since the wake: it's fine.
+        if (this.active.get(entry.taskId) !== entry || entry.stopped || !entry.child || entry.lastOutputAt > at) return;
+        entry.wakeStalled = true;
+        this.log(entry, { kind: "status", text: "No output since the computer woke up. Restarting it so it picks up where it left off." });
+        if (entry.child?.pid !== undefined) killTree(entry.child.pid);
+      }, this.opts.stallMs ?? DEFAULT_STALL_MS);
+      timer.unref?.();
+      this.stallTimers.add(timer);
+    }
   }
 
   /** On shutdown: kill every seat process. Their runs are picked up by recover() next start. */
   shutdown(): void {
+    for (const t of this.stallTimers) clearTimeout(t);
+    this.stallTimers.clear();
     for (const entry of this.active.values()) {
       entry.stopped = true;
       if (entry.child?.pid !== undefined) killTree(entry.child.pid);
@@ -311,7 +429,11 @@ export class RunManager {
 
       const run = getRun(this.db, runId);
       const feedback = pendingFeedback(this.db, taskId);
-      writeRoundtableFile(wt.path, "TASK.md", taskMarkdown(task, { seat, branch: wt.branch, round: run?.round ?? 1, maxRounds: table.maxRounds, feedback }));
+      writeRoundtableFile(
+        wt.path,
+        "TASK.md",
+        taskMarkdown(task, { seat, branch: wt.branch, round: run?.round ?? 1, maxRounds: table.maxRounds, feedback, interrupted: entry.interrupted !== null }),
+      );
       writeRoundtableFile(wt.path, "CONTEXT.md", await buildContext(this.db, tableId, taskId));
       this.log(entry, { kind: "status", text: "Wrote .roundtable/TASK.md and CONTEXT.md." });
 
@@ -319,14 +441,21 @@ export class RunManager {
       if (!cmd) throw new Error(`${driver.name} isn't installed, or Roundtable can't find it. Check the setup list on the welcome page.`);
       const settings = this.tableSettings(tableId);
       driver.prepare(wt.path, { checkCommand: settings.checkCommand });
-      // A check-loop round resumes the seat's last session (claude --resume, agy --conversation).
-      const resumeId = entry.resume ? this.lastSession(taskId, runId, seat) : null;
-      if (resumeId) this.log(entry, { kind: "status", text: "Resuming the seat's last session with the check's feedback." });
+      // A check-loop round, or a pickup after an interruption (A13), resumes the seat's
+      // last session (claude --resume, agy --conversation, codex resume).
+      const resumeId = entry.resume || entry.interrupted ? this.lastSession(taskId, runId, seat) : null;
+      if (resumeId) {
+        const what = entry.interrupted ? 'with "You were interrupted"' : "with the check's feedback";
+        this.log(entry, { kind: "status", text: `Resuming the seat's last session ${what}.` });
+      } else if (entry.interrupted) {
+        this.log(entry, { kind: "status", text: "No session to resume, so the seat starts a fresh one in the same worktree. TASK.md says it was interrupted." });
+      }
       let outcome = await this.runSeat(entry, driver, cmd, wt.path, { ...settings, resumeId });
       if (entry.stopped) return this.endStopped(entry);
       if (resumeId && !(outcome.exitCode === 0 && outcome.parser.result?.ok)) {
         // The session may be gone (cleaned up, another computer): start fresh, the feedback is in TASK.md.
-        this.log(entry, { kind: "status", text: "Couldn't resume the last session, so the seat starts a fresh one. The feedback is in TASK.md." });
+        const kept = entry.interrupted ? "TASK.md says it was interrupted" : "The feedback is in TASK.md";
+        this.log(entry, { kind: "status", text: `Couldn't resume the last session, so the seat starts a fresh one. ${kept}.` });
         outcome = await this.runSeat(entry, driver, cmd, wt.path, { ...settings, resumeId: null });
         if (entry.stopped) return this.endStopped(entry);
       }
@@ -374,17 +503,57 @@ export class RunManager {
         endRun(this.db, runId, { status: "failed", exitCode, summary });
         moveTaskIf(this.db, taskId, "working", "failed");
         this.checkLimit(entry, seat, [why, stderrTail, result?.text ?? "", parser.lastText ?? ""].join(" \n"));
+        this.afterWakeFailure(entry);
       }
     } catch (err) {
       if (entry.stopped) return this.endStopped(entry);
       this.fail(entry, err instanceof Error ? err.message : String(err));
       endRun(this.db, runId, { status: "failed" });
       moveTaskIf(this.db, taskId, "working", "failed");
+      this.afterWakeFailure(entry);
     } finally {
       this.active.delete(taskId);
       this.flushPublish(entry);
       this.tasksChanged(tableId);
+      if (entry.resumeAfter) {
+        const why = entry.resumeAfter;
+        // Once this run has fully ended, so the new one can start.
+        setImmediate(() => {
+          try {
+            this.resumer(taskId, why);
+          } catch (err) {
+            console.error("Couldn't resume an interrupted run:", err instanceof Error ? err.message : err);
+          }
+        });
+      }
     }
+  }
+
+  /**
+   * A run failed. If the computer slept while it was going and it died soon after
+   * the wake, or went quiet, mark it to be resumed (A13). Never throws.
+   */
+  private afterWakeFailure(entry: Active): void {
+    try {
+      const sleptThrough = this.lastWakeAt > 0 && entry.startedAt < this.lastWakeAt;
+      if (!entry.wakeStalled && !sleptThrough) return;
+      const reason: ResumeReason = entry.wakeStalled ? "wake-stalled" : "wake-failed";
+      const decision = this.resumable(entry.taskId, reason, Date.now() - this.lastWakeAt, entry.stopped);
+      if (decision.resume) {
+        entry.resumeAfter = "wake";
+        this.log(entry, { kind: "status", text: "The computer slept during this run, so Roundtable picks it back up in a new run." });
+      } else {
+        this.log(entry, { kind: "status", text: `The computer slept during this run. Not picking it back up: ${decision.why}.` });
+      }
+    } catch (err) {
+      console.error("Couldn't check whether to resume a run:", err instanceof Error ? err.message : err);
+    }
+  }
+
+  /** Adds a line to a run that has already ended (recover/resume), and tells the page. */
+  private note(r: RecoveredRun, text: string): void {
+    addRunEvent(this.db, r.runId, { kind: "status", text });
+    this.bus.publish({ type: "run", tableId: r.tableId, taskId: r.taskId, runId: r.runId });
   }
 
   /** A failed run that hit its usage limit: the limit hook takes it from here. Never throws. */
@@ -438,11 +607,13 @@ export class RunManager {
         return;
       }
       entry.child = child;
+      entry.lastOutputAt = Date.now();
       if (child.pid !== undefined) setRunPid(this.db, entry.runId, child.pid);
       // Stop was pressed while it was starting.
       if (entry.stopped && child.pid !== undefined) killTree(child.pid);
 
       const take = (events: RunEventData[]) => {
+        entry.lastOutputAt = Date.now();
         for (const e of events) {
           if (e.kind === "session") setRunSession(this.db, entry.runId, e.sessionId);
           this.log(entry, e);
@@ -462,7 +633,10 @@ export class RunManager {
           this.log(entry, { kind: "stderr", text: clip(redactSecrets(l), 600) });
         }
       };
-      child.stderr?.setEncoding("utf8").on("data", (chunk: string) => takeErr(errLines.push(chunk)));
+      child.stderr?.setEncoding("utf8").on("data", (chunk: string) => {
+        entry.lastOutputAt = Date.now();
+        takeErr(errLines.push(chunk));
+      });
 
       let settled = false;
       child.on("error", (err) => {

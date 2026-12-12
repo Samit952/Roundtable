@@ -16,6 +16,7 @@ export const keys = {
   usageSettings: ["usageSettings"] as const,
   usageBridge: ["usageBridge"] as const,
   notify: ["notify"] as const,
+  power: ["power"] as const,
   runEvents: (runId: number) => ["runEvents", runId] as const,
   runs: (taskId: number) => ["runs", taskId] as const,
   checks: (taskId: number) => ["checks", taskId] as const,
@@ -60,6 +61,7 @@ export function useTableEvents(tableId: number): LiveStatus {
         void qc.invalidateQueries({ queryKey: keys.usage });
         void qc.invalidateQueries({ queryKey: ["runs"] });
         void qc.invalidateQueries({ queryKey: ["checks"] });
+        void qc.invalidateQueries({ queryKey: keys.power });
       } else if (event.type === "run") {
         void qc.invalidateQueries({ queryKey: keys.runEvents(event.runId) });
         void qc.invalidateQueries({ queryKey: keys.runs(event.taskId) });

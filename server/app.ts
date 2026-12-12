@@ -13,6 +13,8 @@ import { tasksApi } from "./api/tasks.js";
 import { usageApi } from "./api/usage.js";
 import { notifyApi } from "./api/notify.js";
 import { issuesApi } from "./api/issues.js";
+import { powerApi } from "./api/power.js";
+import { KeepAwake } from "./system/keep-awake.js";
 import type { IssueSync } from "./git/issues.js";
 import { Notifier } from "./notify/notifier.js";
 import { EventBus } from "./events.js";
@@ -36,6 +38,8 @@ export type AppOptions = {
   db: Database;
   /** Swappable system calls (detection, the folder dialog). Tests pass fakes. */
   deps?: Partial<ApiDeps>;
+  /** Keeps the computer awake while seats work (A13). Tests leave it out. */
+  keepAwake?: KeepAwake;
   /** Live-update bus. Tests pass their own to watch events. */
   bus?: EventBus;
   /** Starts and stops seat runs. Made from the bus when omitted. */
@@ -123,6 +127,7 @@ export function createApp(opts: AppOptions): Hono {
   api.route("/", chatApi(opts.db, chair));
   api.route("/", usageApi({ db: opts.db, usage, limits, bridge: opts.bridge ?? null }));
   api.route("/", issuesApi({ db: opts.db, issues: opts.issues ?? null }));
+  api.route("/", powerApi(opts.keepAwake ?? new KeepAwake(opts.db, bus, { helper: null })));
   api.route("/", notifyApi({ db: opts.db, notifier: opts.notifier ?? new Notifier({ db: opts.db, bus }) }));
   api.all("*", (c) => c.json({ error: "Not found" }, 404));
   app.route("/api", api);

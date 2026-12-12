@@ -67,8 +67,10 @@ function toRun(r: RunRow): RunInfo {
   };
 }
 
-export function createRun(db: Database, r: { taskId: number; seat: SeatId; round: number }): RunInfo {
-  const res = db.prepare("INSERT INTO runs (task_id, seat, round) VALUES (?, ?, ?)").run(r.taskId, r.seat, r.round);
+export function createRun(db: Database, r: { taskId: number; seat: SeatId; round: number; resumedAfter?: "restart" | "wake" | null }): RunInfo {
+  const res = db
+    .prepare("INSERT INTO runs (task_id, seat, round, resumed_after) VALUES (?, ?, ?, ?)")
+    .run(r.taskId, r.seat, r.round, r.resumedAfter ?? null);
   const run = getRun(db, Number(res.lastInsertRowid));
   if (!run) throw new Error("Run vanished right after insert");
   return run;
@@ -155,6 +157,20 @@ export function listRunEvents(db: Database, runId: number, after = 0, limit = 10
       return [];
     }
   });
+}
+
+/**
+ * How many of the task's latest runs, in a row, picked up after an interruption
+ * (A13). A fresh start or a check-loop round ends the streak.
+ */
+export function resumeStreak(db: Database, taskId: number): number {
+  const rows = db.prepare("SELECT resumed_after FROM runs WHERE task_id = ? ORDER BY id DESC LIMIT 10").all(taskId) as { resumed_after: string | null }[];
+  let n = 0;
+  for (const r of rows) {
+    if (r.resumed_after === null) break;
+    n++;
+  }
+  return n;
 }
 
 // ---- Task fields set by runs ----
