@@ -266,10 +266,11 @@ describe("the check loop", () => {
     expect(ghCalls.some((a) => a.includes("repos/me/demo/pulls/5/merge"))).toBe(false);
 
     ciRuns = [{ name: "check", status: "completed", conclusion: "success" }];
+    // "dirty" with nothing to resolve (main hasn't moved): Roundtable merges main in and pushes, no seat run.
     mergeableState = "dirty";
     await checks.tick();
     expect(getTask(db, task.id)?.state).toBe("review");
-    expect(logText(done.runId ?? 0)).toMatch(/conflicts with the base branch/);
+    expect(logText(done.runId ?? 0)).toMatch(/conflicts with main\. Roundtable merged origin\/main into the branch with no conflicts/);
 
     mergeableState = "clean";
     expect(await checks.tick()).toBe(1);
@@ -277,10 +278,64 @@ describe("the check loop", () => {
     const mergeCall = ghCalls.find((a) => a.includes("repos/me/demo/pulls/5/merge")) ?? [];
     expect(mergeCall).toEqual(expect.arrayContaining(["-X", "PUT", "merge_method=squash", "sha=abc1234"]));
     expect(logText(done.runId ?? 0)).toMatch(/Merged the pull request \(squash\)/);
+    expect(logText(done.runId ?? 0)).toMatch(/merges cleanly with no conflicts \(clean, commit abc1234\)/);
 
     updateTable(db, tableId, { autoMerge: false });
     merged = false;
     ciRuns = [];
+  });
+
+  it("a PR that conflicts after another merge goes back to its seat with the conflicted files, then says when it merges cleanly", async () => {
+    db.prepare("UPDATE tasks SET state = 'done' WHERE state = 'review'").run();
+    updateTable(db, tableId, { checkCommand: null, checker: "chair", maxRounds: 5, autoMerge: false });
+    answers([verdict({ pass: true, problems: [], feedback_for_seat: "" }), verdict({ pass: true, problems: [], feedback_for_seat: "" })]);
+    const task = newTask("Conflict me");
+    runs.start(task.id);
+    const first = await settle(task.id);
+    expect(first).toMatchObject({ state: "review", round: 1 });
+
+    // Another task's PR lands on main and touches the same lines.
+    git(repo, "checkout", "-q", "main");
+    writeFileSync(path.join(repo, "README.md"), "# Demo\nA line from another task.\n");
+    git(repo, "commit", "-q", "-am", "other task");
+    git(repo, "push", "-q", "origin", "main");
+
+    mergeableState = "dirty";
+    await checks.tick();
+    expect(getTask(db, task.id)?.round).toBe(2);
+    const wt = path.join(dataDir, "worktrees", String(tableId), `task-${task.id}`);
+    expect(logText(first.runId ?? 0)).toMatch(/these files conflict: README\.md\. Sending it back to Claude Code to resolve them \(try 1 of 2\)/);
+
+    // The fake seat leaves the markers in: Roundtable won't commit them, and nothing with markers is pushed.
+    const again = await settle(task.id);
+    expect(again.round).toBe(2);
+    expect(readFileSync(path.join(wt, ".roundtable", "TASK.md"), "utf8")).toMatch(/conflicts with main[\s\S]*- README\.md[\s\S]*Resolve every conflict/);
+    expect(logText(again.runId ?? 0)).toMatch(/conflict markers are still in README\.md, so the merge wasn't finished/);
+    expect(git(origin, "show", `${again.branch ?? ""}:README.md`)).not.toContain("<<<<<<<");
+
+    // The next look sends the unfinished merge back to the seat (the last try).
+    answers([verdict({ pass: true, problems: [], feedback_for_seat: "" })]);
+    await checks.tick();
+    expect(logText(again.runId ?? 0)).toMatch(/these files conflict: README\.md\. Sending it back to Claude Code to resolve them \(try 2 of 2\)/);
+    await settle(task.id);
+
+    // Resolved (as a seat would), committed and pushed: GitHub says clean, and Roundtable says so.
+    writeFileSync(path.join(wt, "README.md"), "# Demo\nA line from another task.\nHello from Roundtable.\n");
+    git(wt, "commit", "-q", "-am", "resolve");
+    git(wt, "push", "-q", "origin", `HEAD:refs/heads/${again.branch ?? ""}`);
+    expect(git(origin, "log", "-1", "--format=%P", again.branch ?? "").split(" ")).toHaveLength(2);
+    db.prepare("UPDATE tasks SET state = 'review' WHERE id = ?").run(task.id);
+    mergeableState = "clean";
+    await checks.tick();
+    expect(logText(getTask(db, task.id)?.runId ?? 0)).toMatch(/No conflicts now: GitHub says the pull request merges cleanly/);
+
+    // After the last try, it stops and leaves it to you.
+    mergeableState = "dirty";
+    await checks.tick();
+    expect(getTask(db, task.id)?.state).toBe("review");
+    expect(logText(getTask(db, task.id)?.runId ?? 0)).toMatch(/GitHub still says the pull request conflicts with main, after 2 tries/);
+    mergeableState = "clean";
+    db.prepare("UPDATE tasks SET state = 'done' WHERE id = ?").run(task.id);
   });
 
   it("two looks at the same time make one round of GitHub calls", async () => {
