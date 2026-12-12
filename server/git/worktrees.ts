@@ -157,6 +157,12 @@ export async function commitLeftovers(worktree: string, message: string): Promis
   if (status.code !== 0) return { committed: false, reason: "failed", error: lastLine(status) };
   if (!status.stdout.trim()) return { committed: false, reason: "clean" };
 
+  // A merge of the base branch (a conflict fix) is finished only when no conflict markers are left.
+  const merging = await git(["rev-parse", "--verify", "--quiet", "MERGE_HEAD"], { cwd: worktree });
+  if (merging.code === 0) {
+    const left = await filesWithConflictMarkers(worktree);
+    if (left.length > 0) return { committed: false, reason: "failed", error: `conflict markers are still in ${left.slice(0, 10).join(", ")}, so the merge wasn't finished. Resolve them (send feedback), or fix it on GitHub.` };
+  }
   const add = await git(["add", "-A"], { cwd: worktree, timeoutMs: GIT_TIMEOUT });
   if (add.code !== 0) return { committed: false, reason: "failed", error: lastLine(add) };
   const msgFile = writeRoundtableFile(worktree, "COMMIT_MSG", `${message}\n`);
@@ -170,6 +176,15 @@ export async function commitLeftovers(worktree: string, message: string): Promis
   }
   const sha = await git(["rev-parse", "--short", "HEAD"], { cwd: worktree });
   return { committed: true, sha: sha.stdout.trim() };
+}
+
+/** Files in a merge's conflicted paths that still hold a conflict marker line. */
+export async function filesWithConflictMarkers(worktree: string): Promise<string[]> {
+  const unmerged = await git(["diff", "--name-only", "--diff-filter=U"], { cwd: worktree });
+  const files = unmerged.stdout.split(/\r?\n/).map((f) => f.trim()).filter(Boolean);
+  if (files.length === 0) return [];
+  const hits = await git(["grep", "-l", "-E", "^(<{7}|>{7})( |$)|^={7}$", "--", ...files], { cwd: worktree });
+  return hits.stdout.split(/\r?\n/).map((f) => f.trim()).filter(Boolean);
 }
 
 /** How many commits the branch has on top of where it started. */

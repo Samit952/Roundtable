@@ -1,7 +1,7 @@
 // The usage meters' data (A10): runs today per seat, Claude Code's 5-hour and
-// weekly numbers from its runs, and the Antigravity CLI's from `agy usage`.
-// The Codex CLI doesn't report its limits to a program, so it shows runs today.
-import { readFileSync } from "node:fs";
+// weekly numbers from its runs, the Antigravity CLI's from `agy usage`, and the
+// Codex CLI's from the session files of its runs (codex-sessions.ts).
+import { readFileSync, statSync } from "node:fs";
 import type { Database } from "better-sqlite3";
 import { SEAT_IDS, type SeatId, type SeatOut, type SeatUsage, type UsageResponse } from "../../shared/types.js";
 import { DEFAULT_STOP_AT, getUsageSettings, savedOuts } from "../db/limits.js";
@@ -9,7 +9,8 @@ import { runsToday } from "../db/usage.js";
 import type { EventBus } from "../events.js";
 import { runProgram, which } from "../system/which.js";
 import { seatOut } from "./limit-rules.js";
-import { agyUsage, claudeStatusUsage, claudeUsage, highestUse } from "./readings.js";
+import { codexSessionsDir, findCodexRollout, readCodexTokenLines } from "./codex-sessions.js";
+import { agyUsage, claudeStatusUsage, claudeUsage, codexUsage, highestUse } from "./readings.js";
 
 /** Assign nothing new to a seat at or above this % (A10 default; Settings can change it). */
 export const STOP_AT = DEFAULT_STOP_AT;
@@ -22,7 +23,12 @@ export type UsageOptions = {
   readAgy?: () => Promise<string | null>;
   /** The file the opt-in Claude status-line bridge saves (claude-usage.json). Omit to read none. */
   claudeStatusFile?: string;
+  /** Codex's sessions folder ($CODEX_HOME/sessions). Omit for the real one; null reads none (demo). */
+  codexSessionsDir?: string | null;
 };
+
+/** How many of Codex's newest runs to try when the newest has no numbers (an API-key login has none). */
+const CODEX_RUNS_TO_TRY = 5;
 
 function realReadAgy(): Promise<string | null> {
   const agy = which("agy");
@@ -36,6 +42,11 @@ export class UsageService {
   private agyReading: Promise<void> | null = null;
   private readonly readAgy: () => Promise<string | null>;
   private readonly claudeStatusFile: string | null;
+  private readonly codexDir: string | null;
+  /** Thread id to rollout file, so the day folders are searched once per thread. */
+  private readonly codexFiles = new Map<string, string>();
+  /** The last reading per file, kept while the file is unchanged. */
+  private readonly codexCache = new Map<string, { size: number; mtimeMs: number; usage: SeatUsage | null }>();
 
   constructor(
     private readonly db: Database,
@@ -44,6 +55,47 @@ export class UsageService {
   ) {
     this.readAgy = opts.readAgy ?? realReadAgy;
     this.claudeStatusFile = opts.claudeStatusFile ?? null;
+    this.codexDir = opts.codexSessionsDir === undefined ? codexSessionsDir() : opts.codexSessionsDir;
+  }
+
+  /** The Codex CLI's newest numbers, from the session file of its newest run that has them. */
+  codex(now: Date = new Date()): SeatUsage | null {
+    if (!this.codexDir) return null;
+    const rows = this.db
+      .prepare(
+        `SELECT session_id FROM runs WHERE seat = 'codex' AND session_id IS NOT NULL
+          GROUP BY session_id ORDER BY MAX(id) DESC LIMIT ${CODEX_RUNS_TO_TRY}`,
+      )
+      .all() as { session_id: string }[];
+    for (const { session_id: id } of rows) {
+      const usage = this.codexFromSession(id, now);
+      if (usage) return { ...usage, ...rereset(usage, now) };
+    }
+    return null;
+  }
+
+  private codexFromSession(threadId: string, now: Date): SeatUsage | null {
+    if (!this.codexDir) return null;
+    let file = this.codexFiles.get(threadId) ?? null;
+    if (!file) {
+      file = findCodexRollout(this.codexDir, threadId);
+      if (!file) return null;
+      this.codexFiles.set(threadId, file);
+    }
+    let stat: { size: number; mtimeMs: number };
+    try {
+      stat = statSync(file);
+    } catch {
+      this.codexFiles.delete(threadId);
+      return null;
+    }
+    const cached = this.codexCache.get(file);
+    if (cached && cached.size === stat.size && cached.mtimeMs === stat.mtimeMs) return cached.usage;
+    const read = readCodexTokenLines(file);
+    if (!read) return null;
+    const usage = codexUsage(read.lines, now);
+    this.codexCache.set(file, { size: read.size, mtimeMs: read.mtimeMs, usage });
+    return usage;
   }
 
   /** Claude Code's newest numbers: its last run's, or the status-line bridge's when that is newer. */
@@ -110,6 +162,7 @@ export class UsageService {
     const seats = Object.fromEntries(SEAT_IDS.map((s) => [s, null])) as Record<SeatId, SeatUsage | null>;
     seats.claude = this.claude(now);
     seats.agy = this.agy ? { ...this.agy, ...rereset(this.agy, now) } : null;
+    seats.codex = this.codex(now);
     const settings = getUsageSettings(this.db);
     const saved = savedOuts(this.db);
     const out = Object.fromEntries(SEAT_IDS.map((s) => [s, seatOut(seats[s], saved[s], now)])) as Record<SeatId, SeatOut | null>;
