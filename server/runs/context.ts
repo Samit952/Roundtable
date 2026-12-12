@@ -50,12 +50,15 @@ function branchStart(db: Database, taskId: number): string | null {
   return row?.base_sha ?? null;
 }
 
-/** The other tasks in Working, each with the files it is changing. */
+/** States whose branch is finished but not merged yet: its changes reach the base branch soon. */
+const WAITING_TO_MERGE = new Set(["checking", "needs_you", "review"]);
+
+/** The other tasks in Working, and finished ones not merged yet, each with the files it is changing. */
 async function busyTasks(db: Database, tableId: number, taskId: number): Promise<BusyTask[]> {
-  const working = listTasks(db, tableId).filter((t) => t.state === "working" && t.id !== taskId);
+  const working = listTasks(db, tableId).filter((t) => t.id !== taskId && (t.state === "working" || (WAITING_TO_MERGE.has(t.state) && t.branch)));
   return Promise.all(
     working.map(async (t): Promise<BusyTask> => {
-      const base: BusyTask = { id: t.id, title: t.title, seat: t.seat, branch: t.branch };
+      const base: BusyTask = { id: t.id, title: t.title, seat: t.seat, branch: t.branch, ...(t.state === "working" ? {} : { waitingToMerge: true }) };
       const wt = taskWorktree(db, t.id).path;
       if (!wt) return base;
       const all = await touchedFiles(wt, branchStart(db, t.id)).catch(() => null);

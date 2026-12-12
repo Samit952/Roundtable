@@ -339,6 +339,32 @@ describe("the check loop", () => {
     db.prepare("UPDATE tasks SET state = 'done' WHERE id = ?").run(task.id);
   });
 
+  it("feedback on a task with a PR merges the latest main in first and lists what conflicts", async () => {
+    db.prepare("UPDATE tasks SET state = 'done' WHERE state = 'review'").run();
+    updateTable(db, tableId, { checkCommand: null, checker: "chair", maxRounds: 5, autoMerge: false });
+    answers([verdict({ pass: true, problems: [], feedback_for_seat: "" }), verdict({ pass: true, problems: [], feedback_for_seat: "" })]);
+    const task = newTask("Feedback merge");
+    runs.start(task.id);
+    const first = await settle(task.id);
+    expect(first.state).toBe("review");
+
+    git(repo, "checkout", "-q", "main");
+    git(repo, "pull", "-q", "origin", "main");
+    writeFileSync(path.join(repo, "README.md"), "# Demo\nYet another task's line.\n");
+    git(repo, "commit", "-q", "-am", "yet another task");
+    git(repo, "push", "-q", "origin", "main");
+
+    await checks.feedback(task.id, "Fix the merge conflict.");
+    expect(logText(first.runId ?? 0)).toMatch(/Merged origin\/main into the branch first; these files conflict: README\.md/);
+    const after = await settle(task.id);
+    const wt = path.join(dataDir, "worktrees", String(tableId), `task-${task.id}`);
+    expect(readFileSync(path.join(wt, ".roundtable", "TASK.md"), "utf8")).toMatch(/Fix the merge conflict\.\s+GitHub says this pull request conflicts with main[\s\S]*- README\.md/);
+    // The user's own feedback doesn't use up the automatic tries.
+    const tries = db.prepare("SELECT COUNT(*) AS n FROM checks WHERE task_id = ? AND feedback LIKE 'GitHub says%'").get(task.id) as { n: number };
+    expect(tries.n).toBe(0);
+    db.prepare("UPDATE tasks SET state = 'done' WHERE id = ?").run(after.id);
+  });
+
   it("two looks at the same time make one round of GitHub calls", async () => {
     const before = ghCalls.length;
     const [a, b] = [checks.tick(), checks.tick()];
