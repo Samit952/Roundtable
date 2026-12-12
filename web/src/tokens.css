@@ -1,22 +1,103 @@
+/* Roundtable tokens ("Quiet studio", from prototype/src/index.css). Every colour and font lives here.
+ * Dark is the default (PLAN.md A6); [data-theme="light"] on <html> switches. The older names
+ * (--color-paper, --color-ink, ...) are kept as aliases so the welcome page and the drawer's forms follow too. */
 :root {
   color-scheme: dark;
+  --bg: #141311;
+  --surface: #1b1a18;
+  --raised: #23221f;
+  --sunken: #100f0e;
+  --line: #2e2c28;
+  --line-strong: #3d3a35;
+  --ink: #edebe6;
+  --ink-2: #b4afa6;
+  --ink-3: #8a857d;
+  --invert-bg: #edebe6;
+  --invert-ink: #161513;
+  --ring: #8fb4ff;
+  --scrim: rgb(10 9 8 / 0.55);
+  --scrim-soft: rgb(0 0 0 / 0.25);
+
+  --attention: #e9b25b;
+  --attention-ink: #1a1408;
+  --attention-soft: color-mix(in oklab, #e9b25b 14%, transparent);
+  --danger: #ef7d6e;
+  --danger-soft: color-mix(in oklab, #ef7d6e 14%, transparent);
+  --good: #7fc79a;
+  --good-soft: color-mix(in oklab, #7fc79a 14%, transparent);
+
+  /* one accent per seat (A6) */
+  --seat-claude: #e08a68;
+  --seat-agy: #7fa2f5;
+  --seat-agy-app: #5fbcc4;
+  --seat-gemini-app: #b49af2;
+  --seat-chatgpt: #7cc79a;
+  --seat-chair: #e08a68;
+
+  --shadow: 0 1px 0 rgb(255 255 255 / 0.03) inset, 0 8px 24px -12px rgb(0 0 0 / 0.6);
+  --dot: #2a2825;
+
+  --font-ui: "Inter Variable", ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
+  --font-code: "JetBrains Mono Variable", ui-monospace, "Cascadia Code", Consolas, monospace;
+
+  /* Spacing, motion and layers (shared by the older stylesheets). */
   --space-3xs: 2px; --space-2xs: 4px; --space-xs: 8px; --space-sm: 12px; --space-md: 16px; --space-lg: 24px; --space-xl: 40px; --space-2xl: 64px; --space-3xl: 96px; --space-4xl: 144px;
-  --text-xs: 0.75rem; --text-sm: 0.875rem; --text-md: 1rem; --text-lg: 1.2rem; --text-xl: 1.44rem; --text-2xl: 1.728rem; --text-3xl: 2.074rem;
-  --text-display-s: 1.44rem; --text-display: 1.728rem; --text-section: 1.2rem; --text-title: 1rem; --text-lead: 1rem;
-  --ease-out: cubic-bezier(0.16, 1, 0.3, 1); --ease-in: cubic-bezier(0.7, 0, 0.84, 0); --ease-in-out: cubic-bezier(0.65, 0, 0.35, 1);
+  --text-md: 15px; --text-3xl: 34px;
+  --text-display: 28px; --text-section: 17px; --text-title: 15px; --text-lead: 15px;
+  --ease-in: cubic-bezier(0.7, 0, 0.84, 0); --ease-in-out: cubic-bezier(0.65, 0, 0.35, 1);
   --dur-micro: 120ms; --dur-short: 220ms; --dur-long: 420ms;
-  --color-error: oklch(72% 0.15 27); --color-success: oklch(76% 0.13 150);
-  --container: 1440px; --gutter: 64px; --gap-columns: 32px; --section-gap-s: 120px; --section-gap: 144px; --section-gap-l: 176px;
-  --z-base: 1; --z-raised: 10; --z-dropdown: 100; --z-sticky: 200; --z-sticky-nav: 300; --z-modal: 400; --z-toast: 500; --z-tooltip: 600;
-  --color-paper: oklch(17% 0.008 250); --color-paper-2: oklch(21% 0.009 250); --color-paper-3: oklch(13.5% 0.007 250);
-  --color-ink: oklch(95% 0.005 250); --color-ink-2: oklch(83% 0.008 250); --color-muted: oklch(71% 0.01 250);
-  --color-rule: oklch(31% 0.01 250); --color-rule-2: oklch(42% 0.012 250);
-  --color-accent: oklch(82% 0.15 80); --color-accent-ink: oklch(18% 0.04 75); --color-accent-soft: oklch(29% 0.05 80); --color-focus: oklch(82% 0.15 80);
-  --color-cool: oklch(77% 0.12 245); --color-cool-soft: oklch(29% 0.05 245);
-  --color-ok: oklch(76% 0.15 150); --color-ok-soft: oklch(24.5% 0.03 150); --color-bad: oklch(70% 0.17 25); --color-bad-soft: oklch(24.5% 0.035 25);
-  --font-display: "Host Grotesk", ui-sans-serif, system-ui, sans-serif; --font-body: var(--font-display);
-  --font-outlier: "Atkinson Hyperlegible Mono", ui-monospace, monospace;
+  --container: 1440px; --gutter: 64px; --gap-columns: 32px;
+  --z-base: 1; --z-raised: 10; --z-dropdown: 100; --z-sticky: 200; --z-modal: 400; --z-toast: 500;
   --radius-card: 10px; --radius-pill: 6px; --rule-hair: 1px;
-  --shadow-card: none;
-  --tracking-display: -0.03em; --display-weight: 500;
+  --tracking-display: -0.015em; --display-weight: 600;
+  --control-h: 40px;
+
+  /* Aliases for the older class names. */
+  --color-paper: var(--bg); --color-paper-2: var(--surface); --color-paper-3: var(--raised);
+  --color-ink: var(--ink); --color-ink-2: var(--ink-2); --color-muted: var(--ink-3);
+  --color-rule: var(--line); --color-rule-2: var(--line-strong); --color-field: var(--line-strong);
+  --color-accent: var(--attention); --color-accent-ink: var(--attention-ink); --color-accent-soft: var(--attention-soft); --color-focus: var(--ring);
+  --color-cool: var(--ring); --color-cool-soft: color-mix(in oklab, var(--ring) 14%, transparent);
+  --color-ok: var(--good); --color-ok-soft: var(--good-soft); --color-bad: var(--danger); --color-bad-soft: var(--danger-soft);
+  --color-error: var(--danger); --color-success: var(--good);
+  --font-display: var(--font-ui); --font-body: var(--font-ui); --font-outlier: var(--font-code);
 }
+
+:root[data-theme="light"] {
+  color-scheme: light;
+  --bg: #f4f2ee;
+  --surface: #fbfaf8;
+  --raised: #fffdf9;
+  --sunken: #ebe8e3;
+  --line: #e2ded7;
+  --line-strong: #cfcac1;
+  --ink: #1c1b19;
+  --ink-2: #57534c;
+  --ink-3: #6f6a63;
+  --invert-bg: #1c1b19;
+  --invert-ink: #fbfaf8;
+  --ring: #3d6fe0;
+  --scrim: rgb(40 36 30 / 0.28);
+  --scrim-soft: rgb(40 36 30 / 0.18);
+
+  --attention: #9a6109;
+  --attention-ink: #fbfaf8;
+  --attention-soft: color-mix(in oklab, #d99a2b 16%, transparent);
+  --danger: #c2412f;
+  --danger-soft: color-mix(in oklab, #c2412f 11%, transparent);
+  --good: #2f8a55;
+  --good-soft: color-mix(in oklab, #2f8a55 12%, transparent);
+
+  --seat-claude: #c2592f;
+  --seat-agy: #3c66d1;
+  --seat-agy-app: #1f8a94;
+  --seat-gemini-app: #7c55d6;
+  --seat-chatgpt: #2f8a55;
+  --seat-chair: #c2592f;
+
+  --shadow: 0 1px 2px rgb(28 27 25 / 0.05), 0 8px 24px -14px rgb(28 27 25 / 0.25);
+  --dot: #dcd8d1;
+}
+
+@media (max-width: 60rem) { :root { --gutter: 24px; } }
+@media (max-width: 40rem) { :root { --gutter: 16px; --gap-columns: 16px; } }

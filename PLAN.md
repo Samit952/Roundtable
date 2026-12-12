@@ -449,6 +449,8 @@ Done when: start a task, put the PC to sleep for a minute, wake it, and the task
 
 Design target: `prototype/` is a clickable mockup of the whole screen made with Claude Duet (fake data, no server; run it with `npm.cmd run prototype`). It shows every state in A6 and A7 in dark and light. Restyle `web/` to match it, lifting its components over and wiring them to the real API in place of `prototype/src/state/store.tsx` (see "The seam" in `prototype/README.md`). Its demo data in `prototype/src/data/fixtures.ts` can seed the demo mode below.
 
+**Restyle done early (before Steps 10-13):** `web/` now uses the prototype's layout, palette, fonts and parts, wired to the real API. Shortcuts N, / and ? and the light theme are in. Still left for this step: the first-run tour, the `--demo` mode and README. Steps 10-13 should build their UI in the new style (`web/src/components/ui.tsx`, `lib/meta.ts`): the usage alerts list goes in `RightPanel.tsx`, and new task states go in `stateMeta`. URLs: `?task=<id>` opens a task in the middle, `&tab=overview|log|changes|checks` opens its drawer, `?task=new` the new-task dialog.
+
 Prompt:
 > Build Step 14 from PLAN.md: polish pass with the Hallmark skill, matching the design in `prototype/`. Empty states that teach ("No tasks yet. Ask the Chair for something in the bar below"), a 30-second first-run tour, keyboard shortcuts (N new task, / focus chat, ? help), loading and error states, light theme, reduced motion, and a demo mode (`npm start -- --demo`) with fake seats and a fake plan for screenshots and the LinkedIn video. Write README.md: what it is, a screenshot, a 5-minute install, the seats table, safety rules, FAQ.
 

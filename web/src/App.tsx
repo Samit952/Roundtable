@@ -19,7 +19,7 @@ export function App() {
   }, []);
 
   // The table screen brings its own shell, with the table's controls in the top bar.
-  if (session === "ok" && route.page === "table") return <TablePage key={route.id} id={route.id} drawer={route.task} plan={route.plan} />;
+  if (session === "ok" && route.page === "table") return <TablePage key={route.id} id={route.id} task={route.task} tab={route.tab} plan={route.plan} />;
 
   return (
     <Shell>
