@@ -2,12 +2,15 @@
 // backed by the real API.
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { useState, type ReactNode } from "react";
-import { CHAIR_SEATS, PLAN_MODELS, SEAT_INFO, type ChairSeat, type Checker, type PlanModel, type TableInfo, type TaskInfo, type UpdateTableRequest } from "../../../shared/types.ts";
+import { CHAIR_SEATS, PLAN_MODELS, SEAT_INFO, type ChairSeat, type Checker, type LimitRule, type PlanModel, type TableInfo, type TaskInfo, type UpdateTableRequest } from "../../../shared/types.ts";
 import { api } from "../api.ts";
 import { cx, errorText } from "../lib/meta.ts";
 import { useCreateTask } from "../taskMutations.ts";
 import { keys } from "../useTableEvents.ts";
 import { TaskForm } from "./TaskForm.tsx";
+import { NotifySettingsSection } from "./NotifySettings.tsx";
+import { PowerSettingsSection } from "./PowerSettings.tsx";
+import { UsageSettingsSection } from "./UsageSettings.tsx";
 import { Button, Dialog, InlineError, Kbd } from "./ui.tsx";
 
 /* "+ New task": one big box, the rest under "More options" (A6). */
@@ -34,7 +37,7 @@ function NewTaskBody({ table, tasks, onClose, onCreated }: { table: TableInfo; t
   );
 }
 
-export function HelpDialog({ open, onClose }: { open: boolean; onClose: () => void }) {
+export function HelpDialog({ open, onClose, onTour }: { open: boolean; onClose: () => void; onTour?: () => void }) {
   const rows: [string[], string][] = [
     [["N"], "New task"],
     [["/"], "Ask the Chair"],
@@ -56,9 +59,23 @@ export function HelpDialog({ open, onClose }: { open: boolean; onClose: () => vo
           </li>
         ))}
       </ul>
+      {onTour && (
+        <div className="mt-4 flex items-center justify-between gap-3 border-t border-line pt-4">
+          <p className="text-sm text-ink-3">New here? Five stops, about 30 seconds.</p>
+          <Button size="sm" onClick={onTour}>
+            Take the tour
+          </Button>
+        </div>
+      )}
     </Dialog>
   );
 }
+
+const LIMIT_HINTS: Record<LimitRule, string> = {
+  ask: "Its tasks hold, and you pick: move or wait",
+  move: "Its tasks go to the seat with the most room",
+  wait: "Its tasks start by themselves once it's back",
+};
 
 const MODEL_NAMES: Record<PlanModel, string> = { haiku: "Haiku", sonnet: "Sonnet", opus: "Opus" };
 
@@ -115,6 +132,37 @@ function SettingsBody({ table }: { table: TableInfo }) {
           onChange={(v) => save.mutate({ autoMerge: v === "on" })}
         />
       </Row>
+      {table.githubRepo && (
+        <Row
+          label="GitHub Issues"
+          hint={table.issuesSync ? `Each new task gets an issue on ${table.githubRepo}, and issues labeled roundtable become tasks` : "Tasks stay in Roundtable only"}
+        >
+          <Segmented
+            label="GitHub Issues"
+            value={table.issuesSync ? "on" : "off"}
+            options={[
+              ["off", "Off"],
+              ["on", "On"],
+            ]}
+            seg={seg}
+            onChange={(v) => save.mutate({ issuesSync: v === "on" })}
+          />
+        </Row>
+      )}
+      {table.githubRepo && table.issuesSync && <IssuesSyncRow table={table} />}
+      <Row label="When a seat runs out" hint={LIMIT_HINTS[table.limitFallback]}>
+        <Segmented
+          label="When a seat runs out"
+          value={table.limitFallback}
+          options={[
+            ["ask", "Ask me"],
+            ["move", "Move it"],
+            ["wait", "Wait"],
+          ]}
+          seg={seg}
+          onChange={(v) => save.mutate({ limitFallback: v as LimitRule })}
+        />
+      </Row>
       <Row label="Rounds before it asks you" hint="Then the task moves to Needs you">
         <Segmented label="Rounds" value={String(table.maxRounds)} options={[1, 2, 3, 4, 5].map((n) => [String(n), String(n)] as const)} seg={seg} onChange={(v) => save.mutate({ maxRounds: Number(v) })} />
       </Row>
@@ -153,7 +201,10 @@ function SettingsBody({ table }: { table: TableInfo }) {
         </div>
       </form>
       {save.error && <InlineError>{errorText(save.error)}</InlineError>}
-      <p className="text-xs text-ink-3">Seats and their roles are set on the welcome page. Usage alerts and phone notifications come in later steps.</p>
+      <UsageSettingsSection />
+      <NotifySettingsSection />
+      <PowerSettingsSection />
+      <p className="text-xs text-ink-3">Seats and their roles are set on the welcome page.</p>
     </div>
   );
 }
@@ -192,6 +243,29 @@ function Row({ label, hint, children }: { label: string; hint: string; children:
         <p className="text-xs text-ink-3">{hint}</p>
       </div>
       <div className="sm:min-w-64">{children}</div>
+    </div>
+  );
+}
+
+/** "Sync now" and the last sync problem, under the GitHub Issues switch. */
+function IssuesSyncRow({ table }: { table: TableInfo }) {
+  const qc = useQueryClient();
+  const sync = useMutation({
+    mutationFn: () => api.syncIssues(table.id),
+    onSuccess: (saved) => {
+      qc.setQueryData(keys.table(table.id), saved);
+      void qc.invalidateQueries({ queryKey: keys.tasks(table.id) });
+    },
+  });
+  return (
+    <div className="-mt-2 space-y-2">
+      <div className="flex flex-wrap items-center gap-3 text-xs text-ink-3">
+        <span>Checks GitHub every 3 minutes. Add a seat:claude, seat:agy or seat:codex label and the task starts by itself.</span>
+        <Button size="sm" variant="ghost" disabled={sync.isPending} onClick={() => sync.mutate()}>
+          {sync.isPending ? "Syncing" : "Sync now"}
+        </Button>
+      </div>
+      {sync.error ? <InlineError>{errorText(sync.error)}</InlineError> : table.issuesError && <InlineError>Issues sync didn't work last time: {table.issuesError}</InlineError>}
     </div>
   );
 }

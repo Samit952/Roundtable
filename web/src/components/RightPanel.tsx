@@ -3,12 +3,12 @@
 // the Antigravity CLI from `agy usage`), never a made-up figure.
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
-import { Crown, FileText, Plus, Trash2 } from "lucide-react";
-import { SEAT_INFO, seatLabel, type AgentsResponse, type SeatConfig, type SeatUsage, type TableInfo, type TaskInfo, type UsageWindow } from "../../../shared/types.ts";
+import { AlertTriangle, BellRing, Crown, FileText, Plus, Trash2, X } from "lucide-react";
+import { SEAT_INFO, seatLabel, type AgentsResponse, type SeatConfig, type SeatId, type SeatOut, type SeatUsage, type TableInfo, type TaskInfo, type UsageWindow } from "../../../shared/types.ts";
 import { api } from "../api.ts";
 import { ago, cx, errorText, seatColor } from "../lib/meta.ts";
 import { keys } from "../useTableEvents.ts";
-import { Button, InlineError, Meter, SeatDot } from "./ui.tsx";
+import { Button, IconButton, InlineError, Meter, SeatDot } from "./ui.tsx";
 
 export function RightPanel({ table, tasks, onSelect }: { table: TableInfo | undefined; tasks: TaskInfo[] | undefined; onSelect: (id: number) => void }) {
   if (!table) {
@@ -22,9 +22,61 @@ export function RightPanel({ table, tasks, onSelect }: { table: TableInfo | unde
   }
   return (
     <aside aria-label="Seats, usage and notes" className="scroll-quiet h-full space-y-6 overflow-y-auto px-4 pt-4 pb-8">
+      <Alerts />
+      {table.issuesSync && table.issuesError && (
+        <p role="status" className="flex items-start gap-1.5 text-xs text-ink-3">
+          <AlertTriangle size={13} className="mt-px shrink-0 text-attention" aria-hidden="true" />
+          <span>GitHub Issues sync didn't work: {table.issuesError}. Tasks carry on as usual.</span>
+        </p>
+      )}
       <Seats table={table} tasks={tasks ?? []} onSelect={onSelect} />
       <Notes table={table} />
     </aside>
+  );
+}
+
+/** Usage alerts (A10): each level once per usage window, until the window resets or you dismiss it. */
+function Alerts() {
+  const qc = useQueryClient();
+  const alerts = useQuery({ queryKey: keys.alerts, queryFn: api.alerts });
+  const dismiss = useMutation({
+    mutationFn: (id: number) => api.dismissAlert(id),
+    onMutate: (id) => qc.setQueryData(keys.alerts, (old: typeof alerts.data) => old?.filter((a) => a.id !== id)),
+    onSettled: () => void qc.invalidateQueries({ queryKey: keys.alerts }),
+  });
+  const list = alerts.data ?? [];
+  if (list.length === 0) return null;
+  return (
+    <section aria-label="Alerts" className="space-y-2">
+      <h2 className="flex items-center gap-1.5 text-sm font-semibold text-ink-2">
+        <BellRing size={14} aria-hidden="true" /> Alerts
+      </h2>
+      {list.map((a) => {
+        const danger = a.level >= 90;
+        return (
+          <div
+            key={a.id}
+            role="status"
+            className={cx(
+              "anim-fade-up flex items-start gap-2.5 rounded-md border px-3 py-2.5",
+              danger ? "border-[color-mix(in_oklab,var(--danger)_35%,transparent)] bg-danger-soft" : "border-[color-mix(in_oklab,var(--attention)_40%,transparent)] bg-attention-soft",
+            )}
+          >
+            <AlertTriangle size={15} className={cx("mt-0.5 shrink-0", danger ? "text-danger" : "text-attention")} aria-hidden="true" />
+            <div className="flex-1 text-sm">
+              <p className="font-medium text-ink">{a.text}</p>
+              <p className="text-xs text-ink-3">
+                {ago(a.createdAt)}
+                {a.expiresAt ? `. Goes away when it resets, ${when(a.expiresAt)}.` : "."}
+              </p>
+            </div>
+            <IconButton label="Dismiss alert" className="-my-1 -mr-1.5 size-7" onClick={() => dismiss.mutate(a.id)}>
+              <X size={14} />
+            </IconButton>
+          </div>
+        );
+      })}
+    </section>
   );
 }
 
@@ -38,7 +90,17 @@ function Seats({ table, tasks, onSelect }: { table: TableInfo; tasks: TaskInfo[]
       <ul className="space-y-2">
         {seats.map((s) => (
           <li key={s.seat}>
-            <SeatCard table={table} config={s} tasks={tasks} runsToday={usage.data?.runsToday[s.seat]} reading={usage.data ? usage.data.seats[s.seat] : undefined} stopAt={usage.data?.stopAt ?? 90} onSelect={onSelect} />
+            <SeatCard
+              table={table}
+              config={s}
+              tasks={tasks}
+              runsToday={usage.data?.runsToday[s.seat]}
+              reading={usage.data ? usage.data.seats[s.seat] : undefined}
+              out={usage.data?.out[s.seat] ?? null}
+              alertAt={usage.data?.alertLevels[s.seat][0] ?? 75}
+              stopAt={usage.data?.stopAt ?? 90}
+              onSelect={onSelect}
+            />
           </li>
         ))}
       </ul>
@@ -52,6 +114,8 @@ function SeatCard({
   tasks,
   runsToday,
   reading,
+  out,
+  alertAt,
   stopAt,
   onSelect,
 }: {
@@ -61,6 +125,8 @@ function SeatCard({
   runsToday: number | undefined;
   /** undefined while loading, null when the seat hasn't reported usage. */
   reading: SeatUsage | null | undefined;
+  out: SeatOut | null;
+  alertAt: number;
   stopAt: number;
   onSelect: (id: number) => void;
 }) {
@@ -110,8 +176,9 @@ function SeatCard({
 
       {s.enabled && (
         <div className="mt-3 space-y-2.5 pl-[19px]">
-          <UsageMeters seat={s.seat} reading={reading} stopAt={stopAt} />
+          <UsageMeters seat={s.seat} reading={reading} alertAt={alertAt} stopAt={stopAt} />
           <p className="tabular text-xs text-ink-3">{runsToday === undefined ? "Counting runs" : `${runsToday} ${runsToday === 1 ? "run" : "runs"} today`}</p>
+          <LimitRow seat={s.seat} out={out} />
           {busy && (
             <button type="button" className="block text-left text-xs text-ink-2 hover:text-ink hover:underline" onClick={() => onSelect(busy.id)}>
               Busy with <span className="tabular">#{busy.id}</span> {busy.title}
@@ -147,16 +214,88 @@ function windowSub(w: UsageWindow | null): string | undefined {
  * Antigravity CLI through `agy usage`. The Codex CLI doesn't tell other programs,
  * so its card shows runs today only.
  */
-function UsageMeters({ seat, reading, stopAt }: { seat: SeatConfig["seat"]; reading: SeatUsage | null | undefined; stopAt: number }) {
+function UsageMeters({ seat, reading, alertAt, stopAt }: { seat: SeatConfig["seat"]; reading: SeatUsage | null | undefined; alertAt: number; stopAt: number }) {
   if (seat === "codex") return null;
   if (reading === undefined) return null;
   const empty = seat === "claude" ? "After its first run" : "Not read yet";
   const pct = (w: UsageWindow | null) => (w ? (w.reset ? 0 : w.pct) : null);
   return (
     <>
-      <Meter label="5-hour" pct={pct(reading?.fiveHour ?? null)} sub={windowSub(reading?.fiveHour ?? null)} stopAt={stopAt} emptyText={empty} />
-      <Meter label="Weekly" pct={pct(reading?.weekly ?? null)} sub={windowSub(reading?.weekly ?? null)} stopAt={stopAt} emptyText={empty} />
+      <Meter label="5-hour" pct={pct(reading?.fiveHour ?? null)} sub={windowSub(reading?.fiveHour ?? null)} alertAt={alertAt} stopAt={stopAt} emptyText={empty} />
+      <Meter label="Weekly" pct={pct(reading?.weekly ?? null)} sub={windowSub(reading?.weekly ?? null)} alertAt={alertAt} stopAt={stopAt} emptyText={empty} />
       {reading && <p className="text-xs text-ink-3">Read {ago(reading.readAt)}</p>}
+    </>
+  );
+}
+
+/** When "I hit the limit" says the seat comes back. */
+const RETURN_TIMES = [
+  { label: "in 1 h", ms: 3_600_000 },
+  { label: "in 5 h", ms: 5 * 3_600_000 },
+  { label: "tomorrow", ms: 24 * 3_600_000 },
+] as const;
+
+/**
+ * "I hit the limit" (A10): tell Roundtable a seat is out and when it comes back. Its
+ * tasks then follow the table's limit rule, and waiting ones start once it is back.
+ */
+function LimitRow({ seat, out }: { seat: SeatId; out: SeatOut | null }) {
+  const qc = useQueryClient();
+  const [picking, setPicking] = useState(false);
+  const set = useMutation({
+    mutationFn: (until: string | null) => api.seatLimit(seat, until),
+    onSuccess: () => {
+      setPicking(false);
+      void qc.invalidateQueries({ queryKey: keys.usage });
+    },
+  });
+  let body;
+  if (out) {
+    body = (
+      <div className="flex items-center justify-between gap-2 text-sm">
+        <span className="font-medium text-danger" title={out.reason}>
+          Out until {out.until ? when(out.until) : "its limit resets"}
+        </span>
+        {out.manual && (
+          <Button size="sm" variant="ghost" disabled={set.isPending} onClick={() => set.mutate(null)}>
+            It's back
+          </Button>
+        )}
+      </div>
+    );
+  } else if (picking) {
+    body = (
+      <div className="anim-fade-up">
+        <p className="mb-1.5 text-xs text-ink-2">When does it come back?</p>
+        <div className="flex flex-wrap gap-1.5">
+          {RETURN_TIMES.map((r) => (
+            <Button key={r.label} size="sm" disabled={set.isPending} onClick={() => set.mutate(new Date(Date.now() + r.ms).toISOString())}>
+              {r.label}
+            </Button>
+          ))}
+          <Button size="sm" variant="ghost" onClick={() => setPicking(false)}>
+            Cancel
+          </Button>
+        </div>
+      </div>
+    );
+  } else {
+    body = (
+      <div className="flex items-center justify-between gap-2">
+        <span className="text-sm text-ink-2">
+          <span className="mr-1.5 inline-block size-1.5 rounded-full bg-good align-middle" aria-hidden="true" />
+          OK
+        </span>
+        <Button size="sm" variant="ghost" onClick={() => setPicking(true)}>
+          I hit the limit
+        </Button>
+      </div>
+    );
+  }
+  return (
+    <>
+      {body}
+      {set.error && <InlineError>{errorText(set.error)}</InlineError>}
     </>
   );
 }

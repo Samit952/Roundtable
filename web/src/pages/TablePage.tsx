@@ -16,6 +16,7 @@ import { Shell } from "../components/Shell.tsx";
 import { DrawerShell, TaskDrawer } from "../components/TaskDrawer.tsx";
 import { TaskList } from "../components/TaskList.tsx";
 import { TopBar } from "../components/TopBar.tsx";
+import { Tour, tourSeen } from "../components/Tour.tsx";
 import { isTyping, useMediaQuery } from "../lib/hooks.ts";
 import { cx } from "../lib/meta.ts";
 import { navigate, tableUrl, type DrawerTab, type TaskRoute } from "../router.ts";
@@ -43,6 +44,8 @@ export function TablePage({ id, task, tab, plan }: { id: number; task: TaskRoute
   const [mobileTab, setMobileTab] = useState<MobileTab>("workflow");
   const [helpOpen, setHelpOpen] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
+  // The tour opens by itself once, the first time a table has loaded (Step 14).
+  const [tourWanted, setTourOpen] = useState(() => !tourSeen());
   const chatRef = useRef<HTMLTextAreaElement>(null);
 
   const selected = typeof task === "number" ? task : null;
@@ -60,7 +63,8 @@ export function TablePage({ id, task, tab, plan }: { id: number; task: TaskRoute
   const closeDrawer = useCallback(() => navigate(selected !== null ? tableUrl(id, selected) : tableUrl(id)), [id, selected]);
   const openDrawer = useCallback((t: DrawerTab) => selected !== null && navigate(tableUrl(id, selected, t)), [id, selected]);
 
-  const anyDialog = task === "new" || helpOpen || settingsOpen || tab !== null || plan !== null;
+  const tourOpen = tourWanted && table.data !== undefined && tasks.data !== undefined;
+  const anyDialog = task === "new" || helpOpen || settingsOpen || tourOpen || tab !== null || plan !== null;
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -123,18 +127,26 @@ export function TablePage({ id, task, tab, plan }: { id: number; task: TaskRoute
 
       {wide ? (
         <div className="grid min-h-0 flex-1 grid-cols-[290px_minmax(0,1fr)_310px] xl:grid-cols-[320px_minmax(0,1fr)_340px]">
-          <div className="min-h-0 border-r border-line">{tasksCol}</div>
+          <div className="min-h-0 border-r border-line" data-tour="tasks">
+            {tasksCol}
+          </div>
           <main id="main" className="min-h-0">
             {middle}
           </main>
-          <div className="min-h-0 border-l border-line">{right}</div>
+          <div className="min-h-0 border-l border-line" data-tour="seats">
+            {right}
+          </div>
         </div>
       ) : (
         <>
           <main id="main" className="min-h-0 flex-1">
-            <div className={cx("h-full", mobileTab !== "tasks" && "hidden")}>{tasksCol}</div>
+            <div className={cx("h-full", mobileTab !== "tasks" && "hidden")} data-tour="tasks">
+              {tasksCol}
+            </div>
             <div className={cx("h-full", mobileTab !== "workflow" && "hidden")}>{middle}</div>
-            <div className={cx("h-full", mobileTab !== "usage" && "hidden")}>{right}</div>
+            <div className={cx("h-full", mobileTab !== "usage" && "hidden")} data-tour="seats">
+              {right}
+            </div>
           </main>
           <nav aria-label="Sections" className="grid shrink-0 grid-cols-3 border-t border-line bg-surface pb-[env(safe-area-inset-bottom)]">
             {(
@@ -182,7 +194,16 @@ export function TablePage({ id, task, tab, plan }: { id: number; task: TaskRoute
         </DrawerShell>
       )}
       <NewTaskDialog open={task === "new"} table={table.data} tasks={tasks.data} onClose={overview} onCreated={select} />
-      <HelpDialog open={helpOpen} onClose={() => setHelpOpen(false)} />
+      <HelpDialog
+        open={helpOpen}
+        onClose={() => setHelpOpen(false)}
+        onTour={() => {
+          setHelpOpen(false);
+          setMobileTab("workflow");
+          setTourOpen(true);
+        }}
+      />
+      <Tour open={tourOpen} onClose={() => setTourOpen(false)} />
       <SettingsDialog open={settingsOpen} table={table.data} onClose={() => setSettingsOpen(false)} />
     </div>
   );

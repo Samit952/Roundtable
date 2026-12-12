@@ -235,6 +235,7 @@ export class Chair {
       runsToday: usage?.runsToday ?? runsToday(this.db),
       usage: usage?.seats ?? null,
       stopAt: usage?.stopAt ?? 90,
+      out: usage?.out ?? {},
     };
   }
 

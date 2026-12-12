@@ -11,6 +11,12 @@ import { notesApi } from "./api/notes.js";
 import { runsApi } from "./api/runs.js";
 import { tasksApi } from "./api/tasks.js";
 import { usageApi } from "./api/usage.js";
+import { notifyApi } from "./api/notify.js";
+import { issuesApi } from "./api/issues.js";
+import { powerApi } from "./api/power.js";
+import { KeepAwake } from "./system/keep-awake.js";
+import type { IssueSync } from "./git/issues.js";
+import { Notifier } from "./notify/notifier.js";
 import { EventBus } from "./events.js";
 import { dataDir } from "./paths.js";
 import { RunError, RunManager } from "./runs/manager.js";
@@ -20,6 +26,8 @@ import { Chair, ChairError } from "./chair/chair.js";
 import type { CheckLoop } from "./chair/check.js";
 import { detectAll, detectOne } from "./seats/detect.js";
 import { UsageService } from "./usage/service.js";
+import { LimitService } from "./usage/limits.js";
+import type { ClaudeBridge } from "./usage/claude-bridge.js";
 import { pickFolder } from "./system/pick-folder.js";
 import { TOKEN_COOKIE, hostCheck, tokenAuth, tokensMatch } from "./security.js";
 
@@ -27,15 +35,27 @@ export type AppOptions = {
   token: string;
   hosts: Set<string>;
   version: string;
+  /** Demo mode (Step 14): the page shows a Demo badge. */
+  demo?: boolean;
   db: Database;
   /** Swappable system calls (detection, the folder dialog). Tests pass fakes. */
   deps?: Partial<ApiDeps>;
+  /** Keeps the computer awake while seats work (A13). Tests leave it out. */
+  keepAwake?: KeepAwake;
   /** Live-update bus. Tests pass their own to watch events. */
   bus?: EventBus;
   /** Starts and stops seat runs. Made from the bus when omitted. */
   runs?: RunManager;
   /** Usage meters (A10). Made from the bus when omitted. */
   usage?: UsageService;
+  /** Usage limits and alerts (A10). Made from the usage meters when omitted (without its background timer). */
+  limits?: LimitService;
+  /** The opt-in Claude Code usage bridge. Omitted: its routes answer 404. */
+  bridge?: ClaudeBridge;
+  /** Phone notifications (A11). Made when omitted (not listening, so it sends nothing but tests). */
+  notifier?: Notifier;
+  /** GitHub Issues sync (A12). Omitted: "Sync now" answers 404. */
+  issues?: IssueSync;
   /** Plans with the Chair. Made from the bus when omitted. */
   chair?: Chair;
   /** The check loop (Step 9). Without it, finished runs wait in Needs you and approve/feedback answer 400. */
@@ -51,8 +71,9 @@ export function createApp(opts: AppOptions): Hono {
   const app = new Hono();
   const bus = opts.bus ?? new EventBus();
   const runs = opts.runs ?? new RunManager(opts.db, bus, { dataDir: dataDir() });
-  const starter = makeStarter(runs, opts.checks);
   const usage = opts.usage ?? new UsageService(opts.db, bus);
+  const limits = opts.limits ?? new LimitService(opts.db, bus, usage);
+  const starter = makeStarter(runs, opts.checks, limits);
   const chair = opts.chair ?? new Chair(opts.db, bus, { dataDir: dataDir(), usage });
 
   app.use("*", hostCheck(opts.hosts));
@@ -79,7 +100,7 @@ export function createApp(opts: AppOptions): Hono {
     console.error(err);
     return c.json({ error: "Something went wrong on the server. See the terminal for details." }, 500);
   });
-  api.get("/health", (c) => c.json<HealthResponse>({ ok: true, name: "roundtable", version: opts.version }));
+  api.get("/health", (c) => c.json<HealthResponse>({ ok: true, name: "roundtable", version: opts.version, demo: opts.demo === true }));
   api.route(
     "/",
     tablesApi(opts.db, {
@@ -106,7 +127,10 @@ export function createApp(opts: AppOptions): Hono {
   api.route("/", runsApi(opts.db, starter, opts.checks));
   api.route("/", notesApi(opts.db, bus));
   api.route("/", chatApi(opts.db, chair));
-  api.route("/", usageApi(usage));
+  api.route("/", usageApi({ db: opts.db, usage, limits, bridge: opts.bridge ?? null }));
+  api.route("/", issuesApi({ db: opts.db, issues: opts.issues ?? null }));
+  api.route("/", powerApi(opts.keepAwake ?? new KeepAwake(opts.db, bus, { helper: null })));
+  api.route("/", notifyApi({ db: opts.db, notifier: opts.notifier ?? new Notifier({ db: opts.db, bus }) }));
   api.all("*", (c) => c.json({ error: "Not found" }, 404));
   app.route("/api", api);
 

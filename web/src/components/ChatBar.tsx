@@ -124,7 +124,7 @@ function ChatBarReady({ table, inputRef }: { table: TableInfo; inputRef: RefObje
   const shown = new Set<number>();
 
   return (
-    <div className="shrink-0 border-t border-line bg-bg/80 px-3 pt-2 pb-3 backdrop-blur sm:px-4">
+    <div className="shrink-0 border-t border-line bg-bg/80 px-3 pt-2 pb-3 backdrop-blur sm:px-4" data-tour="chat">
       <div className="mb-2 flex items-center gap-2">
         <button
           type="button"

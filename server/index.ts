@@ -9,9 +9,17 @@ import { Chair } from "./chair/chair.js";
 import { CheckLoop } from "./chair/check.js";
 import { Dispatcher } from "./chair/dispatcher.js";
 import { UsageService } from "./usage/service.js";
+import { LimitService } from "./usage/limits.js";
+import { ClaudeBridge } from "./usage/claude-bridge.js";
+import { Notifier } from "./notify/notifier.js";
+import { realGh } from "./git/github.js";
+import { IssueSync } from "./git/issues.js";
 import { dataDir, packageVersion, webDistDir } from "./paths.js";
 import { allowedHosts, generateToken } from "./security.js";
 import { openBrowser } from "./system/open-browser.js";
+import { WakeDetector } from "./system/wake.js";
+import { KeepAwake } from "./system/keep-awake.js";
+import { DEMO_PORT, demoAgyUsage, demoChairCall, demoCheck, demoChecks, demoDir, demoSeat, isDemo, resetDemo, seedDemo } from "./demo/demo.js";
 
 // Environment:
 //   ROUNDTABLE_PORT      port to listen on (default 4545)
@@ -19,29 +27,70 @@ import { openBrowser } from "./system/open-browser.js";
 //   ROUNDTABLE_DEV=1     dev mode: Vite serves the page, so don't serve dist/web
 //   ROUNDTABLE_NO_OPEN=1 don't open the browser
 //   ROUNDTABLE_DATA_DIR  override %LOCALAPPDATA%\Roundtable
+//   --demo or ROUNDTABLE_DEMO=1  demo mode (Step 14): a made-up table with fake seats and a fake
+//                        Chair, in its own folder (<data>\demo) on port 4546. It starts fresh every
+//                        time and never starts claude, agy, codex or gh.
 
 const HOST = "127.0.0.1"; // A14 rule 1: never listen on other interfaces.
-const port = Number(process.env.ROUNDTABLE_PORT ?? 4545);
+const demo = isDemo();
+const port = Number(process.env.ROUNDTABLE_PORT ?? (demo ? DEMO_PORT : 4545));
 if (!Number.isInteger(port) || port < 1 || port > 65535) {
   throw new Error(`ROUNDTABLE_PORT must be a port number, got "${process.env.ROUNDTABLE_PORT}"`);
 }
 const dev = process.env.ROUNDTABLE_DEV === "1";
 const token = process.env.ROUNDTABLE_TOKEN || generateToken();
 
-const dbFile = path.join(dataDir(), "roundtable.db");
+// Demo mode keeps everything in its own folder, so your real tables are never touched.
+const dir = demo ? demoDir(dataDir()) : dataDir();
+const demoFiles = demo ? resetDemo(dir) : null;
+const dbFile = path.join(dir, "roundtable.db");
 const db = openDb(dbFile);
+if (demoFiles) seedDemo(db, demoFiles.repo);
 const bus = new EventBus();
-const runs = new RunManager(db, bus, { dataDir: dataDir() });
+const runs = new RunManager(
+  db,
+  bus,
+  demoFiles
+    ? {
+        dataDir: dir,
+        findClaude: demoSeat(demoFiles.seatScript, "claude"),
+        findAgy: demoSeat(demoFiles.seatScript, "agy"),
+        findCodex: demoSeat(demoFiles.seatScript, "codex"),
+      }
+    : { dataDir: dir },
+);
+// Runs cut off when Roundtable last stopped; picked back up once everything is wired (A13).
 const interrupted = runs.recover();
 // The check loop (A8): finished runs are checked, then pushed as PRs or sent back with feedback.
-const checks = new CheckLoop(db, bus, runs, { dataDir: dataDir() });
+const checks = new CheckLoop(db, bus, runs, demo ? { dataDir: dir, call: demoChairCall, gh: null } : { dataDir: dir });
 const stuckChecks = checks.recover();
-const starter = makeStarter(runs, checks);
+// The demo leaves the bridge out: turning it on would change Claude Code's real settings file.
+const bridge = demo ? undefined : new ClaudeBridge({ dataDir: dir });
+const usage = new UsageService(db, bus, bridge ? { claudeStatusFile: bridge.usageFile } : { readAgy: () => Promise.resolve(demoAgyUsage()) });
+void usage.refreshAgy(true);
+// Usage limits (A10): a seat out of usage holds or moves its tasks, and alerts fire once per window.
+const limits = new LimitService(db, bus, usage);
+runs.setLimitHook((taskId, seat, text) => limits.runFailed(taskId, seat, text));
+const starter = makeStarter(runs, checks, limits);
+// Interrupted runs start again through the starter, so the usage limits still apply.
+runs.setResumer((taskId, why) => {
+  starter.start(taskId, undefined, { interrupted: why });
+});
+// Sleep and wake (A13): notice a wake, and keep the computer awake while seats work.
+const wake = new WakeDetector();
+wake.onWake((at, sleptMs) => {
+  console.log(`The computer woke up after about ${Math.round(sleptMs / 60000)} min asleep. Checking the runs that were going.`);
+  runs.noteWake(at);
+});
+const keepAwake = new KeepAwake(db, bus, demo ? { helper: null } : {});
+// Phone notifications (A11): task moves and usage alerts, each event can be turned off.
+const notifier = new Notifier({ db, bus });
+limits.onAlert((alert) => notifier.alert(alert));
+// GitHub Issues sync (A12): best-effort, never blocks a task.
+const issues = demo ? undefined : new IssueSync(db, bus, { gh: realGh(), dataDir: dir });
 checks.attach(starter);
 checks.watch();
-const usage = new UsageService(db, bus);
-void usage.refreshAgy(true);
-const chair = new Chair(db, bus, { dataDir: dataDir(), usage });
+const chair = new Chair(db, bus, demo ? { dataDir: dir, usage, call: demoChairCall } : { dataDir: dir, usage });
 chair.recover();
 // Starts queued tasks (approved plans, "@seat ...") once they are ready.
 const dispatcher = new Dispatcher(db, starter, bus);
@@ -50,21 +99,39 @@ const app = createApp({
   token,
   hosts: allowedHosts(port),
   version: packageVersion,
+  demo,
+  ...(demo ? { deps: { detectAll: () => Promise.resolve(demoChecks()), detectOne: (id) => Promise.resolve(demoCheck(id)) } } : {}),
   db,
   bus,
   runs,
   chair,
   checks,
   usage,
+  limits,
+  bridge,
+  notifier,
+  issues,
+  keepAwake,
   webDist: dev ? undefined : webDistDir,
 });
 
 const server = serve({ fetch: app.fetch, hostname: HOST, port }, () => {
   const authUrl = `http://${HOST}:${port}${AUTH_PATH}?token=${token}`;
-  console.log(`Roundtable ${packageVersion} on http://${HOST}:${port}`);
+  console.log(`Roundtable ${packageVersion}${demo ? " (demo)" : ""} on http://${HOST}:${port}`);
+  if (demo) console.log("Demo mode: made-up tasks, fake seats and a fake Chair. Nothing real is started, and it starts fresh next time.");
   console.log(`Database: ${dbFile}`);
-  if (interrupted > 0) console.log(`${interrupted} run(s) were cut off when Roundtable last stopped. Their tasks are in Failed; start them again.`);
+  if (interrupted.length > 0) {
+    const resumed = runs.resumeAfterRestart(interrupted);
+    console.log(`${interrupted.length} run(s) were cut off when Roundtable last stopped. ${resumed} picked back up; the rest wait in Failed.`);
+  }
   if (stuckChecks > 0) console.log(`${stuckChecks} task(s) were cut off while being checked. They wait in Needs you.`);
+  notifier.start();
+  wake.start();
+  keepAwake.watch();
+  issues?.watch();
+  void issues?.syncAll();
+  limits.tick();
+  limits.watch();
   const started = dispatcher.tickAll();
   if (started > 0) console.log(`Started ${started} queued task(s).`);
   if (!dev) {
@@ -84,6 +151,11 @@ server.on("error", (err: NodeJS.ErrnoException) => {
 
 function shutdown(): void {
   dispatcher.stop();
+  limits.stop();
+  notifier.stop();
+  wake.stop();
+  keepAwake.stop();
+  issues?.stop();
   checks.shutdown();
   chair.shutdown();
   runs.shutdown();

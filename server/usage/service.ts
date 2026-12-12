@@ -1,15 +1,18 @@
 // The usage meters' data (A10): runs today per seat, Claude Code's 5-hour and
 // weekly numbers from its runs, and the Antigravity CLI's from `agy usage`.
 // The Codex CLI doesn't report its limits to a program, so it shows runs today.
+import { readFileSync } from "node:fs";
 import type { Database } from "better-sqlite3";
-import { SEAT_IDS, type SeatId, type SeatUsage, type UsageResponse } from "../../shared/types.js";
+import { SEAT_IDS, type SeatId, type SeatOut, type SeatUsage, type UsageResponse } from "../../shared/types.js";
+import { DEFAULT_STOP_AT, getUsageSettings, savedOuts } from "../db/limits.js";
 import { runsToday } from "../db/usage.js";
 import type { EventBus } from "../events.js";
 import { runProgram, which } from "../system/which.js";
-import { agyUsage, claudeUsage, highestUse } from "./readings.js";
+import { seatOut } from "./limit-rules.js";
+import { agyUsage, claudeStatusUsage, claudeUsage, highestUse } from "./readings.js";
 
-/** Assign nothing new to a seat at or above this % (A10 default). */
-export const STOP_AT = 90;
+/** Assign nothing new to a seat at or above this % (A10 default; Settings can change it). */
+export const STOP_AT = DEFAULT_STOP_AT;
 
 /** How old an agy reading may be before it is read again (ms). `agy usage` costs no AI usage, about 2 s. */
 const AGY_MAX_AGE = 5 * 60_000;
@@ -17,6 +20,8 @@ const AGY_MAX_AGE = 5 * 60_000;
 export type UsageOptions = {
   /** Runs `agy usage --json` and gives back stdout, or null. Tests pass a fake. */
   readAgy?: () => Promise<string | null>;
+  /** The file the opt-in Claude status-line bridge saves (claude-usage.json). Omit to read none. */
+  claudeStatusFile?: string;
 };
 
 function realReadAgy(): Promise<string | null> {
@@ -30,6 +35,7 @@ export class UsageService {
   private agyReadAt = 0;
   private agyReading: Promise<void> | null = null;
   private readonly readAgy: () => Promise<string | null>;
+  private readonly claudeStatusFile: string | null;
 
   constructor(
     private readonly db: Database,
@@ -37,10 +43,30 @@ export class UsageService {
     opts: UsageOptions = {},
   ) {
     this.readAgy = opts.readAgy ?? realReadAgy;
+    this.claudeStatusFile = opts.claudeStatusFile ?? null;
+  }
+
+  /** Claude Code's newest numbers: its last run's, or the status-line bridge's when that is newer. */
+  claude(now: Date = new Date()): SeatUsage | null {
+    const fromRun = this.claudeFromRuns(now);
+    const fromStatus = this.claudeFromStatusLine(now);
+    if (!fromStatus) return fromRun;
+    if (!fromRun) return fromStatus;
+    return fromStatus.readAt > fromRun.readAt ? fromStatus : fromRun;
+  }
+
+  /** What the status-line bridge saved last, if it is on. */
+  private claudeFromStatusLine(now: Date): SeatUsage | null {
+    if (!this.claudeStatusFile) return null;
+    try {
+      return claudeStatusUsage(JSON.parse(readFileSync(this.claudeStatusFile, "utf8")) as unknown, now);
+    } catch {
+      return null;
+    }
   }
 
   /** Claude Code's newest rate-limit event, from any table. */
-  claude(now: Date = new Date()): SeatUsage | null {
+  private claudeFromRuns(now: Date): SeatUsage | null {
     const row = this.db
       .prepare(
         `SELECT e.data, e.ts FROM run_events e JOIN runs r ON r.id = e.run_id
@@ -84,13 +110,19 @@ export class UsageService {
     const seats = Object.fromEntries(SEAT_IDS.map((s) => [s, null])) as Record<SeatId, SeatUsage | null>;
     seats.claude = this.claude(now);
     seats.agy = this.agy ? { ...this.agy, ...rereset(this.agy, now) } : null;
-    return { runsToday: runsToday(this.db, now), seats, stopAt: STOP_AT };
+    const settings = getUsageSettings(this.db);
+    const saved = savedOuts(this.db);
+    const out = Object.fromEntries(SEAT_IDS.map((s) => [s, seatOut(seats[s], saved[s], now)])) as Record<SeatId, SeatOut | null>;
+    return { runsToday: runsToday(this.db, now), seats, out, stopAt: settings.stopAt, alertLevels: settings.alertLevels };
   }
 
-  /** Seats at or above the stop threshold: the Chair gives them nothing new (A8 "assigning by usage"). */
+  /**
+   * Seats the Chair gives nothing new (A8 "assigning by usage"): out of usage,
+   * or at or above "stop assigning at".
+   */
   full(now: Date = new Date()): SeatId[] {
-    const s = this.snapshot(now).seats;
-    return SEAT_IDS.filter((id) => (highestUse(s[id]) ?? 0) >= STOP_AT);
+    const s = this.snapshot(now);
+    return SEAT_IDS.filter((id) => s.out[id] !== null || (highestUse(s.seats[id]) ?? 0) >= s.stopAt);
   }
 }
 

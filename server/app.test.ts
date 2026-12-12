@@ -47,7 +47,7 @@ describe("Session token", () => {
   it("accepts the token as a cookie", async () => {
     const res = await app.request("/api/health", { headers: { ...host, cookie: `${TOKEN_COOKIE}=${token}` } });
     expect(res.status).toBe(200);
-    expect(await res.json()).toEqual({ ok: true, name: "roundtable", version: "0.0.0-test" });
+    expect(await res.json()).toEqual({ ok: true, name: "roundtable", version: "0.0.0-test", demo: false });
   });
 
   it("accepts the token as a header", async () => {
