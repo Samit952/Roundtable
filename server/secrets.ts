@@ -1,5 +1,5 @@
 // A14 rule 6: .env files and anything that looks like a secret never go into
-// prompts, handoffs, notes or the saved log.
+// prompts, notes or the saved log.
 
 /** True for files that can hold secrets: .env, .env.local, foo.env, *.pem, id_rsa ... */
 export function isSecretFile(file: string): boolean {

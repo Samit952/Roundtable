@@ -1,6 +1,6 @@
 // The chat bar under the workflow, with the Chair's thread above it (A6, A8), in the
 // prototype's look (prototype/src/components/ChatBar.tsx). A message goes to the Chair,
-// who answers with a plan to approve. "@claude …", "@agy …", "@gemini …" or "@chatgpt …"
+// who answers with a plan to approve. "@claude …", "@agy …" or "@codex …"
 // skips planning: a quick task for that seat.
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useRef, useState, type RefObject } from "react";
@@ -27,8 +27,7 @@ const PLAN_STATUS: Record<PlanInfo["status"], string> = {
 const mentions: { tag: string; seat: SeatId }[] = [
   { tag: "@claude", seat: "claude" },
   { tag: "@agy", seat: "agy" },
-  { tag: "@gemini", seat: "gemini-app" },
-  { tag: "@chatgpt", seat: "chatgpt" },
+  { tag: "@codex", seat: "codex" },
 ];
 
 export function ChatBar({ table, inputRef }: { table: TableInfo | undefined; inputRef: RefObject<HTMLTextAreaElement | null> }) {
@@ -197,7 +196,7 @@ function ChatBarReady({ table, inputRef }: { table: TableInfo; inputRef: RefObje
         className="flex items-end gap-2 rounded-lg border border-line bg-raised p-1.5 pl-3 shadow-[var(--shadow)] focus-within:border-line-strong focus-within:outline-2 focus-within:outline-offset-2 focus-within:outline-ring"
       >
         <label htmlFor="chat-input" className="visually-hidden">
-          Ask the Chair, or start with @claude, @agy, @gemini or @chatgpt to send to one seat
+          Ask the Chair, or start with @claude, @agy or @codex to send to one seat
         </label>
         <textarea
           id="chat-input"

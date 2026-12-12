@@ -2,7 +2,7 @@
 // (prototype/src/components/TaskList.tsx), backed by the real task list.
 import { useMemo, useRef, useState, type KeyboardEvent } from "react";
 import { ChevronRight, GitPullRequest, Plus, Sparkles } from "lucide-react";
-import { SEAT_INFO, type TableInfo, type TaskInfo } from "../../../shared/types.ts";
+import type { TableInfo, TaskInfo } from "../../../shared/types.ts";
 import { useChat, useFill } from "../chairMutations.ts";
 import { cx, errorText, prNumber, stateMeta, stateOrder, toneText } from "../lib/meta.ts";
 import { isPending } from "../taskMutations.ts";
@@ -178,8 +178,6 @@ function TaskCard({ task: t, tasks, maxRounds, selected, onSelect }: { task: Tas
 
 function subline(t: TaskInfo, all: TaskInfo[]): { text: string; tone: string } | null {
   if (t.chairFills && t.state === "todo") return { text: "Chair will fill in the details", tone: "text-ink-3 italic" };
-  if (t.state === "working" && t.seat && SEAT_INFO[t.seat].mode === "handoff") return { text: "Waiting for you to paste the answer", tone: "text-attention" };
-  if (t.state === "working" && t.seat && SEAT_INFO[t.seat].mode === "hands-on") return { text: "Waiting for you in the Antigravity app", tone: "text-attention" };
   if (t.state === "needs_you") return { text: t.round > 0 ? `The Chair wants your call on round ${t.round}` : "Waiting for your call", tone: "text-attention" };
   if (t.state === "waiting_for_limit") return { text: "Waiting for the seat's limit to reset", tone: "text-ink-3" };
   if (t.state === "review" && t.prUrl) return { text: "Ready to merge on GitHub", tone: "text-good" };

@@ -78,7 +78,7 @@ describe("AGENTS.md", () => {
     seats: [
       { seat: "claude" as const, role: "Website code", enabled: true },
       { seat: "agy" as const, role: "", enabled: true },
-      { seat: "chatgpt" as const, role: "Odd jobs", enabled: false },
+      { seat: "codex" as const, role: "Odd jobs", enabled: false },
     ],
   };
 
@@ -86,7 +86,7 @@ describe("AGENTS.md", () => {
     const section = agentsSection(table);
     expect(section).toContain("- **Claude Code** (Chair: plans and checks the work): Website code");
     expect(section).toContain("- **Antigravity CLI**: Videos");
-    expect(section).not.toContain("ChatGPT");
+    expect(section).not.toContain("Codex");
   });
 
   it("makes a new file, or swaps only its own part and keeps the rest and the line endings", () => {

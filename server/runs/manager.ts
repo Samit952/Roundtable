@@ -1,4 +1,4 @@
-// Runs a task with an automatic seat (Claude Code, the Antigravity CLI), from worktree to
+// Runs a task with a seat (Claude Code, the Antigravity CLI, the Codex CLI), from worktree to
 // commit, and streams its log. One run per task at a time; several tasks can
 // run at once, each in its own worktree.
 import type { ChildProcess } from "node:child_process";
@@ -7,7 +7,6 @@ import {
   SEAT_INFO,
   STARTABLE_STATES,
   STATE_LABELS,
-  isAutomaticSeat,
   type ChangedFile,
   type RunEventData,
   type RunInfo,
@@ -39,6 +38,8 @@ import type { EventBus } from "../events.js";
 import { changedFiles, commitLeftovers, commitsAhead, headSha, prepareWorktree, writeRoundtableFile } from "../git/worktrees.js";
 import { AGY_SETTINGS_FILE, agyArgs, agySettings, findAgy, spawnAgy } from "../seats/agy.js";
 import { AgyStreamParser } from "../seats/agy-stream.js";
+import { CodexStreamParser } from "../seats/codex-stream.js";
+import { codexArgs, findCodex, spawnCodex } from "../seats/codex.js";
 import { ClaudeStreamParser, LineSplitter, clip, extractForTheTeam, type SeatResult } from "../seats/claude-stream.js";
 import { claudeArgs, findClaude, spawnClaude, type SeatCommand } from "../seats/claude.js";
 import { redactSecrets } from "../secrets.js";
@@ -64,7 +65,7 @@ export class RunError extends Error {
 }
 
 /**
- * The checks every start shares (automatic, handoff and hands-on seats): the task
+ * The checks every start shares: the task
  * and its table exist, a seat is chosen and turned on, and the task's state allows a run.
  */
 export function checkStart(db: Database, taskId: number, pickedSeat?: SeatId): { task: TaskInfo; seat: SeatId } {
@@ -87,6 +88,8 @@ export type RunManagerOptions = {
   findClaude?: () => SeatCommand | null;
   /** Finds the agy program. Tests swap in node + a replay script. */
   findAgy?: () => SeatCommand | null;
+  /** Finds the codex program. Tests swap in node + a replay script. */
+  findCodex?: () => SeatCommand | null;
   /** How long to gather log events before telling the page (ms). */
   publishDelayMs?: number;
 };
@@ -162,6 +165,14 @@ export class RunManager {
         args: ({ skipPermissions, resumeId }) => agyArgs({ skipPermissions, resumeConversationId: resumeId }),
         spawn: spawnAgy,
       },
+      codex: {
+        name: SEAT_INFO.codex.name,
+        find: opts.findCodex ?? findCodex,
+        parser: () => new CodexStreamParser(),
+        prepare: () => undefined,
+        args: ({ skipPermissions, resumeId }) => codexArgs({ skipPermissions, resumeSessionId: resumeId }),
+        spawn: spawnCodex,
+      },
     };
   }
 
@@ -201,9 +212,6 @@ export class RunManager {
   start(taskId: number, pickedSeat?: SeatId, opts: StartOptions = {}): { task: TaskInfo; run: RunInfo } {
     if (this.active.has(taskId)) throw new RunError("This task is already running", 409);
     const { task, seat } = checkStart(this.db, taskId, pickedSeat);
-    if (!isAutomaticSeat(seat)) {
-      throw new RunError(`The ${SEAT_INFO[seat].name} isn't started by a program. Its tasks wait for you in Working (hand-off and hands-on seats).`, 400);
-    }
 
     const round = opts.round ?? Math.max(1, task.round);
     const run = this.db.transaction(() => {
@@ -414,6 +422,7 @@ export class RunManager {
         for (const e of events) {
           if (e.kind === "session") setRunSession(this.db, entry.runId, e.sessionId);
           this.log(entry, e);
+          if (e.kind === "rate_limit") this.bus.publish({ type: "usage" });
         }
       };
       child.stdout?.setEncoding("utf8").on("data", (chunk: string) => take(parser.push(chunk)));
@@ -474,7 +483,7 @@ export class RunManager {
     return { checkCommand: row?.check_command ?? null, skipPermissions: row?.skip_permissions === 1 };
   }
 
-  /** Git setup for one table runs one at a time (the handoff manager shares this lock). (worktree add takes repo-wide locks). */
+  /** Git setup for one table runs one at a time (worktree add takes repo-wide locks). */
   withTableLock<T>(tableId: number, fn: () => Promise<T>): Promise<T> {
     const prev = this.tableLocks.get(tableId) ?? Promise.resolve();
     const next = prev.then(fn, fn);

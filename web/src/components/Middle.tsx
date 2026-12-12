@@ -3,7 +3,7 @@
 // the whole table's graph and any plan waiting for you. The chat bar sits under it all.
 import { useState, type RefObject } from "react";
 import { ChevronDown, LayoutGrid, PanelRightOpen, Square, X } from "lucide-react";
-import { SEAT_INFO, type PlanInfo, type TableInfo, type TaskInfo } from "../../../shared/types.ts";
+import { type PlanInfo, type TableInfo, type TaskInfo } from "../../../shared/types.ts";
 import { useApprovePlan, useCancelPlan } from "../chairMutations.ts";
 import { useReducedMotion } from "../lib/hooks.ts";
 import { cx, errorText } from "../lib/meta.ts";
@@ -102,8 +102,7 @@ function TaskView({
 
 function TaskHeader({ table, task: t, onOverview, onDetails }: { table: TableInfo; task: TaskInfo; onOverview: () => void; onDetails: () => void }) {
   const stop = useStopTask(table, t.id);
-  const automatic = t.seat ? SEAT_INFO[t.seat].mode === "automatic" : false;
-  const canStop = (t.running && automatic) || t.state === "checking";
+  const canStop = t.running || t.state === "checking";
   const round = !["todo", "done"].includes(t.state) ? roundText(t.round, table.maxRounds) : null;
   return (
     <header className="flex flex-wrap items-start gap-x-4 gap-y-2">

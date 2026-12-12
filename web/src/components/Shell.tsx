@@ -31,13 +31,13 @@ export function ThemeButton() {
   );
 }
 
-/** A round table seen from above: one ring, five seats in their colours. */
+/** A round table seen from above: one ring, three seats in their colours. */
 export function Mark() {
-  const colors = ["var(--seat-claude)", "var(--seat-agy)", "var(--seat-agy-app)", "var(--seat-gemini-app)", "var(--seat-chatgpt)"];
+  const colors = ["var(--seat-claude)", "var(--seat-agy)", "var(--seat-codex)"];
   return (
     <svg width="22" height="22" viewBox="0 0 24 24" aria-hidden="true">
       <circle cx="12" cy="12" r="7.5" fill="none" stroke="currentColor" strokeWidth="1.8" />
-      {[0, 72, 144, 216, 288].map((deg, i) => {
+      {[0, 120, 240].map((deg, i) => {
         const r = (deg - 90) * (Math.PI / 180);
         return <circle key={deg} cx={12 + Math.cos(r) * 10.2} cy={12 + Math.sin(r) * 10.2} r="1.7" fill={colors[i]} />;
       })}

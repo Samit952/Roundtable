@@ -52,6 +52,9 @@ function callLog(dir: string, n: number): { args: string[]; input: string; cwd: 
 const runs = new RunManager(db, bus, {
   dataDir,
   findClaude: () => ({ file: process.execPath, prefixArgs: [path.join(fixtures, "fake-claude.mjs"), path.join(fixtures, "claude-add-line.jsonl"), "replay"] }),
+  // Never the real programs: a test must not spend anyone's usage.
+  findAgy: () => null,
+  findCodex: () => null,
   publishDelayMs: 5,
 });
 const chair = new Chair(db, bus, {
@@ -119,7 +122,7 @@ const footerPlan = {
       key: "t2",
       title: "Draft three caption ideas",
       details: "Write three short caption ideas for tonight's reel.",
-      seat: "gemini-app",
+      seat: "agy",
       why_this_seat: "Writing and ideas",
       acceptance: ["Three captions", "Each under 150 characters"],
       depends_on: [],
@@ -146,7 +149,7 @@ describe("the Chair plans a goal", { timeout: 30_000 }, () => {
     off();
 
     expect(plan).toMatchObject({ kind: "goal", status: "ready", goal, seat: "claude", model: "haiku" });
-    expect(plan.kind === "goal" && plan.draft?.tasks.map((t) => t.seat)).toEqual(["claude", "gemini-app"]);
+    expect(plan.kind === "goal" && plan.draft?.tasks.map((t) => t.seat)).toEqual(["claude", "agy"]);
     expect(seen).toContainEqual({ type: "chat", tableId });
 
     // The command line holds only fixed flags; the goal went on stdin.
@@ -175,16 +178,17 @@ describe("the Chair plans a goal", { timeout: 30_000 }, () => {
     const [code, captions] = approved.json.tasks as [TaskInfo, TaskInfo];
     expect(code).toMatchObject({ title: "Add an Instagram link to the footer", seat: "claude", whyThisSeat: "It's a website code change", planId: plan.id, chairFills: false });
     expect(code.acceptance).toEqual(["The footer shows an Instagram link", "It opens in a new tab"]);
-    expect(captions).toMatchObject({ seat: "gemini-app", queued: true, state: "todo" });
+    expect(captions).toMatchObject({ seat: "agy", queued: true, state: "todo" });
 
     // A double click or a second tab can't make them twice.
     expect((await call("POST", `/plans/${plan.id}/approve`)).status).toBe(409);
     expect(listTasks(db, tableId)).toHaveLength(2);
 
-    // The dispatcher starts the Claude Code task; the Gemini app task waits in To do.
+    // The dispatcher starts both: each seat takes its own task. (No real agy here, so that one fails to start.)
     await waitFor(() => getTask(db, code.id)?.state === "needs_you");
     expect(getTask(db, code.id)).toMatchObject({ queued: false, running: false });
-    expect(getTask(db, captions.id)).toMatchObject({ state: "todo", queued: true });
+    await waitFor(() => getTask(db, captions.id)?.state === "failed");
+    expect(getTask(db, captions.id)).toMatchObject({ queued: false });
     const chat = await call<ChatResponse>("GET", `/chat?tableId=${tableId}`);
     expect(chat.json.messages.at(-1)?.text).toMatch(new RegExp(`^Approved\\. Added #${code.id} and #${captions.id}\\.`));
     await settle();
@@ -287,8 +291,10 @@ describe("the chat bar and one-line tasks", { timeout: 30_000 }, () => {
   });
 
   it("explains bad messages and seats that are off", async () => {
-    expect((await call<{ error: string }>("POST", "/chat", { tableId, text: "@codex hi" })).json.error).toMatch(/No seat called @codex/);
-    expect((await call<{ error: string }>("POST", "/chat", { tableId, text: "@chatgpt hi" })).json.error).toMatch(/ChatGPT is turned off/);
+    expect((await call<{ error: string }>("POST", "/chat", { tableId, text: "@bard hi" })).json.error).toMatch(/No seat called @bard/);
+    await call("PATCH", `/tables/${tableId}`, { seats: [{ seat: "codex", role: "", enabled: false }] });
+    expect((await call<{ error: string }>("POST", "/chat", { tableId, text: "@codex hi" })).json.error).toMatch(/Codex CLI is turned off/);
+    await call("PATCH", `/tables/${tableId}`, { seats: [{ seat: "codex", role: "", enabled: true }] });
     expect((await call("POST", "/chat", { tableId, text: "  " })).status).toBe(400);
   });
 
@@ -298,7 +304,7 @@ describe("the chat bar and one-line tasks", { timeout: 30_000 }, () => {
       {
         result: JSON.stringify({
           summary: "Filled in one task.",
-          tasks: [{ id: one.id, title: "Write captions for tonight's reel", details: "Three short options.", seat: "gemini-app", why_this_seat: "Writing", acceptance: ["Three options"] }],
+          tasks: [{ id: one.id, title: "Write captions for tonight's reel", details: "Three short options.", seat: "agy", why_this_seat: "Writing", acceptance: ["Three options"] }],
         }),
       },
     ]);
@@ -313,7 +319,7 @@ describe("the chat bar and one-line tasks", { timeout: 30_000 }, () => {
     expect(getTask(db, one.id)?.chairFills).toBe(true);
 
     const approved = await call<ApprovePlanResponse>("POST", `/plans/${plan.id}/approve`);
-    expect(approved.json.tasks[0]).toMatchObject({ id: one.id, title: "Write captions for tonight's reel", seat: "gemini-app", chairFills: false, acceptance: ["Three options"] });
+    expect(approved.json.tasks[0]).toMatchObject({ id: one.id, title: "Write captions for tonight's reel", seat: "agy", chairFills: false, acceptance: ["Three options"] });
   });
 
   it("refuses to plan when the Antigravity CLI is the Chair (until Step 6)", async () => {

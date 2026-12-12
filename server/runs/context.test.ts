@@ -57,12 +57,12 @@ describe("contextMarkdown", () => {
       busy: [
         { id: 2, title: "Footer", seat: "claude", branch: "rt/2-footer", files: ["a.ts", "b.ts"], moreFiles: 3 },
         { id: 3, title: "Reel", seat: "agy", branch: "rt/3-reel", files: [] },
-        { id: 4, title: "Captions", seat: "gemini-app", branch: "rt/4-captions" },
+        { id: 4, title: "Captions", seat: "agy", branch: "rt/4-captions" },
       ],
     });
     expect(md).toContain("  Changing: `a.ts`, `b.ts`, and 3 more");
     expect(md).toContain("  Not changing any files yet.");
-    expect(md).toContain('Gemini app: task 4, "Captions" on `rt/4-captions`\n\n');
+    expect(md).toContain('Antigravity CLI: task 4, "Captions" on `rt/4-captions`\n\n');
     expect(md).toContain("Stay out of the files above");
   });
 });
@@ -88,8 +88,8 @@ describe("touchedFiles and buildContext", () => {
     setTaskWorktree(db, busy.id, wt, "rt/2-footer");
     const run = createRun(db, { taskId: busy.id, seat: "claude", round: 1 });
     setRunWorktree(db, run.id, { path: wt, branch: "rt/2-footer", baseSha: base });
-    // A handoff in Working edits nothing, so no files are listed for it.
-    const chat = createTask(db, { tableId, title: "Captions", details: "", seat: "gemini-app", acceptance: [], dependsOn: [] });
+    // Another seat in Working on its own branch: its files are listed too.
+    const chat = createTask(db, { tableId, title: "Captions", details: "", seat: "agy", acceptance: [], dependsOn: [] });
     db.prepare("UPDATE tasks SET state = 'working' WHERE id = ?").run(chat.id);
     setTaskWorktree(db, chat.id, wt, "rt/9-captions");
     addNote(db, { tableId, taskId: busy.id, seat: "claude", text: "Moved the footer into index.html." });
@@ -97,7 +97,7 @@ describe("touchedFiles and buildContext", () => {
     const me = createTask(db, { tableId, title: "Reel", details: "", seat: "agy", acceptance: [], dependsOn: [] });
     const md = await buildContext(db, tableId, me.id);
     expect(md).toContain(`Claude Code: task ${busy.id}, "Footer" on \`rt/2-footer\`\n  Changing: \`README.md\`, \`css/new style.css\`, \`index.html\``);
-    expect(md).toMatch(new RegExp(`Gemini app: task ${chat.id}, "Captions" on \`rt/9-captions\`\\n(?! {2}Changing)`));
+    expect(md).toContain(`Antigravity CLI: task ${chat.id}, "Captions" on \`rt/9-captions\`\n  Changing:`);
     expect(md).toContain("Moved the footer into index.html.");
     expect(md).not.toContain('"Reel"');
   });

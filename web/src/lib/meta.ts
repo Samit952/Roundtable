@@ -1,18 +1,14 @@
 // Seat colours and task-state icons for the table screen (from prototype/src/lib/meta.ts).
 import { CheckCircle2, CircleDashed, CircleDot, GitPullRequestArrow, Hand, Hourglass, ScanSearch, XCircle, type LucideIcon } from "lucide-react";
-import { SEAT_INFO, STATE_LABELS, type SeatId, type SeatMode, type TaskState } from "../../../shared/types.ts";
+import { STATE_LABELS, seatLabel, type AnySeatId, type SeatId, type TaskState } from "../../../shared/types.ts";
 
-export const seatColor = (seat: SeatId | null): string => (seat ? `var(--seat-${seat})` : "var(--ink-3)");
+export const seatColor = (seat: AnySeatId | null): string => (seat ? `var(--seat-${seat})` : "var(--ink-3)");
 
 export const seatMention: Record<SeatId, string> = {
   claude: "@claude",
   agy: "@agy",
-  "agy-app": "@agy-app",
-  "gemini-app": "@gemini",
-  chatgpt: "@chatgpt",
+  codex: "@codex",
 };
-
-export const modeLabel: Record<SeatMode, string> = { automatic: "Automatic", "hands-on": "Hands-on", handoff: "Handoff" };
 
 /** The left column's group order (A6, as in the prototype): what needs you first. */
 export const stateOrder: TaskState[] = ["needs_you", "working", "checking", "review", "failed", "waiting_for_limit", "todo", "done"];
@@ -42,8 +38,8 @@ export function cx(...parts: (string | false | null | undefined)[]): string {
   return parts.filter(Boolean).join(" ");
 }
 
-export function seatName(seat: SeatId | null): string {
-  return seat ? SEAT_INFO[seat].name : "Chair picks";
+export function seatName(seat: AnySeatId | null): string {
+  return seat ? seatLabel(seat) : "Chair picks";
 }
 
 /** "#48" from a GitHub pull request URL, or null. */

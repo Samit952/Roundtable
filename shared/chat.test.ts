@@ -14,9 +14,9 @@ describe("one-line tasks", () => {
   it("keeps the full text as details only when the title shortened it", () => {
     expect(quickDraft("fix the footer", null)).toMatchObject({ title: "Fix the footer", details: "" });
     expect(quickDraft("Fix the footer", null)).toMatchObject({ title: "Fix the footer", details: "", chairFills: true, seat: null });
-    const long = quickDraft("Write three caption ideas for tonight's reel about the new footer", "gemini-app");
+    const long = quickDraft("Write three caption ideas for tonight's reel about the new footer", "agy");
     expect(long.details).toBe("Write three caption ideas for tonight's reel about the new footer");
-    expect(long.seat).toBe("gemini-app");
+    expect(long.seat).toBe("agy");
     // "@seat ..." skips the Chair, so the task isn't tagged for it.
     expect(long.chairFills).toBe(false);
   });
@@ -31,6 +31,9 @@ describe("one-line tasks", () => {
   it("explains a bad message instead of guessing", () => {
     expect(parseChat("   ").ok).toBe(false);
     expect(parseChat("@claude")).toEqual({ ok: false, error: "Say what @claude should do." });
-    expect(parseChat("@codex do it")).toEqual({ ok: false, error: "No seat called @codex. Try @claude, @agy, @gemini or @chatgpt." });
+    expect(parseChat("@bard do it")).toEqual({ ok: false, error: "No seat called @bard. Try @claude, @agy or @codex." });
+    // The retired seats' names still reach a seat that does their job.
+    expect(parseChat("@gemini find sources")).toMatchObject({ ok: true, seat: "agy" });
+    expect(parseChat("@chatgpt fix it")).toMatchObject({ ok: true, seat: "codex" });
   });
 });

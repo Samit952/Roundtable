@@ -19,7 +19,7 @@ describe("runs today", () => {
     const counts = runsToday(db, now);
     expect(counts.agy).toBe(2);
     expect(counts.claude).toBe(1);
-    expect(counts["gemini-app"]).toBe(0);
+    expect(counts.codex).toBe(0);
     db.close();
   });
 });

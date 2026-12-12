@@ -114,7 +114,7 @@ export function useUpdateTask(table: TableInfo, taskId: number) {
   });
 }
 
-/** Starts a run, or a handoff for a seat the user carries work to. `seat` picks one for a task that has none. */
+/** Starts a run. `seat` picks one for a task that has none. */
 export function useStartTask(table: TableInfo, taskId: number) {
   const qc = useQueryClient();
   const key = keys.tasks(table.id);
