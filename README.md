@@ -88,7 +88,7 @@ Open them with the gear in the top bar.
 - **Usage:** alert levels, what happens when a seat runs out, and an optional usage bridge that shows Claude Code's usage between runs.
 - **Phone notifications:** scan the QR code with the ntfy app and pick which events you want.
 - **GitHub Issues:** turn sync on per table. Add the label `seat:claude`, `seat:agy` or `seat:codex` to an issue to pick its seat.
-- **Power:** keeps the computer awake while seats are working. To keep working with the lid closed, set **Control Panel > Power Options > Choose what closing the lid does > Plugged in** to **Do nothing**.
+- **Sleep and wake:** "Keep awake while working" keeps the computer awake while seats work. To keep working with the lid closed, set **Control Panel > Power Options > Choose what closing the lid does > Plugged in** to **Do nothing**.
 
 Shortcuts: **N** new task, **/** chat, **?** help (where you can also take the tour again).
 
