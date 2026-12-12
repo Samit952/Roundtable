@@ -16,6 +16,7 @@ Guidance for Claude Code (and other AI assistants) working in this repo.
 ## Commands (once Step 1 exists)
 - `npm.cmd install`, `npm.cmd run dev` (dev server + web), `npm.cmd start` (build + serve, opens the browser)
 - `npm.cmd run check`: typecheck + lint + tests. Run it before every commit.
+- `npm.cmd run prototype`: the clickable UI mockup in `prototype/` (its own package, fake data, no server). First time: `npm.cmd --prefix prototype install`. It's the design target for `web/`; don't change its design without being asked.
 
 ## Rules
 - TypeScript strict. Types shared by server and web live in `shared/types.ts`.
