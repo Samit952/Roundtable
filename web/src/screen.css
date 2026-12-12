@@ -296,30 +296,6 @@
   }
 }
 
-/* React Flow's own stylesheet is unlayered, so these overrides are too, one class more specific. */
-.flow .react-flow {
-  --xy-background-color: transparent;
-  --xy-background-pattern-color: var(--color-rule);
-  --xy-edge-stroke: var(--color-rule-2);
-  --xy-edge-stroke-selected: var(--color-accent);
-  --xy-edge-stroke-width: 1.5;
-  --xy-handle-background-color: var(--color-rule-2);
-  --xy-node-color: var(--color-ink);
-  --xy-selection-background-color: color-mix(in oklab, var(--color-accent) 12%, transparent);
-  --xy-selection-border: 1px dashed var(--color-accent);
-  color: var(--color-ink);
-}
-.flow .react-flow__handle { width: 6px; height: 6px; min-width: 0; min-height: 0; border: 0; background: var(--color-rule-2); }
-.flow .react-flow__node:focus-visible { outline: 2px solid var(--color-focus); outline-offset: 2px; border-radius: var(--radius-card); }
-.flow .react-flow__controls { box-shadow: none; border: var(--rule-hair) solid var(--color-rule-2); border-radius: var(--radius-pill); overflow: hidden; }
-.flow .react-flow__controls-button { width: 32px; height: 32px; padding: var(--space-xs); border: 0; border-bottom: var(--rule-hair) solid var(--color-rule); background: var(--color-paper-2); color: var(--color-ink); cursor: pointer; transition: background-color var(--dur-short) var(--ease-out); }
-.flow .react-flow__controls-button:last-child { border-bottom: 0; }
-.flow .react-flow__controls-button:hover { background: var(--color-paper); }
-.flow .react-flow__controls-button:focus-visible { outline: 2px solid var(--color-focus); outline-offset: -2px; }
-.flow .react-flow__controls-button svg { fill: currentColor; max-width: 14px; max-height: 14px; }
-.flow .react-flow__arrowhead polyline { stroke: var(--color-rule-2); fill: var(--color-rule-2); }
-.flow .react-flow__edge.flow-edge--preview path { stroke: color-mix(in oklab, var(--color-accent) 60%, var(--color-rule)); stroke-dasharray: 5 4; }
-
 /* The check loop (Step 9) */
 @layer components {
   .check-settings { display: grid; gap: var(--space-sm); }

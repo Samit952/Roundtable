@@ -1,10 +1,16 @@
 // A tiny history-API router: "/" is the welcome page, "/table/:id" a table.
-// On a table, ?task=<id> opens that task's drawer, ?task=new the new-task form,
-// and ?plan=<id> the Chair's plan for review and editing.
+// On a table, ?task=<id> picks a task (the middle shows it), &tab=<tab> opens its
+// details drawer on that tab, ?task=new opens the new-task dialog, and ?plan=<id>
+// opens the Chair's plan for review and editing.
 import { useEffect, useState } from "react";
 
-export type DrawerRoute = number | "new" | null;
-export type Route = { page: "welcome" } | { page: "table"; id: number; task: DrawerRoute; plan: number | null };
+export const DRAWER_TABS = ["overview", "log", "changes", "checks"] as const;
+export type DrawerTab = (typeof DRAWER_TABS)[number];
+
+export type TaskRoute = number | "new" | null;
+export type Route =
+  | { page: "welcome" }
+  | { page: "table"; id: number; task: TaskRoute; tab: DrawerTab | null; plan: number | null };
 
 export function parseRoute(pathname: string, search = ""): Route {
   const m = /^\/table\/(\d+)\/?$/.exec(pathname);
@@ -12,16 +18,19 @@ export function parseRoute(pathname: string, search = ""): Route {
   const query = new URLSearchParams(search);
   const task = query.get("task");
   const plan = query.get("plan");
-  const drawer: DrawerRoute = task === "new" ? "new" : task && /^\d+$/.test(task) ? Number(task) : null;
-  return { page: "table", id: Number(m[1]), task: drawer, plan: drawer === null && plan && /^\d+$/.test(plan) ? Number(plan) : null };
+  const tabText = query.get("tab");
+  const picked: TaskRoute = task === "new" ? "new" : task && /^\d+$/.test(task) ? Number(task) : null;
+  const tab = typeof picked === "number" && (DRAWER_TABS as readonly string[]).includes(tabText ?? "") ? (tabText as DrawerTab) : null;
+  return { page: "table", id: Number(m[1]), task: picked, tab, plan: picked === null && plan && /^\d+$/.test(plan) ? Number(plan) : null };
 }
 
 export function planUrl(tableId: number, planId: number): string {
   return `/table/${tableId}?plan=${planId}`;
 }
 
-export function tableUrl(id: number, task: DrawerRoute = null): string {
-  return task === null ? `/table/${id}` : `/table/${id}?task=${task}`;
+export function tableUrl(id: number, task: TaskRoute = null, tab: DrawerTab | null = null): string {
+  if (task === null) return `/table/${id}`;
+  return tab && task !== "new" ? `/table/${id}?task=${task}&tab=${tab}` : `/table/${id}?task=${task}`;
 }
 
 /** `replace` swaps the history entry instead of adding one, and keeps the scroll position. */
