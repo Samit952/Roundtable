@@ -2,6 +2,7 @@
 // spending any usage. Usage: node fake-claude.mjs <fixture.jsonl> <mode> ...claude args
 //   replay  append a line to README.md, print the recorded output, exit 0
 //   quiet   the same, but the reply has no "For the team" block
+//   wait    the same, but the reply sets README.md aside in a "Waiting on files" block
 //   hang    print the first recorded line, then wait to be killed
 //   busy    print the first two lines (a tool call starts), then wait to be killed
 //   fail    print the first line and an error result, exit 1
@@ -18,10 +19,16 @@ writeFileSync(
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
-if (mode === "replay" || mode === "quiet") {
+if (mode === "replay" || mode === "quiet" || mode === "wait") {
   appendFileSync("README.md", "Hello from Roundtable.\n");
   for (const line of lines) {
-    process.stdout.write(`${mode === "quiet" ? line.replaceAll("For the team", "Wrap-up") : line}\n`);
+    const out =
+      mode === "quiet"
+        ? line.replaceAll("For the team", "Wrap-up")
+        : mode === "wait"
+          ? line.replaceAll("## For the team", "## Waiting on files\\n- `README.md`: add the hello line under the heading\\n\\n## For the team")
+          : line;
+    process.stdout.write(`${out}\n`);
     await sleep(2);
   }
   process.stderr.write("a harmless warning on stderr\n");

@@ -77,9 +77,11 @@ async function fakeGh(args: string[]): Promise<RunResult> {
   return { code: 1, stdout: "", stderr: "unknown", timedOut: false };
 }
 
+/** How the fake Claude Code seat behaves: "replay", or "wait" (sets README.md aside). */
+let claudeMode = "replay";
 const runs = new RunManager(db, bus, {
   dataDir,
-  findClaude: () => ({ file: process.execPath, prefixArgs: [path.join(fixtures, "fake-claude.mjs"), path.join(fixtures, "claude-add-line.jsonl"), "replay"] }),
+  findClaude: () => ({ file: process.execPath, prefixArgs: [path.join(fixtures, "fake-claude.mjs"), path.join(fixtures, "claude-add-line.jsonl"), claudeMode] }),
   // Never the real programs: a test must not spend anyone's usage.
   findAgy: () => null,
   findCodex: () => null,
@@ -363,6 +365,33 @@ describe("the check loop", () => {
     const tries = db.prepare("SELECT COUNT(*) AS n FROM checks WHERE task_id = ? AND feedback LIKE 'GitHub says%'").get(task.id) as { n: number };
     expect(tries.n).toBe(0);
     db.prepare("UPDATE tasks SET state = 'done' WHERE id = ?").run(after.id);
+  });
+
+  it("a seat that needs a file another task is changing waits for that task's merge, then picks up again", async () => {
+    db.prepare("UPDATE tasks SET state = 'done' WHERE state != 'done'").run();
+    updateTable(db, tableId, { checkCommand: null, checker: "chair", maxRounds: 5, autoMerge: false });
+    answers([verdict({ pass: true, problems: [], feedback_for_seat: "" })]);
+    const owner = newTask("Owns README");
+    runs.start(owner.id);
+    expect((await settle(owner.id)).state).toBe("review");
+
+    claudeMode = "wait";
+    const waiter = newTask("Needs README");
+    runs.start(waiter.id);
+    const waiting = await settle(waiter.id);
+    claudeMode = "replay";
+    expect(waiting).toMatchObject({ state: "todo", queued: false, dependsOn: [owner.id], round: 2 });
+    expect(logText(waiting.runId ?? 0)).toMatch(new RegExp(`Waiting for task ${owner.id} to be merged before changing README\\.md`));
+    expect(checks.checks(waiter.id)[0]?.pass).toBe(false);
+
+    // The owner merges: the waiter gets the base merged in and is queued, with what it set aside in TASK.md's feedback.
+    db.prepare("UPDATE tasks SET state = 'done' WHERE id = ?").run(owner.id);
+    await checks.tick();
+    const released = getTask(db, waiter.id);
+    expect(released).toMatchObject({ state: "todo", queued: true });
+    expect(logText(released?.runId ?? 0)).toMatch(/What it waited for is merged\. Merged main into the branch/);
+    expect(checks.checks(waiter.id)[0]?.feedback).toMatch(new RegExp(`Task ${owner.id} is merged now[\\s\\S]*- README\\.md: add the hello line`));
+    db.prepare("UPDATE tasks SET state = 'done', queued = 0 WHERE id = ?").run(waiter.id);
   });
 
   it("two looks at the same time make one round of GitHub calls", async () => {
