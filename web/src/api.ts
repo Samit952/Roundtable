@@ -7,6 +7,8 @@ import type {
   UpdateUsageSettingsRequest,
   UsageAlert,
   UsageBridgeInfo,
+  NotifySettings,
+  UpdateNotifySettingsRequest,
   UsageSettings,
   ApprovePlanResponse,
   ChatReply,
@@ -106,6 +108,9 @@ export const api = {
   waitForLimit: (taskId: number) => request<TaskInfo>("POST", `/tasks/${taskId}/wait`),
   usageBridge: () => request<UsageBridgeInfo>("GET", "/usage/bridge"),
   setUsageBridge: (on: boolean) => request<UsageBridgeInfo>(on ? "POST" : "DELETE", "/usage/bridge"),
+  notify: () => request<NotifySettings>("GET", "/notify"),
+  saveNotify: (body: UpdateNotifySettingsRequest) => request<NotifySettings>("PUT", "/notify", body),
+  testNotify: () => request<NotifySettings>("POST", "/notify/test"),
   /** Ask GitHub about the PRs in Review now (merged ones move to Done). */
   refreshPrs: () => request<{ merged: number }>("POST", "/prs/refresh"),
   chat: (tableId: number) => request<ChatResponse>("GET", `/chat?tableId=${tableId}`),

@@ -11,6 +11,7 @@ import { Dispatcher } from "./chair/dispatcher.js";
 import { UsageService } from "./usage/service.js";
 import { LimitService } from "./usage/limits.js";
 import { ClaudeBridge } from "./usage/claude-bridge.js";
+import { Notifier } from "./notify/notifier.js";
 import { dataDir, packageVersion, webDistDir } from "./paths.js";
 import { allowedHosts, generateToken } from "./security.js";
 import { openBrowser } from "./system/open-browser.js";
@@ -45,6 +46,9 @@ void usage.refreshAgy(true);
 const limits = new LimitService(db, bus, usage);
 runs.setLimitHook((taskId, seat, text) => limits.runFailed(taskId, seat, text));
 const starter = makeStarter(runs, checks, limits);
+// Phone notifications (A11): task moves and usage alerts, each event can be turned off.
+const notifier = new Notifier({ db, bus });
+limits.onAlert((alert) => notifier.alert(alert));
 checks.attach(starter);
 checks.watch();
 const chair = new Chair(db, bus, { dataDir: dataDir(), usage });
@@ -64,6 +68,7 @@ const app = createApp({
   usage,
   limits,
   bridge,
+  notifier,
   webDist: dev ? undefined : webDistDir,
 });
 
@@ -73,6 +78,7 @@ const server = serve({ fetch: app.fetch, hostname: HOST, port }, () => {
   console.log(`Database: ${dbFile}`);
   if (interrupted > 0) console.log(`${interrupted} run(s) were cut off when Roundtable last stopped. Their tasks are in Failed; start them again.`);
   if (stuckChecks > 0) console.log(`${stuckChecks} task(s) were cut off while being checked. They wait in Needs you.`);
+  notifier.start();
   limits.tick();
   limits.watch();
   const started = dispatcher.tickAll();
@@ -95,6 +101,7 @@ server.on("error", (err: NodeJS.ErrnoException) => {
 function shutdown(): void {
   dispatcher.stop();
   limits.stop();
+  notifier.stop();
   checks.shutdown();
   chair.shutdown();
   runs.shutdown();

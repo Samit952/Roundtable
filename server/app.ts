@@ -11,6 +11,8 @@ import { notesApi } from "./api/notes.js";
 import { runsApi } from "./api/runs.js";
 import { tasksApi } from "./api/tasks.js";
 import { usageApi } from "./api/usage.js";
+import { notifyApi } from "./api/notify.js";
+import { Notifier } from "./notify/notifier.js";
 import { EventBus } from "./events.js";
 import { dataDir } from "./paths.js";
 import { RunError, RunManager } from "./runs/manager.js";
@@ -42,6 +44,8 @@ export type AppOptions = {
   limits?: LimitService;
   /** The opt-in Claude Code usage bridge. Omitted: its routes answer 404. */
   bridge?: ClaudeBridge;
+  /** Phone notifications (A11). Made when omitted (not listening, so it sends nothing but tests). */
+  notifier?: Notifier;
   /** Plans with the Chair. Made from the bus when omitted. */
   chair?: Chair;
   /** The check loop (Step 9). Without it, finished runs wait in Needs you and approve/feedback answer 400. */
@@ -114,6 +118,7 @@ export function createApp(opts: AppOptions): Hono {
   api.route("/", notesApi(opts.db, bus));
   api.route("/", chatApi(opts.db, chair));
   api.route("/", usageApi({ db: opts.db, usage, limits, bridge: opts.bridge ?? null }));
+  api.route("/", notifyApi({ db: opts.db, notifier: opts.notifier ?? new Notifier({ db: opts.db, bus }) }));
   api.all("*", (c) => c.json({ error: "Not found" }, 404));
   app.route("/api", api);
 
