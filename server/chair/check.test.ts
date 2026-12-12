@@ -20,6 +20,7 @@ import { makeStarter } from "../runs/starter.js";
 import { TOKEN_HEADER, allowedHosts, generateToken } from "../security.js";
 import type { RunResult } from "../system/which.js";
 import { CheckLoop, prBody } from "./check.js";
+import { checkPrompt } from "./prompts.js";
 import { readCheckAnswer } from "./schemas.js";
 import { claudeChairCall } from "./runner.js";
 
@@ -369,6 +370,13 @@ describe("the check loop", () => {
 });
 
 describe("check helpers", () => {
+  it("with no check command, tells the Chair not to fail work only because test results can't be shown", () => {
+    const table = { maxRounds: 3 } as Parameters<typeof checkPrompt>[0]["table"];
+    const task = { id: 1, title: "T", details: "", acceptance: ["ruff and pytest pass"] } as unknown as TaskInfo;
+    const text = checkPrompt({ table, task, round: 1, seat: "claude", summary: null, command: null, diff: { stat: "", patch: "", truncated: false } });
+    expect(text).toContain("Don't fail the work only because a test or lint result can't be shown");
+  });
+
   it("reads the Chair's verdict, and a fail must say what to fix", () => {
     expect(readCheckAnswer('{"pass":true,"problems":[],"feedback_for_seat":""}')).toEqual({ ok: true, value: { pass: true, problems: [], feedback_for_seat: "" } });
     expect(readCheckAnswer('{"pass":false}').ok).toBe(false);
