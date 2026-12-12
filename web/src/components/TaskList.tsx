@@ -1,35 +1,13 @@
-import { SEAT_INFO, STATE_LABELS, STATE_ORDER, type TableInfo, type TaskInfo } from "../../../shared/types.ts";
+// Left column (A6): tasks grouped by state, in the prototype's look
+// (prototype/src/components/TaskList.tsx), backed by the real task list.
+import { useMemo, useRef, useState, type KeyboardEvent } from "react";
+import { ChevronRight, GitPullRequest, Plus, Sparkles } from "lucide-react";
+import { SEAT_INFO, type TableInfo, type TaskInfo } from "../../../shared/types.ts";
 import { useChat, useFill } from "../chairMutations.ts";
-import { isPending, useStartTask } from "../taskMutations.ts";
-import { ChairFillsTag, SeatBadge, queuedText, waitingOnYou } from "./bits.tsx";
-
-/**
- * Start, right on the card, for a To do task with an automatic seat. A task with
- * no seat yet (a one-line task the Chair would fill in) starts with Claude Code.
- */
-function CardStart({ table, task }: { table: TableInfo; task: TaskInfo }) {
-  const start = useStartTask(table, task.id);
-  const label = task.seat === null ? "Start with Claude Code" : "Start";
-  return (
-    <div className="task-card__start">
-      <button
-        type="button"
-        className="btn btn--small"
-        disabled={start.isPending}
-        aria-label={`${label}: ${task.title}`}
-        aria-describedby={start.error ? `card-start-error-${task.id}` : undefined}
-        onClick={() => start.mutate(task.seat === null ? { seat: "claude" } : undefined)}
-      >
-        {start.isPending ? "Starting" : label}
-      </button>
-      {start.error && (
-        <span id={`card-start-error-${task.id}`} className="inline-error" role="alert">
-          {start.error.message}
-        </span>
-      )}
-    </div>
-  );
-}
+import { cx, errorText, prNumber, stateMeta, stateOrder, toneText } from "../lib/meta.ts";
+import { isPending } from "../taskMutations.ts";
+import { roundText } from "./bits.tsx";
+import { Button, Kbd, SeatBadge } from "./ui.tsx";
 
 /** One-line tasks the Chair hasn't been asked about yet: offer to fill them all in at once. */
 function FillBar({ tableId, tasks }: { tableId: number; tasks: TaskInfo[] }) {
@@ -44,20 +22,26 @@ function FillBar({ tableId, tasks }: { tableId: number; tasks: TaskInfo[] }) {
   const waiting = tasks.filter((t) => t.chairFills && t.state === "todo" && !t.running && !isPending(t) && !asked.has(t.id));
   if (waiting.length === 0 || !chat.data) return null;
   return (
-    <div className="fill-bar">
-      <p>
-        {waiting.length === 1 ? "1 one-line task waits" : `${waiting.length} one-line tasks wait`} for the Chair to fill in the details.
-      </p>
-      <span className="action-slot">
-        <button type="button" className="btn btn--small" disabled={fill.isPending} aria-busy={fill.isPending ? "true" : undefined} onClick={() => fill.mutate(waiting.map((t) => t.id))}>
-          {fill.isPending ? "Asking" : "Fill them in"}
+    <div className="mx-3 mb-2 rounded-md border border-dashed border-line-strong px-3 py-2 text-sm">
+      <div className="flex items-center justify-between gap-2">
+        <span className="text-ink-2">
+          {waiting.length} one-line task{waiting.length > 1 ? "s" : ""} for the Chair
+        </span>
+        <button
+          type="button"
+          className="inline-flex shrink-0 items-center gap-1 rounded px-1.5 py-1 text-sm font-medium text-ink hover:bg-raised disabled:opacity-45"
+          disabled={fill.isPending}
+          aria-busy={fill.isPending ? "true" : undefined}
+          onClick={() => fill.mutate(waiting.map((t) => t.id))}
+        >
+          <Sparkles size={14} aria-hidden="true" /> {fill.isPending ? "Asking" : "Fill them in"}
         </button>
-        {fill.error && (
-          <span className="inline-error" role="alert">
-            {fill.error.message}
-          </span>
-        )}
-      </span>
+      </div>
+      {fill.error && (
+        <p className="mt-1 text-xs text-danger" role="alert">
+          {errorText(fill.error)}
+        </p>
+      )}
     </div>
   );
 }
@@ -72,88 +56,139 @@ type Props = {
 };
 
 export function TaskList({ table, tasks, error, selected, onSelect, onNew }: Props) {
+  const [doneOpen, setDoneOpen] = useState(false);
+  const listRef = useRef<HTMLDivElement>(null);
+  const groups = useMemo(() => stateOrder.map((s) => ({ state: s, tasks: (tasks ?? []).filter((t) => t.state === s) })).filter((g) => g.tasks.length), [tasks]);
+
+  // Up and Down move between cards, like a list.
+  const onKey = (e: KeyboardEvent) => {
+    if (e.key !== "ArrowDown" && e.key !== "ArrowUp") return;
+    const cards = [...(listRef.current?.querySelectorAll<HTMLButtonElement>("[data-card]") ?? [])];
+    const i = cards.indexOf(document.activeElement as HTMLButtonElement);
+    if (i < 0) return;
+    e.preventDefault();
+    cards[Math.max(0, Math.min(cards.length - 1, i + (e.key === "ArrowDown" ? 1 : -1)))]?.focus();
+  };
+
   return (
-    <section className="col col--tasks" aria-labelledby="tasks-head">
-      <div className="col__head">
-        <h2 id="tasks-head">Tasks</h2>
-        <button type="button" className="btn btn--primary btn--small" onClick={onNew}>
+    <section aria-label="Tasks" className="flex h-full flex-col">
+      <div className="flex items-center justify-between gap-2 px-4 pt-4 pb-3">
+        <h2 className="text-base font-semibold">Tasks</h2>
+        <Button size="sm" icon={<Plus size={15} />} onClick={onNew} disabled={!table} aria-keyshortcuts="n">
           New task
-        </button>
+          <Kbd>N</Kbd>
+        </Button>
       </div>
-      <div className="col__body">
+
+      {table && tasks && tasks.length > 0 && <FillBar tableId={table.id} tasks={tasks} />}
+
+      <div ref={listRef} onKeyDown={onKey} className="scroll-quiet flex-1 space-y-4 overflow-y-auto px-3 pb-6">
         {error && (
-          <div className="notice notice--error" role="alert">
-            <p>{error}</p>
-          </div>
+          <p className="rounded-md border border-[color-mix(in_oklab,var(--danger)_35%,transparent)] bg-danger-soft px-3 py-2.5 text-sm" role="alert">
+            {error}
+          </p>
         )}
         {!error && !tasks && (
-          <div className="task-groups" aria-busy="true">
+          <div className="space-y-1.5" aria-busy="true" aria-label="Loading tasks">
             {[0, 1, 2].map((i) => (
-              <span key={i} className="skeleton skeleton--card" />
+              <span key={i} className="anim-pulse block h-[72px] rounded-md bg-raised" />
             ))}
           </div>
         )}
         {tasks && tasks.length === 0 && (
-          <div className="empty">
-            <p>No tasks yet.</p>
-            <p className="empty__hint">Ask the Chair for something in the bar under the workflow, or use New task.</p>
+          <div className="px-1 pt-2 text-sm">
+            <p className="font-medium text-ink">No tasks yet.</p>
+            <p className="mt-1 text-ink-3">Ask the Chair for something in the bar below the workflow, or press New task.</p>
           </div>
         )}
-        {table && tasks && tasks.length > 0 && <FillBar tableId={table.id} tasks={tasks} />}
-        {tasks && tasks.length > 0 && (
-          <div className="task-groups">
-            {STATE_ORDER.map((state) => {
-              const group = tasks.filter((t) => t.state === state);
-              if (group.length === 0) return null;
-              return (
-                <section key={state} className="task-group" aria-label={`${STATE_LABELS[state]}, ${group.length}`}>
-                  <h3 className="task-group__head" data-state={state}>
-                    {STATE_LABELS[state]}
-                    <span className="task-group__count">{group.length}</span>
-                  </h3>
-                  <ul className="task-cards">
-                    {group.map((t) => (
-                      <li
-                        key={t.id}
-                        className="task-card"
-                        data-state={t.state}
-                        data-pending={isPending(t) ? "true" : undefined}
-                        aria-current={t.id === selected ? "true" : undefined}
-                      >
-                        {isPending(t) ? (
-                          <span className="task-card__open">
-                            <span className="task-card__id">Saving</span>
-                            <span className="task-card__title">{t.title}</span>
-                          </span>
-                        ) : (
-                          <button type="button" className="task-card__open" onClick={() => onSelect(t.id)}>
-                            <span className="task-card__id">#{t.id}</span>
-                            <span className="task-card__title">{t.title}</span>
-                          </button>
-                        )}
-                        <div className="task-card__meta">
-                          <SeatBadge seat={t.seat} />
-                          <ChairFillsTag task={t} />
-                          {t.prUrl && (
-                            <a className="task-card__pr" href={t.prUrl} target="_blank" rel="noreferrer">
-                              Pull request
-                            </a>
-                          )}
-                        </div>
-                        {t.whyThisSeat && <p className="task-card__why">{t.whyThisSeat}</p>}
-                        {waitingOnYou(t) && <p className="task-card__note">{waitingOnYou(t)}</p>}
-                        {queuedText(t, tasks) && <p className="task-card__queued">{queuedText(t, tasks)}</p>}
-                        {t.running && t.seat && <p className="task-card__running">{SEAT_INFO[t.seat].name} is working on it</p>}
-                        {table && t.state === "todo" && !t.running && !isPending(t) && <CardStart table={table} task={t} />}
+        {tasks &&
+          groups.map((g) => {
+            const m = stateMeta[g.state];
+            const Icon = m.icon;
+            const collapsible = g.state === "done";
+            const shown = !collapsible || doneOpen;
+            return (
+              <div key={g.state} role="group" aria-label={`${m.label}, ${g.tasks.length}`}>
+                <button
+                  type="button"
+                  disabled={!collapsible}
+                  aria-expanded={collapsible ? doneOpen : undefined}
+                  onClick={() => setDoneOpen((o) => !o)}
+                  className="mb-1.5 flex w-full items-center gap-1.5 rounded px-1 py-0.5 text-left text-xs font-semibold text-ink-3 disabled:cursor-default"
+                >
+                  <Icon size={13} className={toneText[m.tone]} aria-hidden="true" />
+                  <span className={g.state === "needs_you" ? "text-attention" : undefined}>{m.label}</span>
+                  <span className="tabular font-normal">{g.tasks.length}</span>
+                  {collapsible && <ChevronRight size={13} className={cx("ml-auto transition-transform", doneOpen && "rotate-90")} aria-hidden="true" />}
+                </button>
+                {shown && (
+                  <ul className="space-y-1.5">
+                    {g.tasks.map((t) => (
+                      <li key={t.id}>
+                        <TaskCard task={t} tasks={tasks} maxRounds={table?.maxRounds ?? 3} selected={t.id === selected} onSelect={() => onSelect(t.id)} />
                       </li>
                     ))}
                   </ul>
-                </section>
-              );
-            })}
-          </div>
-        )}
+                )}
+              </div>
+            );
+          })}
       </div>
     </section>
   );
+}
+
+function TaskCard({ task: t, tasks, maxRounds, selected, onSelect }: { task: TaskInfo; tasks: TaskInfo[]; maxRounds: number; selected: boolean; onSelect: () => void }) {
+  const pending = isPending(t);
+  const sub = subline(t, tasks);
+  const round = !["done", "todo"].includes(t.state) ? roundText(t.round, maxRounds) : null;
+  const pr = prNumber(t.prUrl);
+  return (
+    <button
+      type="button"
+      data-card
+      onClick={onSelect}
+      disabled={pending}
+      aria-current={selected ? "true" : undefined}
+      className={cx(
+        "group relative w-full rounded-md border px-3 py-2.5 text-left transition-[background-color,border-color,box-shadow] duration-150",
+        selected ? "border-line-strong bg-raised shadow-[var(--shadow)]" : "border-transparent hover:bg-raised/60",
+        t.state === "needs_you" && !selected && "border-[color-mix(in_oklab,var(--attention)_35%,transparent)]",
+        pending && "opacity-60",
+      )}
+    >
+      {selected && <span aria-hidden="true" className="absolute top-2.5 bottom-2.5 left-0 w-[3px] rounded-full" style={{ background: t.seat ? `var(--seat-${t.seat})` : "var(--ink-3)" }} />}
+      <div className="flex items-start gap-2">
+        <span className="tabular mt-px min-w-3.5 text-xs text-ink-3">{pending ? "…" : t.id}</span>
+        <span className="line-clamp-2 flex-1 text-sm font-medium text-ink">{t.title}</span>
+      </div>
+      <div className="mt-2 flex flex-wrap items-center gap-x-2 gap-y-1 pl-[22px]">
+        <SeatBadge seat={t.seat} />
+        {round && <span className="tabular text-xs text-ink-3">{round}</span>}
+        {pr !== null && (
+          <span className="inline-flex items-center gap-1 text-xs text-ink-2">
+            <GitPullRequest size={12} aria-hidden="true" />#{pr}
+          </span>
+        )}
+      </div>
+      {pending ? <div className="mt-1.5 pl-[22px] text-xs text-ink-3">Saving</div> : sub && <div className={cx("mt-1.5 pl-[22px] text-xs", sub.tone)}>{sub.text}</div>}
+    </button>
+  );
+}
+
+function subline(t: TaskInfo, all: TaskInfo[]): { text: string; tone: string } | null {
+  if (t.chairFills && t.state === "todo") return { text: "Chair will fill in the details", tone: "text-ink-3 italic" };
+  if (t.state === "working" && t.seat && SEAT_INFO[t.seat].mode === "handoff") return { text: "Waiting for you to paste the answer", tone: "text-attention" };
+  if (t.state === "working" && t.seat && SEAT_INFO[t.seat].mode === "hands-on") return { text: "Waiting for you in the Antigravity app", tone: "text-attention" };
+  if (t.state === "needs_you") return { text: t.round > 0 ? `The Chair wants your call on round ${t.round}` : "Waiting for your call", tone: "text-attention" };
+  if (t.state === "waiting_for_limit") return { text: "Waiting for the seat's limit to reset", tone: "text-ink-3" };
+  if (t.state === "review" && t.prUrl) return { text: "Ready to merge on GitHub", tone: "text-good" };
+  if (t.state === "review") return { text: "Passed. Mark it done when you're happy", tone: "text-good" };
+  if (t.state === "failed") return { text: "Failed. Open it to retry", tone: "text-danger" };
+  if (t.state === "todo" && t.dependsOn.length) {
+    const open = t.dependsOn.filter((d) => all.find((x) => x.id === d)?.state !== "done");
+    if (open.length) return { text: `Waits for ${open.map((d) => `#${d}`).join(", ")}`, tone: "text-ink-3" };
+  }
+  if (t.state === "todo" && t.queued) return { text: "Queued. Starts when the seat is free", tone: "text-ink-3" };
+  return null;
 }

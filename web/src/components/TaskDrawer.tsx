@@ -1,52 +1,32 @@
-// The task drawer: a side sheet over the right column. Shows one task, edits it,
-// moves it along the A7 states, deletes it, or makes a new one.
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+// The details drawer (prototype/src/components/TaskDrawer.tsx): a side sheet with
+// Overview (details, done-when, order, moves, edit, delete), Log (every run),
+// Changes (files and the pull request) and Checks (the Checker and every round).
+// The same sheet holds the Chair's plan editor.
+import { useMutation } from "@tanstack/react-query";
 import { useEffect, useRef, useState, type ReactNode } from "react";
-import {
-  SEAT_INFO,
-  STARTABLE_STATES,
-  STATE_LABELS,
-  TASK_TRANSITIONS,
-  type SeatId,
-  type TableInfo,
-  type TaskInfo,
-  type TaskState,
-} from "../../../shared/types.ts";
+import { ArrowUpRight, Check, X } from "lucide-react";
+import { STATE_LABELS, TASK_TRANSITIONS, type TableInfo, type TaskInfo } from "../../../shared/types.ts";
 import { api } from "../api.ts";
-import { keys } from "../useTableEvents.ts";
-import { useCreateTask, useStartTask, useStopTask, useUpdateTask } from "../taskMutations.ts";
-import { useChat, useFill } from "../chairMutations.ts";
-import { navigate, planUrl } from "../router.ts";
-import { ChairFillsTag, SeatBadge, StateChip, formatTime, queuedText, roundText, waitingOnYou } from "./bits.tsx";
-import { CheckHistory, CheckPanel } from "./Checks.tsx";
+import { cx, errorText, prNumber } from "../lib/meta.ts";
+import { DRAWER_TABS, type DrawerTab } from "../router.ts";
+import { useUpdateTask } from "../taskMutations.ts";
+import { formatTime, queuedText, roundText, waitingOnYou } from "./bits.tsx";
+import { CheckHistory } from "./Checks.tsx";
 import { RunHistory, useTaskRuns } from "./RunHistory.tsx";
-import { TaskForm, seatOptionText, type TaskDraft } from "./TaskForm.tsx";
+import { TaskForm, type TaskDraft } from "./TaskForm.tsx";
+import { Button, IconButton, InlineError, LinkButton, SeatBadge, StateBadge } from "./ui.tsx";
 
-type Props = {
-  table: TableInfo;
-  tasks: TaskInfo[];
-  /** A task id, or "new" for the new-task form. */
-  open: number | "new";
-  onClose: () => void;
-  onSelect: (id: number) => void;
-};
+const TAB_LABEL: Record<DrawerTab, string> = { overview: "Overview", log: "Log", changes: "Changes", checks: "Checks" };
 
-function message(err: unknown): string {
-  return err instanceof Error ? err.message : "Something went wrong";
-}
-
-/** The side sheet itself: focus moves in when it opens and back when it closes; Escape closes it. */
-export function DrawerShell({ heading, onClose, children }: { heading: string; onClose: () => void; children: ReactNode }) {
-  const ref = useRef<HTMLElement>(null);
-
+/** The side sheet: focus moves in when it opens and back when it closes; Escape closes it. */
+export function DrawerShell({ label, head, onClose, children }: { label: string; head: ReactNode; onClose: () => void; children: ReactNode }) {
+  const ref = useRef<HTMLDivElement>(null);
   // Read during the first render, before anything inside the drawer takes focus.
   const [before] = useState(() => document.activeElement as HTMLElement | null);
   useEffect(() => {
-    // A field inside may have focused itself already (the new-task box does).
     if (!ref.current?.contains(document.activeElement)) ref.current?.focus();
     return () => before?.focus?.();
   }, [before]);
-
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (e.key === "Escape" && !e.defaultPrevented) onClose();
@@ -56,87 +36,122 @@ export function DrawerShell({ heading, onClose, children }: { heading: string; o
   }, [onClose]);
 
   return (
-    <aside ref={ref} className="drawer" role="dialog" aria-modal="false" aria-labelledby="drawer-head" tabIndex={-1}>
-      <div className="drawer__head">
-        <h2 id="drawer-head">{heading}</h2>
-        <button type="button" className="btn btn--text" onClick={onClose}>
-          Close
-        </button>
+    <>
+      <div className="fixed inset-0 z-40 bg-scrim" onClick={onClose} aria-hidden="true" />
+      <div
+        ref={ref}
+        tabIndex={-1}
+        role="dialog"
+        aria-modal="true"
+        aria-label={label}
+        className="anim-slide-in fixed inset-y-0 right-0 z-50 flex w-full max-w-[460px] flex-col border-l border-line bg-surface shadow-[var(--shadow)] outline-none"
+      >
+        <div className="flex items-start gap-3 border-b border-line p-4">
+          <div className="flex-1">{head}</div>
+          <IconButton label="Close details" onClick={onClose}>
+            <X size={18} />
+          </IconButton>
+        </div>
+        {children}
       </div>
-      <div className="drawer__body">{children}</div>
-    </aside>
+    </>
   );
 }
 
-export function TaskDrawer({ table, tasks, open, onClose, onSelect }: Props) {
-  const task = open === "new" ? undefined : tasks.find((t) => t.id === open);
+type Props = {
+  table: TableInfo;
+  tasks: TaskInfo[];
+  taskId: number;
+  tab: DrawerTab;
+  onTab: (tab: DrawerTab) => void;
+  onClose: () => void;
+  onSelect: (id: number) => void;
+};
 
-  let body: ReactNode;
-  let heading: string;
-  if (open === "new") {
-    heading = "New task";
-    body = <NewTask table={table} tasks={tasks} onCreated={onSelect} onCancel={onClose} />;
-  } else if (!task) {
-    heading = "Task not found";
-    body = <p className="drawer__empty">This task was deleted, maybe in another tab.</p>;
-  } else {
-    heading = task.title;
-    body = <TaskView key={task.id} table={table} tasks={tasks} task={task} onClose={onClose} onSelect={onSelect} />;
+export function TaskDrawer({ table, tasks, taskId, tab, onTab, onClose, onSelect }: Props) {
+  const t = tasks.find((x) => x.id === taskId);
+  if (!t) {
+    return (
+      <DrawerShell label="Task not found" head={<h2 className="text-lg font-semibold">Task not found</h2>} onClose={onClose}>
+        <p className="p-4 text-sm text-ink-3">This task was deleted, maybe in another tab.</p>
+      </DrawerShell>
+    );
   }
-
   return (
-    <DrawerShell heading={heading} onClose={onClose}>
-      {body}
+    <DrawerShell
+      label={`Task ${t.id} details`}
+      onClose={onClose}
+      head={
+        <>
+          <div className="flex items-center gap-3 text-xs text-ink-3">
+            <span className="tabular">Task {t.id}</span>
+            <StateBadge state={t.state} />
+          </div>
+          <h2 className="mt-1 text-lg font-semibold">{t.title}</h2>
+          <div className="mt-1.5">
+            <SeatBadge seat={t.seat} />
+          </div>
+        </>
+      }
+    >
+      <div role="tablist" aria-label="Task details" className="flex gap-1 border-b border-line px-3">
+        {DRAWER_TABS.map((x) => (
+          <button
+            key={x}
+            type="button"
+            role="tab"
+            id={`tab-${x}`}
+            aria-selected={tab === x}
+            aria-controls="drawer-panel"
+            onClick={() => onTab(x)}
+            onKeyDown={(e) => {
+              const i = DRAWER_TABS.indexOf(tab);
+              const next = e.key === "ArrowRight" ? DRAWER_TABS[(i + 1) % DRAWER_TABS.length] : e.key === "ArrowLeft" ? DRAWER_TABS[(i + DRAWER_TABS.length - 1) % DRAWER_TABS.length] : undefined;
+              if (next) {
+                onTab(next);
+                requestAnimationFrame(() => document.getElementById(`tab-${next}`)?.focus());
+              }
+            }}
+            tabIndex={tab === x ? 0 : -1}
+            className={cx("relative h-10 px-2.5 text-sm font-medium transition-colors", tab === x ? "text-ink" : "text-ink-3 hover:text-ink-2")}
+          >
+            {TAB_LABEL[x]}
+            {tab === x && <span className="absolute inset-x-2 bottom-0 h-0.5 rounded-full bg-ink" aria-hidden="true" />}
+          </button>
+        ))}
+      </div>
+      <div id="drawer-panel" className="scroll-quiet flex-1 overflow-y-auto p-4" role="tabpanel" aria-labelledby={`tab-${tab}`}>
+        {tab === "overview" && <Overview key={t.id} table={table} tasks={tasks} task={t} onClose={onClose} onSelect={onSelect} />}
+        {tab === "log" && <RunHistory taskId={t.id} hasRuns={t.runId !== null} />}
+        {tab === "changes" && <Changes table={table} task={t} />}
+        {tab === "checks" && <CheckHistory table={table} task={t} />}
+      </div>
     </DrawerShell>
   );
 }
 
-function NewTask({ table, tasks, onCreated, onCancel }: { table: TableInfo; tasks: TaskInfo[]; onCreated: (id: number) => void; onCancel: () => void }) {
-  // The new task shows in the list and graph at once; the drawer opens it once it's saved.
-  const create = useCreateTask(table);
-  return (
-    <TaskForm
-      table={table}
-      tasks={tasks}
-      busy={create.isPending}
-      error={create.error ? message(create.error) : null}
-      onSave={(d) => create.mutate(d, { onSuccess: (t) => onCreated(t.id) })}
-      onCancel={onCancel}
-    />
-  );
-}
-
-function TaskView({ table, tasks, task, onClose, onSelect }: { table: TableInfo; tasks: TaskInfo[]; task: TaskInfo; onClose: () => void; onSelect: (id: number) => void }) {
+function Overview({ table, tasks, task: t, onClose, onSelect }: { table: TableInfo; tasks: TaskInfo[]; task: TaskInfo; onClose: () => void; onSelect: (id: number) => void }) {
   const [editing, setEditing] = useState(false);
   // A failed save brings the form back with what was typed.
   const [draft, setDraft] = useState<TaskDraft | undefined>(undefined);
   const [confirmDelete, setConfirmDelete] = useState(false);
-  const [pickingSeat, setPickingSeat] = useState(false);
-
-  const save = useUpdateTask(table, task.id);
-  const move = useUpdateTask(table, task.id);
-  // Deleting waits for the server, so a failure can show next to its button.
-  const remove = useMutation({ mutationFn: () => api.deleteTask(task.id), onSuccess: onClose });
-  const start = useStartTask(table, task.id);
-  const stop = useStopTask(table, task.id);
-  const runs = useTaskRuns(task.id, task.runId !== null);
+  const save = useUpdateTask(table, t.id);
+  const move = useUpdateTask(table, t.id);
+  const remove = useMutation({ mutationFn: () => api.deleteTask(t.id), onSuccess: onClose });
 
   if (editing) {
     return (
       <TaskForm
         table={table}
         tasks={tasks}
-        task={task}
+        task={t}
         initial={draft}
         busy={save.isPending}
-        error={save.error ? message(save.error) : null}
+        error={save.error ? errorText(save.error) : null}
         onSave={(d) => {
           setDraft(d);
           setEditing(false); // shown at once; the form comes back if the server says no
-          save.mutate(d, {
-            onSuccess: () => setDraft(undefined),
-            onError: () => setEditing(true),
-          });
+          save.mutate(d, { onSuccess: () => setDraft(undefined), onError: () => setEditing(true) });
         }}
         onCancel={() => {
           save.reset();
@@ -147,81 +162,44 @@ function TaskView({ table, tasks, task, onClose, onSelect }: { table: TableInfo;
     );
   }
 
-  const failedMove = move.error ? move.variables?.state : undefined;
-  const startMove = (s: TaskState) => {
-    move.reset();
-    setPickingSeat(false);
-    move.mutate({ state: s });
-  };
-
-  // Only the runner sets Working: Start runs an automatic seat, or makes a handoff / hands-on task wait for you.
-  const canStart = !task.running && (STARTABLE_STATES as readonly TaskState[]).includes(task.state);
-  const onStart = () => {
-    start.reset();
-    if (task.seat === null) setPickingSeat(true);
-    else start.mutate(undefined);
-  };
-
-  const waitsFor = tasks.filter((t) => task.dependsOn.includes(t.id));
-  const neededBy = tasks.filter((t) => t.dependsOn.includes(task.id));
-  const nextStates = TASK_TRANSITIONS[task.state].filter((s) => s !== "working");
-  const lastRun = runs.data?.[0];
-  const round = roundText(task.round, table.maxRounds);
-  const waiting = waitingOnYou(task);
-  const queued = queuedText(task, tasks);
+  const waitsFor = tasks.filter((x) => t.dependsOn.includes(x.id));
+  const neededBy = tasks.filter((x) => x.dependsOn.includes(t.id));
+  // Only the runner moves a task into Working (A7): Start lives on the task's card.
+  const nextStates = TASK_TRANSITIONS[t.state].filter((s) => s !== "working");
+  const round = roundText(t.round, table.maxRounds);
+  const waiting = waitingOnYou(t);
+  const queued = queuedText(t, tasks);
+  const checker = (t.checker ?? table.checker) === "me" ? "You" : "The Chair";
 
   return (
-    <div className="task-view">
-      <div className="task-view__status">
-        <StateChip state={task.state} />
-        <SeatBadge seat={task.seat} />
-        <ChairFillsTag task={task} />
-        {round && <span className="measured">{round}</span>}
+    <div className="space-y-5 text-sm">
+      {(waiting || queued) && <p className="rounded-md border border-line bg-raised px-3 py-2 text-ink-2">{waiting ?? queued}</p>}
+      <div>
+        <h3 className="mb-1 font-semibold">Details</h3>
+        <p className="whitespace-pre-wrap text-ink-2 [overflow-wrap:anywhere]">{t.details || (t.chairFills ? "Just one line so far. The Chair can fill in the rest." : "No details.")}</p>
       </div>
-      {task.whyThisSeat && <p className="task-view__why">{task.whyThisSeat}</p>}
-      {waiting && <p className="notice notice--ask">{waiting}</p>}
-      {lastRun?.error && !task.running && (
-        <div className="notice notice--error" role="alert">
-          <p className="run__error">
-            {lastRun.status === "finished" ? "The last run finished, but: " : "The last run failed: "}
-            {lastRun.error}
-          </p>
-        </div>
-      )}
-      {task.state === "checking" && (
-        <div className="notice run-bar">
-          <p className="run-bar__text">Checking the work: the check command, then the {task.checker === "me" || (task.checker === null && table.checker === "me") ? "hand-over to you" : "Chair"}. The log under Runs shows each step.</p>
-          <StopCheck table={table} task={task} />
-        </div>
-      )}
-      {queued && <p className="notice">{queued}</p>}
-      {task.chairFills && task.state === "todo" && !task.running && <FillAsk table={table} task={task} />}
-
-      <section className="task-view__part" aria-labelledby="tv-details">
-        <h3 id="tv-details">Details</h3>
-        {task.details ? <p className="task-view__details">{task.details}</p> : <p className="drawer__empty">No details.</p>}
-      </section>
-
-      <section className="task-view__part" aria-labelledby="tv-done">
-        <h3 id="tv-done">Done when</h3>
-        {task.acceptance.length > 0 ? (
-          <ul className="criteria">
-            {task.acceptance.map((c, i) => (
-              <li key={i}>{c}</li>
+      <div>
+        <h3 className="mb-1.5 font-semibold">Done when</h3>
+        {t.acceptance.length ? (
+          <ul className="space-y-1.5">
+            {t.acceptance.map((a, i) => (
+              <li key={i} className="flex gap-2 text-ink-2">
+                <Check size={15} className={cx("mt-0.5 shrink-0", ["review", "done"].includes(t.state) ? "text-good" : "text-ink-3")} aria-hidden="true" />
+                {a}
+              </li>
             ))}
           </ul>
         ) : (
-          <p className="drawer__empty">No criteria yet. Add some so the check knows what done means.</p>
+          <p className="text-ink-3">Not written yet. Add some so the check knows what done means.</p>
         )}
-      </section>
-
+      </div>
       {(waitsFor.length > 0 || neededBy.length > 0) && (
-        <section className="task-view__part" aria-labelledby="tv-order">
-          <h3 id="tv-order">Order</h3>
-          <dl className="links">
+        <div>
+          <h3 className="mb-1.5 font-semibold">Order</h3>
+          <dl className="grid grid-cols-[auto_1fr] gap-x-4 gap-y-1.5">
             {waitsFor.length > 0 && (
               <>
-                <dt>Waits for</dt>
+                <dt className="text-ink-3">Waits for</dt>
                 <dd>
                   <TaskLinks tasks={waitsFor} onSelect={onSelect} />
                 </dd>
@@ -229,163 +207,80 @@ function TaskView({ table, tasks, task, onClose, onSelect }: { table: TableInfo;
             )}
             {neededBy.length > 0 && (
               <>
-                <dt>Needed by</dt>
+                <dt className="text-ink-3">Needed by</dt>
                 <dd>
                   <TaskLinks tasks={neededBy} onSelect={onSelect} />
                 </dd>
               </>
             )}
           </dl>
-        </section>
+        </div>
       )}
+      <dl className="grid grid-cols-[auto_1fr] gap-x-4 gap-y-2 text-ink-2">
+        {t.whyThisSeat && (
+          <>
+            <dt className="text-ink-3">Why this seat</dt>
+            <dd>{t.whyThisSeat}</dd>
+          </>
+        )}
+        <dt className="text-ink-3">Checker</dt>
+        <dd>{checker}</dd>
+        <dt className="text-ink-3">Rounds</dt>
+        <dd className="tabular">{round ?? `0 of ${table.maxRounds}`}</dd>
+        {t.branch && (
+          <>
+            <dt className="text-ink-3">Branch</dt>
+            <dd className="font-mono text-xs leading-5 break-all">{t.branch}</dd>
+          </>
+        )}
+        <dt className="text-ink-3">Made</dt>
+        <dd>{formatTime(t.createdAt)}</dd>
+        <dt className="text-ink-3">Updated</dt>
+        <dd>{formatTime(t.updatedAt)}</dd>
+      </dl>
 
-      {(task.state === "needs_you" || task.state === "review") && task.runId !== null && <CheckPanel table={table} task={task} />}
-
-      {waiting && task.seat && SEAT_INFO[task.seat].mode === "handoff" && <HandoffPanel table={table} task={task} />}
-      {waiting && task.seat && SEAT_INFO[task.seat].mode === "hands-on" && <AppPanel table={table} task={task} />}
-
-      {(task.running || canStart) && (
-        <section className="task-view__part" aria-labelledby="tv-run">
-          <h3 id="tv-run">Run</h3>
-          {task.running ? (
-            <div className="run-bar">
-              <p className="run-bar__text">
-                {SEAT_INFO[task.seat ?? "claude"].name} is working in its own copy of the project{task.branch ? `, on ${task.branch}` : ""}.
-              </p>
-              <span className="action-slot">
-                <button
-                  type="button"
-                  className="btn btn--danger btn--small"
-                  disabled={stop.isPending}
-                  aria-describedby={stop.error ? "stop-error" : undefined}
-                  onClick={() => stop.mutate()}
-                >
-                  {stop.isPending ? "Stopping" : "Stop"}
-                </button>
-                {stop.error && (
-                  <span id="stop-error" className="inline-error" role="alert">
-                    {message(stop.error)}
-                  </span>
-                )}
-              </span>
-            </div>
-          ) : (
-            <div className="run-bar">
-              <p className="run-bar__text">
-                {task.seat === null
-                  ? "No seat yet. Start asks which automatic seat should take it."
-                  : SEAT_INFO[task.seat].mode === "automatic"
-                    ? `${SEAT_INFO[task.seat].name} works on an rt/ branch in its own folder. Your folder stays as it is.`
-                    : SEAT_INFO[task.seat].mode === "handoff"
-                      ? `Start prepares a prompt for the ${SEAT_INFO[task.seat].name}. You paste it there, then paste the answer back here.`
-                      : `Start makes the task's own folder on an rt/ branch, ready to open in the ${SEAT_INFO[task.seat].name}.`}
-              </p>
-              <span className="action-slot">
-                <button
-                  type="button"
-                  className="btn btn--primary btn--small"
-                  disabled={start.isPending || pickingSeat}
-                  aria-expanded={task.seat === null ? pickingSeat : undefined}
-                  aria-describedby={start.error && !pickingSeat ? "start-error" : undefined}
-                  onClick={onStart}
-                >
-                  {start.isPending ? "Starting" : task.runId !== null ? "Start again" : "Start"}
-                </button>
-                {start.error && !pickingSeat && (
-                  <span id="start-error" className="inline-error" role="alert">
-                    {message(start.error)}
-                  </span>
-                )}
-              </span>
-            </div>
-          )}
-          {pickingSeat && task.seat === null && !task.running && (
-            <SeatPicker
-              table={table}
-              busy={start.isPending}
-              error={start.error ? message(start.error) : null}
-              onStart={(seat) => start.mutate({ seat }, { onSuccess: () => setPickingSeat(false) })}
-              onCancel={() => {
-                start.reset();
-                setPickingSeat(false);
-              }}
-            />
-          )}
-        </section>
-      )}
-
-      <section className="task-view__part" aria-labelledby="tv-move">
-        <h3 id="tv-move">Move</h3>
-        {task.running ? (
-          <p className="drawer__empty">Stop the run to move this task by hand.</p>
+      <div>
+        <h3 className="mb-1.5 font-semibold">Move</h3>
+        {t.running ? (
+          <p className="text-ink-3">Stop the run to move this task by hand.</p>
         ) : nextStates.length > 0 ? (
-          <div className="actions">
-            {nextStates.map((s) => {
-              const failed = failedMove === s && !pickingSeat;
-              return (
-                <span key={s} className="action-slot">
-                  <button
-                    type="button"
-                    className="btn btn--small"
-                    disabled={move.isPending}
-                    aria-describedby={failed ? `move-error-${s}` : undefined}
-                    onClick={() => startMove(s)}
-                  >
-                    To {STATE_LABELS[s].toLowerCase()}
-                  </button>
-                  {failed && move.error && (
-                    <span id={`move-error-${s}`} className="inline-error" role="alert">
-                      {message(move.error)}
-                    </span>
-                  )}
-                </span>
-              );
-            })}
+          <div className="flex flex-wrap gap-2">
+            {nextStates.map((s) => (
+              <Button key={s} size="sm" disabled={move.isPending} onClick={() => move.mutate({ state: s })}>
+                To {STATE_LABELS[s].toLowerCase()}
+              </Button>
+            ))}
           </div>
         ) : (
-          <p className="drawer__empty">{task.state === "done" ? "Done is the end of the line." : "Start, above, is the way on from here."}</p>
+          <p className="text-ink-3">{t.state === "done" ? "Done is the end of the line." : "Start, on the task's card, is the way on from here."}</p>
         )}
-      </section>
+        {move.error && (
+          <div className="mt-2">
+            <InlineError>{errorText(move.error)}</InlineError>
+          </div>
+        )}
+      </div>
 
-      <CheckHistory table={table} task={task} />
-
-      <section className="task-view__part" aria-labelledby="tv-runs">
-        <h3 id="tv-runs">Runs</h3>
-        <RunHistory taskId={task.id} hasRuns={task.runId !== null} />
-      </section>
-
-      <p className="task-view__times measured">
-        Made {formatTime(task.createdAt)}, changed {formatTime(task.updatedAt)}
-      </p>
-
-      <div className="task-view__foot">
+      <div className="border-t border-line pt-4">
         {confirmDelete ? (
-          <div className="confirm" role="group" aria-label="Confirm delete">
-            <p>
+          <div className="space-y-2" role="group" aria-label="Confirm delete">
+            <p className="text-ink">
               Delete this task?{neededBy.length > 0 ? ` ${neededBy.length === 1 ? "One task waits" : `${neededBy.length} tasks wait`} for it and will stop waiting.` : ""}
             </p>
-            <div className="actions">
-              <button type="button" className="btn btn--danger" disabled={remove.isPending} onClick={() => remove.mutate()}>
+            <div className="flex flex-wrap gap-2">
+              <Button variant="danger" disabled={remove.isPending} onClick={() => remove.mutate()}>
                 Delete
-              </button>
-              <button type="button" className="btn" onClick={() => setConfirmDelete(false)}>
-                Keep it
-              </button>
+              </Button>
+              <Button onClick={() => setConfirmDelete(false)}>Keep it</Button>
             </div>
-            {remove.error && (
-              <p className="error-text" role="alert">
-                {message(remove.error)}
-              </p>
-            )}
+            {remove.error && <InlineError>{errorText(remove.error)}</InlineError>}
           </div>
         ) : (
-          <div className="actions">
-            <button type="button" className="btn" onClick={() => setEditing(true)}>
-              Edit
-            </button>
-            <button type="button" className="btn btn--text" disabled={task.running} title={task.running ? "Stop the run first" : undefined} onClick={() => setConfirmDelete(true)}>
+          <div className="flex flex-wrap gap-2">
+            <Button onClick={() => setEditing(true)}>Edit</Button>
+            <Button variant="ghost" disabled={t.running} title={t.running ? "Stop the run first" : undefined} onClick={() => setConfirmDelete(true)}>
               Delete
-            </button>
+            </Button>
           </div>
         )}
       </div>
@@ -393,301 +288,69 @@ function TaskView({ table, tasks, task, onClose, onSelect }: { table: TableInfo;
   );
 }
 
-/**
- * Starting a task with no seat asks which seat should take it, right here.
- * Claude Code is picked already.
- */
-function SeatPicker({ table, busy, error, onStart, onCancel }: {
-  table: TableInfo;
-  busy: boolean;
-  error: string | null;
-  onStart: (seat: SeatId) => void;
-  onCancel: () => void;
-}) {
-  const seats = table.seats.filter((s) => s.enabled);
-  const [seat, setSeat] = useState<SeatId | "">(seats.some((s) => s.seat === "claude") ? "claude" : "");
-  const [missing, setMissing] = useState(false);
-  const problem = missing ? "Choose a seat first." : error;
+const FILE_STATUS: Record<string, string> = { A: "added", M: "changed", D: "deleted", R: "renamed", C: "copied", T: "type changed" };
+
+/** Files the latest finished run changed, its branch, and the pull request. */
+function Changes({ table, task: t }: { table: TableInfo; task: TaskInfo }) {
+  const runs = useTaskRuns(t.id, t.runId !== null);
+  const run = runs.data?.find((r) => r.files.length > 0) ?? runs.data?.[0];
+  const pr = prNumber(t.prUrl);
   return (
-    <form
-      className="seat-picker"
-      noValidate
-      onSubmit={(e) => {
-        e.preventDefault();
-        if (seat === "") {
-          setMissing(true);
-          return;
-        }
-        onStart(seat);
-      }}
-    >
-      <label className="field__label" htmlFor="start-seat">
-        Pick a seat to start it
-      </label>
-      <div className="seat-picker__row">
-        <select
-          id="start-seat"
-          className="input select"
-          value={seat}
-          autoFocus
-          aria-invalid={missing ? "true" : undefined}
-          aria-describedby={problem ? "start-seat-error" : undefined}
-          onChange={(e) => {
-            setSeat(e.target.value as SeatId | "");
-            setMissing(false);
-          }}
-        >
-          <option value="">Choose a seat</option>
-          {seats.map((s) => (
-            <option key={s.seat} value={s.seat}>
-              {seatOptionText(s)}
-            </option>
-          ))}
-        </select>
-        <button type="submit" className="btn btn--primary btn--small" disabled={busy} aria-busy={busy ? "true" : undefined}>
-          {busy ? "Starting" : "Start"}
-        </button>
-        <button type="button" className="btn btn--text btn--small" onClick={onCancel}>
-          Cancel
-        </button>
-      </div>
-      {problem && (
-        <p id="start-seat-error" className="inline-error" role="alert">
-          {problem}
-        </p>
+    <div className="space-y-4 text-sm">
+      {t.prUrl && (
+        <div className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-line bg-raised px-3 py-2.5">
+          <span className="text-ink-2">{pr !== null ? `Pull request #${pr}` : "Pull request"} is open on GitHub.</span>
+          <LinkButton size="sm" href={t.prUrl} target="_blank" rel="noopener noreferrer">
+            Open
+            <ArrowUpRight size={14} aria-hidden="true" />
+          </LinkButton>
+        </div>
       )}
-    </form>
-  );
-}
-
-/** Copies text to the clipboard. False when the browser says no. */
-async function copyText(text: string): Promise<boolean> {
-  try {
-    await navigator.clipboard.writeText(text);
-    return true;
-  } catch {
-    return false;
-  }
-}
-
-/** What both waiting panels share: refetch the task list and the run history after a change. */
-function useRefreshTask(table: TableInfo, taskId: number) {
-  const qc = useQueryClient();
-  return () => {
-    void qc.invalidateQueries({ queryKey: keys.tasks(table.id) });
-    void qc.invalidateQueries({ queryKey: keys.runs(taskId) });
-  };
-}
-
-/** Stops a check that is going (the check command or the Chair's call). The task goes to Failed. */
-function StopCheck({ table, task }: { table: TableInfo; task: TaskInfo }) {
-  const stop = useStopTask(table, task.id);
-  return (
-    <span className="action-slot">
-      <button type="button" className="btn btn--danger btn--small" disabled={stop.isPending} onClick={() => stop.mutate()}>
-        {stop.isPending ? "Stopping" : "Stop the check"}
-      </button>
-      {stop.error && (
-        <span className="inline-error" role="alert">
-          {message(stop.error)}
-        </span>
-      )}
-    </span>
-  );
-}
-
-function CancelWaiting({ table, task }: { table: TableInfo; task: TaskInfo }) {
-  const stop = useStopTask(table, task.id);
-  return (
-    <span className="action-slot">
-      <button type="button" className="btn btn--text btn--small" disabled={stop.isPending} onClick={() => stop.mutate()}>
-        Cancel this
-      </button>
-      {stop.error && (
-        <span className="inline-error" role="alert">
-          {message(stop.error)}
-        </span>
-      )}
-    </span>
-  );
-}
-
-/** A handoff task (Gemini app, ChatGPT): the prompt to copy, and a box for the answer. */
-function HandoffPanel({ table, task }: { table: TableInfo; task: TaskInfo }) {
-  const seatName = task.seat ? SEAT_INFO[task.seat].name : "the chat app";
-  const refresh = useRefreshTask(table, task.id);
-  const handoff = useQuery({ queryKey: ["handoff", task.id, task.runId], queryFn: () => api.handoff(task.id), retry: false, staleTime: Infinity });
-  const [copied, setCopied] = useState<"yes" | "no" | null>(null);
-  const [answer, setAnswer] = useState("");
-  const save = useMutation({ mutationFn: () => api.pasteResult(task.id, answer), onSuccess: refresh });
-
-  return (
-    <section className="task-view__part" aria-labelledby="tv-handoff">
-      <h3 id="tv-handoff">Hand it over</h3>
-      {handoff.isPending && <p className="drawer__empty">Getting the prompt ready.</p>}
-      {handoff.error && (
-        <p className="inline-error" role="alert">
-          {message(handoff.error)}
-        </p>
-      )}
-      {handoff.data && (
+      {t.runId === null ? (
+        <p className="text-ink-3">No code changes yet.</p>
+      ) : runs.error ? (
+        <InlineError>{errorText(runs.error)}</InlineError>
+      ) : !runs.data ? (
+        <p className="text-ink-3">Loading the changes.</p>
+      ) : !run || run.files.length === 0 ? (
+        <p className="text-ink-3">{run?.status === "running" ? "Files are counted when the run ends." : "No files changed."}</p>
+      ) : (
         <>
-          <p className="run-bar__text">
-            1. Copy this prompt. 2. Paste it into {seatName}. 3. Paste its answer below.
-            {handoff.data.files.length > 0 ? ` It holds ${handoff.data.files.join(", ")}.` : ""}
-          </p>
-          <label className="field__label" htmlFor="handoff-prompt">
-            Prompt for {seatName}
-          </label>
-          <textarea id="handoff-prompt" className="input textarea" readOnly rows={6} value={handoff.data.prompt} onFocus={(e) => e.currentTarget.select()} />
-          <div className="actions">
-            <button
-              type="button"
-              className="btn btn--primary btn--small"
-              onClick={() => void copyText(handoff.data.prompt).then((ok) => setCopied(ok ? "yes" : "no"))}
-            >
-              {copied === "yes" ? "Copied" : "Copy the prompt"}
-            </button>
-            {handoff.data.openUrl && (
-              <a className="btn btn--small" href={handoff.data.openUrl} target="_blank" rel="noopener noreferrer">
-                Open {seatName}
-              </a>
+          <p className="text-ink-2">
+            {run.files.length} {run.files.length === 1 ? "file" : "files"}
+            {run.branch && (
+              <>
+                {" "}
+                on <span className="font-mono text-xs">{run.branch}</span>
+              </>
             )}
-          </div>
-          {copied === "no" && <p className="inline-error" role="status">Your browser wouldn't copy it. Click in the box and press Ctrl+C.</p>}
+            , against <span className="font-mono text-xs">{table.baseBranch}</span>
+          </p>
+          <ul className="divide-y divide-line rounded-md border border-line">
+            {run.files.map((f) => (
+              <li key={f.path} className="flex items-center gap-3 px-3 py-2">
+                <span className="flex-1 truncate font-mono text-xs" title={f.path}>
+                  {f.path}
+                </span>
+                <span className={cx("text-xs", f.status === "A" ? "text-good" : f.status === "D" ? "text-danger" : "text-ink-3")}>{FILE_STATUS[f.status] ?? f.status}</span>
+              </li>
+            ))}
+          </ul>
         </>
       )}
-
-      <form
-        className="task-view__part"
-        onSubmit={(e) => {
-          e.preventDefault();
-          save.mutate();
-        }}
-      >
-        <label className="field__label" htmlFor="handoff-answer">
-          Paste the answer
-        </label>
-        <textarea id="handoff-answer" className="input textarea" rows={5} value={answer} onChange={(e) => setAnswer(e.target.value)} />
-        <div className="actions">
-          <button type="submit" className="btn btn--primary btn--small" disabled={save.isPending || answer.trim() === ""} aria-busy={save.isPending ? "true" : undefined}>
-            {save.isPending ? "Saving" : "Save the answer"}
-          </button>
-          <CancelWaiting table={table} task={task} />
-        </div>
-        {save.error && (
-          <p className="inline-error" role="alert">
-            {message(save.error)}
-          </p>
-        )}
-      </form>
-    </section>
-  );
-}
-
-/** The Antigravity app seat: open the task's folder there, work, then say you're done (or commit and wait). */
-function AppPanel({ table, task }: { table: TableInfo; task: TaskInfo }) {
-  const refresh = useRefreshTask(table, task.id);
-  const open = useMutation({
-    mutationFn: async () => {
-      const res = await api.openApp(task.id);
-      // No app to open: put the folder path on the clipboard instead.
-      if (!res.opened) await copyText(res.path);
-      return res;
-    },
-  });
-  const done = useMutation({ mutationFn: () => api.taskDone(task.id), onSuccess: refresh });
-  const folder = useTaskRuns(task.id).data?.[0]?.worktreePath ?? null;
-  return (
-    <section className="task-view__part" aria-labelledby="tv-app">
-      <h3 id="tv-app">Work in the Antigravity app</h3>
-      <p className="run-bar__text">
-        Open this task's folder in the app and work there. Commit on {task.branch ?? "its rt/ branch"} when you like. Roundtable moves the task on once new commits stay quiet for 5 minutes, or press I'm done.
-      </p>
-      <div className="actions">
-        <button type="button" className="btn btn--primary btn--small" disabled={open.isPending} onClick={() => open.mutate()}>
-          {open.isPending ? "Opening" : "Open in Antigravity"}
-        </button>
-        <button type="button" className="btn btn--small" disabled={done.isPending} onClick={() => done.mutate()}>
-          {done.isPending ? "Finishing" : "I'm done"}
-        </button>
-        <CancelWaiting table={table} task={task} />
-      </div>
-      {open.data && (
-        <p className={open.data.opened ? "run-bar__text" : "inline-error"} role="status">
-          {open.data.message}
-          {!open.data.opened && " The folder path is copied."}
-        </p>
-      )}
-      {folder && (
-        <div className="actions">
-          <code className="run__code">{folder}</code>
-          <button type="button" className="btn btn--text btn--small" onClick={() => void copyText(folder)}>
-            Copy folder path
-          </button>
-        </div>
-      )}
-      {(open.error || done.error) && (
-        <p className="inline-error" role="alert">
-          {message(open.error ?? done.error)}
-        </p>
-      )}
-    </section>
-  );
-}
-
-/** A one-line task: ask the Chair for the full details, or go to the ones it wrote. */
-function FillAsk({ table, task }: { table: TableInfo; task: TaskInfo }) {
-  const chat = useChat(table.id);
-  const fill = useFill(table.id);
-  const mine = new RegExp(`#${task.id}\\b`);
-  const plan = [...(chat.data?.plans ?? [])]
-    .reverse()
-    .find((p) => p.kind === "fill" && (p.status === "planning" || p.status === "ready") && (mine.test(p.goal) || p.draft?.tasks.some((t) => t.id === task.id)));
-  return (
-    <div className="run-bar fill-ask">
-      <p className="run-bar__text">
-        {plan?.status === "planning"
-          ? "The Chair is writing the details for this task."
-          : plan?.status === "ready"
-            ? "The Chair wrote the details. Look them over and approve."
-            : "The Chair can write a full title, details, seat and done-when list for this. You approve before anything runs."}
-      </p>
-      <span className="action-slot">
-        {plan?.status === "ready" ? (
-          <button type="button" className="btn btn--primary btn--small" onClick={() => navigate(planUrl(table.id, plan.id))}>
-            Review
-          </button>
-        ) : (
-          <button
-            type="button"
-            className="btn btn--small"
-            disabled={plan !== undefined || fill.isPending}
-            aria-busy={fill.isPending ? "true" : undefined}
-            onClick={() => fill.mutate([task.id])}
-          >
-            {plan || fill.isPending ? "Asking" : "Ask the Chair"}
-          </button>
-        )}
-        {fill.error && (
-          <span className="inline-error" role="alert">
-            {message(fill.error)}
-          </span>
-        )}
-      </span>
     </div>
   );
 }
 
 function TaskLinks({ tasks, onSelect }: { tasks: TaskInfo[]; onSelect: (id: number) => void }) {
   return (
-    <ul className="task-links">
-      {tasks.map((t) => (
-        <li key={t.id}>
-          <button type="button" className="link-btn" onClick={() => onSelect(t.id)}>
-            <span className="task-card__id">#{t.id}</span> {t.title}
+    <ul className="space-y-1">
+      {tasks.map((x) => (
+        <li key={x.id} className="flex items-center justify-between gap-2">
+          <button type="button" className="min-w-0 truncate text-left text-ink underline decoration-line-strong underline-offset-2 hover:decoration-ink" onClick={() => onSelect(x.id)}>
+            <span className="tabular text-ink-3">#{x.id}</span> {x.title}
           </button>
-          <StateChip state={t.state} />
+          <StateBadge state={x.state} />
         </li>
       ))}
     </ul>

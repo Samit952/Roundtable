@@ -1,9 +1,10 @@
 // The live log of one run. Events arrive as "run" notices over SSE; each notice
 // fetches only the events after the last one we have.
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { useEffect, useRef } from "react";
+import { useEffect, useRef, type ReactNode } from "react";
 import type { RunEvent } from "../../../shared/types.ts";
 import { api } from "../api.ts";
+import { clock, cx } from "../lib/meta.ts";
 import { keys } from "../useTableEvents.ts";
 
 /** The server sends at most this many events per request. */
@@ -33,57 +34,63 @@ function seconds(ms: number | null): string {
   return ms === null ? "" : ms < 60_000 ? `${(ms / 1000).toFixed(1)} s` : `${Math.round(ms / 60_000)} min`;
 }
 
+/** One log line in the prototype's look: the time, then what happened, coloured by kind. */
+function Row({ e, tone = "text-ink-2", children }: { e: RunEvent; tone?: string; children: ReactNode }) {
+  return (
+    <li className="anim-fade-up flex gap-3 py-0.5">
+      <span className="tabular shrink-0 text-ink-3">{clock(e.ts)}</span>
+      <span className={cx("min-w-0 whitespace-pre-wrap [overflow-wrap:anywhere]", tone)}>{children}</span>
+    </li>
+  );
+}
+
 function Line({ e }: { e: RunEvent }) {
   switch (e.kind) {
     case "session":
-      return <li className="runlog__line runlog__line--quiet">Session started{e.model ? ` on ${e.model}` : ""}.</li>;
+      return <Row e={e} tone="text-ink-3">Session started{e.model ? ` on ${e.model}` : ""}.</Row>;
     case "text":
-      return <li className="runlog__line runlog__line--said">{e.text}</li>;
+      return <Row e={e} tone="text-ink">{e.text}</Row>;
     case "tool":
       return (
-        <li className="runlog__line runlog__line--tool">
-          <span className="runlog__tool">{e.name}</span> {e.summary}
-        </li>
+        <Row e={e}>
+          {e.name} {e.summary}
+        </Row>
       );
     case "tool_result":
       return e.text ? (
-        <li className="runlog__line runlog__line--output" data-error={e.isError ? "true" : undefined}>
+        <Row e={e} tone={e.isError ? "text-danger" : "text-ink-3"}>
           {e.text}
-        </li>
+        </Row>
       ) : null;
     case "result":
       return (
-        <li className="runlog__line" data-tone={e.ok ? "ok" : "bad"}>
-          {e.ok ? "Claude Code finished" : `Claude Code ended with an error (${e.subtype})`}
+        <Row e={e} tone={e.ok ? "text-good" : "text-danger"}>
+          {e.ok ? "Finished" : `Ended with an error (${e.subtype})`}
           {e.turns !== null ? ` after ${e.turns} ${e.turns === 1 ? "turn" : "turns"}` : ""}
           {e.durationMs !== null ? `, ${seconds(e.durationMs)}` : ""}.
-        </li>
+        </Row>
       );
     case "note":
       return (
-        <li className="runlog__note">
-          <span className="runlog__note-head">For the team</span>
-          {e.text}
-        </li>
+        <Row e={e} tone="text-[var(--seat-chair)]">
+          For the team: {e.text}
+        </Row>
       );
     case "status":
-      return <li className="runlog__line runlog__line--status">{e.text}</li>;
+      return <Row e={e} tone="text-ink-3">{e.text}</Row>;
     case "error":
-      return (
-        <li className="runlog__line" data-tone="bad">
-          {e.text}
-        </li>
-      );
+      return <Row e={e} tone="text-danger">{e.text}</Row>;
     case "stderr":
+      return <Row e={e} tone="text-attention">{e.text}</Row>;
     case "raw":
-      return <li className="runlog__line runlog__line--output">{e.text}</li>;
+      return <Row e={e} tone="text-ink-3">{e.text}</Row>;
     case "rate_limit":
       return null;
   }
 }
 
 /** Follows the bottom while new lines arrive, unless the reader scrolled up. */
-export function RunLog({ runId, running, label }: { runId: number; running: boolean; label: string }) {
+export function RunLog({ runId, running, label, className }: { runId: number; running: boolean; label: string; className?: string }) {
   const log = useRunLog(runId);
   const box = useRef<HTMLOListElement>(null);
   const stick = useRef(true);
@@ -96,28 +103,35 @@ export function RunLog({ runId, running, label }: { runId: number; running: bool
 
   if (log.error) {
     return (
-      <p className="inline-error" role="alert">
+      <p className="px-3 py-2 text-sm text-danger" role="alert">
         {log.error instanceof Error ? log.error.message : "Couldn't load the log"}
       </p>
     );
   }
-  if (!log.data) return <p className="drawer__empty">Loading the log.</p>;
+  if (!log.data) return <p className="px-3 py-2 text-sm text-ink-3">Loading the log.</p>;
 
   return (
     <ol
       ref={box}
-      className="runlog"
+      className={cx("scroll-quiet m-0 list-none overflow-y-auto px-3 py-2 font-mono text-xs", className ?? "max-h-96")}
       aria-label={label}
+      aria-live="polite"
       tabIndex={0}
       onScroll={(ev) => {
         const el = ev.currentTarget;
         stick.current = el.scrollHeight - el.scrollTop - el.clientHeight < 24;
       }}
     >
+      {log.data.length === 0 && !running && <li className="py-2 font-sans text-sm text-ink-3">Nothing in this log yet.</li>}
       {log.data.map((e) => (
         <Line key={e.id} e={e} />
       ))}
-      {running && <li className="runlog__line runlog__line--status">Working…</li>}
+      {running && <li className="anim-pulse py-0.5 text-ink-3">Working…</li>}
     </ol>
   );
+}
+
+/** How many lines the log shows (for "6 lines" in the live log's header). */
+export function countLines(events: RunEvent[] | undefined): number {
+  return (events ?? []).filter((e) => e.kind !== "rate_limit" && !(e.kind === "tool_result" && !e.text)).length;
 }

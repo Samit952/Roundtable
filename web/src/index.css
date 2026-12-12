@@ -1,44 +1,61 @@
-/* Hallmark · shape: app screen · genre: modern-minimal · theme: Console (deal 2/3, seed roundtable-welcome-connect-project-30a1·eca9f928·2026-12-09·r0)
- * nav: top bar, wordmark, then the table picker, branch and live status on the table screen · signature: the setup checklist turning green row by row (welcome); the workflow graph, tasks as boxes with arrows for what waits on what (table) · states: loading, empty, error, full · console: graphite, paper for the light theme
- * axes: dark/grotesk-sans/chromatic-amber · posture: restrained · contrast: pass · v2.0.0 */
-/* Hallmark · pre-emit critique: P4 H4 E4 S4 R4 V4 · weakest: R, three columns plus a drawer is dense on a laptop; columns cap at 20rem and 21rem so the graph keeps the middle, and under 64rem it stacks into one */
+/* Hallmark · shape: app screen · genre: modern-minimal · theme: custom (by request: the Claude Duet prototype in prototype/, "Quiet studio") · seed roundtable-prototype-restyle·2026-12-12·r0
+ * nav: top bar with the table menu, branch, open PRs, live status, shortcuts, theme and settings · signature: the selected task's workflow (Chair, seat, check loop, you, pull request, merge) with the one card that asks for your call · states: loading, empty, error, full
+ * axes: dark/inter-sans/neutral with seat accents · posture: restrained · contrast: pass · v2.0.0 */
+/* Hallmark · pre-emit critique: P4 H4 E4 S4 R4 V4 · weakest: R, three columns on a 1280 laptop; the side columns cap at 290 and 310px and fold into bottom tabs under 1024px */
+/* waive 63: the prototype's design (the user's chosen target) uses a status dot for the live connection and the running log, and "mode · role" lines on seat cards; CLAUDE.md says not to change its design without being asked */
 @import "tailwindcss";
-@import "@fontsource/host-grotesk/400.css";
-@import "@fontsource/host-grotesk/500.css";
-@import "@fontsource/atkinson-hyperlegible-mono/400.css";
+@import "@fontsource-variable/inter";
+@import "@fontsource-variable/jetbrains-mono";
+@import "@xyflow/react/dist/base.css";
 @import "./tokens.css";
 @import "./base.css" layer(base);
 @import "./screen.css";
+@import "./app.css";
 
-/* PLAN.md A6 asks for one accent per seat, against Console's two signals: seat colours are only small swatches beside seat names, never on controls or state. */
+@theme {
+  --font-sans: var(--font-ui);
+  --font-mono: var(--font-code);
 
-/* Seat accents (A6) and the light theme (Console "paper" colourway). */
-:root {
-  --seat-claude: oklch(72% 0.12 45);
-  --seat-agy: oklch(72% 0.12 285);
-  --seat-agy-app: oklch(80% 0.08 285);
-  --seat-gemini-app: oklch(76% 0.1 205);
-  --seat-chatgpt: oklch(76% 0.04 160);
-  --control-h: 40px;
-  --color-field: oklch(56% 0.012 250);
-}
-/* base.css sits in the base layer, so its responsive overrides of these unlayered tokens are restated here. */
-@media (max-width: 60rem) { :root { --gutter: 24px; } }
-@media (max-width: 40rem) { :root { --gutter: 16px; --gap-columns: 16px; } }
-:root[data-theme="light"] {
-  color-scheme: light;
-  --color-paper: oklch(98% 0.006 85); --color-paper-2: oklch(95.5% 0.007 85); --color-paper-3: oklch(100% 0 0);
-  --color-ink: oklch(19% 0.01 60); --color-ink-2: oklch(30% 0.01 60); --color-muted: oklch(44% 0.012 60);
-  --color-rule: oklch(88% 0.008 80); --color-rule-2: oklch(76% 0.01 80);
-  --color-accent: oklch(54% 0.14 70); --color-accent-ink: oklch(99% 0.01 85); --color-accent-soft: oklch(93% 0.04 80); --color-focus: oklch(54% 0.14 70);
-  --color-cool: oklch(52% 0.14 250); --color-cool-soft: oklch(93% 0.03 250);
-  --color-ok: oklch(50% 0.13 150); --color-ok-soft: oklch(94% 0.04 150); --color-bad: oklch(52% 0.17 25); --color-bad-soft: oklch(94% 0.03 25);
-  --seat-claude: oklch(58% 0.13 45);
-  --seat-agy: oklch(55% 0.14 285);
-  --seat-agy-app: oklch(66% 0.1 285);
-  --seat-gemini-app: oklch(58% 0.11 205);
-  --seat-chatgpt: oklch(58% 0.05 160);
-  --color-field: oklch(60% 0.01 80);
+  /* The one type scale. */
+  --text-xs: 12px;
+  --text-xs--line-height: 16px;
+  --text-sm: 13px;
+  --text-sm--line-height: 18px;
+  --text-base: 15px;
+  --text-base--line-height: 22px;
+  --text-lg: 17px;
+  --text-lg--line-height: 24px;
+  --text-xl: 21px;
+  --text-xl--line-height: 28px;
+  --text-2xl: 28px;
+  --text-2xl--line-height: 34px;
+
+  --color-bg: var(--bg);
+  --color-surface: var(--surface);
+  --color-raised: var(--raised);
+  --color-sunken: var(--sunken);
+  --color-line: var(--line);
+  --color-line-strong: var(--line-strong);
+  --color-ink: var(--ink);
+  --color-ink-2: var(--ink-2);
+  --color-ink-3: var(--ink-3);
+  --color-invert: var(--invert-bg);
+  --color-invert-ink: var(--invert-ink);
+  --color-ring: var(--ring);
+  --color-attention: var(--attention);
+  --color-attention-ink: var(--attention-ink);
+  --color-attention-soft: var(--attention-soft);
+  --color-danger: var(--danger);
+  --color-danger-soft: var(--danger-soft);
+  --color-good: var(--good);
+  --color-good-soft: var(--good-soft);
+  --color-scrim: var(--scrim-soft);
+
+  --radius-sm: 6px;
+  --radius-md: 10px;
+  --radius-lg: 14px;
+
+  --ease-out: cubic-bezier(0.2, 0.7, 0.2, 1);
 }
 
 @layer components {
@@ -47,7 +64,7 @@
   .wrap { width: 100%; max-width: var(--container); margin-inline: auto; padding-inline: var(--gutter); }
   .topbar__inner { display: flex; align-items: center; justify-content: space-between; min-height: 60px; gap: var(--space-md); }
   .wordmark { display: inline-flex; align-items: center; gap: var(--space-xs); color: var(--color-ink); font-weight: 500; font-size: var(--text-lg); letter-spacing: -0.02em; text-decoration: none; }
-  .wordmark svg { width: 22px; height: 22px; color: var(--color-accent); }
+  .wordmark svg { width: 22px; height: 22px; color: var(--ink); }
   .page { max-width: 880px; margin-inline: auto; padding: var(--space-2xl) var(--space-lg) var(--space-3xl); display: grid; gap: var(--space-2xl); }
   .intro { display: grid; gap: var(--space-sm); }
   .intro h1 { font-size: var(--text-3xl); max-width: 24ch; }
@@ -73,8 +90,8 @@
   .btn:focus-visible { outline: 2px solid var(--color-focus); outline-offset: 2px; }
   .btn:disabled { opacity: 0.55; cursor: not-allowed; transform: none; }
   .btn[aria-busy="true"] { cursor: progress; }
-  .btn--primary { background: var(--color-accent); border-color: var(--color-accent); color: var(--color-accent-ink); }
-  .btn--primary:hover { background: color-mix(in oklab, var(--color-accent) 88%, var(--color-ink)); border-color: color-mix(in oklab, var(--color-accent) 88%, var(--color-ink)); }
+  .btn--primary { background: var(--invert-bg); border-color: var(--invert-bg); color: var(--invert-ink); }
+  .btn--primary:hover { background: var(--invert-bg); border-color: var(--invert-bg); opacity: 0.9; }
   .btn--small { min-height: 32px; padding: 0 var(--space-sm); font-size: var(--text-xs); position: relative; }
   .btn--small::after { content: ""; position: absolute; inset: -6px 0; }
   .btn--text { border-color: transparent; background: transparent; color: var(--color-muted); padding: 0 var(--space-xs); }
@@ -146,10 +163,10 @@
   .choices { border: 0; padding: 0; margin: 0; min-width: 0; display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 16rem), 1fr)); gap: var(--space-sm); }
   .choice { position: relative; display: grid; grid-template-columns: auto minmax(0, 1fr); gap: var(--space-2xs) var(--space-sm); align-items: start; padding: var(--space-md); border: var(--rule-hair) solid var(--color-rule); border-radius: var(--radius-card); background: var(--color-paper-2); cursor: pointer; transition: border-color var(--dur-short) var(--ease-out), background-color var(--dur-short) var(--ease-out); }
   .choice:hover { border-color: var(--color-rule-2); }
-  .choice:has(input:checked) { border-color: var(--color-accent); background: var(--color-accent-soft); }
+  .choice:has(input:checked) { border-color: var(--ink-2); background: var(--raised); }
   .choice:has(input:focus-visible) { outline: 2px solid var(--color-focus); outline-offset: 2px; }
   .choice:has(input:disabled) { opacity: 0.55; cursor: not-allowed; }
-  .choice input { margin: var(--space-2xs) 0 0; accent-color: var(--color-accent); width: 16px; height: 16px; }
+  .choice input { margin: var(--space-2xs) 0 0; accent-color: var(--ink); width: 16px; height: 16px; }
   .choice input:focus-visible { outline: none; }
   .choice__name { font-weight: 500; }
   .choice__note { grid-column: 2; font-size: var(--text-sm); color: var(--color-muted); }
@@ -166,7 +183,7 @@
   .swatch { width: 10px; height: 10px; border-radius: 3px; background: var(--seat-color, var(--color-muted)); flex: none; }
   .mode { font-size: var(--text-sm); color: var(--color-muted); white-space: nowrap; }
   .toggle { display: inline-flex; align-items: center; gap: var(--space-xs); font-size: var(--text-sm); color: var(--color-muted); cursor: pointer; min-height: 44px; }
-  .toggle input { width: 16px; height: 16px; accent-color: var(--color-accent); margin: 0; }
+  .toggle input { width: 16px; height: 16px; accent-color: var(--ink); margin: 0; }
   .toggle input:focus-visible { outline: 2px solid var(--color-focus); outline-offset: 2px; }
 
   .finish { display: flex; align-items: center; gap: var(--space-md); flex-wrap: wrap; padding-top: var(--space-lg); border-top: var(--rule-hair) solid var(--color-rule); }

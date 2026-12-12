@@ -1,0 +1,75 @@
+// Seat colours and task-state icons for the table screen (from prototype/src/lib/meta.ts).
+import { CheckCircle2, CircleDashed, CircleDot, GitPullRequestArrow, Hand, Hourglass, ScanSearch, XCircle, type LucideIcon } from "lucide-react";
+import { SEAT_INFO, STATE_LABELS, type SeatId, type SeatMode, type TaskState } from "../../../shared/types.ts";
+
+export const seatColor = (seat: SeatId | null): string => (seat ? `var(--seat-${seat})` : "var(--ink-3)");
+
+export const seatMention: Record<SeatId, string> = {
+  claude: "@claude",
+  agy: "@agy",
+  "agy-app": "@agy-app",
+  "gemini-app": "@gemini",
+  chatgpt: "@chatgpt",
+};
+
+export const modeLabel: Record<SeatMode, string> = { automatic: "Automatic", "hands-on": "Hands-on", handoff: "Handoff" };
+
+/** The left column's group order (A6, as in the prototype): what needs you first. */
+export const stateOrder: TaskState[] = ["needs_you", "working", "checking", "review", "failed", "waiting_for_limit", "todo", "done"];
+
+export type Tone = "neutral" | "attention" | "danger" | "good" | "live";
+
+export const stateMeta: Record<TaskState, { label: string; icon: LucideIcon; tone: Tone }> = {
+  working: { label: STATE_LABELS.working, icon: CircleDot, tone: "live" },
+  checking: { label: STATE_LABELS.checking, icon: ScanSearch, tone: "live" },
+  needs_you: { label: STATE_LABELS.needs_you, icon: Hand, tone: "attention" },
+  review: { label: STATE_LABELS.review, icon: GitPullRequestArrow, tone: "good" },
+  waiting_for_limit: { label: STATE_LABELS.waiting_for_limit, icon: Hourglass, tone: "neutral" },
+  todo: { label: STATE_LABELS.todo, icon: CircleDashed, tone: "neutral" },
+  done: { label: STATE_LABELS.done, icon: CheckCircle2, tone: "neutral" },
+  failed: { label: STATE_LABELS.failed, icon: XCircle, tone: "danger" },
+};
+
+export const toneText: Record<Tone, string> = {
+  neutral: "text-ink-3",
+  live: "text-ink-2",
+  attention: "text-attention",
+  danger: "text-danger",
+  good: "text-good",
+};
+
+export function cx(...parts: (string | false | null | undefined)[]): string {
+  return parts.filter(Boolean).join(" ");
+}
+
+export function seatName(seat: SeatId | null): string {
+  return seat ? SEAT_INFO[seat].name : "Chair picks";
+}
+
+/** "#48" from a GitHub pull request URL, or null. */
+export function prNumber(url: string | null): number | null {
+  const m = url ? /\/pull\/(\d+)/.exec(url) : null;
+  return m?.[1] ? Number(m[1]) : null;
+}
+
+/** "22:41:02" from an ISO time. */
+export function clock(iso: string): string {
+  const d = new Date(iso);
+  return Number.isNaN(d.getTime()) ? "" : d.toLocaleTimeString(undefined, { hour: "2-digit", minute: "2-digit", second: "2-digit", hour12: false });
+}
+
+/** "4 min ago" style, for notes and checks. */
+export function ago(iso: string): string {
+  const ms = Date.now() - new Date(iso).getTime();
+  if (!Number.isFinite(ms)) return "";
+  const min = Math.round(ms / 60_000);
+  if (min < 1) return "just now";
+  if (min < 60) return `${min} min ago`;
+  const h = Math.round(min / 60);
+  if (h < 24) return `${h} h ago`;
+  return new Date(iso).toLocaleDateString(undefined, { month: "short", day: "numeric" });
+}
+
+export function errorText(err: unknown): string {
+  return err instanceof Error ? err.message : "Something went wrong";
+}
