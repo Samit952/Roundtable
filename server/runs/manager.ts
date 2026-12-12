@@ -51,6 +51,16 @@ import { buildContext } from "./context.js";
 import { taskMarkdown } from "./task-files.js";
 import { resumeDecision, type ResumeDecision, type ResumeReason } from "./resume.js";
 
+/**
+ * What a failed run said that may read as "out of usage" (A10): the program's own
+ * error output, and the error a failed result reports. Never the seat's own words
+ * from a run that went fine, or its last message: a seat working on rate-limit code
+ * says "rate limit" and "429" all the time, and that must not mark it out.
+ */
+export function limitEvidence(result: { ok: boolean; text: string } | null, stderrTail: string): string {
+  return [stderrTail, result && !result.ok ? result.text : ""].filter(Boolean).join(" \n");
+}
+
 /** The note for a finished run whose reply had no "For the team" block. */
 export function fallbackNote(title: string, branch: string, files: string[]): string {
   const shown = files.slice(0, 8).map((f) => `\`${f}\``).join(", ");
@@ -111,6 +121,8 @@ export type Resumer = (taskId: number, why: Interruption) => void;
 
 /** After a wake, a run silent this long is stuck: its program is restarted with resume. */
 const DEFAULT_STALL_MS = 3 * 60 * 1000;
+/** With a tool call still going, a run may stay silent this many times longer (15 min by default). */
+const TOOL_STALL_FACTOR = 5;
 
 type Active = {
   taskId: number;
@@ -126,6 +138,8 @@ type Active = {
   startedAt: number;
   /** When the seat last printed anything. */
   lastOutputAt: number;
+  /** Tool calls started and not yet answered: a long build or test prints nothing until it ends. */
+  toolsOpen: number;
   /** Killed because it went quiet after a wake. */
   wakeStalled: boolean;
   /** Set when a failed run should be resumed once it has fully ended. */
@@ -286,6 +300,7 @@ export class RunManager {
       interrupted: opts.interrupted ?? null,
       startedAt: now,
       lastOutputAt: now,
+      toolsOpen: 0,
       wakeStalled: false,
       resumeAfter: null,
     };
@@ -376,16 +391,23 @@ export class RunManager {
     for (const entry of this.active.values()) {
       if (entry.startedAt >= at || entry.stopped) continue;
       this.log(entry, { kind: "status", text: "The computer woke up from sleep. Watching that this run is still going." });
-      const timer = setTimeout(() => {
-        this.stallTimers.delete(timer);
-        // Not started yet (still getting the worktree ready), or printed since the wake: it's fine.
-        if (this.active.get(entry.taskId) !== entry || entry.stopped || !entry.child || entry.lastOutputAt > at) return;
-        entry.wakeStalled = true;
-        this.log(entry, { kind: "status", text: "No output since the computer woke up. Restarting it so it picks up where it left off." });
-        if (entry.child?.pid !== undefined) killTree(entry.child.pid);
-      }, this.opts.stallMs ?? DEFAULT_STALL_MS);
-      timer.unref?.();
-      this.stallTimers.add(timer);
+      const stallMs = this.opts.stallMs ?? DEFAULT_STALL_MS;
+      const check = (waited: number) => {
+        const timer = setTimeout(() => {
+          this.stallTimers.delete(timer);
+          // Not started yet (still getting the worktree ready), or printed since the wake: it's fine.
+          if (this.active.get(entry.taskId) !== entry || entry.stopped || !entry.child || entry.lastOutputAt > at) return;
+          // A tool call is still going (a long build or test run prints nothing until it ends):
+          // give it longer before calling the run stuck.
+          if (entry.toolsOpen > 0 && waited + stallMs < stallMs * TOOL_STALL_FACTOR) return check(waited + stallMs);
+          entry.wakeStalled = true;
+          this.log(entry, { kind: "status", text: "No output since the computer woke up. Restarting it so it picks up where it left off." });
+          if (entry.child?.pid !== undefined) killTree(entry.child.pid);
+        }, stallMs);
+        timer.unref?.();
+        this.stallTimers.add(timer);
+      };
+      check(0);
     }
   }
 
@@ -502,7 +524,7 @@ export class RunManager {
         this.fail(entry, why);
         endRun(this.db, runId, { status: "failed", exitCode, summary });
         moveTaskIf(this.db, taskId, "working", "failed");
-        this.checkLimit(entry, seat, [why, stderrTail, result?.text ?? "", parser.lastText ?? ""].join(" \n"));
+        this.checkLimit(entry, seat, limitEvidence(result, stderrTail));
         this.afterWakeFailure(entry);
       }
     } catch (err) {
@@ -616,6 +638,8 @@ export class RunManager {
         entry.lastOutputAt = Date.now();
         for (const e of events) {
           if (e.kind === "session") setRunSession(this.db, entry.runId, e.sessionId);
+          if (e.kind === "tool") entry.toolsOpen++;
+          else if (e.kind === "tool_result") entry.toolsOpen = Math.max(0, entry.toolsOpen - 1);
           this.log(entry, e);
           if (e.kind === "rate_limit") this.bus.publish({ type: "usage" });
         }

@@ -39,6 +39,8 @@ describe("limit messages", () => {
     expect(isLimitText("RESOURCE_EXHAUSTED: quota exceeded for model")).toBe(true);
     expect(isLimitText("429 Too Many Requests")).toBe(true);
     expect(isLimitText("Codex CLI exited with code 1. TypeError: x is undefined")).toBe(false);
+    expect(isLimitText("HTTP 429")).toBe(true);
+    expect(isLimitText("Error: Build failed at app.ts line 429")).toBe(false);
   });
 
   it("reads when the seat comes back", () => {

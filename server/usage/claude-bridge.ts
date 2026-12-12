@@ -153,7 +153,9 @@ export class ClaudeBridge {
     writeFileSync(this.scriptPath, BRIDGE_SCRIPT);
     const prevCommand = previous?.type === "command" && typeof previous.command === "string" && previous.command.trim() ? previous.command : null;
     const base = `${q(this.nodePath)} ${q(this.scriptPath)} ${q(this.usageFile)}`;
-    const command = prevCommand ? `${base} --pass | ${prevCommand}` : base;
+    // Parentheses keep a previous command like "a && b" or "a; b" whole, so all of it
+    // reads the piped JSON; both bash and cmd.exe group with them.
+    const command = prevCommand ? `${base} --pass | (${prevCommand})` : base;
     const state: State = { previous, backupPath, command };
     writeFileSync(this.statePath, JSON.stringify(state, null, 2));
     const statusLine: StatusLine = { type: "command", command };

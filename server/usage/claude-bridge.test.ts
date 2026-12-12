@@ -52,7 +52,7 @@ describe("the Claude Code usage bridge", () => {
     expect(after.permissions).toEqual(original.permissions);
     const line = after.statusLine as { command: string; padding: number };
     expect(line.padding).toBe(1);
-    expect(line.command).toMatch(/--pass \| echo mine$/);
+    expect(line.command).toMatch(/--pass \| \(echo mine\)$/);
 
     // The command Claude Code would run: saves the numbers and the old status line still prints.
     const printed = execSync(line.command, { input: statusJson, encoding: "utf8" });
@@ -67,6 +67,18 @@ describe("the Claude Code usage bridge", () => {
 
     bridge.uninstall();
     expect(settings()).toEqual(original);
+  });
+
+  it.skipIf(process.platform === "win32")("keeps an old status line with && whole, so all of it reads the JSON", () => {
+    mkdirSync(path.dirname(settingsPath), { recursive: true });
+    writeFileSync(settingsPath, JSON.stringify({ statusLine: { type: "command", command: "true && cat" } }));
+    const bridge = new ClaudeBridge({ dataDir, settingsPath });
+    bridge.install();
+    const line = settings().statusLine as { command: string };
+    const printed = execSync(line.command, { input: statusJson, encoding: "utf8" });
+    expect(line.command).toMatch(/--pass \| \(true && cat\)$/);
+    expect(printed).toBe(statusJson);
+    expect(existsSync(bridge.usageFile)).toBe(true);
   });
 
   it("leaves a status line you changed since alone", () => {
