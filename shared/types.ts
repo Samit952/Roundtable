@@ -614,6 +614,18 @@ export type NotifySettings = {
   lastSentAt: string | null;
 };
 
+/** Sleep and wake (A13). */
+export type PowerSettings = {
+  /** Keep the computer from sleeping on idle while tasks are Working or Checking. On by default. */
+  keepAwake: boolean;
+  /** It is holding the computer awake right now. */
+  active: boolean;
+  /** This computer can be kept awake (Windows, macOS). */
+  supported: boolean;
+};
+
+export type UpdatePowerRequest = { keepAwake: boolean };
+
 export type UpdateNotifySettingsRequest = {
   on?: boolean;
   server?: string;

@@ -9,7 +9,7 @@ import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import type { RunEvent, RunInfo, ServerEvent, TaskInfo } from "../../shared/types.js";
 import { createApp } from "../app.js";
 import { openDb } from "../db/index.js";
-import { createRun, getRun, latestNotes, listNotes, listRunEvents, listRuns } from "../db/runs.js";
+import { createRun, getRun, latestNotes, listNotes, listRunEvents, listRuns, taskWorktree } from "../db/runs.js";
 import { createTable } from "../db/tables.js";
 import { createTask, getTask, updateTask } from "../db/tasks.js";
 import { EventBus } from "../events.js";
@@ -71,6 +71,11 @@ function newTask(title: string, seat: TaskInfo["seat"] = "claude", extra: { chai
 
 function events(runId: number): RunEvent[] {
   return listRunEvents(db, runId);
+}
+
+/** A run's log lines (status, error, text...). */
+function texts(runId: number): (string | null)[] {
+  return events(runId).map((e) => ("text" in e ? e.text : null));
 }
 
 async function waitFor(check: () => boolean, ms = 10_000): Promise<void> {
@@ -242,10 +247,108 @@ describe("RunManager with Claude Code", () => {
     const task = newTask("Cut off");
     updateTask(db, task.id, { state: "working" });
     const run = createRun(db, { taskId: task.id, seat: "claude", round: 1 });
-    expect(runs.recover()).toBe(1);
+    const recovered = runs.recover();
+    expect(recovered).toEqual([{ taskId: task.id, tableId, runId: run.id, seat: "claude" }]);
     expect(getRun(db, run.id)).toMatchObject({ status: "interrupted", error: expect.stringContaining("Roundtable stopped") });
     expect(getTask(db, task.id)?.state).toBe("failed");
-    expect(runs.recover()).toBe(0);
+    expect(runs.recover()).toEqual([]);
+    // No worktree yet, so there is nothing to pick back up.
+    expect(runs.resumeAfterRestart(recovered)).toBe(0);
+    expect(texts(run.id).at(-1)).toMatch(/Not picking it back up: it has no worktree/);
+  });
+});
+
+describe("RunManager picking up interrupted runs (A13)", () => {
+  // Each spawn takes the next mode, so a test can make the first run fail and the resumed one finish.
+  const modes: string[] = [];
+  const resumer = new RunManager(db, bus, {
+    dataDir,
+    findClaude: () => ({ file: process.execPath, prefixArgs: [fakeClaude, fixture, modes.shift() ?? "replay"] }),
+    publishDelayMs: 5,
+    stallMs: 80,
+  });
+  afterAll(() => resumer.shutdown());
+
+  function seen(taskId: number): { args: string[] } {
+    const wt = taskWorktree(db, taskId).path as string;
+    return JSON.parse(readFileSync(path.join(wt, ".roundtable", "seen.json"), "utf8")) as { args: string[] };
+  }
+  function taskFile(taskId: number): string {
+    return readFileSync(path.join(taskWorktree(db, taskId).path as string, ".roundtable", "TASK.md"), "utf8");
+  }
+
+  it("after a restart, resumes the seat's session with \"You were interrupted\"", async () => {
+    const task = newTask("Picked back up");
+    modes.push("fail");
+    resumer.start(task.id);
+    await resumer.whenDone(task.id);
+    expect(getTask(db, task.id)?.state).toBe("failed");
+    const session = listRuns(db, task.id)[0]?.sessionId;
+    expect(session).toBeTruthy();
+
+    // Roundtable stopped while a second run was going.
+    updateTask(db, task.id, { state: "working" });
+    const cut = createRun(db, { taskId: task.id, seat: "claude", round: 1 });
+    const recovered = resumer.recover();
+    expect(recovered.map((r) => r.runId)).toEqual([cut.id]);
+    expect(resumer.resumeAfterRestart(recovered)).toBe(1);
+    await resumer.whenDone(task.id);
+
+    expect(getTask(db, task.id)?.state).toBe("needs_you");
+    expect(seen(task.id).args).toEqual(expect.arrayContaining(["--resume", session as string]));
+    expect(taskFile(task.id)).toContain("## You were interrupted\nYou were interrupted. Check the worktree and continue where you left off.");
+    expect(texts(cut.id).at(-1)).toBe("Picking it back up in a new run.");
+    const latest = listRuns(db, task.id).find((r) => r.id > cut.id) as RunInfo;
+    expect(texts(latest.id)).toEqual(expect.arrayContaining([expect.stringContaining("Roundtable stopped while the last run was going")]));
+  });
+
+  it("stops after two resumes in a row, and a plain start ends the streak", () => {
+    const task = newTask("Keeps getting cut off");
+    modes.push("fail");
+    resumer.start(task.id);
+    return resumer.whenDone(task.id).then(() => {
+      expect(resumer.resumable(task.id, "restart")).toEqual({ resume: true });
+      createRun(db, { taskId: task.id, seat: "claude", round: 1, resumedAfter: "restart" });
+      createRun(db, { taskId: task.id, seat: "claude", round: 1, resumedAfter: "wake" });
+      expect(resumer.resumable(task.id, "restart")).toMatchObject({ resume: false, why: expect.stringContaining("2 times in a row") });
+      expect(resumer.resumable(task.id, "restart", undefined, true)).toMatchObject({ resume: false, why: "it was stopped" });
+      createRun(db, { taskId: task.id, seat: "claude", round: 1 });
+      expect(resumer.resumable(task.id, "restart").resume).toBe(true);
+    });
+  });
+
+  it("after a wake, restarts a run that went quiet", async () => {
+    const task = newTask("Quiet after sleep");
+    modes.push("hang");
+    const { run } = resumer.start(task.id);
+    await waitFor(() => getRun(db, run.id)?.sessionId !== null);
+    await new Promise((r) => setTimeout(r, 20));
+    resumer.noteWake();
+    await waitFor(() => getTask(db, task.id)?.state === "needs_you");
+    expect(texts(run.id)).toEqual(expect.arrayContaining([expect.stringContaining("No output since the computer woke up"), expect.stringContaining("picks it back up in a new run")]));
+    expect(seen(task.id).args).toEqual(expect.arrayContaining(["--resume", getRun(db, run.id)?.sessionId as string]));
+    expect(taskFile(task.id)).toContain("You were interrupted");
+  });
+
+  it("after a wake, resumes a run that failed, but never one the user stopped", async () => {
+    const task = newTask("Died in its sleep");
+    modes.push("fail");
+    resumer.start(task.id);
+    resumer.noteWake(Date.now() + 1);
+    await resumer.whenDone(task.id);
+    await waitFor(() => getTask(db, task.id)?.state === "needs_you");
+    expect(listRuns(db, task.id).map((r) => r.status).sort()).toEqual(["failed", "finished"]);
+
+    const stopped = newTask("Stopped after sleep");
+    modes.push("hang");
+    const { run } = resumer.start(stopped.id);
+    resumer.noteWake(Date.now() + 1);
+    await waitFor(() => getRun(db, run.id)?.sessionId !== null);
+    resumer.stop(stopped.id);
+    await resumer.whenDone(stopped.id);
+    await new Promise((r) => setTimeout(r, 150));
+    expect(getTask(db, stopped.id)?.state).toBe("failed");
+    expect(listRuns(db, stopped.id)).toHaveLength(1);
   });
 });
 

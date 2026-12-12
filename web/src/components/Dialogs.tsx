@@ -9,6 +9,7 @@ import { useCreateTask } from "../taskMutations.ts";
 import { keys } from "../useTableEvents.ts";
 import { TaskForm } from "./TaskForm.tsx";
 import { NotifySettingsSection } from "./NotifySettings.tsx";
+import { PowerSettingsSection } from "./PowerSettings.tsx";
 import { UsageSettingsSection } from "./UsageSettings.tsx";
 import { Button, Dialog, InlineError, Kbd } from "./ui.tsx";
 
@@ -194,6 +195,7 @@ function SettingsBody({ table }: { table: TableInfo }) {
       {save.error && <InlineError>{errorText(save.error)}</InlineError>}
       <UsageSettingsSection />
       <NotifySettingsSection />
+      <PowerSettingsSection />
       <p className="text-xs text-ink-3">Seats and their roles are set on the welcome page.</p>
     </div>
   );

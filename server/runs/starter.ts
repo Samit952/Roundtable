@@ -2,12 +2,12 @@
 // seat, the check loop counts as busy while it checks, and the usage limits
 // (A10) hold or move a task whose seat is out of usage.
 import type { RunInfo, SeatId, TaskInfo } from "../../shared/types.js";
-import { RunError, type RunManager } from "./manager.js";
+import { RunError, type RunManager, type StartOptions } from "./manager.js";
 
 export type Starter = {
   /** Is a seat process (or a check) working on this task right now? */
   isActive: (taskId: number) => boolean;
-  start: (taskId: number, pickedSeat?: SeatId) => { task: TaskInfo; run: RunInfo };
+  start: (taskId: number, pickedSeat?: SeatId, opts?: StartOptions) => { task: TaskInfo; run: RunInfo };
   /** Stops a run or a check. False when nothing was going. */
   stop: (taskId: number) => boolean;
 };
@@ -25,11 +25,11 @@ export type LimitGate = { gate: (taskId: number, pickedSeat?: SeatId) => SeatId 
 export function makeStarter(runs: RunManager, checks?: CheckHooks, limits?: LimitGate): Starter {
   return {
     isActive: (taskId) => runs.isActive(taskId) || (checks?.isChecking(taskId) ?? false),
-    start: (taskId, pickedSeat) => {
+    start: (taskId, pickedSeat, opts) => {
       if (checks?.isChecking(taskId)) throw new RunError("This task is being checked. Wait for the check, or stop it first.", 409);
       if (runs.isActive(taskId)) throw new RunError("This task is already running", 409);
       const seat = limits ? limits.gate(taskId, pickedSeat) : pickedSeat;
-      return runs.start(taskId, seat);
+      return runs.start(taskId, seat, opts);
     },
     stop: (taskId) => runs.stop(taskId) || (checks?.stop(taskId) ?? false),
   };

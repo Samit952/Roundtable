@@ -8,6 +8,8 @@ import type {
   UsageAlert,
   UsageBridgeInfo,
   NotifySettings,
+  PowerSettings,
+  UpdatePowerRequest,
   UpdateNotifySettingsRequest,
   UsageSettings,
   ApprovePlanResponse,
@@ -112,6 +114,8 @@ export const api = {
   notify: () => request<NotifySettings>("GET", "/notify"),
   saveNotify: (body: UpdateNotifySettingsRequest) => request<NotifySettings>("PUT", "/notify", body),
   testNotify: () => request<NotifySettings>("POST", "/notify/test"),
+  power: () => request<PowerSettings>("GET", "/power"),
+  savePower: (body: UpdatePowerRequest) => request<PowerSettings>("PUT", "/power", body),
   /** Ask GitHub about the PRs in Review now (merged ones move to Done). */
   refreshPrs: () => request<{ merged: number }>("POST", "/prs/refresh"),
   chat: (tableId: number) => request<ChatResponse>("GET", `/chat?tableId=${tableId}`),
