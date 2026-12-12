@@ -1,0 +1,17 @@
+<!doctype html>
+<html lang="en" class="dark">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Roundtable prototype</title>
+    <meta name="claude:search" content="A clickable prototype of Roundtable, an app that runs several AI coding agents on one GitHub repo with a manager AI called the Chair. It has a task list, a workflow graph with a chat bar, and seat usage meters with alerts and notes. Calm dark and light themes, like a project board or agent dashboard. All data is made up." />
+    <meta name="color-scheme" content="dark light" />
+    <script>
+      try { var t = localStorage.getItem("rt-theme"); if (t === "light") { document.documentElement.classList.remove("dark"); document.documentElement.classList.add("light"); } } catch (e) {}
+    </script>
+  </head>
+  <body>
+    <div id="root"></div>
+    <script type="module" src="/src/main.tsx"></script>
+  </body>
+</html>
