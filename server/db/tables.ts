@@ -16,6 +16,7 @@ type TableRow = {
   check_command: string | null;
   install_first: number;
   checker: string;
+  auto_merge: number;
   created_at: string;
 };
 type SeatRow = { seat: string; role: string; enabled: number };
@@ -47,6 +48,7 @@ function toInfo(db: Database, row: TableRow): TableInfo {
     checkCommand: row.check_command?.trim() ? row.check_command.trim() : null,
     installFirst: row.install_first === 1,
     checker: row.checker === "me" ? "me" : "chair",
+    autoMerge: row.auto_merge === 1,
     createdAt: row.created_at,
     seats: seatsFor(db, row.id),
   };
@@ -106,6 +108,7 @@ export function updateTable(
     installFirst?: boolean | undefined;
     checker?: Checker | undefined;
     maxRounds?: number | undefined;
+    autoMerge?: boolean | undefined;
   },
 ): TableInfo | null {
   if (!getTable(db, id)) return null;
@@ -116,6 +119,7 @@ export function updateTable(
     if (patch.checkCommand !== undefined) db.prepare("UPDATE tables SET check_command = ? WHERE id = ?").run(patch.checkCommand?.trim() || null, id);
     if (patch.installFirst !== undefined) db.prepare("UPDATE tables SET install_first = ? WHERE id = ?").run(patch.installFirst ? 1 : 0, id);
     if (patch.checker) db.prepare("UPDATE tables SET checker = ? WHERE id = ?").run(patch.checker, id);
+    if (patch.autoMerge !== undefined) db.prepare("UPDATE tables SET auto_merge = ? WHERE id = ?").run(patch.autoMerge ? 1 : 0, id);
     if (patch.maxRounds !== undefined) db.prepare("UPDATE tables SET max_rounds = ? WHERE id = ?").run(patch.maxRounds, id);
     if (patch.seats) {
       const upd = db.prepare("UPDATE seats SET role = ?, enabled = ? WHERE table_id = ? AND seat = ?");

@@ -1,0 +1,146 @@
+// Parser for `codex exec --json` output (developers.openai.com/codex/noninteractive).
+//
+// One JSON object per line, each with a `type`:
+//   thread.started   thread_id (the session id, used by `codex exec resume <id>`)
+//   turn.started     nothing to log
+//   item.started     item {id, type, ...}: a command_execution starts (item.command)
+//   item.completed   item.type agent_message (text), command_execution (command,
+//                    aggregated_output, exit_code, status), file_change (changes:
+//                    [{path, kind}]), mcp_tool_call, web_search, reasoning, todo_list
+//   turn.completed   usage (tokens). The run finished.
+//   turn.failed      error {message}. The run failed.
+//   error            message: a thread-level error (a usage limit lands here too)
+// Anything else is skipped, and lines that aren't JSON are kept as raw text, so a new
+// version can't break a run. It gives the same log events as the other seats' parsers.
+//
+// No process code here: this is pure and tested with a recorded-shape fixture.
+import type { RunEventData } from "../../shared/types.js";
+import { isSecretFile, mentionsSecretFile, redactSecrets } from "../secrets.js";
+import { LineSplitter, MAX_RESULT_CHARS, clip, type SeatResult } from "./claude-stream.js";
+
+const MAX_SUMMARY_CHARS = 200;
+const MAX_TEXT_CHARS = 20_000;
+
+type Json = Record<string, unknown>;
+
+function isObj(v: unknown): v is Json {
+  return typeof v === "object" && v !== null && !Array.isArray(v);
+}
+function str(v: unknown): string | null {
+  return typeof v === "string" ? v : null;
+}
+
+export class CodexStreamParser {
+  private readonly lines = new LineSplitter();
+  /** Command items whose output must not be logged (they touched a secret file). */
+  private readonly secretItems = new Set<string>();
+  /** Command items already logged as started, so item.completed doesn't log them twice. */
+  private readonly startedItems = new Set<string>();
+  private lastError: string | null = null;
+
+  sessionId: string | null = null;
+  result: SeatResult | null = null;
+  /** The last thing the seat said, for when there's no result line. */
+  lastText: string | null = null;
+
+  push(chunk: string): RunEventData[] {
+    return this.lines.push(chunk).flatMap((l) => this.line(l));
+  }
+
+  end(): RunEventData[] {
+    return this.lines.end().flatMap((l) => this.line(l));
+  }
+
+  line(raw: string): RunEventData[] {
+    const line = raw.trim();
+    if (!line) return [];
+    let event: unknown;
+    try {
+      event = JSON.parse(line);
+    } catch {
+      return [{ kind: "raw", text: clip(redactSecrets(line), MAX_RESULT_CHARS) }];
+    }
+    return isObj(event) ? this.event(event) : [];
+  }
+
+  event(e: Json): RunEventData[] {
+    switch (e.type) {
+      case "thread.started": {
+        const id = str(e.thread_id);
+        if (!id || id === this.sessionId) return [];
+        this.sessionId = id;
+        return [{ kind: "session", sessionId: id, model: null }];
+      }
+      case "item.started":
+        return isObj(e.item) ? this.started(e.item) : [];
+      case "item.completed":
+        return isObj(e.item) ? this.completed(e.item) : [];
+      case "turn.completed": {
+        const text = (this.lastText ?? "").trim();
+        this.result = { ok: true, subtype: "success", text, denied: [] };
+        return [{ kind: "result", ok: true, subtype: "success", text: clip(redactSecrets(text), MAX_TEXT_CHARS), turns: 1, durationMs: null, denied: [] }];
+      }
+      case "turn.failed": {
+        const message = (isObj(e.error) ? str(e.error.message) : null) ?? this.lastError ?? "The turn failed";
+        this.result = { ok: false, subtype: "error", text: message, denied: [] };
+        return [{ kind: "result", ok: false, subtype: "error", text: clip(redactSecrets(message), MAX_TEXT_CHARS), turns: 1, durationMs: null, denied: [] }];
+      }
+      case "error": {
+        const message = str(e.message) ?? "Codex reported an error";
+        this.lastError = message;
+        return [{ kind: "error", text: clip(redactSecrets(message), MAX_RESULT_CHARS) }];
+      }
+      default:
+        return [];
+    }
+  }
+
+  private started(item: Json): RunEventData[] {
+    if (item.type !== "command_execution") return [];
+    const id = str(item.id) ?? "";
+    this.startedItems.add(id);
+    return [this.commandTool(id, item)];
+  }
+
+  private commandTool(id: string, item: Json): RunEventData {
+    const command = str(item.command) ?? "";
+    if (mentionsSecretFile(command)) this.secretItems.add(id);
+    return { kind: "tool", toolId: id, name: "Bash", summary: clip(redactSecrets(command.replace(/\s+/g, " ").trim()), MAX_SUMMARY_CHARS) };
+  }
+
+  private completed(item: Json): RunEventData[] {
+    const id = str(item.id) ?? "";
+    switch (item.type) {
+      case "agent_message": {
+        const text = (str(item.text) ?? "").trim();
+        if (!text) return [];
+        this.lastText = text;
+        return [{ kind: "text", text: clip(redactSecrets(text), MAX_TEXT_CHARS) }];
+      }
+      case "command_execution": {
+        const out: RunEventData[] = this.startedItems.has(id) ? [] : [this.commandTool(id, item)];
+        const exit = typeof item.exit_code === "number" ? item.exit_code : null;
+        const isError = item.status === "failed" || item.status === "declined" || (exit !== null && exit !== 0);
+        const text = this.secretItems.has(id)
+          ? "(hidden: this command touched a file that can hold secrets)"
+          : clip(redactSecrets((str(item.aggregated_output) ?? "").trim()), MAX_RESULT_CHARS);
+        out.push({ kind: "tool_result", toolId: id, text, isError });
+        return out;
+      }
+      case "file_change": {
+        const changes = Array.isArray(item.changes) ? item.changes : [];
+        const paths = changes.map((c) => (isObj(c) ? (str(c.path) ?? "") : "")).filter(Boolean);
+        const shown = paths.map((p) => (isSecretFile(p) ? "(a secret file)" : p.replace(/\\/g, "/")));
+        return [{ kind: "tool", toolId: id, name: "Edit", summary: clip(shown.join(", ") || "changed files", MAX_SUMMARY_CHARS) }];
+      }
+      case "mcp_tool_call": {
+        const name = [str(item.server), str(item.tool)].filter(Boolean).join(".") || "tool";
+        return [{ kind: "tool", toolId: id, name, summary: "" }];
+      }
+      case "web_search":
+        return [{ kind: "tool", toolId: id, name: "WebSearch", summary: clip(redactSecrets(str(item.query) ?? ""), MAX_SUMMARY_CHARS) }];
+      default:
+        return [];
+    }
+  }
+}

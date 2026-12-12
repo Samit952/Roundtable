@@ -4,9 +4,6 @@ import { Hono } from "hono";
 import { z } from "zod";
 import {
   SEAT_IDS,
-  type HandoffResponse,
-  type OpenAppResponse,
-  type PasteResultResponse,
   type RunEventsResponse,
   type StartTaskResponse,
   type TaskChecksResponse,
@@ -16,17 +13,15 @@ import {
 import { getRun, listRunEvents, listRuns } from "../db/runs.js";
 import { getTask } from "../db/tasks.js";
 import type { CheckLoop } from "../chair/check.js";
-import type { HandoffManager } from "../runs/handoffs.js";
 import { RunError } from "../runs/manager.js";
 import type { Starter } from "../runs/starter.js";
 
 const id = z.coerce.number().int().positive();
 const startBody = z.object({ seat: z.enum(SEAT_IDS).optional() }).optional().default({});
-const pasteBody = z.object({ text: z.string() });
 const feedbackBody = z.object({ text: z.string() });
 const after = z.coerce.number().int().min(0).optional().default(0);
 
-export function runsApi(db: Database, runs: Starter, handoffs: HandoffManager, checks?: CheckLoop): Hono {
+export function runsApi(db: Database, runs: Starter, checks?: CheckLoop): Hono {
   const api = new Hono();
 
   // The check loop (Step 9): the check history, "Approve" (push and open the PR) and feedback for another round.
@@ -62,6 +57,13 @@ export function runsApi(db: Database, runs: Starter, handoffs: HandoffManager, c
     }
   });
 
+  // Look at the PRs in Review now (the page calls this when it gets focus), so a PR
+  // merged on GitHub moves to Done without waiting for the next timed look.
+  api.post("/prs/refresh", async (c) => {
+    const merged = checks ? await checks.tick() : 0;
+    return c.json({ merged });
+  });
+
   api.post("/tasks/:id/start", async (c) => {
     const taskId = id.safeParse(c.req.param("id"));
     if (!taskId.success) return c.json({ error: "No such task" }, 404);
@@ -81,54 +83,6 @@ export function runsApi(db: Database, runs: Starter, handoffs: HandoffManager, c
     if (!taskId.success || !getTask(db, taskId.data)) return c.json({ error: "No such task" }, 404);
     if (!runs.stop(taskId.data)) return c.json({ error: "Nothing is running for this task" }, 409);
     return c.json({ ok: true });
-  });
-
-  // Handoff seats (Gemini app, ChatGPT): the prompt to copy, and the answer pasted back.
-  api.get("/tasks/:id/handoff", async (c) => {
-    const taskId = id.safeParse(c.req.param("id"));
-    if (!taskId.success || !getTask(db, taskId.data)) return c.json({ error: "No such task" }, 404);
-    try {
-      return c.json<HandoffResponse>(await handoffs.handoff(taskId.data));
-    } catch (err) {
-      if (err instanceof RunError) return c.json({ error: err.message }, err.status);
-      throw err;
-    }
-  });
-
-  api.post("/tasks/:id/paste-result", async (c) => {
-    const taskId = id.safeParse(c.req.param("id"));
-    if (!taskId.success || !getTask(db, taskId.data)) return c.json({ error: "No such task" }, 404);
-    const body = pasteBody.safeParse(await c.req.json().catch(() => null));
-    if (!body.success) return c.json({ error: "Paste the answer first" }, 400);
-    try {
-      return c.json<PasteResultResponse>(handoffs.paste(taskId.data, body.data.text));
-    } catch (err) {
-      if (err instanceof RunError) return c.json({ error: err.message }, err.status);
-      throw err;
-    }
-  });
-
-  // Antigravity app seat: open the task's folder in the app, and "I'm done".
-  api.post("/tasks/:id/open-app", async (c) => {
-    const taskId = id.safeParse(c.req.param("id"));
-    if (!taskId.success || !getTask(db, taskId.data)) return c.json({ error: "No such task" }, 404);
-    try {
-      return c.json<OpenAppResponse>(await handoffs.openApp(taskId.data));
-    } catch (err) {
-      if (err instanceof RunError) return c.json({ error: err.message }, err.status);
-      throw err;
-    }
-  });
-
-  api.post("/tasks/:id/done", async (c) => {
-    const taskId = id.safeParse(c.req.param("id"));
-    if (!taskId.success || !getTask(db, taskId.data)) return c.json({ error: "No such task" }, 404);
-    try {
-      return c.json<PasteResultResponse>(await handoffs.finish(taskId.data));
-    } catch (err) {
-      if (err instanceof RunError) return c.json({ error: err.message }, err.status);
-      throw err;
-    }
   });
 
   api.get("/tasks/:id/runs", (c) => {

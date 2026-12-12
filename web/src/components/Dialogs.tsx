@@ -103,6 +103,18 @@ function SettingsBody({ table }: { table: TableInfo }) {
           onChange={(v) => save.mutate({ checker: v as Checker })}
         />
       </Row>
+      <Row label="Auto-merge" hint={table.autoMerge ? "Merges once the check passed, GitHub's checks are green and it merges cleanly" : "You merge every pull request yourself"}>
+        <Segmented
+          label="Auto-merge"
+          value={table.autoMerge ? "on" : "off"}
+          options={[
+            ["off", "Off"],
+            ["on", "On"],
+          ]}
+          seg={seg}
+          onChange={(v) => save.mutate({ autoMerge: v === "on" })}
+        />
+      </Row>
       <Row label="Rounds before it asks you" hint="Then the task moves to Needs you">
         <Segmented label="Rounds" value={String(table.maxRounds)} options={[1, 2, 3, 4, 5].map((n) => [String(n), String(n)] as const)} seg={seg} onChange={(v) => save.mutate({ maxRounds: Number(v) })} />
       </Row>

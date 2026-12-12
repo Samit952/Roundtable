@@ -20,10 +20,10 @@ export function titleFrom(text: string): string {
 const SEAT_ALIASES: Record<string, SeatId> = {
   claude: "claude",
   agy: "agy",
-  "agy-app": "agy-app",
-  antigravity: "agy-app",
-  gemini: "gemini-app",
-  chatgpt: "chatgpt",
+  antigravity: "agy",
+  gemini: "agy",
+  codex: "codex",
+  chatgpt: "codex",
 };
 
 export type ChatParse = { ok: true; seat: SeatId | null; text: string } | { ok: false; error: string };
@@ -35,7 +35,7 @@ export function parseChat(input: string): ChatParse {
   if (!m) return trimmed ? { ok: true, seat: null, text: trimmed } : { ok: false, error: "Type what you want done first." };
   const name = (m[1] ?? "").toLowerCase();
   const seat = SEAT_ALIASES[name];
-  if (!seat) return { ok: false, error: `No seat called @${name}. Try @claude, @agy, @gemini or @chatgpt.` };
+  if (!seat) return { ok: false, error: `No seat called @${name}. Try @claude, @agy or @codex.` };
   const text = (m[2] ?? "").trim();
   if (!text) return { ok: false, error: `Say what @${name} should do.` };
   return { ok: true, seat, text };

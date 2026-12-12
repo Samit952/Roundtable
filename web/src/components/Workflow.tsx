@@ -16,7 +16,7 @@ import { useEffect, useMemo } from "react";
 import type { Plan, PlanTask, TaskInfo } from "../../../shared/types.ts";
 import { NODE_H, NODE_W, layoutPreview, layout } from "../graph.ts";
 import { cx, seatColor } from "../lib/meta.ts";
-import { roundText, waitingOnYou } from "./bits.tsx";
+import { roundText } from "./bits.tsx";
 import { SeatBadge, StateBadge } from "./ui.tsx";
 
 type TaskNodeData = { task: TaskInfo; maxRounds: number };
@@ -52,7 +52,6 @@ function TaskNodeView({ data, selected }: NodeProps<TaskNode>) {
   const round = roundText(task.round, maxRounds);
   const color = seatColor(task.seat);
   const live = task.state === "working" || task.state === "checking";
-  const wait = waitingOnYou(task);
   return (
     <div
       className={cx(
@@ -67,7 +66,7 @@ function TaskNodeView({ data, selected }: NodeProps<TaskNode>) {
         minHeight: NODE_H,
         ...(selected
           ? { borderColor: "var(--ink-2)", boxShadow: "0 0 0 3px color-mix(in oklab, var(--ink-2) 18%, transparent), var(--shadow)" }
-          : task.state === "needs_you" || wait
+          : task.state === "needs_you"
             ? { borderColor: "var(--attention)", boxShadow: "0 0 0 3px var(--attention-soft)" }
             : live
               ? { borderColor: color, boxShadow: `0 0 0 3px color-mix(in oklab, ${color} 16%, transparent)` }
@@ -85,7 +84,6 @@ function TaskNodeView({ data, selected }: NodeProps<TaskNode>) {
       </p>
       {task.chairFills && task.state === "todo" && <p className="mt-1 text-xs text-ink-3 italic">Chair will fill in the details</p>}
       {round && <p className="tabular mt-1 text-xs text-ink-3">{round}</p>}
-      {wait && <p className="mt-1 text-xs text-attention">{wait}</p>}
       <Handle type="source" position={Position.Right} isConnectable={false} />
     </div>
   );

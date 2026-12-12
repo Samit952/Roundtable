@@ -1,22 +1,55 @@
 // Types shared by the server and the web app.
 
-export const SEAT_IDS = ["claude", "agy", "agy-app", "gemini-app", "chatgpt"] as const;
+export const SEAT_IDS = ["claude", "agy", "codex"] as const;
 export type SeatId = (typeof SEAT_IDS)[number];
 
-export type SeatMode = "automatic" | "hands-on" | "handoff";
+/**
+ * Seats Roundtable had before every seat became automatic. Old runs and notes
+ * can still name them, so the page can show their names; nothing new uses them.
+ */
+export const RETIRED_SEAT_IDS = ["agy-app", "gemini-app", "chatgpt"] as const;
+export type RetiredSeatId = (typeof RETIRED_SEAT_IDS)[number];
+/** A seat named by a saved record (a run, a note): today's seats or a retired one. */
+export type AnySeatId = SeatId | RetiredSeatId;
 
 /** Seats that can run on their own, so they can be the Chair (A4). */
 export const CHAIR_SEATS = ["claude", "agy"] as const satisfies readonly SeatId[];
 export type ChairSeat = (typeof CHAIR_SEATS)[number];
 
-/** Static facts about each seat (A5). */
-export const SEAT_INFO: Record<SeatId, { name: string; mode: SeatMode; defaultRole: string; enabledByDefault: boolean }> = {
-  claude: { name: "Claude Code", mode: "automatic", defaultRole: "Website and app code", enabledByDefault: true },
-  agy: { name: "Antigravity CLI", mode: "automatic", defaultRole: "Videos, media scripts, Gemini-model work", enabledByDefault: true },
-  "agy-app": { name: "Antigravity app", mode: "hands-on", defaultRole: "Videos and media, when you want to steer", enabledByDefault: true },
-  "gemini-app": { name: "Gemini app", mode: "handoff", defaultRole: "Research, ideas, captions", enabledByDefault: true },
-  chatgpt: { name: "ChatGPT", mode: "handoff", defaultRole: "Small extra jobs", enabledByDefault: false },
+/** Static facts about each seat (A5). Every seat is automatic: Roundtable starts its official CLI. */
+export const SEAT_INFO: Record<SeatId, { name: string; defaultRole: string; enabledByDefault: boolean; strengths: string }> = {
+  claude: {
+    name: "Claude Code",
+    defaultRole: "Website and app code",
+    enabledByDefault: true,
+    strengths: "the most careful coder: multi-file changes, tricky bugs, UI work, following project rules closely",
+  },
+  agy: {
+    name: "Antigravity CLI",
+    defaultRole: "Videos, media scripts, research, ideas and captions",
+    enabledByDefault: true,
+    strengths: "Gemini models: research and writing, captions and scripts, media and video code, large files and long context",
+  },
+  codex: {
+    name: "Codex CLI",
+    defaultRole: "Second coder: fixes, tests, small features",
+    enabledByDefault: true,
+    strengths: "OpenAI models (signs in with a ChatGPT plan): well-scoped coding, tests, scripts and small fixes",
+  },
 };
+
+const RETIRED_NAMES: Record<RetiredSeatId, string> = { "agy-app": "Antigravity app", "gemini-app": "Gemini app", chatgpt: "ChatGPT" };
+
+export function isSeatId(v: unknown): v is SeatId {
+  return typeof v === "string" && (SEAT_IDS as readonly string[]).includes(v);
+}
+
+/** A seat's name for display, also for a retired seat an old record names. */
+export function seatLabel(seat: string | null | undefined): string {
+  if (!seat) return "No seat";
+  if (isSeatId(seat)) return SEAT_INFO[seat].name;
+  return RETIRED_NAMES[seat as RetiredSeatId] ?? seat;
+}
 
 export const TASK_STATES = [
   "todo",
@@ -91,7 +124,7 @@ export type DetectResult = {
   fix?: string;
 };
 
-export const CHECK_IDS = ["git", "gh", "claude", "agy", "agy-app", "gemini-app", "chatgpt"] as const;
+export const CHECK_IDS = ["git", "gh", "claude", "agy", "codex"] as const;
 export type CheckId = (typeof CHECK_IDS)[number];
 
 export type CheckStatus = "ok" | "missing" | "signed-out" | "unknown";
@@ -139,6 +172,8 @@ export type TableInfo = {
   installFirst: boolean;
   /** Who checks finished runs by default: the Chair, or the user (A8). */
   checker: Checker;
+  /** Merge the PR by itself once the check passed and GitHub's checks are green (opt-in, A12). */
+  autoMerge: boolean;
   createdAt: string;
   seats: SeatConfig[];
 };
@@ -157,6 +192,7 @@ export type UpdateTableRequest = {
   installFirst?: boolean;
   checker?: Checker;
   maxRounds?: number;
+  autoMerge?: boolean;
 };
 
 /** POST /tables answers either with the table or with "this folder needs git init first". */
@@ -238,22 +274,19 @@ export type ServerEvent =
   /** A shared note was added. */
   | { type: "notes"; tableId: number }
   /** The chat thread or a plan changed. */
-  | { type: "chat"; tableId: number };
+  | { type: "chat"; tableId: number }
+  /** New usage numbers (a run reported them, or agy usage was read). */
+  | { type: "usage" };
 
 // ---- Runs (Step 4) ----
 
-/** Seats Roundtable drives by itself (A5): a program it starts and reads. */
-export const STARTABLE_SEATS = ["claude", "agy"] as const satisfies readonly SeatId[];
-export type StartableSeat = (typeof STARTABLE_SEATS)[number];
+/** Seats Roundtable drives by itself (A5): a program it starts and reads. Since Step 10, every seat. */
+export const STARTABLE_SEATS = SEAT_IDS;
+export type StartableSeat = SeatId;
 
-/** True for the automatic seats (a program Roundtable starts and reads). */
-export function isAutomaticSeat(seat: SeatId | null): seat is StartableSeat {
-  return seat !== null && (STARTABLE_SEATS as readonly string[]).includes(seat);
-}
-
-/** Every seat can take a task now: automatic ones run it, hands-on and handoff ones wait for the user (A7). */
-export function canStartSeat(seat: SeatId | null): seat is SeatId {
-  return seat !== null;
+/** True for a seat Roundtable can start (any current seat; not a retired one or none). */
+export function isAutomaticSeat(seat: string | null): seat is SeatId {
+  return isSeatId(seat);
 }
 
 /**
@@ -297,7 +330,8 @@ export type RunStatus = "running" | "finished" | "failed" | "stopped" | "interru
 export type RunInfo = {
   id: number;
   taskId: number;
-  seat: SeatId;
+  /** Old runs can name a retired seat. */
+  seat: AnySeatId;
   round: number;
   status: RunStatus;
   sessionId: string | null;
@@ -357,33 +391,6 @@ export type StartTaskResponse = { task: TaskInfo; run: RunInfo };
 export type TaskRunsResponse = { runs: RunInfo[] };
 export type RunEventsResponse = { events: RunEvent[] };
 
-// ---- Handoffs and the Antigravity app (Step 7, A5) ----
-
-/** Where the user pastes a handoff prompt (a handoff seat's chat page). */
-export const HANDOFF_URLS: Partial<Record<SeatId, string>> = {
-  "gemini-app": "https://gemini.google.com/app",
-  chatgpt: "https://chatgpt.com/",
-};
-
-/** GET /tasks/:id/handoff: the copy-ready prompt for a handoff task that is waiting for the user. */
-export type HandoffResponse = {
-  seat: SeatId;
-  /** Everything the seat needs, in one piece to paste. */
-  prompt: string;
-  /** Files whose contents are in the prompt. */
-  files: string[];
-  /** Where to paste it. */
-  openUrl: string | null;
-  /** True once the user pasted the answer back. */
-  answered: boolean;
-};
-
-export type PasteResultRequest = { text: string };
-export type PasteResultResponse = { task: TaskInfo; run: RunInfo };
-
-/** POST /tasks/:id/open-app: opened the task's folder in the Antigravity app, or says what to do instead. */
-export type OpenAppResponse = { opened: boolean; path: string; message: string };
-
 /** git's name-status letter: A added, M modified, D deleted, R renamed, ... */
 export type ChangedFile = { status: string; path: string };
 
@@ -394,8 +401,8 @@ export type NoteInfo = {
   tableId: number;
   taskId: number | null;
   runId: number | null;
-  /** null = written by the user. */
-  seat: SeatId | null;
+  /** null = written by the user. Old notes can name a retired seat. */
+  seat: AnySeatId | null;
   text: string;
   createdAt: string;
 };
@@ -408,10 +415,37 @@ export type CreateNoteRequest = { tableId: number; text: string };
 /** POST /tables/:id/agents-md: AGENTS.md written into the table's folder (never committed by Roundtable). */
 export type AgentsResponse = { path: string; created: boolean; changed: boolean };
 
-// ---- Usage (placeholder until Step 10) ----
+// ---- Usage (Step 10, A10) ----
 
-/** GET /usage: what Roundtable can count itself. Runs today counts from local midnight, across all tables. */
-export type UsageResponse = { runsToday: Record<SeatId, number> };
+/** One usage window as the seat reported it. */
+export type UsageWindow = {
+  /** 0 to 100, how much of the window is used. */
+  pct: number;
+  /** When the window resets (ISO), if known. */
+  resetsAt: string | null;
+  /** The reset time has passed since this was read: the real number is lower now. */
+  reset: boolean;
+};
+
+export type SeatUsage = {
+  fiveHour: UsageWindow | null;
+  weekly: UsageWindow | null;
+  /** When Roundtable read these numbers (ISO). */
+  readAt: string;
+  /** Where they came from, in plain words ("Claude Code's last run", "agy usage"). */
+  source: string;
+};
+
+/**
+ * GET /usage: runs today (from local midnight, across all tables) and, where a seat
+ * reports it, its 5-hour and weekly usage. null = no reading yet.
+ */
+export type UsageResponse = {
+  runsToday: Record<SeatId, number>;
+  seats: Record<SeatId, SeatUsage | null>;
+  /** Assign nothing new to a seat at or above this % (A10 "stop assigning at"). */
+  stopAt: number;
+};
 
 // ---- The Chair (Step 5, A8) ----
 
