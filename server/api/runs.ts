@@ -50,7 +50,7 @@ export function runsApi(db: Database, runs: Starter, checks?: CheckLoop): Hono {
     const body = feedbackBody.safeParse(await c.req.json().catch(() => null));
     if (!body.success) return c.json({ error: "Write what should change first" }, 400);
     try {
-      return c.json<TaskInfo>(checks.feedback(taskId.data, body.data.text), 202);
+      return c.json<TaskInfo>(await checks.feedback(taskId.data, body.data.text), 202);
     } catch (err) {
       if (err instanceof RunError) return c.json({ error: err.message }, err.status);
       throw err;

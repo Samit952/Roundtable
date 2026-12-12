@@ -20,6 +20,8 @@ import { clip } from "../seats/claude-stream.js";
 import { findClaude } from "../seats/claude.js";
 import { redactSecrets } from "../secrets.js";
 import { installIfNeeded, runShell } from "./check-command.js";
+import { fileOwners } from "../runs/context.js";
+import { extractWaitingOnFiles, type FileWait } from "../runs/task-files.js";
 import { checkPrompt, type CheckRequest, type Retry } from "./prompts.js";
 import { claudeChairCall, type ChairCall } from "./runner.js";
 import { readCheckAnswer, type CheckVerdict, type Checked } from "./schemas.js";
@@ -52,6 +54,20 @@ const NOW = "strftime('%Y-%m-%dT%H:%M:%fZ', 'now')";
 export const MAX_CONFLICT_FIXES = 2;
 /** The start of the feedback a conflict fix leaves, so the tries can be counted from the checks. */
 export const CONFLICT_FEEDBACK = "GitHub says this pull request conflicts with";
+
+/** The start of the feedback a task waiting on another's files gets, so a waiting task can be found. */
+export const WAIT_FEEDBACK = "You set some files aside because another task was changing them.";
+
+/** What a waiting task is told when it picks up again. */
+export function waitFeedback(owners: number[], baseBranch: string, waits: FileWait[]): string {
+  const who = owners.map((id) => `task ${id}`).join(" and ");
+  return [
+    `${WAIT_FEEDBACK} ${who[0]?.toUpperCase() ?? ""}${who.slice(1)} ${owners.length === 1 ? "is" : "are"} merged now, and Roundtable merged ${baseBranch} into your branch, so that work is here. Finish what you set aside:`,
+    ...waits.map((w) => `- ${w.path}: ${w.need}`),
+    "",
+    "Build on what is in those files now; keep the other task's changes.",
+  ].join("\n");
+}
 
 /** What the seat is told when merging the base branch left conflicts in its worktree. */
 export function conflictFeedback(baseBranch: string, files: string[]): string {
@@ -162,17 +178,40 @@ export class CheckLoop {
    * Feedback from the user (Needs you or Review → Working): saved as a check,
    * then the next round starts with it in TASK.md, resuming the seat's session.
    * A task whose seat was retired starts fresh with the seat you pick first.
+   * A task with a pull request first gets the latest base branch merged into its
+   * branch (seats can't fetch or merge: no network, or no git), so a "fix the
+   * conflict" round has the conflict to fix; the conflicted files are added to the feedback.
    */
-  feedback(taskId: number, text: string): TaskInfo {
+  async feedback(taskId: number, text: string): Promise<TaskInfo> {
     const words = text.trim();
     if (!words) throw new RunError("Write what should change first", 400);
     if (words.length > 8000) throw new RunError("Keep the feedback under 8,000 characters", 400);
-    const task = this.guard(taskId);
+    let task = this.guard(taskId);
     if (task.state !== "needs_you" && task.state !== "review") throw new RunError("Feedback goes to a task in Needs you or Review.", 400);
     if (!task.seat) throw new RunError("Pick a seat first", 400);
     if (!this.starter) throw new RunError("Runs aren't available here", 400);
+    let full = words;
+    const table = getTable(this.db, task.tableId);
+    const wt = taskWorktree(this.db, taskId);
+    if (table && task.prUrl && wt.path && isAutomaticSeat(task.seat)) {
+      this.active.set(taskId, { done: Promise.resolve(), abort: new AbortController() });
+      try {
+        const merge = await mergeBaseIntoBranch(wt.path, table.baseBranch);
+        if (merge.outcome === "conflicts") {
+          full = `${words}\n\n${conflictFeedback(table.baseBranch, merge.files)}`;
+          this.note(task, `Merged origin/${table.baseBranch} into the branch first; these files conflict: ${merge.files.join(", ")}. They're listed in the feedback.`);
+        } else if (merge.outcome === "merged") {
+          this.note(task, `Merged origin/${table.baseBranch} into the branch first, with no conflicts.`);
+        } else {
+          this.note(task, `Couldn't merge ${table.baseBranch} into the branch first: ${merge.message}`);
+        }
+      } finally {
+        this.active.delete(taskId);
+      }
+      task = getTask(this.db, taskId) ?? task;
+    }
     const round = Math.max(1, task.round) + 1;
-    createCheck(this.db, { taskId, runId: task.runId, round: Math.max(1, task.round), checker: "me", source: "user", pass: false, feedback: redactSecrets(words) });
+    createCheck(this.db, { taskId, runId: task.runId, round: Math.max(1, task.round), checker: "me", source: "user", pass: false, feedback: redactSecrets(full) });
     this.db.prepare(`UPDATE tasks SET round = ?, updated_at = ${NOW} WHERE id = ?`).run(round, taskId);
     const started = isAutomaticSeat(task.seat) ? this.runs.start(taskId, undefined, { resume: true, round }) : this.starter.start(taskId);
     return started.task;
@@ -218,6 +257,7 @@ export class CheckLoop {
   private async lookAtPrs(): Promise<number> {
     let merged = 0;
     for (const table of listTables(this.db)) {
+      await this.releaseWaiting(table);
       for (const task of listTasks(this.db, table.id)) {
         if (task.state !== "review" || !task.prUrl || this.active.has(task.id)) continue;
         try {
@@ -248,6 +288,7 @@ export class CheckLoop {
     this.autoMergeSaid.delete(task.id);
     this.conflictSaid.delete(task.id);
     this.note(task, "The pull request was merged on GitHub. Done.");
+    await this.releaseWaiting(table);
     this.tasksChanged(table.id);
     const wt = taskWorktree(this.db, task.id).path;
     if (wt) {
@@ -372,6 +413,68 @@ export class CheckLoop {
     this.tasksChanged(table.id);
   }
 
+  /**
+   * File waiting: the seat finished with a `## Waiting on files` block, naming files
+   * another unmerged task is changing. Instead of a check, the task goes back to To do
+   * (not queued), waiting for those tasks; its work stays on its branch. Returns true
+   * when it waits. Files nobody else is changing are ignored, and so is a task that
+   * would wait on one that waits on it.
+   */
+  private async waitForFiles(task: TaskInfo, table: TableInfo, runId: number): Promise<boolean> {
+    const row = this.db.prepare("SELECT data FROM run_events WHERE run_id = ? AND kind = 'result' ORDER BY id DESC LIMIT 1").get(runId) as { data: string } | undefined;
+    let text: string;
+    try {
+      text = row ? String((JSON.parse(row.data) as { text?: unknown }).text ?? "") : "";
+    } catch {
+      text = "";
+    }
+    const waits = extractWaitingOnFiles(text);
+    if (waits.length === 0) return false;
+    const owners = await fileOwners(this.db, table.id, task.id, waits.map((w) => w.path));
+    const waitsOnMe = new Set((this.db.prepare("SELECT task_id FROM task_deps WHERE depends_on = ?").all(task.id) as { task_id: number }[]).map((r) => r.task_id));
+    const blockers = [...new Set([...owners.values()].flat())].filter((id) => !waitsOnMe.has(id));
+    const say = (t: string) => this.log(task.id, runId, { kind: "status", text: t });
+    if (blockers.length === 0) {
+      say(`The seat set aside ${waits.map((w) => w.path).join(", ")}, but no other unmerged task is changing ${waits.length === 1 ? "it" : "them"}. Checking as usual; send feedback if it should finish them.`);
+      return false;
+    }
+    const kept = waits.filter((w) => (owners.get(w.path) ?? []).some((id) => blockers.includes(id)));
+    const round = Math.max(1, task.round) + 1;
+    this.db.transaction(() => {
+      const add = this.db.prepare("INSERT OR IGNORE INTO task_deps (task_id, depends_on) VALUES (?, ?)");
+      for (const id of blockers) add.run(task.id, id);
+      createCheck(this.db, { taskId: task.id, runId, round: Math.max(1, task.round), checker: "chair", source: "check", pass: false, feedback: waitFeedback(blockers, table.baseBranch, kept) });
+      this.db.prepare(`UPDATE tasks SET state = 'todo', queued = 0, round = ?, updated_at = ${NOW} WHERE id = ? AND state = 'checking'`).run(round, task.id);
+    })();
+    say(
+      `Waiting for ${blockers.map((id) => `task ${id}`).join(" and ")} to be merged before changing ${kept.map((w) => w.path).join(", ")}. The rest of this task's work is saved on its branch; it picks up again by itself once that is merged.`,
+    );
+    this.tasksChanged(table.id);
+    return true;
+  }
+
+  /** Waiting tasks whose blockers are all Done: merge the base into their branch and queue them. */
+  private async releaseWaiting(table: TableInfo): Promise<void> {
+    const tasks = listTasks(this.db, table.id);
+    const state = new Map(tasks.map((t) => [t.id, t.state]));
+    for (const t of tasks) {
+      if (t.state !== "todo" || t.queued || this.active.has(t.id) || t.dependsOn.length === 0) continue;
+      if (!t.dependsOn.every((d) => state.get(d) === "done" || !state.has(d))) continue;
+      const latest = this.db.prepare("SELECT id, feedback FROM checks WHERE task_id = ? ORDER BY id DESC LIMIT 1").get(t.id) as { id: number; feedback: string | null } | undefined;
+      if (!latest?.feedback?.startsWith(WAIT_FEEDBACK)) continue;
+      const wt = taskWorktree(this.db, t.id).path;
+      if (wt) {
+        const merge = await mergeBaseIntoBranch(wt, table.baseBranch);
+        if (merge.outcome === "conflicts") {
+          this.db.prepare("UPDATE checks SET feedback = ? WHERE id = ?").run(`${latest.feedback}\n\n${conflictFeedback(table.baseBranch, merge.files)}`, latest.id);
+        }
+        this.note(t, merge.outcome === "failed" ? `What it waited for is merged. Couldn't merge ${table.baseBranch} into the branch (${merge.message}); starting anyway.` : `What it waited for is merged. Merged ${table.baseBranch} into the branch; picking the task up again.`);
+      }
+      this.db.prepare(`UPDATE tasks SET queued = 1, updated_at = ${NOW} WHERE id = ? AND state = 'todo'`).run(t.id);
+      this.tasksChanged(table.id);
+    }
+  }
+
   /** After a conflict fix, with auto-merge off: say once that GitHub now says it merges cleanly. */
   private cleanAfterFix(task: TaskInfo): void {
     const fixed = this.db.prepare("SELECT 1 FROM checks WHERE task_id = ? AND feedback LIKE ? LIMIT 1").get(task.id, `${CONFLICT_FEEDBACK}%`);
@@ -421,6 +524,8 @@ export class CheckLoop {
       say("Stopped the check. Start the task again when you're ready.");
       return true;
     };
+
+    if (await this.waitForFiles(task, table, runId)) return;
 
     const round = run.round;
     const worktree = run.worktreePath ?? taskWorktree(this.db, taskId).path;
