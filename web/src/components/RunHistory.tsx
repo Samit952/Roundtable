@@ -1,7 +1,7 @@
 // Every run of a task, newest first: what happened, the branch, the files it
 // changed, its "For the team" note, any error, and the full saved log.
 import { useQuery } from "@tanstack/react-query";
-import { SEAT_INFO, type RunInfo, type RunStatus } from "../../../shared/types.ts";
+import { seatLabel, type RunInfo, type RunStatus } from "../../../shared/types.ts";
 import { api } from "../api.ts";
 import { keys } from "../useTableEvents.ts";
 import { formatTime } from "./bits.tsx";
@@ -35,7 +35,7 @@ function RunDetail({ run, number, open }: { run: RunInfo; number: number; open: 
       <summary className="run__head">
         <span className="run__title">Run {number}</span>
         <span className="run-status" data-status={run.status}>
-          {run.status === "running" && SEAT_INFO[run.seat].mode !== "automatic" ? "Waiting for you" : STATUS_TEXT[run.status]}
+          {STATUS_TEXT[run.status]}
         </span>
         <span className="run__when">
           {formatTime(run.startedAt)}
@@ -50,7 +50,7 @@ function RunDetail({ run, number, open }: { run: RunInfo; number: number; open: 
         )}
         <dl className="links">
           <dt>Seat</dt>
-          <dd>{SEAT_INFO[run.seat].name}</dd>
+          <dd>{seatLabel(run.seat)}</dd>
           <dt>Branch</dt>
           <dd>{run.branch ? <code className="run__code">{run.branch}</code> : <span className="drawer__empty">Not made yet</span>}</dd>
           <dt>Files</dt>
@@ -68,12 +68,6 @@ function RunDetail({ run, number, open }: { run: RunInfo; number: number; open: 
             )}
           </dd>
         </dl>
-        {run.summary && SEAT_INFO[run.seat].mode === "handoff" && (
-          <div className="runlog__note">
-            <span className="runlog__note-head">The answer you pasted</span>
-            <span style={{ whiteSpace: "pre-wrap" }}>{run.summary}</span>
-          </div>
-        )}
         {run.note && (
           <div className="runlog__note">
             <span className="runlog__note-head">For the team</span>

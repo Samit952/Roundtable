@@ -158,7 +158,7 @@ export function tasksApi(db: Database, bus: EventBus, opts: TaskRunHooks = NO_RU
       const queue: ServerEvent[] = [];
       let wake: (() => void) | null = null;
       const unsubscribe = bus.subscribe((event) => {
-        if (tableId !== null && event.tableId !== tableId) return;
+        if (tableId !== null && "tableId" in event && event.tableId !== tableId) return;
         queue.push(event);
         wake?.();
       });

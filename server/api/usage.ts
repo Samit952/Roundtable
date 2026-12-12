@@ -1,10 +1,9 @@
-import type { Database } from "better-sqlite3";
 import { Hono } from "hono";
 import type { UsageResponse } from "../../shared/types.js";
-import { runsToday } from "../db/usage.js";
+import type { UsageService } from "../usage/service.js";
 
-export function usageApi(db: Database): Hono {
+export function usageApi(usage: UsageService): Hono {
   const api = new Hono();
-  api.get("/usage", (c) => c.json<UsageResponse>({ runsToday: runsToday(db) }));
+  api.get("/usage", (c) => c.json<UsageResponse>(usage.snapshot()));
   return api;
 }

@@ -58,7 +58,7 @@ describe("task files", () => {
       chairSeat: "claude",
       seats: [
         { seat: "claude", role: "Code", enabled: true },
-        { seat: "chatgpt", role: "Odd jobs", enabled: false },
+        { seat: "codex", role: "Odd jobs", enabled: false },
       ],
     } as TableInfo;
     const md = contextMarkdown({

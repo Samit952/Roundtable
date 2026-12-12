@@ -35,16 +35,14 @@ describe("parsers", () => {
 });
 
 describe("detectAll", () => {
-  it("everything missing: red rows with fixes, handoff seats still ready", async () => {
+  it("everything missing: red rows with fixes", async () => {
     const checks = await detectAll(fakeProbe({}));
     const byId = Object.fromEntries(checks.map((c) => [c.id, c]));
     expect(byId.git).toMatchObject({ status: "missing", fix: FIX.git });
     expect(byId.gh).toMatchObject({ status: "missing", fix: FIX.ghMissing, optional: true });
     expect(byId.claude).toMatchObject({ status: "missing", fix: FIX.claudeMissing });
     expect(byId.agy).toMatchObject({ status: "missing", fix: FIX.agyMissing });
-    expect(byId["agy-app"]).toMatchObject({ status: "missing", optional: true });
-    expect(byId["gemini-app"]?.status).toBe("ok");
-    expect(byId.chatgpt?.status).toBe("ok");
+    expect(byId.codex).toMatchObject({ status: "missing", fix: FIX.codexMissing, fixIsCommand: true, optional: true });
   });
 
   it("everything installed and signed in", async () => {
@@ -62,6 +60,7 @@ describe("detectAll", () => {
             path: "C:\\agy\\agy.exe",
             run: (a) => (a[0] === "usage" ? { stdout: '{"status":"SUCCESS","response":"..."}' } : { stdout: "1.5.27" }),
           },
+          codex: { path: "C:\\npm\\codex.cmd", run: (a) => (a[0] === "login" ? { code: 0 } : { stdout: "codex-cli 0.98.0" }) },
         },
         [app],
       ),
@@ -73,7 +72,7 @@ describe("detectAll", () => {
     expect(byId.claude?.fix).toBeUndefined();
     expect(byId.agy).toMatchObject({ status: "ok", version: "1.5.27" });
     expect(byId.agy?.fix).toBeUndefined();
-    expect(byId["agy-app"]?.status).toBe("ok");
+    expect(byId.codex).toMatchObject({ status: "ok", version: "0.98.0" });
   });
 
   it("signed out of gh and claude", async () => {

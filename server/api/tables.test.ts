@@ -79,10 +79,10 @@ describe("tables API", () => {
     if (!("table" in json)) throw new Error("expected a table");
     expect(json.table).toMatchObject({ name: "My Site", githubRepo: "someone/my-site", baseBranch: "main", chairSeat: "claude" });
     expect(path.resolve(json.table.path).toLowerCase()).toBe(path.resolve(dir).toLowerCase());
-    expect(json.table.seats.map((s) => s.seat)).toEqual(["claude", "agy", "agy-app", "gemini-app", "chatgpt"]);
+    expect(json.table.seats.map((s) => s.seat)).toEqual(["claude", "agy", "codex"]);
     expect(json.table.seats.find((s) => s.seat === "claude")?.role).toBe("Website and app code");
-    expect(json.table.seats.find((s) => s.seat === "chatgpt")?.enabled).toBe(false);
-    expect(json.table.seats.find((s) => s.seat === "gemini-app")?.enabled).toBe(true);
+    expect(json.table.seats.every((s) => s.enabled)).toBe(true);
+    expect(json.table.autoMerge).toBe(false);
   });
 
   it("connecting the same folder (or a subfolder) again returns the same table", async () => {

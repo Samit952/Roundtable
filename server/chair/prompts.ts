@@ -1,6 +1,7 @@
 // What the Chair is told (A8). The whole request goes to `claude -p` on
 // standard input, never on the command line (A15). Pure code, tested directly.
-import { SEAT_INFO, STATE_LABELS, type SeatId, type TableInfo, type TaskInfo } from "../../shared/types.js";
+import { SEAT_INFO, STATE_LABELS, seatLabel, type AnySeatId, type SeatId, type SeatUsage, type TableInfo, type TaskInfo, type UsageWindow } from "../../shared/types.js";
+import { highestUse } from "../usage/readings.js";
 import type { NoteLine } from "../runs/task-files.js";
 import { redactSecrets } from "../secrets.js";
 import { clip } from "../seats/claude-stream.js";
@@ -13,31 +14,48 @@ export type ChairContext = {
   /** Open tasks at the table (not Done), so the Chair doesn't plan them twice. */
   tasks: TaskInfo[];
   notes: NoteLine[];
-  /** Runs started today per seat: the only usage Roundtable can count yet (A10). */
+  /** Runs started today per seat (A10). */
   runsToday: Record<SeatId, number>;
+  /** Each seat's 5-hour and weekly usage where it reports it; null = not known. */
+  usage: Record<SeatId, SeatUsage | null> | null;
+  /** The stop-assigning threshold in %. */
+  stopAt: number;
 };
 
-/** What each kind of seat can do, in words the Chair can plan with. */
-const MODE_TEXT = {
-  automatic: "works on its own in a copy of the repo: it edits files, runs commands and commits",
-  "hands-on": "the user works in the Antigravity app by hand; good when they want to steer",
-  handoff: "the user pastes the task into a chat app and pastes the answer back; it can't edit files, so use it for research, ideas and writing",
-} as const;
+function windowText(label: string, w: UsageWindow | null): string | null {
+  if (!w) return null;
+  if (w.reset) return `${label} reset since the last reading`;
+  const when = w.resetsAt ? `, resets ${w.resetsAt}` : "";
+  return `${label} ${Math.round(w.pct)}% used${when}`;
+}
+
+function usageText(u: SeatUsage | null | undefined): string {
+  if (!u) return "limits not reported";
+  const parts = [windowText("5-hour", u.fiveHour), windowText("weekly", u.weekly)].filter(Boolean);
+  return parts.length > 0 ? parts.join(", ") : "limits not reported";
+}
 
 function seatsSection(ctx: ChairContext): string[] {
   const { table } = ctx;
-  const lines = ["# Seats you can assign"];
+  const lines = ["# Seats you can assign", "Every seat works on its own in its own copy of the repo: it edits files, runs commands, and Roundtable commits and opens the pull request."];
   for (const s of table.seats.filter((x) => x.enabled)) {
     const info = SEAT_INFO[s.seat];
     const chair = s.seat === table.chairSeat ? " You sit in this seat as the Chair." : "";
-    lines.push(`- "${s.seat}" (${info.name}). Role: ${s.role || info.defaultRole}. How: ${MODE_TEXT[info.mode]}. Runs today: ${ctx.runsToday[s.seat] ?? 0}.${chair}`);
+    const full = (highestUse(ctx.usage?.[s.seat] ?? null) ?? 0) >= ctx.stopAt ? ` FULL (at or above ${ctx.stopAt}%): never assign it.` : "";
+    lines.push(
+      `- "${s.seat}" (${info.name}). Role: ${s.role || info.defaultRole}. Good at: ${info.strengths}. Usage: ${usageText(ctx.usage?.[s.seat])}; ${ctx.runsToday[s.seat] ?? 0} runs today.${full}${chair}`,
+    );
   }
   const off = table.seats.filter((x) => !x.enabled);
   if (off.length > 0) lines.push(`- Turned off, never assign: ${off.map((s) => `"${s.seat}"`).join(", ")}.`);
   lines.push(
     "",
-    "Usage: Roundtable can't read the seats' usage limits yet, only how many runs each had today. No seat is out of usage right now.",
-    "Rules: give each task to the seat whose role fits it best. When two seats fit, prefer the one with fewer runs today. Code changes go to an automatic seat.",
+    "# How to pick a seat",
+    "Pick, for each task, the seat that will get it right while spending the least usage:",
+    "1. Fit first: the seat whose role and strengths match the task. Hard or risky code (many files, tricky bugs, UI) goes to the most careful coder; research, writing, captions and media work go to the seat that is good at those; small, well-scoped code (a fix, tests, a script) can go to a lighter seat.",
+    "2. Then usage: when two seats fit about equally, pick the one with the most room left (lowest % used, or fewer runs today when no % is reported). Spread work so no one seat runs out.",
+    `3. Never pick a seat marked FULL. Roundtable refuses those (stop threshold ${ctx.stopAt}%).`,
+    "Say in why_this_seat, in a few words, why this seat fits and, when usage decided it, that it has more room.",
   );
   return lines;
 }
@@ -66,7 +84,7 @@ function notesSection(ctx: ChairContext): string[] {
   const lines = ["# Latest team notes"];
   if (ctx.notes.length === 0) lines.push("- None yet.");
   for (const n of ctx.notes) {
-    const who = n.seat ? SEAT_INFO[n.seat].name : "The user";
+    const who = n.seat ? seatLabel(n.seat) : "The user";
     lines.push(`- ${who}${n.taskId !== null ? ` (task ${n.taskId})` : ""}: ${clip(n.text.replace(/\s*\r?\n\s*/g, " / "), 400)}`);
   }
   return lines;
@@ -78,7 +96,7 @@ const PLAN_TYPE = `type Plan = {
     key: string;                // "t1", "t2", ... used by depends_on
     title: string;              // short, starts with a verb
     details: string;            // what to do, in plain words: where, what, what not to touch
-    seat: "claude" | "agy" | "agy-app" | "gemini-app" | "chatgpt";
+    seat: "claude" | "agy" | "codex";
     why_this_seat: string;      // one short line, shown on the card
     acceptance: string[];       // 2 to 5 checkable criteria
     depends_on: string[];       // keys of tasks that must be merged first; usually []
@@ -91,7 +109,7 @@ const FILL_TYPE = `type Fill = {
     id: number;                 // the task's number, as given above
     title: string;              // short, starts with a verb
     details: string;            // what to do, in plain words: where, what, what not to touch
-    seat: "claude" | "agy" | "agy-app" | "gemini-app" | "chatgpt";
+    seat: "claude" | "agy" | "codex";
     why_this_seat: string;      // one short line, shown on the card
     acceptance: string[];       // 2 to 5 checkable criteria
   }>;
@@ -191,8 +209,8 @@ export type CheckRequest = {
   table: TableInfo;
   task: TaskInfo;
   round: number;
-  seat: SeatId;
-  /** The seat's own final message (or the pasted answer, for a chat-app handoff). */
+  seat: AnySeatId;
+  /** The seat's own final message. */
   summary: string | null;
   /** The check command and its result, when one ran. */
   command: { line: string; passed: boolean; output: string } | null;
@@ -212,7 +230,7 @@ export function checkPrompt(req: CheckRequest, retry?: Retry): string {
     "## Done when",
     ...(task.acceptance.length > 0 ? task.acceptance.map((c) => `- ${c}`) : ["- The task above is done and nothing else is broken."]),
     "",
-    `Seat: ${SEAT_INFO[req.seat].name}. Round ${req.round} of ${req.table.maxRounds}.`,
+    `Seat: ${seatLabel(req.seat)}. Round ${req.round} of ${req.table.maxRounds}.`,
     "",
     "# The project's check command",
   ];
@@ -225,7 +243,7 @@ export function checkPrompt(req: CheckRequest, retry?: Retry): string {
   lines.push("", "# What the seat said when it finished", req.summary?.trim() ? clip(req.summary.trim(), 4000) : "(nothing)");
   lines.push("", "# What the branch changes");
   if (!req.diff.stat.trim() && !req.diff.patch.trim()) {
-    lines.push(SEAT_INFO[req.seat].mode === "handoff" ? "Nothing: this seat answers in chat, so judge the answer above." : "Nothing: the branch has no changes.");
+    lines.push("Nothing: the branch has no changes.");
   } else {
     lines.push("```", req.diff.stat.trim(), "```", "", "```diff", req.diff.patch.trim(), "```");
     if (req.diff.truncated) lines.push("(The diff was cut short to fit. Judge what you can see; don't fail it only for the part you can't.)");

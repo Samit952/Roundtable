@@ -46,14 +46,11 @@ export type TaskFlowInput = {
 };
 
 export function buildTaskFlow({ task: t, all, maxRounds, checks, lastRun, checkCommand, vertical }: TaskFlowInput) {
-  const mode = t.seat ? SEAT_INFO[t.seat].mode : null;
   const color = seatColor(t.seat);
   const nodes: StepNode[] = [];
   const edges: Edge[] = [];
   const s = t.state;
   const lastCheck = checks.find((c) => c.source === "check");
-  const handoff = mode === "handoff";
-  const handsOn = mode === "hands-on";
   const pr = prNumber(t.prUrl);
 
   let i = 0;
@@ -110,9 +107,9 @@ export function buildTaskFlow({ task: t, all, maxRounds, checks, lastRun, checkC
     runSub = "Waiting for the limit to reset";
     runBadge = "Waiting for limit";
   } else if (s === "working") {
-    runStatus = handoff || handsOn ? "needs" : "active";
-    runSub = handoff ? "Waiting for you to paste the answer" : handsOn ? "Waiting for you in the Antigravity app" : `Round ${t.round} of ${maxRounds}, running`;
-    runBadge = handoff ? "Handoff" : handsOn ? "Hands-on" : "Working";
+    runStatus = "active";
+    runSub = `Round ${t.round} of ${maxRounds}, running`;
+    runBadge = "Working";
   } else if (s === "failed") {
     runStatus = "failed";
     runSub = lastRun?.error ?? "Stopped with an error";
@@ -135,7 +132,7 @@ export function buildTaskFlow({ task: t, all, maxRounds, checks, lastRun, checkC
   let checkBadge = "Later";
   if (s === "checking") {
     checkStatus = "active";
-    checkSub = handoff ? "The Chair is reading the answer" : checkCommand ? `Running ${checkCommand}` : "The Chair is reviewing";
+    checkSub = checkCommand ? `Running ${checkCommand}` : "The Chair is reviewing";
     checkBadge = "Checking";
   } else if (s === "needs_you") {
     checkStatus = "done";
@@ -153,7 +150,7 @@ export function buildTaskFlow({ task: t, all, maxRounds, checks, lastRun, checkC
     checkBadge = "Passed";
   }
   add("check", { kind: "check", title: "Check", subtitle: checkSub, status: checkStatus, color: "var(--seat-chair)", badge: checkBadge, loop: "source" });
-  link("run", "check", s === "checking" ? "active" : at("checking") && s !== "failed" ? "done" : s === "working" && !handoff && !handsOn ? "active" : "idle");
+  link("run", "check", s === "checking" ? "active" : at("checking") && s !== "failed" ? "done" : s === "working" ? "active" : "idle");
 
   // The loop back: a failed check sends feedback to the same session.
   const failedRounds = checks.filter((c) => c.source === "check" && c.pass === false).length + checks.filter((c) => c.source === "user").length;
@@ -181,7 +178,8 @@ export function buildTaskFlow({ task: t, all, maxRounds, checks, lastRun, checkC
   }
 
   const prPrev = s === "needs_you" ? "you" : "check";
-  const noCode = handoff;
+  // A pass with no commits (research, an answer) goes to Review with no pull request.
+  const noCode = at("review") && !t.prUrl;
   add("pr", {
     kind: "pr",
     title: noCode ? "Result" : pr !== null ? `Pull request #${pr}` : "Pull request",

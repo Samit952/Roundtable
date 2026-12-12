@@ -3,12 +3,12 @@ import { serve } from "@hono/node-server";
 import { AUTH_PATH, createApp } from "./app.js";
 import { openDb } from "./db/index.js";
 import { EventBus } from "./events.js";
-import { HandoffManager } from "./runs/handoffs.js";
 import { RunManager } from "./runs/manager.js";
 import { makeStarter } from "./runs/starter.js";
 import { Chair } from "./chair/chair.js";
 import { CheckLoop } from "./chair/check.js";
 import { Dispatcher } from "./chair/dispatcher.js";
+import { UsageService } from "./usage/service.js";
 import { dataDir, packageVersion, webDistDir } from "./paths.js";
 import { allowedHosts, generateToken } from "./security.js";
 import { openBrowser } from "./system/open-browser.js";
@@ -33,17 +33,15 @@ const db = openDb(dbFile);
 const bus = new EventBus();
 const runs = new RunManager(db, bus, { dataDir: dataDir() });
 const interrupted = runs.recover();
-// Gemini app, ChatGPT and the Antigravity app: waiting for the user, so a restart loses nothing.
-const handoffs = new HandoffManager(db, bus, runs, { dataDir: dataDir() });
-const cutOff = handoffs.recover();
-handoffs.watch();
 // The check loop (A8): finished runs are checked, then pushed as PRs or sent back with feedback.
 const checks = new CheckLoop(db, bus, runs, { dataDir: dataDir() });
 const stuckChecks = checks.recover();
-const starter = makeStarter(db, runs, handoffs, checks);
+const starter = makeStarter(runs, checks);
 checks.attach(starter);
 checks.watch();
-const chair = new Chair(db, bus, { dataDir: dataDir() });
+const usage = new UsageService(db, bus);
+void usage.refreshAgy(true);
+const chair = new Chair(db, bus, { dataDir: dataDir(), usage });
 chair.recover();
 // Starts queued tasks (approved plans, "@seat ...") once they are ready.
 const dispatcher = new Dispatcher(db, starter, bus);
@@ -55,9 +53,9 @@ const app = createApp({
   db,
   bus,
   runs,
-  handoffs,
   chair,
   checks,
+  usage,
   webDist: dev ? undefined : webDistDir,
 });
 
@@ -67,7 +65,6 @@ const server = serve({ fetch: app.fetch, hostname: HOST, port }, () => {
   console.log(`Database: ${dbFile}`);
   if (interrupted > 0) console.log(`${interrupted} run(s) were cut off when Roundtable last stopped. Their tasks are in Failed; start them again.`);
   if (stuckChecks > 0) console.log(`${stuckChecks} task(s) were cut off while being checked. They wait in Needs you.`);
-  if (cutOff > 0) console.log(`${cutOff} handoff task(s) were cut off while their folder was being made. They are in Failed; start them again.`);
   const started = dispatcher.tickAll();
   if (started > 0) console.log(`Started ${started} queued task(s).`);
   if (!dev) {
@@ -89,7 +86,6 @@ function shutdown(): void {
   dispatcher.stop();
   checks.shutdown();
   chair.shutdown();
-  handoffs.shutdown();
   runs.shutdown();
   server.close();
   db.close();
