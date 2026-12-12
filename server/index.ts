@@ -12,6 +12,8 @@ import { UsageService } from "./usage/service.js";
 import { LimitService } from "./usage/limits.js";
 import { ClaudeBridge } from "./usage/claude-bridge.js";
 import { Notifier } from "./notify/notifier.js";
+import { realGh } from "./git/github.js";
+import { IssueSync } from "./git/issues.js";
 import { dataDir, packageVersion, webDistDir } from "./paths.js";
 import { allowedHosts, generateToken } from "./security.js";
 import { openBrowser } from "./system/open-browser.js";
@@ -49,6 +51,8 @@ const starter = makeStarter(runs, checks, limits);
 // Phone notifications (A11): task moves and usage alerts, each event can be turned off.
 const notifier = new Notifier({ db, bus });
 limits.onAlert((alert) => notifier.alert(alert));
+// GitHub Issues sync (A12): best-effort, never blocks a task.
+const issues = new IssueSync(db, bus, { gh: realGh(), dataDir: dataDir() });
 checks.attach(starter);
 checks.watch();
 const chair = new Chair(db, bus, { dataDir: dataDir(), usage });
@@ -69,6 +73,7 @@ const app = createApp({
   limits,
   bridge,
   notifier,
+  issues,
   webDist: dev ? undefined : webDistDir,
 });
 
@@ -79,6 +84,8 @@ const server = serve({ fetch: app.fetch, hostname: HOST, port }, () => {
   if (interrupted > 0) console.log(`${interrupted} run(s) were cut off when Roundtable last stopped. Their tasks are in Failed; start them again.`);
   if (stuckChecks > 0) console.log(`${stuckChecks} task(s) were cut off while being checked. They wait in Needs you.`);
   notifier.start();
+  issues.watch();
+  void issues.syncAll();
   limits.tick();
   limits.watch();
   const started = dispatcher.tickAll();
@@ -102,6 +109,7 @@ function shutdown(): void {
   dispatcher.stop();
   limits.stop();
   notifier.stop();
+  issues.stop();
   checks.shutdown();
   chair.shutdown();
   runs.shutdown();

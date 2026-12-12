@@ -58,6 +58,7 @@ export function useCreateTask(table: TableInfo) {
         planId: null,
         checker: null,
         limitFallback: null,
+        issueUrl: null,
         runId: null,
         running: false,
         createdAt: now,

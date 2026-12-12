@@ -16,6 +16,7 @@ type TaskRow = {
   round: number;
   branch: string | null;
   pr_url: string | null;
+  issue_url: string | null;
   chair_fills: number;
   queued: number;
   plan_id: number | null;
@@ -60,6 +61,7 @@ function toInfo(row: TaskRow, deps: number[]): TaskInfo {
     round: row.round,
     branch: row.branch,
     prUrl: row.pr_url,
+    issueUrl: row.issue_url ?? null,
     chairFills: row.chair_fills === 1,
     queued: row.queued === 1,
     planId: row.plan_id,
@@ -172,7 +174,11 @@ export function updateTask(db: Database, id: number, patch: TaskPatch): TaskInfo
 
 /** Deletes a task. Its dependency rows (both directions) go with it (ON DELETE CASCADE). */
 export function deleteTask(db: Database, id: number): boolean {
-  return db.prepare("DELETE FROM tasks WHERE id = ?").run(id).changes > 0;
+  return db.transaction(() => {
+    // Its GitHub issue stays known (never imported back), but no longer points at a task id that could be reused.
+    db.prepare("UPDATE issue_links SET task_id = NULL WHERE task_id = ?").run(id);
+    return db.prepare("DELETE FROM tasks WHERE id = ?").run(id).changes > 0;
+  })();
 }
 
 /**

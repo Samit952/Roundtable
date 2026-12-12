@@ -108,6 +108,7 @@ export const api = {
   waitForLimit: (taskId: number) => request<TaskInfo>("POST", `/tasks/${taskId}/wait`),
   usageBridge: () => request<UsageBridgeInfo>("GET", "/usage/bridge"),
   setUsageBridge: (on: boolean) => request<UsageBridgeInfo>(on ? "POST" : "DELETE", "/usage/bridge"),
+  syncIssues: (tableId: number) => request<TableInfo>("POST", `/tables/${tableId}/issues/sync`),
   notify: () => request<NotifySettings>("GET", "/notify"),
   saveNotify: (body: UpdateNotifySettingsRequest) => request<NotifySettings>("PUT", "/notify", body),
   testNotify: () => request<NotifySettings>("POST", "/notify/test"),
