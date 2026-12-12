@@ -3,6 +3,7 @@
 // content lives here.
 import { SEAT_INFO, seatLabel, type AnySeatId, type SeatId, type TableInfo, type TaskInfo } from "../../shared/types.js";
 import { redactSecrets } from "../secrets.js";
+import { INTERRUPTED_TEXT } from "./resume.js";
 
 /** The fixed prompt (A15). Never anything task-specific. */
 export const FIXED_PROMPT = "Read .roundtable/TASK.md and .roundtable/CONTEXT.md, then do the task.";
@@ -11,7 +12,7 @@ export type NoteLine = { seat: AnySeatId | null; taskId: number | null; text: st
 /** Another task in Working. `files` is what its branch is changing. */
 export type BusyTask = Pick<TaskInfo, "id" | "title" | "seat" | "branch"> & { files?: string[]; moreFiles?: number };
 
-export function taskMarkdown(task: TaskInfo, opts: { seat: SeatId; branch: string; round: number; maxRounds: number; feedback?: string | null }): string {
+export function taskMarkdown(task: TaskInfo, opts: { seat: SeatId; branch: string; round: number; maxRounds: number; feedback?: string | null; interrupted?: boolean }): string {
   const lines = [`# Task ${task.id}: ${task.title}`, ""];
   lines.push(task.details.trim() || task.title, "");
   lines.push("## Done when");
@@ -19,6 +20,7 @@ export function taskMarkdown(task: TaskInfo, opts: { seat: SeatId; branch: strin
   else lines.push("- The task above is done and nothing else is broken.");
   lines.push("");
   lines.push(`Round ${opts.round} of ${opts.maxRounds}.`);
+  if (opts.interrupted) lines.push("", "## You were interrupted", INTERRUPTED_TEXT);
   if (opts.feedback?.trim()) lines.push("", "## Feedback from the last check", opts.feedback.trim());
   lines.push(
     "",

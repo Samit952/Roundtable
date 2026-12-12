@@ -1,11 +1,13 @@
 // The table screen's top bar (prototype/src/components/TopBar.tsx): table menu, branch,
 // open pull requests, live status, shortcuts, theme and settings.
 import { useEffect, useRef, useState } from "react";
+import { useQuery } from "@tanstack/react-query";
 import { ChevronDown, GitBranch, Keyboard, Settings2 } from "lucide-react";
+import { api } from "../api.ts";
 import type { TableInfo, TaskInfo } from "../../../shared/types.ts";
 import { cx } from "../lib/meta.ts";
 import { navigate, tableUrl } from "../router.ts";
-import type { LiveStatus } from "../useTableEvents.ts";
+import { keys, type LiveStatus } from "../useTableEvents.ts";
 import { ThemeButton, Wordmark } from "./Shell.tsx";
 import { IconButton } from "./ui.tsx";
 
@@ -24,6 +26,7 @@ export function TopBar({ table, tables, tasks, live, onSettings, onHelp }: Props
   const [open, setOpen] = useState(false);
   const menuRef = useRef<HTMLDivElement>(null);
   const openPrs = (tasks ?? []).filter((t) => t.state === "review" && t.prUrl).length;
+  const health = useQuery({ queryKey: keys.health, queryFn: api.health, staleTime: Infinity });
 
   useEffect(() => {
     if (!open) return;
@@ -41,6 +44,15 @@ export function TopBar({ table, tables, tasks, live, onSettings, onHelp }: Props
   return (
     <header className="flex h-14 shrink-0 items-center gap-3 border-b border-line px-3 sm:px-4">
       <Wordmark compact />
+      {health.data?.demo && (
+        <span
+          className="rounded-full px-2 py-0.5 text-xs font-medium whitespace-nowrap"
+          style={{ color: "var(--attention)", background: "color-mix(in oklab, var(--attention) 13%, transparent)" }}
+          title="Demo mode: made-up tasks, fake seats and a fake Chair. Nothing real runs, and it starts fresh next time."
+        >
+          Demo
+        </span>
+      )}
       <span aria-hidden="true" className="hidden h-5 w-px bg-line sm:block" />
 
       <div ref={menuRef} className="relative">
@@ -112,7 +124,7 @@ export function TopBar({ table, tables, tasks, live, onSettings, onHelp }: Props
           </IconButton>
         </span>
         <ThemeButton />
-        <IconButton label="Table settings" onClick={onSettings} disabled={!table}>
+        <IconButton label="Table settings" onClick={onSettings} disabled={!table} data-tour="settings">
           <Settings2 size={18} />
         </IconButton>
       </div>

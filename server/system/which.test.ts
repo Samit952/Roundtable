@@ -47,7 +47,8 @@ describe("PATH helpers", () => {
 
   it("merges PATH lists without duplicates", () => {
     const merged = mergePathLists(["C:\\a", "C:\\b\\"], ["c:\\B", "C:\\c", ""]);
-    expect(merged.split(path.delimiter)).toEqual(isWin ? ["C:\\a", "C:\\b\\", "C:\\c"] : ["C:\\a", "C:\\b\\", "c:\\B", "C:\\c"]);
+    // Compare the joined string: on Mac and Linux the delimiter is ":", which "C:\\a" also holds.
+    expect(merged).toBe((isWin ? ["C:\\a", "C:\\b\\", "C:\\c"] : ["C:\\a", "C:\\b\\", "c:\\B", "C:\\c"]).join(path.delimiter));
   });
 });
 

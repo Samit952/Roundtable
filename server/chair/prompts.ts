@@ -1,6 +1,6 @@
 // What the Chair is told (A8). The whole request goes to `claude -p` on
 // standard input, never on the command line (A15). Pure code, tested directly.
-import { SEAT_INFO, STATE_LABELS, seatLabel, type AnySeatId, type SeatId, type SeatUsage, type TableInfo, type TaskInfo, type UsageWindow } from "../../shared/types.js";
+import { SEAT_INFO, STATE_LABELS, seatLabel, type AnySeatId, type SeatId, type SeatOut, type SeatUsage, type TableInfo, type TaskInfo, type UsageWindow } from "../../shared/types.js";
 import { highestUse } from "../usage/readings.js";
 import type { NoteLine } from "../runs/task-files.js";
 import { redactSecrets } from "../secrets.js";
@@ -20,6 +20,8 @@ export type ChairContext = {
   usage: Record<SeatId, SeatUsage | null> | null;
   /** The stop-assigning threshold in %. */
   stopAt: number;
+  /** Seats out of usage right now (A10); missing = none. */
+  out?: Partial<Record<SeatId, SeatOut | null>>;
 };
 
 function windowText(label: string, w: UsageWindow | null): string | null {
@@ -41,7 +43,12 @@ function seatsSection(ctx: ChairContext): string[] {
   for (const s of table.seats.filter((x) => x.enabled)) {
     const info = SEAT_INFO[s.seat];
     const chair = s.seat === table.chairSeat ? " You sit in this seat as the Chair." : "";
-    const full = (highestUse(ctx.usage?.[s.seat] ?? null) ?? 0) >= ctx.stopAt ? ` FULL (at or above ${ctx.stopAt}%): never assign it.` : "";
+    const out = ctx.out?.[s.seat];
+    const full = out
+      ? ` FULL (out of usage${out.until ? ` until ${out.until}` : ""}): never assign it.`
+      : (highestUse(ctx.usage?.[s.seat] ?? null) ?? 0) >= ctx.stopAt
+        ? ` FULL (at or above ${ctx.stopAt}%): never assign it.`
+        : "";
     lines.push(
       `- "${s.seat}" (${info.name}). Role: ${s.role || info.defaultRole}. Good at: ${info.strengths}. Usage: ${usageText(ctx.usage?.[s.seat])}; ${ctx.runsToday[s.seat] ?? 0} runs today.${full}${chair}`,
     );

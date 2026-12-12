@@ -107,6 +107,8 @@ export type HealthResponse = {
   ok: true;
   name: "roundtable";
   version: string;
+  /** Running with `--demo`: made-up data, fake seats (Step 14). */
+  demo: boolean;
 };
 
 export type ApiError = {
@@ -174,6 +176,12 @@ export type TableInfo = {
   checker: Checker;
   /** Merge the PR by itself once the check passed and GitHub's checks are green (opt-in, A12). */
   autoMerge: boolean;
+  /** What happens to a task whose seat is out of usage (A10): ask, move it, or wait. */
+  limitFallback: LimitRule;
+  /** Open, close and import GitHub issues (A12). Only does anything when the table has a GitHub remote. */
+  issuesSync: boolean;
+  /** The last Issues sync problem, shown as a small warning. Null = working (or off). */
+  issuesError: string | null;
   createdAt: string;
   seats: SeatConfig[];
 };
@@ -193,6 +201,8 @@ export type UpdateTableRequest = {
   checker?: Checker;
   maxRounds?: number;
   autoMerge?: boolean;
+  limitFallback?: LimitRule;
+  issuesSync?: boolean;
 };
 
 /** POST /tables answers either with the table or with "this folder needs git init first". */
@@ -217,6 +227,8 @@ export type TaskInfo = {
   round: number;
   branch: string | null;
   prUrl: string | null;
+  /** The task's GitHub issue (A12 Issues sync), when it has one. */
+  issueUrl: string | null;
   /** A one-line task: the Chair fills in the title, details, seat and done-when later. */
   chairFills: boolean;
   /** Starts by itself once what it waits for is Done and its seat is free (approved plans, "@seat ..."). */
@@ -225,6 +237,8 @@ export type TaskInfo = {
   planId: number | null;
   /** Who checks this task's runs. Null = the table's setting. */
   checker: Checker | null;
+  /** This task's own answer to "its seat is out of usage" (the limit card's Wait). Null = the table's rule. */
+  limitFallback: LimitRule | null;
   /** The task's latest run, if it has had one. */
   runId: number | null;
   /** True while a seat process is working on it (Stop is possible). */
@@ -275,8 +289,10 @@ export type ServerEvent =
   | { type: "notes"; tableId: number }
   /** The chat thread or a plan changed. */
   | { type: "chat"; tableId: number }
-  /** New usage numbers (a run reported them, or agy usage was read). */
-  | { type: "usage" };
+  /** New usage numbers (a run reported them, or agy usage was read), or a seat ran out or came back. */
+  | { type: "usage" }
+  /** A usage alert fired or was dismissed. */
+  | { type: "alerts" };
 
 // ---- Runs (Step 4) ----
 
@@ -443,8 +459,63 @@ export type SeatUsage = {
 export type UsageResponse = {
   runsToday: Record<SeatId, number>;
   seats: Record<SeatId, SeatUsage | null>;
+  /** Seats out of usage right now (A10), and until when. null = it has usage. */
+  out: Record<SeatId, SeatOut | null>;
   /** Assign nothing new to a seat at or above this % (A10 "stop assigning at"). */
   stopAt: number;
+  /** The alert levels per seat, in %, lowest first (A10, default 75 and 90). */
+  alertLevels: Record<SeatId, number[]>;
+};
+
+/** What happens to a task whose seat is out of usage (A10 "limit fallback"). */
+export const LIMIT_RULES = ["ask", "move", "wait"] as const;
+export type LimitRule = (typeof LIMIT_RULES)[number];
+
+/** A seat with no usage left: you said so ("I hit the limit"), a run hit its limit, or a meter is full. */
+export type SeatOut = {
+  /** When it comes back (ISO). null = when its window resets, not known yet. */
+  until: string | null;
+  /** In plain words: "You said so", "A run hit its limit", "Weekly at 100%". */
+  reason: string;
+  /** You ("I hit the limit") or a run's limit message set it, so "It's back" clears it. A full meter clears when its window resets. */
+  manual: boolean;
+};
+
+/** The usage settings (A10), the same for every table: usage is per AI account. */
+export type UsageSettings = {
+  stopAt: number;
+  alertLevels: Record<SeatId, number[]>;
+};
+export type UpdateUsageSettingsRequest = { stopAt?: number; alertLevels?: Partial<Record<SeatId, number[]>> };
+
+/** POST /seats/:seat/limit: "I hit the limit" with a return time, or null for "It's back". */
+export type HitLimitRequest = { until: string | null };
+
+/** One usage alert on the right panel (A10): fires once per level per window. */
+export type UsageAlert = {
+  id: number;
+  seat: SeatId;
+  /** The level in % it passed; 100 for "out of usage". */
+  level: number;
+  text: string;
+  createdAt: string;
+  /** When its window resets; the alert goes away then. */
+  expiresAt: string | null;
+};
+export type AlertsResponse = { alerts: UsageAlert[] };
+
+/** POST /tasks/:id/move-seat: hand a task waiting for a limit to another seat. */
+export type MoveSeatRequest = { seat: SeatId };
+
+/** The opt-in Claude Code usage bridge (A10): a status line that saves usage between runs. */
+export type UsageBridgeInfo = {
+  installed: boolean;
+  /** Claude Code's settings file that the bridge changes. */
+  settingsPath: string;
+  /** The status line command you had before, which the bridge still runs. */
+  previousCommand: string | null;
+  /** Where the original settings file was copied before the change. */
+  backupPath: string | null;
 };
 
 // ---- The Chair (Step 5, A8) ----
@@ -525,3 +596,42 @@ export type ApprovePlanResponse = { plan: PlanInfo; tasks: TaskInfo[] };
 
 /** POST /plans/fill: ask the Chair to fill in one-line tasks. No ids = every one waiting. */
 export type FillRequest = { tableId: number; taskIds?: number[] };
+
+// ---- Phone notifications (Step 11, A11) ----
+
+export const NOTIFY_EVENTS = ["pr_ready", "needs_you", "task_failed", "plan_done", "usage_alert", "seat_out"] as const;
+export type NotifyEvent = (typeof NOTIFY_EVENTS)[number];
+
+/** GET /notify: ntfy settings. The topic is a long random name, because anyone who knows it can read the pushes. */
+export type NotifySettings = {
+  on: boolean;
+  /** The ntfy server, https://ntfy.sh unless you run your own. */
+  server: string;
+  topic: string;
+  /** server + "/" + topic: open it (or scan its QR code) on the phone to subscribe. */
+  subscribeUrl: string;
+  events: Record<NotifyEvent, boolean>;
+  /** The last push that failed, so Settings can say why. Cleared by the next one that works. */
+  lastError: string | null;
+  lastSentAt: string | null;
+};
+
+/** Sleep and wake (A13). */
+export type PowerSettings = {
+  /** Keep the computer from sleeping on idle while tasks are Working or Checking. On by default. */
+  keepAwake: boolean;
+  /** It is holding the computer awake right now. */
+  active: boolean;
+  /** This computer can be kept awake (Windows, macOS). */
+  supported: boolean;
+};
+
+export type UpdatePowerRequest = { keepAwake: boolean };
+
+export type UpdateNotifySettingsRequest = {
+  on?: boolean;
+  server?: string;
+  events?: Partial<Record<NotifyEvent, boolean>>;
+  /** Make a new random topic (the old one stops getting pushes). */
+  newTopic?: boolean;
+};

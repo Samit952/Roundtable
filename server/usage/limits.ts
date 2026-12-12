@@ -1,0 +1,278 @@
+// What happens when a seat runs out of usage (A10): "I hit the limit", the
+// limit fallback (Move it / Wait / Ask me), starting waiting tasks once the
+// seat is back, and the usage alerts (each level once per window).
+import type { Database } from "better-sqlite3";
+import { SEAT_INFO, type LimitRule, type SeatId, type SeatOut, type UsageAlert, type UsageSettings } from "../../shared/types.js";
+import { activeAlerts, addAlert, dismissAlert, dismissOutAlerts, getUsageSettings, saveUsageSettings, setSavedOut } from "../db/limits.js";
+import { getTable } from "../db/tables.js";
+import { getTask } from "../db/tasks.js";
+import type { EventBus } from "../events.js";
+import { RunError } from "../runs/manager.js";
+import { dueAlerts, isLimitText, limitResetFromText, pickMoveSeat } from "./limit-rules.js";
+import { highestUse } from "./readings.js";
+import type { UsageService } from "./service.js";
+
+/** A start that didn't happen because the seat is out of usage: the task now waits in Waiting for limit. */
+export class LimitWait extends RunError {
+  constructor(message: string) {
+    super(message, 409);
+  }
+}
+
+/** How long a seat stays out when nothing says when it comes back (ms). */
+const UNKNOWN_RETURN_MS = 60 * 60_000;
+
+const NOW = "strftime('%Y-%m-%dT%H:%M:%fZ', 'now')";
+
+/** "3:40 PM", or "Tue 3:40 PM" when it isn't today. The server runs on your PC, so its clock is yours. */
+export function whenText(iso: string | null, now: Date = new Date()): string {
+  if (!iso) return "its limit resets";
+  const d = new Date(iso);
+  const time = d.toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
+  return d.toDateString() === now.toDateString() ? time : `${d.toLocaleDateString([], { weekday: "short" })} ${time}`;
+}
+
+export type LimitOptions = {
+  /** How often to look for seats that came back and for new alerts (ms). 0 = never (tests tick by hand). */
+  intervalMs?: number;
+};
+
+export class LimitService {
+  private readonly listeners = new Set<(alert: UsageAlert) => void>();
+  private timer: NodeJS.Timeout | null = null;
+  private unsubscribe: (() => void) | null = null;
+
+  constructor(
+    private readonly db: Database,
+    private readonly bus: EventBus,
+    private readonly usage: UsageService,
+    private readonly opts: LimitOptions = {},
+  ) {}
+
+  /** Starts the background look (every 30 s, and when new usage numbers arrive). */
+  watch(): void {
+    if (this.timer || this.unsubscribe) return;
+    const interval = this.opts.intervalMs ?? 30_000;
+    if (interval > 0) {
+      this.timer = setInterval(() => this.tick(), interval);
+      this.timer.unref();
+    }
+    this.unsubscribe = this.bus.subscribe((e) => {
+      if (e.type === "usage") this.checkAlerts();
+    });
+  }
+
+  stop(): void {
+    if (this.timer) clearInterval(this.timer);
+    this.timer = null;
+    this.unsubscribe?.();
+    this.unsubscribe = null;
+  }
+
+  /** One look: start tasks whose seat is back, fire due alerts. Never throws. */
+  tick(now: Date = new Date()): void {
+    try {
+      this.release(now);
+      this.checkAlerts(now);
+    } catch (err) {
+      console.error("Usage limit check failed:", err instanceof Error ? err.message : err);
+    }
+  }
+
+  /** Hears every new alert (the phone push in Step 11). */
+  onAlert(fn: (alert: UsageAlert) => void): () => void {
+    this.listeners.add(fn);
+    return () => this.listeners.delete(fn);
+  }
+
+  settings(): UsageSettings {
+    return getUsageSettings(this.db);
+  }
+
+  saveSettings(patch: { stopAt?: number | undefined; alertLevels?: Partial<Record<SeatId, number[]>> | undefined }): UsageSettings {
+    const s = saveUsageSettings(this.db, patch);
+    this.bus.publish({ type: "usage" });
+    return s;
+  }
+
+  out(seat: SeatId, now: Date = new Date()): SeatOut | null {
+    return this.usage.snapshot(now).out[seat];
+  }
+
+  /** "I hit the limit" with a return time, or (null) "It's back". */
+  setOut(seat: SeatId, until: string | null, reason = "You said it hit its limit", manual = true, now: Date = new Date()): SeatOut | null {
+    if (until) {
+      setSavedOut(this.db, seat, { until, reason, manual });
+    } else {
+      setSavedOut(this.db, seat, null);
+      if (dismissOutAlerts(this.db, seat) > 0) this.bus.publish({ type: "alerts" });
+    }
+    this.bus.publish({ type: "usage" });
+    this.release(now);
+    this.checkAlerts(now);
+    return this.out(seat, now);
+  }
+
+  /** The rule for one task: its own (the card's Wait), else its table's. */
+  private ruleFor(taskId: number): LimitRule {
+    const task = getTask(this.db, taskId);
+    const table = task ? getTable(this.db, task.tableId) : null;
+    return task?.limitFallback ?? table?.limitFallback ?? "ask";
+  }
+
+  /**
+   * Before a start: when the task's seat is out of usage, follow the limit rule.
+   * Returns the seat to start with (the same one, or the one it moved to), or
+   * throws LimitWait after moving the task to Waiting for limit.
+   */
+  gate(taskId: number, pickedSeat?: SeatId, now: Date = new Date()): SeatId | undefined {
+    const task = getTask(this.db, taskId);
+    if (!task || (task.state !== "todo" && task.state !== "failed")) return pickedSeat;
+    const seat = task.seat ?? pickedSeat;
+    if (!seat) return pickedSeat;
+    const out = this.out(seat, now);
+    if (!out) return pickedSeat;
+    const moved = this.applyRule(taskId, seat, now);
+    if (moved) return moved;
+    throw new LimitWait(`${SEAT_INFO[seat].name} is out of usage until ${whenText(out.until, now)}. The task waits in Waiting for limit.`);
+  }
+
+  /**
+   * Follows the limit rule for a task in To do or Failed whose seat is out.
+   * Move it: the task gets another seat and is returned to start. Wait or Ask
+   * me (or no seat to move to): the task goes to Waiting for limit, null.
+   */
+  private applyRule(taskId: number, seat: SeatId, now: Date): SeatId | null {
+    const rule = this.ruleFor(taskId);
+    if (rule === "move") {
+      const to = this.moveTarget(taskId, seat, now);
+      if (to) {
+        this.reassign(taskId, seat, to);
+        return to;
+      }
+    }
+    this.db.prepare(`UPDATE tasks SET state = 'waiting_for_limit', queued = 1, updated_at = ${NOW} WHERE id = ? AND state IN ('todo', 'failed')`).run(taskId);
+    const task = getTask(this.db, taskId);
+    if (task) this.bus.publish({ type: "tasks", tableId: task.tableId });
+    return null;
+  }
+
+  /** The seat "Move it" would hand a task to, or null when none fits. */
+  moveTarget(taskId: number, from: SeatId, now: Date = new Date()): SeatId | null {
+    const task = getTask(this.db, taskId);
+    const table = task ? getTable(this.db, task.tableId) : null;
+    if (!table) return null;
+    const snap = this.usage.snapshot(now);
+    const enabled = table.seats.filter((s) => s.enabled).map((s) => s.seat);
+    return pickMoveSeat(from, enabled, snap.seats, snap.out, snap.stopAt, highestUse);
+  }
+
+  private reassign(taskId: number, from: SeatId, to: SeatId): void {
+    const why = `Moved from ${SEAT_INFO[from].name} while it's out of usage.`;
+    this.db
+      .prepare(`UPDATE tasks SET seat = ?, why_this_seat = ?, state = 'todo', queued = 1, updated_at = ${NOW} WHERE id = ? AND state IN ('todo', 'failed', 'waiting_for_limit')`)
+      .run(to, why, taskId);
+    const task = getTask(this.db, taskId);
+    if (task) this.bus.publish({ type: "tasks", tableId: task.tableId });
+  }
+
+  /** The limit card's "Move": hand a waiting task to another seat; it starts by itself. */
+  moveTask(taskId: number, seat: SeatId, now: Date = new Date()): void {
+    const task = getTask(this.db, taskId);
+    if (!task) throw new RunError("No such task", 404);
+    if (task.state !== "waiting_for_limit") throw new RunError("Only a task waiting for a limit can be moved this way.", 400);
+    const table = getTable(this.db, task.tableId);
+    if (!table?.seats.find((s) => s.seat === seat)?.enabled) throw new RunError("That seat is turned off at this table", 400);
+    if (seat === task.seat) throw new RunError("The task is already on that seat.", 400);
+    if (this.out(seat, now)) throw new RunError(`${SEAT_INFO[seat].name} is out of usage too.`, 409);
+    this.reassign(taskId, task.seat ?? seat, seat);
+  }
+
+  /** The limit card's "Wait": this task waits for its seat whatever the table's rule. */
+  chooseWait(taskId: number): void {
+    const task = getTask(this.db, taskId);
+    if (!task) throw new RunError("No such task", 404);
+    if (task.state !== "waiting_for_limit") throw new RunError("Only a task waiting for a limit can wait.", 400);
+    this.db.prepare(`UPDATE tasks SET limit_fallback = 'wait', queued = 1, updated_at = ${NOW} WHERE id = ?`).run(taskId);
+    this.bus.publish({ type: "tasks", tableId: task.tableId });
+  }
+
+  /** Tasks waiting for a limit whose seat is back go to To do, queued, so they start by themselves. */
+  release(now: Date = new Date()): number {
+    const waiting = this.db.prepare("SELECT id, table_id, seat FROM tasks WHERE state = 'waiting_for_limit' AND queued = 1").all() as {
+      id: number;
+      table_id: number;
+      seat: string | null;
+    }[];
+    if (waiting.length === 0) return 0;
+    const out = this.usage.snapshot(now).out;
+    const tables = new Set<number>();
+    let released = 0;
+    for (const t of waiting) {
+      if (t.seat && out[t.seat as SeatId]) continue;
+      const moved = this.db.prepare(`UPDATE tasks SET state = 'todo', queued = 1, updated_at = ${NOW} WHERE id = ? AND state = 'waiting_for_limit'`).run(t.id);
+      if (moved.changes > 0) {
+        tables.add(t.table_id);
+        released++;
+      }
+    }
+    for (const tableId of tables) this.bus.publish({ type: "tasks", tableId });
+    return released;
+  }
+
+  /**
+   * A run failed (RunManager). When its error reads as "out of usage", the seat
+   * is marked out until the time the message gives (else its window's reset,
+   * else an hour) and the task follows the limit rule. Returns a line for the
+   * run's log, or null when it wasn't a limit.
+   */
+  runFailed(taskId: number, seat: SeatId, text: string, now: Date = new Date()): string | null {
+    if (!isLimitText(text)) return null;
+    const snap = this.usage.snapshot(now);
+    const fromText = limitResetFromText(text, now);
+    const u = snap.seats[seat];
+    const windowReset = [u?.fiveHour, u?.weekly]
+      .filter((w) => w && !w.reset && w.resetsAt && w.pct >= 90)
+      .map((w) => w?.resetsAt as string)
+      .sort()
+      .pop();
+    const until = fromText ?? windowReset ?? new Date(now.getTime() + UNKNOWN_RETURN_MS).toISOString();
+    const known = fromText ? "" : windowReset ? " (its usage window's reset time)" : " (a guess: the message gave no time)";
+    setSavedOut(this.db, seat, { until, reason: "A run hit its limit", manual: false });
+    this.bus.publish({ type: "usage" });
+    this.checkAlerts(now);
+    const moved = this.applyRule(taskId, seat, now);
+    const name = SEAT_INFO[seat].name;
+    const then = moved
+      ? `The task moved to ${SEAT_INFO[moved].name} and starts by itself.`
+      : this.ruleFor(taskId) === "ask"
+        ? "The task waits in Waiting for limit: move it to another seat, or let it wait."
+        : "The task waits in Waiting for limit and starts by itself when the seat is back.";
+    return `${name} hit its usage limit. Out until ${whenText(until, now)}${known}. ${then}`;
+  }
+
+  /** Fires the alerts the latest numbers call for; each level once per window. */
+  checkAlerts(now: Date = new Date()): UsageAlert[] {
+    const snap = this.usage.snapshot(now);
+    const fired = dueAlerts(snap.seats, snap.out, snap.alertLevels)
+      .map((a) => addAlert(this.db, a))
+      .filter((a): a is UsageAlert => a !== null);
+    if (fired.length === 0) return [];
+    this.bus.publish({ type: "alerts" });
+    // Two levels passed at once (75 and 90): only the higher one is still shown, so only it is pushed.
+    const shown = new Set(activeAlerts(this.db, now).map((a) => a.id));
+    const news = fired.filter((a) => shown.has(a.id));
+    for (const a of news) for (const fn of this.listeners) fn(a);
+    return news;
+  }
+
+  alerts(now: Date = new Date()): UsageAlert[] {
+    return activeAlerts(this.db, now);
+  }
+
+  dismiss(id: number): boolean {
+    const ok = dismissAlert(this.db, id);
+    if (ok) this.bus.publish({ type: "alerts" });
+    return ok;
+  }
+}

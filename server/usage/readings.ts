@@ -120,3 +120,24 @@ export function highestUse(u: SeatUsage | null): number | null {
   const live = [u.fiveHour, u.weekly].filter((w): w is UsageWindow => w !== null && !w.reset);
   return live.length > 0 ? Math.max(...live.map((w) => w.pct)) : null;
 }
+
+/**
+ * Claude Code's usage from the file the opt-in status-line bridge saves
+ * (claude-usage.json): `rate_limits.five_hour` and `.seven_day`, each with
+ * `used_percentage` (0 to 100) and `resets_at`. Null when it holds neither.
+ */
+export function claudeStatusUsage(file: unknown, now: Date = new Date()): SeatUsage | null {
+  if (!isObj(file) || !isObj(file.rate_limits)) return null;
+  const limits = file.rate_limits;
+  const readAt = toIso(file.readAt);
+  if (!readAt) return null;
+  const one = (key: string): UsageWindow | null => {
+    const w = isObj(limits[key]) ? limits[key] : null;
+    const pct = w ? num(w.used_percentage) : null;
+    return w && pct !== null ? windowFrom(pct / 100, toIso(w.resets_at), now) : null;
+  };
+  const fiveHour = one("five_hour");
+  const weekly = one("seven_day");
+  if (!fiveHour && !weekly) return null;
+  return { fiveHour, weekly, readAt, source: "Claude Code's status line" };
+}

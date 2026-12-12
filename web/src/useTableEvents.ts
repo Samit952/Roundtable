@@ -12,6 +12,12 @@ export const keys = {
   table: (id: number) => ["table", id] as const,
   tasks: (tableId: number) => ["tasks", tableId] as const,
   usage: ["usage"] as const,
+  alerts: ["alerts"] as const,
+  usageSettings: ["usageSettings"] as const,
+  usageBridge: ["usageBridge"] as const,
+  notify: ["notify"] as const,
+  power: ["power"] as const,
+  health: ["health"] as const,
   runEvents: (runId: number) => ["runEvents", runId] as const,
   runs: (taskId: number) => ["runs", taskId] as const,
   checks: (taskId: number) => ["checks", taskId] as const,
@@ -30,6 +36,7 @@ export function useTableEvents(tableId: number): LiveStatus {
       void qc.invalidateQueries({ queryKey: keys.tasks(tableId) });
       void qc.invalidateQueries({ queryKey: keys.table(tableId) });
       void qc.invalidateQueries({ queryKey: keys.usage });
+      void qc.invalidateQueries({ queryKey: keys.alerts });
       void qc.invalidateQueries({ queryKey: keys.chat(tableId) });
       // A run may have ended while we were away; its last lines come with the refetch.
       void qc.invalidateQueries({ queryKey: ["runEvents"] });
@@ -55,6 +62,7 @@ export function useTableEvents(tableId: number): LiveStatus {
         void qc.invalidateQueries({ queryKey: keys.usage });
         void qc.invalidateQueries({ queryKey: ["runs"] });
         void qc.invalidateQueries({ queryKey: ["checks"] });
+        void qc.invalidateQueries({ queryKey: keys.power });
       } else if (event.type === "run") {
         void qc.invalidateQueries({ queryKey: keys.runEvents(event.runId) });
         void qc.invalidateQueries({ queryKey: keys.runs(event.taskId) });
@@ -65,6 +73,9 @@ export function useTableEvents(tableId: number): LiveStatus {
         void qc.invalidateQueries({ queryKey: keys.chat(event.tableId) });
       } else if (event.type === "usage") {
         void qc.invalidateQueries({ queryKey: keys.usage });
+        void qc.invalidateQueries({ queryKey: keys.usageSettings });
+      } else if (event.type === "alerts") {
+        void qc.invalidateQueries({ queryKey: keys.alerts });
       } else if (event.type === "table") {
         void qc.invalidateQueries({ queryKey: keys.table(event.tableId) });
         void qc.invalidateQueries({ queryKey: keys.tables });
