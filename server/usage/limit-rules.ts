@@ -27,7 +27,7 @@ export function seatOut(usage: SeatUsage | null, saved: SavedOut | undefined, no
 
 /** Words that mean a seat ran out of usage (Claude Code, agy, Codex messages). */
 const LIMIT_WORDS =
-  /usage limit|rate[ _-]?limit|limit reached|hit your limit|reached your limit|out of (?:usage|credits|quota)|quota (?:exceeded|exhausted)|resource[ _]?exhausted|too many requests|\b429\b|insufficient[ _]quota/i;
+  /usage limit|rate[ _-]?limit|limit reached|hit your limit|reached your limit|out of (?:usage|credits|quota)|quota (?:exceeded|exhausted)|resource[ _]?exhausted|too many requests|(?:status|code|error|http)\W{0,3}429\b|\b429\b(?=.{0,40}(?:too many|rate|quota|limit))|insufficient[ _]quota/i;
 
 /** Does a run's error text read as "out of usage"? */
 export function isLimitText(text: string): boolean {

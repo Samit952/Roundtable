@@ -16,7 +16,7 @@ import { EventBus } from "../events.js";
 import { TOKEN_HEADER, allowedHosts, generateToken } from "../security.js";
 import { PLAIN_TAIL } from "../seats/agy.js";
 import { FIXED_PROMPT } from "./task-files.js";
-import { RunError, RunManager } from "./manager.js";
+import { RunError, RunManager, limitEvidence } from "./manager.js";
 
 // Real git and real processes: slower than the unit tests.
 vi.setConfig({ testTimeout: 30_000 });
@@ -330,6 +330,21 @@ describe("RunManager picking up interrupted runs (A13)", () => {
     expect(taskFile(task.id)).toContain("You were interrupted");
   });
 
+  it("after a wake, gives a run with a tool call still going longer before calling it stuck", async () => {
+    const task = newTask("Long test run after sleep");
+    modes.push("busy");
+    const { run } = resumer.start(task.id);
+    await waitFor(() => listRunEvents(db, run.id).some((e) => e.kind === "tool"));
+    await new Promise((r) => setTimeout(r, 20));
+    resumer.noteWake();
+    // Past the 80 ms stall time, well short of 5 times it.
+    await new Promise((r) => setTimeout(r, 200));
+    expect(resumer.isActive(task.id)).toBe(true);
+    expect(texts(run.id).some((t) => t?.includes("No output since the computer woke up"))).toBe(false);
+    resumer.stop(task.id);
+    await resumer.whenDone(task.id);
+  });
+
   it("after a wake, resumes a run that failed, but never one the user stopped", async () => {
     const task = newTask("Died in its sleep");
     modes.push("fail");
@@ -519,5 +534,16 @@ describe("runs API", () => {
     expect(feed.json.notes[0]?.text).toContain("appended the line");
     expect((await call("GET", "/notes")).status).toBe(400);
     expect(existsSync(dataDir)).toBe(true);
+  });
+});
+
+describe("limitEvidence", () => {
+  it("passes on the program's errors and a failed result's error", () => {
+    expect(limitEvidence({ ok: false, text: "Claude AI usage limit reached|1765555200" }, "")).toContain("usage limit reached");
+    expect(limitEvidence(null, "stream error: 429 Too Many Requests")).toContain("429");
+  });
+
+  it("never passes on the seat's words from a result that went fine", () => {
+    expect(limitEvidence({ ok: true, text: "Added rate limit handling for 429 Too Many Requests." }, "")).toBe("");
   });
 });
