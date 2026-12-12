@@ -305,6 +305,15 @@ function Changes({ table, task: t }: { table: TableInfo; task: TaskInfo }) {
           </LinkButton>
         </div>
       )}
+      {t.issueUrl && (
+        <div className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-line bg-raised px-3 py-2.5">
+          <span className="text-ink-2">{issueNumber(t.issueUrl) !== null ? `Issue #${issueNumber(t.issueUrl)}` : "The issue"} on GitHub closes when this task is done.</span>
+          <LinkButton size="sm" href={t.issueUrl} target="_blank" rel="noopener noreferrer">
+            Open
+            <ArrowUpRight size={14} aria-hidden="true" />
+          </LinkButton>
+        </div>
+      )}
       {t.runId === null ? (
         <p className="text-ink-3">No code changes yet.</p>
       ) : runs.error ? (
@@ -354,4 +363,9 @@ function TaskLinks({ tasks, onSelect }: { tasks: TaskInfo[]; onSelect: (id: numb
       ))}
     </ul>
   );
+}
+
+function issueNumber(url: string): number | null {
+  const m = /\/issues\/(\d+)$/.exec(url);
+  return m ? Number(m[1]) : null;
 }

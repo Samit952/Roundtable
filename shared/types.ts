@@ -176,6 +176,10 @@ export type TableInfo = {
   autoMerge: boolean;
   /** What happens to a task whose seat is out of usage (A10): ask, move it, or wait. */
   limitFallback: LimitRule;
+  /** Open, close and import GitHub issues (A12). Only does anything when the table has a GitHub remote. */
+  issuesSync: boolean;
+  /** The last Issues sync problem, shown as a small warning. Null = working (or off). */
+  issuesError: string | null;
   createdAt: string;
   seats: SeatConfig[];
 };
@@ -196,6 +200,7 @@ export type UpdateTableRequest = {
   maxRounds?: number;
   autoMerge?: boolean;
   limitFallback?: LimitRule;
+  issuesSync?: boolean;
 };
 
 /** POST /tables answers either with the table or with "this folder needs git init first". */
@@ -220,6 +225,8 @@ export type TaskInfo = {
   round: number;
   branch: string | null;
   prUrl: string | null;
+  /** The task's GitHub issue (A12 Issues sync), when it has one. */
+  issueUrl: string | null;
   /** A one-line task: the Chair fills in the title, details, seat and done-when later. */
   chairFills: boolean;
   /** Starts by itself once what it waits for is Done and its seat is free (approved plans, "@seat ..."). */

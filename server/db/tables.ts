@@ -18,6 +18,8 @@ type TableRow = {
   checker: string;
   auto_merge: number;
   limit_fallback: string;
+  issues_sync: number;
+  issues_error: string | null;
   created_at: string;
 };
 type SeatRow = { seat: string; role: string; enabled: number };
@@ -56,6 +58,8 @@ function toInfo(db: Database, row: TableRow): TableInfo {
     checker: row.checker === "me" ? "me" : "chair",
     autoMerge: row.auto_merge === 1,
     limitFallback: asLimitRule(row.limit_fallback) ?? "ask",
+    issuesSync: row.issues_sync === 1,
+    issuesError: row.issues_error ?? null,
     createdAt: row.created_at,
     seats: seatsFor(db, row.id),
   };
@@ -87,7 +91,7 @@ export function createTable(db: Database, repo: RepoInfo, name: string): { table
 
   const id = db.transaction(() => {
     const res = db
-      .prepare("INSERT INTO tables (name, path, github_repo, base_branch) VALUES (?, ?, ?, ?)")
+      .prepare("INSERT INTO tables (name, path, github_repo, base_branch, issues_since) VALUES (?, ?, ?, ?, strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))")
       .run(name, repo.root, repo.githubRepo, repo.baseBranch);
     const tableId = Number(res.lastInsertRowid);
     const insertSeat = db.prepare("INSERT INTO seats (table_id, seat, role, enabled) VALUES (?, ?, ?, ?)");
@@ -117,6 +121,7 @@ export function updateTable(
     maxRounds?: number | undefined;
     autoMerge?: boolean | undefined;
     limitFallback?: LimitRule | undefined;
+    issuesSync?: boolean | undefined;
   },
 ): TableInfo | null {
   if (!getTable(db, id)) return null;
@@ -129,6 +134,10 @@ export function updateTable(
     if (patch.checker) db.prepare("UPDATE tables SET checker = ? WHERE id = ?").run(patch.checker, id);
     if (patch.autoMerge !== undefined) db.prepare("UPDATE tables SET auto_merge = ? WHERE id = ?").run(patch.autoMerge ? 1 : 0, id);
     if (patch.limitFallback) db.prepare("UPDATE tables SET limit_fallback = ? WHERE id = ?").run(patch.limitFallback, id);
+    if (patch.issuesSync !== undefined) {
+      // Turning it back on doesn't open issues for every task made while it was off.
+      db.prepare(`UPDATE tables SET issues_sync = ?, issues_error = NULL, issues_since = CASE WHEN ? = 1 AND issues_sync = 0 THEN strftime('%Y-%m-%dT%H:%M:%fZ', 'now') ELSE issues_since END WHERE id = ?`).run(patch.issuesSync ? 1 : 0, patch.issuesSync ? 1 : 0, id);
+    }
     if (patch.maxRounds !== undefined) db.prepare("UPDATE tables SET max_rounds = ? WHERE id = ?").run(patch.maxRounds, id);
     if (patch.seats) {
       const upd = db.prepare("UPDATE seats SET role = ?, enabled = ? WHERE table_id = ? AND seat = ?");

@@ -123,6 +123,24 @@ function SettingsBody({ table }: { table: TableInfo }) {
           onChange={(v) => save.mutate({ autoMerge: v === "on" })}
         />
       </Row>
+      {table.githubRepo && (
+        <Row
+          label="GitHub Issues"
+          hint={table.issuesSync ? `Each new task gets an issue on ${table.githubRepo}, and issues labeled roundtable become tasks` : "Tasks stay in Roundtable only"}
+        >
+          <Segmented
+            label="GitHub Issues"
+            value={table.issuesSync ? "on" : "off"}
+            options={[
+              ["off", "Off"],
+              ["on", "On"],
+            ]}
+            seg={seg}
+            onChange={(v) => save.mutate({ issuesSync: v === "on" })}
+          />
+        </Row>
+      )}
+      {table.githubRepo && table.issuesSync && <IssuesSyncRow table={table} />}
       <Row label="When a seat runs out" hint={LIMIT_HINTS[table.limitFallback]}>
         <Segmented
           label="When a seat runs out"
@@ -215,6 +233,29 @@ function Row({ label, hint, children }: { label: string; hint: string; children:
         <p className="text-xs text-ink-3">{hint}</p>
       </div>
       <div className="sm:min-w-64">{children}</div>
+    </div>
+  );
+}
+
+/** "Sync now" and the last sync problem, under the GitHub Issues switch. */
+function IssuesSyncRow({ table }: { table: TableInfo }) {
+  const qc = useQueryClient();
+  const sync = useMutation({
+    mutationFn: () => api.syncIssues(table.id),
+    onSuccess: (saved) => {
+      qc.setQueryData(keys.table(table.id), saved);
+      void qc.invalidateQueries({ queryKey: keys.tasks(table.id) });
+    },
+  });
+  return (
+    <div className="-mt-2 space-y-2">
+      <div className="flex flex-wrap items-center gap-3 text-xs text-ink-3">
+        <span>Checks GitHub every 3 minutes. Add a seat:claude, seat:agy or seat:codex label and the task starts by itself.</span>
+        <Button size="sm" variant="ghost" disabled={sync.isPending} onClick={() => sync.mutate()}>
+          {sync.isPending ? "Syncing" : "Sync now"}
+        </Button>
+      </div>
+      {sync.error ? <InlineError>{errorText(sync.error)}</InlineError> : table.issuesError && <InlineError>Issues sync didn't work last time: {table.issuesError}</InlineError>}
     </div>
   );
 }

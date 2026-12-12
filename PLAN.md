@@ -233,6 +233,7 @@ Design notes: limits and alert levels are per seat for the whole app (`seat_limi
   - Task done: close the issue with a comment linking the PR.
   - Import: issues you open on GitHub with the `roundtable` label (and optionally a `seat:` label) appear as tasks. So you can add tasks from the GitHub app on your phone.
   - The local database stays the source of truth. The sync is best-effort and never blocks work.
+  - **Built (Step 12, 2026-12-12):** `server/git/issues.ts`, migration 008 (`issue_links`, `tasks.issue_url`, `tables.issues_error`, `tables.issues_since`). It makes the `roundtable` and `seat:` labels when missing, opens an issue for each task made after the sync started (no back-fill of older tasks, and none while the Chair still has to fill a task in), and closes it with "Done in <PR link>" when the task is Done. Every 3 minutes (and "Sync now" in Settings) it imports open issues labeled `roundtable`, only from people with a say in the repo (owner, member, collaborator), so a stranger on a public repo can't hand a seat work. With a `seat:` label for a seat that's on, the task is queued and starts by itself; without one it waits in To do for you. Issues Roundtable opened are never imported back (they are linked, and their body says "Made with Roundtable"), and an issue whose task you deleted stays known. Issue text goes through `gh api --input <file>`. A problem shows as a small warning on the right panel and in Settings; after a failure, task changes don't call GitHub again for 5 minutes.
 - Without `gh`, everything still works locally. Branches are pushed with plain git, and the PR is a link the user opens.
 
 ### A13. Sleep, lid closed, restarts
@@ -440,7 +441,7 @@ Prompt:
 
 Done when: your phone buzzes for a test push, a usage alert, and a PR ready for review. Tapping the PR push opens GitHub, and you can merge from there.
 
-### Step 12. GitHub Issues sync
+### Step 12. GitHub Issues sync ✅ done
 
 Prompt:
 > Build Step 12 from PLAN.md (A12 Issues sync): create labels if missing, open an issue for each new task, close it with a PR link when done, and import issues labeled `roundtable` (with optional `seat:` label) every few minutes. It's best-effort: failures show a small warning and never block tasks.
