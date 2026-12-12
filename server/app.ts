@@ -35,6 +35,8 @@ export type AppOptions = {
   token: string;
   hosts: Set<string>;
   version: string;
+  /** Demo mode (Step 14): the page shows a Demo badge. */
+  demo?: boolean;
   db: Database;
   /** Swappable system calls (detection, the folder dialog). Tests pass fakes. */
   deps?: Partial<ApiDeps>;
@@ -98,7 +100,7 @@ export function createApp(opts: AppOptions): Hono {
     console.error(err);
     return c.json({ error: "Something went wrong on the server. See the terminal for details." }, 500);
   });
-  api.get("/health", (c) => c.json<HealthResponse>({ ok: true, name: "roundtable", version: opts.version }));
+  api.get("/health", (c) => c.json<HealthResponse>({ ok: true, name: "roundtable", version: opts.version, demo: opts.demo === true }));
   api.route(
     "/",
     tablesApi(opts.db, {

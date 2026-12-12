@@ -107,6 +107,8 @@ export type HealthResponse = {
   ok: true;
   name: "roundtable";
   version: string;
+  /** Running with `--demo`: made-up data, fake seats (Step 14). */
+  demo: boolean;
 };
 
 export type ApiError = {
