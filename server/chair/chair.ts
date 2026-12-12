@@ -20,6 +20,7 @@ import { latestNotes } from "../db/runs.js";
 import { getTable } from "../db/tables.js";
 import { createTask, getTask, listTasks } from "../db/tasks.js";
 import { runsToday } from "../db/usage.js";
+import type { UsageService } from "../usage/service.js";
 import type { EventBus } from "../events.js";
 import { clip } from "../seats/claude-stream.js";
 import { findClaude } from "../seats/claude.js";
@@ -42,6 +43,8 @@ export type ChairOptions = {
   /** One call to the Chair. Tests pass a fake. */
   call?: ChairCall;
   timeoutMs?: number;
+  /** Live usage, so the Chair picks seats with room left (A8). Without it the Chair sees runs today only. */
+  usage?: UsageService;
 };
 
 const NOW = "strftime('%Y-%m-%dT%H:%M:%fZ', 'now')";
@@ -54,6 +57,17 @@ function list(ids: number[]): string {
 
 function enabledSeats(table: TableInfo): SeatId[] {
   return table.seats.filter((s) => s.enabled).map((s) => s.seat);
+}
+
+/**
+ * The seats the Chair may give work to (A8 "assigning by usage", enforced in code):
+ * turned on, and not at the stop threshold. If every seat is that full, all the
+ * turned-on ones stay allowed, so a plan can still be made and waits for you.
+ */
+export function assignableSeats(table: TableInfo, full: readonly SeatId[]): SeatId[] {
+  const on = enabledSeats(table);
+  const room = on.filter((s) => !full.includes(s));
+  return room.length > 0 ? room : on;
 }
 
 export class Chair {
@@ -102,7 +116,7 @@ export class Chair {
     const ask = `Fill in ${list(ids)}`;
     const plan = createPlan(this.db, { tableId, kind: "fill", goal: ask, seat: table.chairSeat, model: table.planModel });
     const message = addMessage(this.db, { tableId, role: "user", text: ask, planId: plan.id });
-    this.work(plan, table, (retry) => fillPrompt(this.context(table), waiting, retry), (answer) => readFillAnswer(answer, enabledSeats(table), ids));
+    this.work(plan, table, (retry) => fillPrompt(this.context(table), waiting, retry), (answer) => readFillAnswer(answer, this.assignable(table), ids));
     this.chatChanged(tableId);
     return { message, plan };
   }
@@ -188,13 +202,7 @@ export class Chair {
       const created = createTask(this.db, { tableId: table.id, ...draft });
       this.db.prepare(`UPDATE tasks SET queued = 1, updated_at = ${NOW} WHERE id = ?`).run(created.id);
       const message = addMessage(this.db, { tableId: table.id, role: "user", text: `@${seat} ${text}`, taskId: created.id });
-      const mode = SEAT_INFO[seat].mode;
-      const reply =
-        mode === "automatic"
-          ? `Added #${created.id} for ${SEAT_INFO[seat].name}. It starts as soon as ${SEAT_INFO[seat].name} is free.`
-          : mode === "handoff"
-            ? `Added #${created.id} for ${SEAT_INFO[seat].name}. When it's that seat's turn, the prompt is ready to copy in the task.`
-            : `Added #${created.id} for ${SEAT_INFO[seat].name}. When it's that seat's turn, its folder is ready to open in the app.`;
+      const reply = `Added #${created.id} for ${SEAT_INFO[seat].name}. It starts as soon as ${SEAT_INFO[seat].name} is free.`;
       addMessage(this.db, { tableId: table.id, role: "chair", text: reply, taskId: created.id });
       return { message, task: created };
     })();
@@ -207,7 +215,7 @@ export class Chair {
     this.chairCanPlan(table);
     const plan = createPlan(this.db, { tableId: table.id, kind: "goal", goal, seat: table.chairSeat, model: table.planModel });
     const message = addMessage(this.db, { tableId: table.id, role: "user", text: goal, planId: plan.id });
-    this.work(plan, table, (retry) => planPrompt(this.context(table), goal, retry), (answer) => readPlanAnswer(answer, enabledSeats(table)));
+    this.work(plan, table, (retry) => planPrompt(this.context(table), goal, retry), (answer) => readPlanAnswer(answer, this.assignable(table)));
     this.chatChanged(table.id);
     return { message, plan };
   }
@@ -219,7 +227,19 @@ export class Chair {
   }
 
   private context(table: TableInfo): ChairContext {
-    return { table, tasks: listTasks(this.db, table.id), notes: latestNotes(this.db, table.id), runsToday: runsToday(this.db) };
+    const usage = this.opts.usage?.snapshot();
+    return {
+      table,
+      tasks: listTasks(this.db, table.id),
+      notes: latestNotes(this.db, table.id),
+      runsToday: usage?.runsToday ?? runsToday(this.db),
+      usage: usage?.seats ?? null,
+      stopAt: usage?.stopAt ?? 90,
+    };
+  }
+
+  private assignable(table: TableInfo): SeatId[] {
+    return assignableSeats(table, this.opts.usage?.full() ?? []);
   }
 
   /**

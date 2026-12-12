@@ -29,6 +29,8 @@
   /* one accent per seat (A6) */
   --seat-claude: #e08a68;
   --seat-agy: #7fa2f5;
+  --seat-codex: #7cc79a;
+  /* retired seats: only old runs and notes name them */
   --seat-agy-app: #5fbcc4;
   --seat-gemini-app: #b49af2;
   --seat-chatgpt: #7cc79a;
@@ -90,6 +92,7 @@
 
   --seat-claude: #c2592f;
   --seat-agy: #3c66d1;
+  --seat-codex: #2f8a55;
   --seat-agy-app: #1f8a94;
   --seat-gemini-app: #7c55d6;
   --seat-chatgpt: #2f8a55;

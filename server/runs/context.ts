@@ -1,8 +1,6 @@
-// CONTEXT.md (A9), built in one place for every seat: automatic runs, the
-// Antigravity app's folder, and the handoff prompt. It is a snapshot taken when
-// the run starts (or when the handoff prompt is opened).
+// CONTEXT.md (A9), built in one place for every seat. It is a snapshot taken
+// when the run starts.
 import type { Database } from "better-sqlite3";
-import { SEAT_INFO } from "../../shared/types.js";
 import { latestNotes, taskWorktree } from "../db/runs.js";
 import { getTable } from "../db/tables.js";
 import { listTasks } from "../db/tasks.js";
@@ -52,14 +50,14 @@ function branchStart(db: Database, taskId: number): string | null {
   return row?.base_sha ?? null;
 }
 
-/** The other tasks in Working, each with the files it is changing (none for chat-app handoffs, which edit nothing). */
+/** The other tasks in Working, each with the files it is changing. */
 async function busyTasks(db: Database, tableId: number, taskId: number): Promise<BusyTask[]> {
   const working = listTasks(db, tableId).filter((t) => t.state === "working" && t.id !== taskId);
   return Promise.all(
     working.map(async (t): Promise<BusyTask> => {
       const base: BusyTask = { id: t.id, title: t.title, seat: t.seat, branch: t.branch };
       const wt = taskWorktree(db, t.id).path;
-      if (!wt || (t.seat && SEAT_INFO[t.seat].mode === "handoff")) return base;
+      if (!wt) return base;
       const all = await touchedFiles(wt, branchStart(db, t.id)).catch(() => null);
       if (all === null) return base;
       return { ...base, files: all.slice(0, MAX_FILES), moreFiles: Math.max(0, all.length - MAX_FILES) };

@@ -1,0 +1,101 @@
+// The usage meters' data (A10): runs today per seat, Claude Code's 5-hour and
+// weekly numbers from its runs, and the Antigravity CLI's from `agy usage`.
+// The Codex CLI doesn't report its limits to a program, so it shows runs today.
+import type { Database } from "better-sqlite3";
+import { SEAT_IDS, type SeatId, type SeatUsage, type UsageResponse } from "../../shared/types.js";
+import { runsToday } from "../db/usage.js";
+import type { EventBus } from "../events.js";
+import { runProgram, which } from "../system/which.js";
+import { agyUsage, claudeUsage, highestUse } from "./readings.js";
+
+/** Assign nothing new to a seat at or above this % (A10 default). */
+export const STOP_AT = 90;
+
+/** How old an agy reading may be before it is read again (ms). `agy usage` costs no AI usage, about 2 s. */
+const AGY_MAX_AGE = 5 * 60_000;
+
+export type UsageOptions = {
+  /** Runs `agy usage --json` and gives back stdout, or null. Tests pass a fake. */
+  readAgy?: () => Promise<string | null>;
+};
+
+function realReadAgy(): Promise<string | null> {
+  const agy = which("agy");
+  if (!agy) return Promise.resolve(null);
+  return runProgram(agy, ["usage", "--json"], { timeoutMs: 20_000, maxOutput: 256_000 }).then((r) => (r.code === 0 ? r.stdout : null));
+}
+
+export class UsageService {
+  private agy: SeatUsage | null = null;
+  private agyReadAt = 0;
+  private agyReading: Promise<void> | null = null;
+  private readonly readAgy: () => Promise<string | null>;
+
+  constructor(
+    private readonly db: Database,
+    private readonly bus: EventBus,
+    opts: UsageOptions = {},
+  ) {
+    this.readAgy = opts.readAgy ?? realReadAgy;
+  }
+
+  /** Claude Code's newest rate-limit event, from any table. */
+  claude(now: Date = new Date()): SeatUsage | null {
+    const row = this.db
+      .prepare(
+        `SELECT e.data, e.ts FROM run_events e JOIN runs r ON r.id = e.run_id
+          WHERE e.kind = 'rate_limit' AND r.seat = 'claude' ORDER BY e.id DESC LIMIT 1`,
+      )
+      .get() as { data: string; ts: string } | undefined;
+    if (!row) return null;
+    try {
+      const data = JSON.parse(row.data) as { info?: unknown };
+      return claudeUsage(data.info, row.ts, now);
+    } catch {
+      return null;
+    }
+  }
+
+  /** Reads agy's usage again when the last reading is old. Never throws; the page hears about new numbers. */
+  refreshAgy(force = false): Promise<void> {
+    if (this.agyReading) return this.agyReading;
+    if (!force && Date.now() - this.agyReadAt < AGY_MAX_AGE) return Promise.resolve();
+    this.agyReading = (async () => {
+      try {
+        const out = await this.readAgy();
+        this.agyReadAt = Date.now();
+        const reading = out ? agyUsage(out, new Date().toISOString()) : null;
+        if (reading || !this.agy) {
+          this.agy = reading;
+          this.bus.publish({ type: "usage" });
+        }
+      } catch (err) {
+        console.warn("Couldn't read agy usage:", err instanceof Error ? err.message : err);
+      } finally {
+        this.agyReading = null;
+      }
+    })();
+    return this.agyReading;
+  }
+
+  /** What GET /usage answers. Starts a fresh agy reading in the background when the last one is old. */
+  snapshot(now: Date = new Date()): UsageResponse {
+    void this.refreshAgy();
+    const seats = Object.fromEntries(SEAT_IDS.map((s) => [s, null])) as Record<SeatId, SeatUsage | null>;
+    seats.claude = this.claude(now);
+    seats.agy = this.agy ? { ...this.agy, ...rereset(this.agy, now) } : null;
+    return { runsToday: runsToday(this.db, now), seats, stopAt: STOP_AT };
+  }
+
+  /** Seats at or above the stop threshold: the Chair gives them nothing new (A8 "assigning by usage"). */
+  full(now: Date = new Date()): SeatId[] {
+    const s = this.snapshot(now).seats;
+    return SEAT_IDS.filter((id) => (highestUse(s[id]) ?? 0) >= STOP_AT);
+  }
+}
+
+/** A cached reading's windows, with `reset` worked out again for now. */
+function rereset(u: SeatUsage, now: Date): Pick<SeatUsage, "fiveHour" | "weekly"> {
+  const fix = (w: SeatUsage["fiveHour"]) => (w ? { ...w, reset: w.resetsAt !== null && new Date(w.resetsAt).getTime() <= now.getTime() } : null);
+  return { fiveHour: fix(u.fiveHour), weekly: fix(u.weekly) };
+}

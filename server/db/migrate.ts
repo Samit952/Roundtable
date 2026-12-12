@@ -5,6 +5,8 @@ import type { Database } from "better-sqlite3";
 export type Migration = { version: number; name: string; sql: string };
 
 const FILE_PATTERN = /^(\d+)_([\w-]+)\.sql$/;
+/** First line of a migration that must run with foreign keys off (it rebuilds a table). */
+const FK_OFF = /^--\s*roundtable:\s*foreign-keys-off\b/;
 
 /** Reads `NNN_name.sql` files from a folder, sorted by number. */
 export function loadMigrations(dir: string): Migration[] {
@@ -41,10 +43,24 @@ export function migrate(db: Database, migrations: Migration[]): number[] {
   const done: number[] = [];
   for (const m of migrations) {
     if (applied.has(m.version)) continue;
-    db.transaction(() => {
-      db.exec(m.sql);
-      record.run(m.version, m.name);
-    })();
+    // A migration that rebuilds a table other tables point at needs foreign keys off
+    // around it (sqlite.org/lang_altertable.html), or dropping the old table would
+    // cascade. The pragma does nothing inside a transaction, so it is set outside.
+    const fkOff = FK_OFF.test(m.sql);
+    const fkWasOn = fkOff && db.pragma("foreign_keys", { simple: true }) === 1;
+    if (fkWasOn) db.pragma("foreign_keys = OFF");
+    try {
+      db.transaction(() => {
+        db.exec(m.sql);
+        if (fkOff) {
+          const broken = db.pragma("foreign_key_check") as unknown[];
+          if (broken.length > 0) throw new Error(`Migration ${m.version} left ${broken.length} broken foreign key(s)`);
+        }
+        record.run(m.version, m.name);
+      })();
+    } finally {
+      if (fkWasOn) db.pragma("foreign_keys = ON");
+    }
     done.push(m.version);
   }
   return done;

@@ -1,12 +1,12 @@
 // Right column (A6, prototype/src/components/RightPanel.tsx): seats and usage, then the
-// shared notes. Usage meters stay empty until Roundtable reads real numbers (Step 10):
-// they never show a made-up figure. Alerts arrive with Step 10 too, so none show yet.
+// shared notes. Meters show only numbers a seat reported (Claude Code from its runs,
+// the Antigravity CLI from `agy usage`), never a made-up figure.
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
 import { Crown, FileText, Plus, Trash2 } from "lucide-react";
-import { SEAT_INFO, type AgentsResponse, type SeatConfig, type TableInfo, type TaskInfo } from "../../../shared/types.ts";
+import { SEAT_INFO, seatLabel, type AgentsResponse, type SeatConfig, type SeatUsage, type TableInfo, type TaskInfo, type UsageWindow } from "../../../shared/types.ts";
 import { api } from "../api.ts";
-import { ago, cx, errorText, modeLabel, seatColor } from "../lib/meta.ts";
+import { ago, cx, errorText, seatColor } from "../lib/meta.ts";
 import { keys } from "../useTableEvents.ts";
 import { Button, InlineError, Meter, SeatDot } from "./ui.tsx";
 
@@ -38,7 +38,7 @@ function Seats({ table, tasks, onSelect }: { table: TableInfo; tasks: TaskInfo[]
       <ul className="space-y-2">
         {seats.map((s) => (
           <li key={s.seat}>
-            <SeatCard table={table} config={s} tasks={tasks} runsToday={usage.data?.runsToday[s.seat]} onSelect={onSelect} />
+            <SeatCard table={table} config={s} tasks={tasks} runsToday={usage.data?.runsToday[s.seat]} reading={usage.data ? usage.data.seats[s.seat] : undefined} stopAt={usage.data?.stopAt ?? 90} onSelect={onSelect} />
           </li>
         ))}
       </ul>
@@ -46,11 +46,28 @@ function Seats({ table, tasks, onSelect }: { table: TableInfo; tasks: TaskInfo[]
   );
 }
 
-function SeatCard({ table, config: s, tasks, runsToday, onSelect }: { table: TableInfo; config: SeatConfig; tasks: TaskInfo[]; runsToday: number | undefined; onSelect: (id: number) => void }) {
+function SeatCard({
+  table,
+  config: s,
+  tasks,
+  runsToday,
+  reading,
+  stopAt,
+  onSelect,
+}: {
+  table: TableInfo;
+  config: SeatConfig;
+  tasks: TaskInfo[];
+  runsToday: number | undefined;
+  /** undefined while loading, null when the seat hasn't reported usage. */
+  reading: SeatUsage | null | undefined;
+  stopAt: number;
+  onSelect: (id: number) => void;
+}) {
   const qc = useQueryClient();
   const info = SEAT_INFO[s.seat];
   const isChair = s.seat === table.chairSeat;
-  const busy = tasks.find((t) => t.seat === s.seat && (t.running || t.state === "checking" || (t.state === "working" && info.mode !== "automatic")));
+  const busy = tasks.find((t) => t.seat === s.seat && (t.running || t.state === "checking"));
   const toggle = useMutation({
     mutationFn: () => api.updateTable(table.id, { seats: [{ ...s, enabled: !s.enabled }] }),
     onSuccess: (saved) => {
@@ -74,9 +91,6 @@ function SeatCard({ table, config: s, tasks, runsToday, onSelect }: { table: Tab
               </span>
             )}
           </div>
-          <p className="text-xs text-ink-3">
-            {modeLabel[info.mode]} · {s.role || info.defaultRole}
-          </p>
         </div>
         {!isChair && (
           <button
@@ -96,14 +110,8 @@ function SeatCard({ table, config: s, tasks, runsToday, onSelect }: { table: Tab
 
       {s.enabled && (
         <div className="mt-3 space-y-2.5 pl-[19px]">
-          {s.seat === "claude" && (
-            <>
-              <Meter label="5-hour" pct={null} />
-              <Meter label="Weekly" pct={null} />
-            </>
-          )}
-          {info.mode === "automatic" && <p className="tabular text-xs text-ink-3">{runsToday === undefined ? "Counting runs" : `${runsToday} ${runsToday === 1 ? "run" : "runs"} today`}</p>}
-          {info.mode !== "automatic" && <p className="text-xs text-ink-3">This app doesn't share its usage. You carry the work over and back.</p>}
+          <UsageMeters seat={s.seat} reading={reading} stopAt={stopAt} />
+          <p className="tabular text-xs text-ink-3">{runsToday === undefined ? "Counting runs" : `${runsToday} ${runsToday === 1 ? "run" : "runs"} today`}</p>
           {busy && (
             <button type="button" className="block text-left text-xs text-ink-2 hover:text-ink hover:underline" onClick={() => onSelect(busy.id)}>
               Busy with <span className="tabular">#{busy.id}</span> {busy.title}
@@ -118,6 +126,38 @@ function SeatCard({ table, config: s, tasks, runsToday, onSelect }: { table: Tab
         </div>
       )}
     </div>
+  );
+}
+
+/** "3:40 PM" today, else "Fri 3:40 PM". */
+function when(iso: string): string {
+  const d = new Date(iso);
+  const sameDay = d.toDateString() === new Date().toDateString();
+  return d.toLocaleString(undefined, sameDay ? { hour: "numeric", minute: "2-digit" } : { weekday: "short", hour: "numeric", minute: "2-digit" });
+}
+
+function windowSub(w: UsageWindow | null): string | undefined {
+  if (!w) return undefined;
+  if (w.reset) return `Reset at ${w.resetsAt ? when(w.resetsAt) : "its reset time"}. New number after the next run`;
+  return w.resetsAt ? `Resets ${when(w.resetsAt)}` : undefined;
+}
+
+/**
+ * The 5-hour and weekly meters (A10). Claude Code reports them with every run, the
+ * Antigravity CLI through `agy usage`. The Codex CLI doesn't tell other programs,
+ * so its card shows runs today only.
+ */
+function UsageMeters({ seat, reading, stopAt }: { seat: SeatConfig["seat"]; reading: SeatUsage | null | undefined; stopAt: number }) {
+  if (seat === "codex") return null;
+  if (reading === undefined) return null;
+  const empty = seat === "claude" ? "After its first run" : "Not read yet";
+  const pct = (w: UsageWindow | null) => (w ? (w.reset ? 0 : w.pct) : null);
+  return (
+    <>
+      <Meter label="5-hour" pct={pct(reading?.fiveHour ?? null)} sub={windowSub(reading?.fiveHour ?? null)} stopAt={stopAt} emptyText={empty} />
+      <Meter label="Weekly" pct={pct(reading?.weekly ?? null)} sub={windowSub(reading?.weekly ?? null)} stopAt={stopAt} emptyText={empty} />
+      {reading && <p className="text-xs text-ink-3">Read {ago(reading.readAt)}</p>}
+    </>
   );
 }
 
@@ -200,7 +240,7 @@ function Notes({ table }: { table: TableInfo }) {
             <div className="flex items-center gap-1.5 text-xs text-ink-3">
               {n.seat ? (
                 <span className="font-medium" style={{ color: seatColor(n.seat) }}>
-                  {SEAT_INFO[n.seat].name}
+                  {seatLabel(n.seat)}
                 </span>
               ) : (
                 <span className="font-medium text-ink-2">You</span>

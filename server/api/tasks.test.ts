@@ -69,8 +69,8 @@ describe("tasks API", () => {
   it("rejects a blank title, a missing table and a seat that is off", async () => {
     expect((await call("POST", "/tasks", { tableId, title: "   ", seat: null })).status).toBe(400);
     expect((await call("POST", "/tasks", { tableId: 9999, title: "x", seat: null })).status).toBe(404);
-    // ChatGPT is off by default (A5).
-    const off = await call<{ error: string }>("POST", "/tasks", { tableId, title: "x", seat: "chatgpt" });
+    await call("PATCH", `/tables/${tableId}`, { seats: [{ seat: "codex", role: "Odd jobs", enabled: false }] });
+    const off = await call<{ error: string }>("POST", "/tasks", { tableId, title: "x", seat: "codex" });
     expect(off.status).toBe(400);
     expect(off.json.error).toMatch(/turned off/);
   });
@@ -119,7 +119,7 @@ describe("tasks API", () => {
     const t = await newTask({ title: "Watched" });
     await call("PATCH", `/tasks/${t.id}`, { title: "Watched twice" });
     await call("DELETE", `/tasks/${t.id}`);
-    await call("PATCH", `/tables/${tableId}`, { seats: [{ seat: "chatgpt", role: "Odd jobs", enabled: true }] });
+    await call("PATCH", `/tables/${tableId}`, { seats: [{ seat: "codex", role: "Odd jobs", enabled: true }] });
     off();
     expect(seen).toEqual([
       { type: "tasks", tableId },

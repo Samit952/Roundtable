@@ -15,7 +15,7 @@ Guidance for Claude Code (and other AI assistants) working in this repo.
 ## How we work
 - Build **one step of PLAN.md Part B at a time**. Don't start the next step unless asked. If a step is too big, say so and split it.
 - When you learn something that answers a question in PLAN.md Part D, or a fact in A5 turns out wrong, update PLAN.md in the same change.
-- The user is on Windows PowerShell, where `.ps1` shims are blocked. Use `npm.cmd`, `claude.cmd`, `gh`, `agy.cmd` (or the `.exe`) in commands you give them.
+- The user is on Windows PowerShell, where `.ps1` shims are blocked. Use `npm.cmd`, `claude.cmd`, `gh`, `agy.cmd` (or the `.exe`), `codex.cmd` in commands you give them.
 - Paths can contain spaces (`OneDrive\Desktop\Claude For Fun\...`). Always quote paths.
 - For any UI, styling, layout or visual work, use the **Hallmark** design skill (nutlope/hallmark). If it isn't installed: `npx skills add nutlope/hallmark -g`.
 - Keep replies plain and short. Say what changed and how to test it.
@@ -27,7 +27,7 @@ Guidance for Claude Code (and other AI assistants) working in this repo.
 
 ## Rules
 - TypeScript strict. Types shared by server and web live in `shared/types.ts`.
-- Safety rules in PLAN.md A14 are non-negotiable: listen on 127.0.0.1 only with the token and Host check; never read, copy, log or send any AI login token (only start the official `claude` / `agy` programs, unmodified); never merge PRs or push to the base branch; AIs work only in worktrees under `%LOCALAPPDATA%\Roundtable`; scoped permissions by default; never put `.env*` contents into prompts, handoffs or notes.
+- Safety rules in PLAN.md A14 are non-negotiable: listen on 127.0.0.1 only with the token and Host check; never read, copy, log or send any AI login token (only start the official `claude` / `agy` / `codex` programs, unmodified); never push to the base branch, and merge a PR only with the table's Auto-merge opt-in after the A12 recheck; AIs work only in worktrees under `%LOCALAPPDATA%\Roundtable`; scoped permissions by default; never put `.env*` contents into prompts or notes.
 - Never put task text on a command line. Write it to `.roundtable/TASK.md` and pass the short fixed prompt (PLAN.md A15).
 - Spawn `.cmd` shims through `cmd.exe /d /s /c`, find binaries with `where.exe`, and kill process trees with `taskkill /T /F`.
 - Never commit `.env*`, databases, `node_modules`, `dist`, or anything from `%LOCALAPPDATA%\Roundtable`.

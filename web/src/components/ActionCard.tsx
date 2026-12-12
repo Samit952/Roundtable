@@ -1,15 +1,15 @@
 // The card above the graph that asks for the one thing a task needs from you
 // (prototype/src/components/ActionCard.tsx): the check loop's approval, the merge,
-// a handoff paste, the Antigravity app, a retry or a start. Backed by the real API.
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+// a retry or a start. Backed by the real API.
+import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { useState, type ReactNode } from "react";
-import { ArrowRight, ArrowUpRight, Check, Clipboard, ExternalLink, Hourglass, Play, ScanSearch, Sparkles } from "lucide-react";
+import { ArrowRight, ArrowUpRight, Check, Hourglass, Play, ScanSearch, Sparkles } from "lucide-react";
 import { SEAT_INFO, type SeatId, type TableInfo, type TaskInfo } from "../../../shared/types.ts";
 import { api } from "../api.ts";
 import { useChat, useFill } from "../chairMutations.ts";
 import { cx, errorText, prNumber } from "../lib/meta.ts";
 import { navigate, planUrl } from "../router.ts";
-import { useStartTask, useStopTask, useUpdateTask } from "../taskMutations.ts";
+import { useStartTask, useUpdateTask } from "../taskMutations.ts";
 import { keys } from "../useTableEvents.ts";
 import { useTaskChecks } from "./Checks.tsx";
 import { useTaskRuns } from "./RunHistory.tsx";
@@ -53,12 +53,9 @@ function useRefresh(table: TableInfo, taskId: number) {
 }
 
 export function ActionCard({ table, task: t, tasks }: { table: TableInfo; task: TaskInfo; tasks: TaskInfo[] }) {
-  const mode = t.seat ? SEAT_INFO[t.seat].mode : null;
   if (t.id < 0) return null;
   if (t.state === "needs_you") return <ApprovalCard table={table} task={t} />;
   if (t.state === "review") return <ReviewCard table={table} task={t} />;
-  if (t.state === "working" && mode === "handoff") return <HandoffCard table={table} task={t} />;
-  if (t.state === "working" && mode === "hands-on") return <HandsOnCard table={table} task={t} />;
   if (t.state === "failed") return <FailedCard table={table} task={t} />;
   if (t.state === "todo") return <TodoCard table={table} task={t} tasks={tasks} />;
   if (t.state === "waiting_for_limit") return <LimitCard table={table} task={t} />;
@@ -194,7 +191,11 @@ function ReviewCard({ table, task: t }: { table: TableInfo; task: TaskInfo }) {
 
   return (
     <Card tone="good" icon={<Check size={18} className="text-good" />} title={`Passed${passed ? ` in round ${passed.round}` : ""}. ${pr !== null ? `PR #${pr}` : "The pull request"} is ready to merge.`}>
-      <p className="mt-1 text-sm text-ink-2">Roundtable never merges, so this one is yours. It moves to Done once GitHub shows it merged.</p>
+      <p className="mt-1 text-sm text-ink-2">
+        {table.autoMerge
+          ? "Auto-merge is on: Roundtable merges it once GitHub's checks pass and it merges cleanly. You can merge it yourself first."
+          : "Auto-merge is off, so this one is yours. It moves to Done as soon as GitHub shows it merged."}
+      </p>
       <div className="mt-3 flex flex-wrap gap-2">
         <LinkButton variant="primary" href={t.prUrl} target="_blank" rel="noopener noreferrer">
           Merge on GitHub
@@ -206,144 +207,6 @@ function ReviewCard({ table, task: t }: { table: TableInfo; task: TaskInfo }) {
       </div>
       {changesForm}
       {feedback.error && <div className="mt-2"><InlineError>{errorText(feedback.error)}</InlineError></div>}
-    </Card>
-  );
-}
-
-async function copyText(text: string): Promise<boolean> {
-  try {
-    await navigator.clipboard.writeText(text);
-    return true;
-  } catch {
-    return false;
-  }
-}
-
-function CancelWaiting({ table, task }: { table: TableInfo; task: TaskInfo }) {
-  const stop = useStopTask(table, task.id);
-  return (
-    <>
-      <Button variant="ghost" disabled={stop.isPending} onClick={() => stop.mutate()}>
-        Cancel this
-      </Button>
-      {stop.error && <InlineError>{errorText(stop.error)}</InlineError>}
-    </>
-  );
-}
-
-/* A handoff seat (Gemini app, ChatGPT): copy the prompt, paste the answer back (A5, Step 7). */
-function HandoffCard({ table, task: t }: { table: TableInfo; task: TaskInfo }) {
-  const seatName = t.seat ? SEAT_INFO[t.seat].name : "the chat app";
-  const refresh = useRefresh(table, t.id);
-  const handoff = useQuery({ queryKey: ["handoff", t.id, t.runId], queryFn: () => api.handoff(t.id), retry: false, staleTime: Infinity });
-  const [copied, setCopied] = useState<"yes" | "no" | null>(null);
-  const [answer, setAnswer] = useState("");
-  const save = useMutation({ mutationFn: () => api.pasteResult(t.id, answer), onSuccess: refresh });
-
-  return (
-    <Card tone="attention" title={`Your turn: carry this over to the ${seatName}`}>
-      <p className="mt-1 text-sm text-ink-2">
-        The {seatName} can't be driven, so the prompt is ready to paste. Bring the answer back here.
-        {handoff.data && handoff.data.files.length > 0 ? ` It holds ${handoff.data.files.join(", ")}.` : ""}
-      </p>
-      {handoff.isPending && <p className="mt-3 text-sm text-ink-3">Getting the prompt ready.</p>}
-      {handoff.error && <div className="mt-3"><InlineError>{errorText(handoff.error)}</InlineError></div>}
-      {handoff.data && (
-        <>
-          <label htmlFor={`hp-${t.id}`} className="visually-hidden">
-            Prompt for {seatName}
-          </label>
-          <textarea
-            id={`hp-${t.id}`}
-            readOnly
-            rows={5}
-            value={handoff.data.prompt}
-            onFocus={(e) => e.currentTarget.select()}
-            className="scroll-quiet mt-3 block w-full resize-y rounded-md border border-line bg-sunken p-3 font-mono text-xs text-ink-2"
-          />
-          <div className="mt-3 flex flex-wrap gap-2">
-            <Button icon={<Clipboard size={16} />} onClick={() => void copyText(handoff.data.prompt).then((ok) => setCopied(ok ? "yes" : "no"))}>
-              {copied === "yes" ? "Copied" : "Copy the prompt"}
-            </Button>
-            {handoff.data.openUrl && (
-              <LinkButton href={handoff.data.openUrl} target="_blank" rel="noopener noreferrer">
-                Open {seatName}
-                <ExternalLink size={14} aria-hidden="true" />
-              </LinkButton>
-            )}
-          </div>
-          {copied === "no" && (
-            <p className="mt-2 text-sm text-danger" role="status">
-              Your browser wouldn't copy it. Click in the box and press Ctrl+C.
-            </p>
-          )}
-        </>
-      )}
-      <form
-        className="mt-3"
-        onSubmit={(e) => {
-          e.preventDefault();
-          if (answer.trim()) save.mutate();
-        }}
-      >
-        <label htmlFor={`ans-${t.id}`} className="mb-1 block text-sm font-medium text-ink">
-          Paste the answer
-        </label>
-        <textarea id={`ans-${t.id}`} rows={3} value={answer} onChange={(e) => setAnswer(e.target.value)} className="w-full resize-y rounded-md border border-line bg-raised p-3 text-base text-ink" />
-        <div className="mt-2 flex flex-wrap items-center gap-2">
-          <Button type="submit" variant="primary" disabled={save.isPending || !answer.trim()} aria-busy={save.isPending ? "true" : undefined}>
-            {save.isPending ? "Saving" : "Save the answer"}
-          </Button>
-          <CancelWaiting table={table} task={t} />
-        </div>
-        {save.error && <div className="mt-2"><InlineError>{errorText(save.error)}</InlineError></div>}
-      </form>
-    </Card>
-  );
-}
-
-/* The Antigravity app: open the task's folder there, work, then say you're done. */
-function HandsOnCard({ table, task: t }: { table: TableInfo; task: TaskInfo }) {
-  const refresh = useRefresh(table, t.id);
-  const open = useMutation({
-    mutationFn: async () => {
-      const res = await api.openApp(t.id);
-      // No app to open: put the folder path on the clipboard instead.
-      if (!res.opened) await copyText(res.path);
-      return res;
-    },
-  });
-  const done = useMutation({ mutationFn: () => api.taskDone(t.id), onSuccess: refresh });
-  const folder = useTaskRuns(t.id).data?.[0]?.worktreePath ?? null;
-  return (
-    <Card tone="attention" title="Your turn in the Antigravity app">
-      <p className="mt-1 text-sm text-ink-2">
-        TASK.md and CONTEXT.md are in the task's folder. Work there and commit on {t.branch ?? "its rt/ branch"}. Roundtable moves on once new commits stay quiet for 5 minutes, or press I'm done.
-      </p>
-      <div className="mt-3 flex flex-wrap items-center gap-2">
-        <Button variant="primary" icon={<ExternalLink size={16} />} disabled={open.isPending} onClick={() => open.mutate()}>
-          {open.isPending ? "Opening" : "Open in Antigravity"}
-        </Button>
-        <Button icon={<Check size={16} />} disabled={done.isPending} onClick={() => done.mutate()}>
-          {done.isPending ? "Finishing" : "I'm done"}
-        </Button>
-        <CancelWaiting table={table} task={t} />
-      </div>
-      {open.data && (
-        <p className={cx("mt-2 text-sm", open.data.opened ? "text-ink-2" : "text-danger")} role="status">
-          {open.data.message}
-          {!open.data.opened && " The folder path is copied."}
-        </p>
-      )}
-      {folder && (
-        <div className="mt-2 flex flex-wrap items-center gap-2">
-          <code className="font-mono text-xs break-all text-ink-3">{folder}</code>
-          <Button size="sm" variant="ghost" onClick={() => void copyText(folder)}>
-            Copy folder path
-          </Button>
-        </div>
-      )}
-      {(open.error ?? done.error) && <div className="mt-2"><InlineError>{errorText(open.error ?? done.error)}</InlineError></div>}
     </Card>
   );
 }
@@ -470,13 +333,7 @@ function TodoCard({ table, task: t, tasks }: { table: TableInfo; task: TaskInfo;
   return (
     <Card tone="neutral" title="Ready to start">
       <p className="mt-1 text-sm text-ink-2">
-        {t.seat === null
-          ? "No seat yet. Start asks which seat should take it."
-          : SEAT_INFO[t.seat].mode === "automatic"
-            ? `${seatName} works on an rt/ branch in its own folder. Your folder stays as it is.`
-            : SEAT_INFO[t.seat].mode === "handoff"
-              ? `Start prepares a prompt for the ${seatName}. You paste it there, then paste the answer back here.`
-              : `Start makes the task's own folder on an rt/ branch, ready to open in the ${seatName}.`}
+        {t.seat === null ? "No seat yet. Start asks which seat should take it." : `${seatName} works on an rt/ branch in its own folder. Your folder stays as it is.`}
       </p>
       <StartControls table={table} task={t} label="Start" />
     </Card>

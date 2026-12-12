@@ -1,14 +1,14 @@
 // The two files every run reads (A9): .roundtable/TASK.md and CONTEXT.md.
 // The prompt on the command line is always the same short line (A15); the real
 // content lives here.
-import { SEAT_INFO, type SeatId, type TableInfo, type TaskInfo } from "../../shared/types.js";
+import { SEAT_INFO, seatLabel, type AnySeatId, type SeatId, type TableInfo, type TaskInfo } from "../../shared/types.js";
 import { redactSecrets } from "../secrets.js";
 
 /** The fixed prompt (A15). Never anything task-specific. */
 export const FIXED_PROMPT = "Read .roundtable/TASK.md and .roundtable/CONTEXT.md, then do the task.";
 
-export type NoteLine = { seat: SeatId | null; taskId: number | null; text: string; createdAt: string };
-/** Another task in Working. `files` is what its branch is changing (left out for chat-app handoffs). */
+export type NoteLine = { seat: AnySeatId | null; taskId: number | null; text: string; createdAt: string };
+/** Another task in Working. `files` is what its branch is changing. */
 export type BusyTask = Pick<TaskInfo, "id" | "title" | "seat" | "branch"> & { files?: string[]; moreFiles?: number };
 
 export function taskMarkdown(task: TaskInfo, opts: { seat: SeatId; branch: string; round: number; maxRounds: number; feedback?: string | null }): string {
@@ -60,7 +60,7 @@ export function contextMarkdown(opts: { table: TableInfo; taskId: number; notes:
   lines.push("", "## Latest team notes");
   if (opts.notes.length === 0) lines.push("- No notes yet.");
   for (const n of opts.notes) {
-    const who = n.seat ? SEAT_INFO[n.seat].name : "The user";
+    const who = n.seat ? seatLabel(n.seat) : "The user";
     const task = n.taskId !== null ? ` (task ${n.taskId})` : "";
     const body = redactSecrets(n.text).split(/\r?\n/).map((l) => `  ${l}`).join("\n");
     lines.push(`- ${who}${task}, ${n.createdAt.slice(0, 16).replace("T", " ")} UTC:`, body);

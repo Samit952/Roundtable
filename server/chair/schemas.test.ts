@@ -1,10 +1,11 @@
 import { describe, expect, it } from "vitest";
 import type { SeatId, TableInfo, TaskInfo } from "../../shared/types.js";
+import { assignableSeats } from "./chair.js";
 import { readyToStart } from "./dispatcher.js";
 import { fillPrompt, planPrompt, type ChairContext } from "./prompts.js";
 import { checkFill, checkPlan, extractJson, findLoop, readPlanAnswer } from "./schemas.js";
 
-const ON: SeatId[] = ["claude", "agy", "agy-app", "gemini-app"];
+const ON: SeatId[] = ["claude", "agy"];
 
 const task = (key: string, extra: Record<string, unknown> = {}) => ({
   key,
@@ -51,7 +52,7 @@ describe("plan rules", () => {
 
   it("needs at least one task and a known seat", () => {
     expect(problem({ summary: "x", tasks: [] })).toMatch(/at least one task/);
-    expect(problem({ tasks: [task("t1", { seat: "codex" })] })).toMatch(/seat must be one of/);
+    expect(problem({ tasks: [task("t1", { seat: "gemini-app" })] })).toMatch(/seat must be one of/);
     expect(problem({ tasks: [task("t1", { title: "" })] })).toMatch(/needs a title/);
   });
 
@@ -64,7 +65,7 @@ describe("plan rules", () => {
   });
 
   it("refuses seats that are turned off at the table", () => {
-    expect(problem({ tasks: [task("t1", { seat: "chatgpt" })] })).toMatch(/turned off.*chatgpt \(ChatGPT\)/);
+    expect(problem({ tasks: [task("t1", { seat: "codex" })] })).toMatch(/turned off or out of usage.*codex \(Codex CLI\)/);
   });
 
   it("finds loops in longer chains", () => {
@@ -95,11 +96,12 @@ const table: TableInfo = {
   checkCommand: null,
   installFirst: true,
   checker: "chair",
+  autoMerge: false,
   createdAt: "",
   seats: [
     { seat: "claude", role: "Website code", enabled: true },
-    { seat: "gemini-app", role: "Research, captions", enabled: true },
-    { seat: "chatgpt", role: "Odd jobs", enabled: false },
+    { seat: "agy", role: "Research, captions", enabled: true },
+    { seat: "codex", role: "Odd jobs", enabled: false },
   ],
 };
 
@@ -134,15 +136,22 @@ describe("the Chair's request", () => {
     table,
     tasks: [taskInfo(3, { title: "Fix the header", state: "working" }), taskInfo(4, { title: "Old", state: "done" })],
     notes: [{ seat: "claude", taskId: 3, text: "Moved the nav.\nAPI_KEY=abcdef123456", createdAt: "2026-12-10T10:00:00Z" }],
-    runsToday: { claude: 2, agy: 0, "agy-app": 0, "gemini-app": 0, chatgpt: 0 },
+    runsToday: { claude: 2, agy: 0, codex: 0 },
+    usage: {
+      claude: { fiveHour: { pct: 34, resetsAt: "2026-12-10T15:00:00.000Z", reset: false }, weekly: { pct: 95, resetsAt: null, reset: false }, readAt: "", source: "" },
+      agy: null,
+      codex: null,
+    },
+    stopAt: 90,
   };
 
   it("has the goal, the seats that are on, open tasks and notes, without secrets", () => {
     const p = planPrompt(ctx, "Add an Instagram link to the footer");
     expect(p).toContain("# The goal\nAdd an Instagram link to the footer");
-    expect(p).toMatch(/"claude" \(Claude Code\)\. Role: Website code\. .*Runs today: 2\. You sit in this seat as the Chair\./);
-    expect(p).toMatch(/"gemini-app" \(Gemini app\)\. Role: Research, captions/);
-    expect(p).toContain('Turned off, never assign: "chatgpt"');
+    expect(p).toMatch(/"claude" \(Claude Code\)\. Role: Website code\. Good at: .*Usage: 5-hour 34% used, resets 2026-12-10T15:00:00.000Z, weekly 95% used; 2 runs today\. FULL/);
+    expect(p).toMatch(/"agy" \(Antigravity CLI\)\. Role: Research, captions\. .*Usage: limits not reported; 0 runs today\.$/m);
+    expect(p).toContain("# How to pick a seat");
+    expect(p).toContain('Turned off, never assign: "codex"');
     expect(p).toContain("#3 [Working, Claude Code] Fix the header");
     expect(p).not.toContain("#4 [Done");
     expect(p).toContain("Moved the nav. / API_KEY=[hidden]");
@@ -168,16 +177,16 @@ describe("the Chair's request", () => {
 
 describe("which queued tasks start", () => {
   const ids = (list: TaskInfo[]) => list.map((t) => t.id);
-  const on = ["claude", "gemini-app"];
+  const on = ["claude", "agy"];
 
   it("starts queued tasks, one per seat, oldest first (handoff seats too)", () => {
-    const tasks = [taskInfo(1), taskInfo(2), taskInfo(3, { seat: "gemini-app" }), taskInfo(4, { queued: false })];
+    const tasks = [taskInfo(1), taskInfo(2), taskInfo(3, { seat: "agy" }), taskInfo(4, { queued: false })];
     expect(ids(readyToStart(tasks, on))).toEqual([1, 3]);
   });
 
   it("keeps a handoff seat busy while a task waits for the user in Working", () => {
-    const waiting = taskInfo(1, { seat: "gemini-app", state: "working", queued: false });
-    expect(ids(readyToStart([waiting, taskInfo(2, { seat: "gemini-app" })], on))).toEqual([]);
+    const waiting = taskInfo(1, { seat: "agy", state: "working", queued: false });
+    expect(ids(readyToStart([waiting, taskInfo(2, { seat: "agy" })], on))).toEqual([]);
     expect(ids(readyToStart([waiting, taskInfo(2)], on))).toEqual([2]);
   });
 
@@ -189,6 +198,15 @@ describe("which queued tasks start", () => {
 
   it("skips tasks that aren't in To do or whose seat is off", () => {
     expect(ids(readyToStart([taskInfo(1, { state: "failed" }), taskInfo(2, { seat: null })], on))).toEqual([]);
-    expect(ids(readyToStart([taskInfo(1)], ["gemini-app"]))).toEqual([]);
+    expect(ids(readyToStart([taskInfo(1)], ["agy"]))).toEqual([]);
+  });
+});
+
+describe("seats the Chair may pick", () => {
+  const t = { seats: [{ seat: "claude", role: "", enabled: true }, { seat: "agy", role: "", enabled: true }, { seat: "codex", role: "", enabled: false }] } as TableInfo;
+  it("leaves out seats that are off or full, unless every seat is full", () => {
+    expect(assignableSeats(t, [])).toEqual(["claude", "agy"]);
+    expect(assignableSeats(t, ["claude"])).toEqual(["agy"]);
+    expect(assignableSeats(t, ["claude", "agy"])).toEqual(["claude", "agy"]);
   });
 });

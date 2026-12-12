@@ -16,7 +16,6 @@ import { EventBus } from "../events.js";
 import { TOKEN_HEADER, allowedHosts, generateToken } from "../security.js";
 import { PLAIN_TAIL } from "../seats/agy.js";
 import { FIXED_PROMPT } from "./task-files.js";
-import { HandoffManager } from "./handoffs.js";
 import { RunError, RunManager } from "./manager.js";
 
 // Real git and real processes: slower than the unit tests.
@@ -26,6 +25,7 @@ const here = path.dirname(fileURLToPath(import.meta.url));
 const fakeClaude = path.join(here, "..", "seats", "fixtures", "fake-claude.mjs");
 const fixture = path.join(here, "..", "seats", "fixtures", "claude-add-line.jsonl");
 const agyFixture = path.join(here, "..", "seats", "fixtures", "agy-add-line.jsonl");
+const codexFixture = path.join(here, "..", "seats", "fixtures", "codex-add-line.jsonl");
 
 function git(cwd: string, ...args: string[]): string {
   const r = spawnSync("git", args, { cwd, encoding: "utf8" });
@@ -43,9 +43,9 @@ const runs = new RunManager(db, bus, {
   dataDir,
   findClaude: () => ({ file: process.execPath, prefixArgs: [fakeClaude, fixture, mode] }),
   findAgy: () => ({ file: process.execPath, prefixArgs: [fakeClaude, agyFixture, mode] }),
+  findCodex: () => ({ file: process.execPath, prefixArgs: [fakeClaude, codexFixture, mode] }),
   publishDelayMs: 5,
 });
-const handoffs = new HandoffManager(db, bus, runs, { dataDir });
 let tableId = 0;
 
 beforeAll(() => {
@@ -216,8 +216,6 @@ describe("RunManager with Claude Code", () => {
   });
 
   it("refuses what it can't start", () => {
-    const research = newTask("Research", "gemini-app");
-    expect(() => runs.start(research.id)).toThrow(/isn't started by a program/);
     const checking = newTask("Already checked");
     updateTask(db, checking.id, { state: "working" });
     expect(() => runs.start(checking.id)).toThrow(RunError);
@@ -314,9 +312,41 @@ describe("RunManager with the Antigravity CLI", () => {
   });
 });
 
+describe("RunManager with the Codex CLI", () => {
+  it("runs codex exec in the sandbox with the fixed prompt, saves the thread id and commits on the rt/ branch", async () => {
+    mode = "replay";
+    const task = newTask("Add a codex line", "codex");
+    const { run } = runs.start(task.id);
+    await runs.whenDone(task.id);
+
+    expect(getTask(db, task.id)).toMatchObject({ state: "needs_you", running: false });
+    expect(getRun(db, run.id)).toMatchObject({
+      status: "finished",
+      seat: "codex",
+      sessionId: "0199a213-81c0-7800-8aa1-bbab2a035a53",
+      files: [{ status: "M", path: "README.md" }],
+      note: expect.stringContaining("README.md has a new line"),
+    });
+    const wt = path.join(dataDir, "worktrees", String(tableId), `task-${task.id}`);
+    const seen = JSON.parse(readFileSync(path.join(wt, ".roundtable", "seen.json"), "utf8")) as { args: string[] };
+    expect(seen.args).toEqual(["exec", "--json", "--sandbox", "workspace-write", FIXED_PROMPT]);
+    expect(git(repo, "log", "-1", "--format=%s", getTask(db, task.id)?.branch ?? "")).toBe("rt(codex): Add a codex line");
+    expect(events(run.id).map((e) => e.kind)).toEqual(expect.arrayContaining(["session", "tool", "tool_result", "text", "result", "note"]));
+  });
+
+  it("a failed turn fails the run with Codex's words", async () => {
+    mode = "fail";
+    const task = newTask("Codex breaks", "codex");
+    const { run } = runs.start(task.id);
+    await runs.whenDone(task.id);
+    expect(getTask(db, task.id)?.state).toBe("failed");
+    expect(getRun(db, run.id)?.error).toMatch(/Codex CLI reported an error \(error\)\. It said: Something broke/);
+  });
+});
+
 describe("runs API", () => {
   const token = generateToken();
-  const app = createApp({ token, hosts: allowedHosts(4545), version: "test", db, bus, runs, handoffs });
+  const app = createApp({ token, hosts: allowedHosts(4545), version: "test", db, bus, runs });
   const headers = { host: "127.0.0.1:4545", [TOKEN_HEADER]: token, "content-type": "application/json" };
   const call = async <T>(method: string, url: string, body?: unknown) => {
     const res = await app.request(`/api${url}`, { method, headers, ...(body ? { body: JSON.stringify(body) } : {}) });

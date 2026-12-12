@@ -1,0 +1,57 @@
+import { describe, expect, it } from "vitest";
+import { agyUsage, claudeUsage, highestUse, toIso } from "./readings.js";
+
+const now = new Date("2026-12-10T04:00:00Z");
+
+describe("Claude Code's usage", () => {
+  // The rate_limit_event Claude Code 2.1.341 printed (server/seats/fixtures/claude-add-line.jsonl).
+  const info = {
+    status: "allowed",
+    resetsAt: 1796887200,
+    rateLimitType: "five_hour",
+    unifiedWindows: { five_hour: { utilization: 0.34, resetsAt: 1796887200, status: "allowed" }, seven_day: { utilization: 0.24, resetsAt: 1797411600, status: "allowed" } },
+  };
+
+  it("reads the 5-hour and weekly windows", () => {
+    const u = claudeUsage(info, "2026-12-10T03:48:05Z", now);
+    expect(u).toMatchObject({ fiveHour: { pct: 34, reset: false }, weekly: { pct: 24, reset: false }, source: "Claude Code's last run" });
+    expect(u?.fiveHour?.resetsAt).toBe(toIso(1796887200));
+  });
+
+  it("marks a window whose reset time has passed", () => {
+    const later = new Date((1796887200 + 60) * 1000);
+    expect(claudeUsage(info, "", later)?.fiveHour).toMatchObject({ pct: 34, reset: true });
+    expect(highestUse(claudeUsage(info, "", later))).toBe(24);
+  });
+
+  it("gives nothing for a line without windows", () => {
+    expect(claudeUsage({ status: "allowed" }, "", now)).toBeNull();
+    expect(claudeUsage("nope", "", now)).toBeNull();
+  });
+});
+
+describe("the Antigravity CLI's usage", () => {
+  it("finds weekly and 5-hour buckets anywhere and shows the fullest of each", () => {
+    const out = JSON.stringify({
+      status: "SUCCESS",
+      model_groups: [
+        { name: "Gemini Pro", buckets: [{ window: "weekly", remaining_fraction: 0.8, reset_time: "2026-12-14T00:00:00Z" }, { window: "5h", remaining_fraction: 0.5, reset_time: "2026-12-10T06:00:00Z" }] },
+        { name: "Gemini Flash", buckets: [{ window: "weekly", remaining_fraction: 0.4 }, { window: "5h", remaining_fraction: 0.9 }] },
+      ],
+    });
+    const u = agyUsage(out, "2026-12-10T04:00:00Z", now);
+    expect(u?.weekly).toMatchObject({ pct: 60, reset: false });
+    expect(u?.fiveHour).toMatchObject({ pct: 50, resetsAt: "2026-12-10T06:00:00.000Z" });
+    expect(highestUse(u)).toBe(60);
+  });
+
+  it("also reads the window from the key that holds it", () => {
+    const out = JSON.stringify({ groups: { pro: { weekly: { remaining_fraction: 0.25 }, five_hour: { remaining_fraction: 1 } } } });
+    expect(agyUsage(out, "", now)).toMatchObject({ weekly: { pct: 75 }, fiveHour: { pct: 0 } });
+  });
+
+  it("gives nothing for text it can't read", () => {
+    expect(agyUsage("not json", "", now)).toBeNull();
+    expect(agyUsage(JSON.stringify({ status: "SUCCESS" }), "", now)).toBeNull();
+  });
+});

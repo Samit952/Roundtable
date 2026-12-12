@@ -4,7 +4,6 @@
 // boolean. `gh auth status` output is thrown away unread; from
 // `claude auth status --json` only `loggedIn` is kept (the rest names the
 // account). Nothing here reads a credential file.
-import path from "node:path";
 import { SEAT_INFO, type CheckId, type CheckItem, type DetectResult } from "../../shared/types.js";
 import { firstExisting, freshEnv, runProgram, which, type RunOptions, type RunResult } from "../system/which.js";
 
@@ -61,10 +60,11 @@ export const FIX = {
   claudeSignedOut: "claude auth login",
   agyMissing: "Install the Antigravity CLI from antigravity.google/docs/cli",
   agySignIn: "Run agy once in a terminal and sign in with your Google account",
-  agyAppMissing: "Install Antigravity from antigravity.google",
+  codexMissing: "npm.cmd install -g @openai/codex",
+  codexSignedOut: "codex.cmd login",
 } as const;
 
-const COMMAND_FIXES = new Set<string>([FIX.git, FIX.ghMissing, FIX.ghSignedOut, FIX.claudeMissing, FIX.claudeSignedOut]);
+const COMMAND_FIXES = new Set<string>([FIX.git, FIX.ghMissing, FIX.ghSignedOut, FIX.claudeMissing, FIX.claudeSignedOut, FIX.codexMissing, FIX.codexSignedOut]);
 
 function fixFields(fix: string | undefined): { fix?: string; fixIsCommand?: boolean } {
   if (!fix) return {};
@@ -133,25 +133,19 @@ export async function detectAgy(probe: Probe): Promise<DetectResult> {
   return { installed: true, signedIn, version: v, ...(signedIn === true ? {} : { fix: FIX.agySignIn }) };
 }
 
-/** Where the Antigravity app installs on Windows. It has no launcher on PATH (PLAN.md Part D Q4). */
-export function antigravityAppCandidates(env: NodeJS.ProcessEnv): (string | undefined)[] {
-  const join = (base: string | undefined, ...parts: string[]) => (base ? path.join(base, ...parts) : undefined);
-  return [
-    join(env.LOCALAPPDATA, "Programs", "antigravity", "Antigravity.exe"),
-    join(env.ProgramFiles, "Antigravity", "Antigravity.exe"),
-    join(env.ProgramFiles, "Google", "Antigravity", "Antigravity.exe"),
-  ];
-}
-
-export async function detectAgyApp(probe: Probe): Promise<DetectResult> {
-  const found = probe.firstExisting(antigravityAppCandidates(probe.env)) ?? probe.which("antigravity");
-  if (!found) return { installed: false, signedIn: false, fix: FIX.agyAppMissing };
-  return { installed: true, signedIn: true };
-}
-
-/** Handoff seats are always available: the user carries the prompt over. */
-export async function detectHandoff(): Promise<DetectResult> {
-  return { installed: true, signedIn: true };
+/**
+ * Codex CLI: `codex login status` exits 0 when signed in (with a ChatGPT plan or
+ * an API key). Exit code only: its output is thrown away unread (A14 rule 2).
+ */
+export async function detectCodex(probe: Probe): Promise<DetectResult> {
+  const file = probe.which("codex");
+  if (!file) return { installed: false, signedIn: false, fix: FIX.codexMissing };
+  const [v, auth] = await Promise.all([
+    version(probe, file),
+    probe.run(file, ["login", "status"], { timeoutMs: DETECT_TIMEOUT, maxOutput: 0 }),
+  ]);
+  const signedIn = auth.timedOut || auth.error ? "unknown" : auth.code === 0;
+  return { installed: true, signedIn, version: v, ...(signedIn === true ? {} : { fix: FIX.codexSignedOut }) };
 }
 
 type CheckDef = {
@@ -166,9 +160,7 @@ export const CHECKS: Record<CheckId, CheckDef> = {
   gh: { label: "GitHub CLI", optional: true, needsSignIn: true, detect: detectGh },
   claude: { label: SEAT_INFO.claude.name, optional: false, needsSignIn: true, detect: detectClaude },
   agy: { label: SEAT_INFO.agy.name, optional: false, needsSignIn: true, detect: detectAgy },
-  "agy-app": { label: SEAT_INFO["agy-app"].name, optional: true, needsSignIn: false, detect: detectAgyApp },
-  "gemini-app": { label: SEAT_INFO["gemini-app"].name, optional: false, needsSignIn: false, detect: detectHandoff },
-  chatgpt: { label: SEAT_INFO.chatgpt.name, optional: true, needsSignIn: false, detect: detectHandoff },
+  codex: { label: SEAT_INFO.codex.name, optional: true, needsSignIn: true, detect: detectCodex },
 };
 
 /** Turns a detect result into one checklist row with plain-words detail. */
@@ -177,9 +169,6 @@ export function toCheckItem(id: CheckId, r: DetectResult): CheckItem {
   const base = { id, label: def.label, optional: def.optional, ...(r.version ? { version: r.version } : {}) };
   if (!r.installed) {
     return { ...base, status: "missing", detail: "Not found", ...fixFields(r.fix) };
-  }
-  if (SEAT_INFO[id as keyof typeof SEAT_INFO]?.mode === "handoff") {
-    return { ...base, status: "ok", detail: "Always ready. You carry the prompt over" };
   }
   if (!def.needsSignIn) return { ...base, status: "ok", detail: "Found" };
   if (r.signedIn === true) return { ...base, status: "ok", detail: "Found and signed in" };

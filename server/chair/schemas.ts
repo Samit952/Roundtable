@@ -115,7 +115,7 @@ export function extractJson(answer: string): Checked<unknown> {
 function seatsProblem(tasks: { seat: SeatId }[], enabled: readonly SeatId[]): string | null {
   const off = [...new Set(tasks.map((t) => t.seat).filter((s) => !enabled.includes(s)))];
   if (off.length === 0) return null;
-  return `These seats are turned off at this table, so they can't take tasks: ${off.map((s) => `${s} (${SEAT_INFO[s].name})`).join(", ")}. Use only: ${enabled.join(", ")}.`;
+  return `These seats are turned off or out of usage, so they can't take tasks: ${off.map((s) => `${s} (${SEAT_INFO[s].name})`).join(", ")}. Use only: ${enabled.join(", ")}.`;
 }
 
 /** Checks a goal plan: the schema, then that every seat is on at this table. */

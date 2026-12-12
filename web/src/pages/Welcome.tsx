@@ -6,8 +6,6 @@ import { navigate } from "../router.ts";
 
 type Mode = "folder" | "github";
 
-const MODE_WORDS: Record<string, string> = { automatic: "Runs by itself", "hands-on": "You steer it", handoff: "You carry it over" };
-
 function message(err: unknown): string {
   return err instanceof ApiError || err instanceof Error ? err.message : "Something went wrong";
 }
@@ -271,7 +269,6 @@ function RolesStep({ seats, setSeats }: { seats: SeatConfig[]; setSeats: (s: Sea
         <thead>
           <tr>
             <th scope="col">Seat</th>
-            <th scope="col">How it works</th>
             <th scope="col">Role</th>
             <th scope="col">In use</th>
           </tr>
@@ -284,9 +281,6 @@ function RolesStep({ seats, setSeats }: { seats: SeatConfig[]; setSeats: (s: Sea
                   <span className="swatch" style={{ "--seat-color": `var(--seat-${s.seat})` } as CSSProperties} aria-hidden="true" />
                   {SEAT_INFO[s.seat].name}
                 </span>
-              </td>
-              <td>
-                <span className="mode">{MODE_WORDS[SEAT_INFO[s.seat].mode]}</span>
               </td>
               <td style={{ width: "100%" }}>
                 <input

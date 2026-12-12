@@ -3,6 +3,7 @@
 import { useQueryClient } from "@tanstack/react-query";
 import { useEffect, useState } from "react";
 import type { ServerEvent } from "../../shared/types.ts";
+import { api } from "./api.ts";
 
 export type LiveStatus = "connecting" | "live" | "reconnecting";
 
@@ -62,6 +63,8 @@ export function useTableEvents(tableId: number): LiveStatus {
         void qc.invalidateQueries({ queryKey: keys.notes(event.tableId) });
       } else if (event.type === "chat") {
         void qc.invalidateQueries({ queryKey: keys.chat(event.tableId) });
+      } else if (event.type === "usage") {
+        void qc.invalidateQueries({ queryKey: keys.usage });
       } else if (event.type === "table") {
         void qc.invalidateQueries({ queryKey: keys.table(event.tableId) });
         void qc.invalidateQueries({ queryKey: keys.tables });
@@ -69,7 +72,22 @@ export function useTableEvents(tableId: number): LiveStatus {
     });
     // The browser retries on its own; we only report it.
     source.onerror = () => setStatus("reconnecting");
-    return () => source.close();
+
+    // Coming back to the tab (say, from merging on GitHub): ask GitHub about the PRs in
+    // Review right away. A merge moves its task to Done and the "tasks" event updates the page.
+    let lastAsk = 0;
+    const askGitHub = () => {
+      if (document.visibilityState !== "visible" || Date.now() - lastAsk < 10_000) return;
+      lastAsk = Date.now();
+      void api.refreshPrs().catch(() => undefined);
+    };
+    window.addEventListener("focus", askGitHub);
+    document.addEventListener("visibilitychange", askGitHub);
+    return () => {
+      source.close();
+      window.removeEventListener("focus", askGitHub);
+      document.removeEventListener("visibilitychange", askGitHub);
+    };
   }, [tableId, qc]);
 
   return status;

@@ -45,6 +45,7 @@ const updateBody = z.object({
   installFirst: z.boolean().optional(),
   checker: z.enum(CHECKERS).optional(),
   maxRounds: z.number().int().min(1, "At least 1 round").max(10, "At most 10 rounds").optional(),
+  autoMerge: z.boolean().optional(),
   seats: z
     .array(z.object({ seat: z.enum(SEAT_IDS), role: z.string().trim().max(200), enabled: z.boolean() }))
     .max(SEAT_IDS.length)

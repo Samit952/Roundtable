@@ -2,16 +2,17 @@
 // the Checker (the Chair, or the user) judge it, then either push the branch and
 // open the pull request (pass) or send the feedback back to the same seat,
 // resuming its session (fail), up to the table's max rounds. It also watches
-// open pull requests and moves merged ones to Done. Roundtable never merges.
+// open pull requests and moves merged ones to Done. Roundtable merges only with
+// the table's auto-merge opt-in, after a final recheck (see autoMerge).
 import path from "node:path";
 import type { Database } from "better-sqlite3";
-import { SEAT_INFO, isAutomaticSeat, type CheckInfo, type RunEventData, type TableInfo, type TaskInfo } from "../../shared/types.js";
+import { SEAT_INFO, isAutomaticSeat, seatLabel, type CheckInfo, type RunEventData, type TableInfo, type TaskInfo } from "../../shared/types.js";
 import { createCheck, getCheck, listChecks, setVerdict } from "../db/checks.js";
 import { addRunEvent, getRun, moveTaskIf, taskWorktree } from "../db/runs.js";
 import { getTable, listTables } from "../db/tables.js";
 import { getTask, listTasks } from "../db/tasks.js";
 import type { EventBus } from "../events.js";
-import { branchDiff, prState, publishBranch, realGh, removeWorktree, type GhRunner } from "../git/github.js";
+import { branchDiff, ciState, mergePr, parsePrUrl, prDetails, publishBranch, realGh, removeWorktree, type GhRunner, type PrDetails } from "../git/github.js";
 import { RunError, type RunManager } from "../runs/manager.js";
 import type { Starter } from "../runs/starter.js";
 import { clip } from "../seats/claude-stream.js";
@@ -32,9 +33,17 @@ export type CheckLoopOptions = {
   timeoutMs?: number;
   /** The check command's time limit (ms). Default 15 minutes. */
   commandTimeoutMs?: number;
-  /** How often open pull requests are looked at (ms). Default 3 minutes. */
+  /** How often open pull requests are looked at (ms). Default 30 seconds. */
   pollMs?: number;
 };
+
+/**
+ * How often Roundtable asks GitHub about PRs in Review. Roundtable runs on your own
+ * computer, so GitHub can't call it (a webhook needs a public address); it asks
+ * instead, and also whenever the page gets focus. Each look is one or two
+ * `gh api` calls per PR in Review, far under GitHub's 5,000 an hour.
+ */
+export const POLL_MS = 30_000;
 
 const NOW = "strftime('%Y-%m-%dT%H:%M:%fZ', 'now')";
 
@@ -58,6 +67,9 @@ export class CheckLoop {
   private readonly gh: GhRunner;
   private readonly active = new Map<number, { done: Promise<void>; abort: AbortController }>();
   private readonly closedSeen = new Set<number>();
+  /** The last auto-merge line logged per task, so each reason is said once. */
+  private readonly autoMergeSaid = new Map<number, string>();
+  private ticking: Promise<number> | null = null;
   private timer: NodeJS.Timeout | null = null;
   private starter: Starter | null = null;
 
@@ -71,7 +83,7 @@ export class CheckLoop {
     this.gh = opts.gh === undefined ? realGh() : opts.gh;
   }
 
-  /** Hooks the loop up: finished runs come here, and user feedback can restart handoff seats. */
+  /** Hooks the loop up: finished runs come here. */
   attach(starter: Starter): void {
     this.starter = starter;
     this.runs.setAfterRun((taskId, runId) => this.begin(taskId, runId));
@@ -129,8 +141,8 @@ export class CheckLoop {
 
   /**
    * Feedback from the user (Needs you or Review → Working): saved as a check,
-   * then the next round starts with it in TASK.md (resuming the session for
-   * automatic seats; a new handoff for the others).
+   * then the next round starts with it in TASK.md, resuming the seat's session.
+   * A task whose seat was retired starts fresh with the seat you pick first.
    */
   feedback(taskId: number, text: string): TaskInfo {
     const words = text.trim();
@@ -161,7 +173,7 @@ export class CheckLoop {
   /** Starts looking at open pull requests every `pollMs`. */
   watch(): void {
     if (this.timer) return;
-    this.timer = setInterval(() => void this.tick(), this.opts.pollMs ?? 3 * 60_000);
+    this.timer = setInterval(() => void this.tick(), this.opts.pollMs ?? POLL_MS);
     this.timer.unref();
   }
 
@@ -171,25 +183,31 @@ export class CheckLoop {
     for (const a of this.active.values()) a.abort.abort();
   }
 
-  /** One look at every task in Review with a pull request (also called by tests). Merged → Done, and the worktree goes. */
-  async tick(): Promise<number> {
+  /**
+   * One look at every task in Review with a pull request: merged → Done (and the
+   * worktree goes); with the table's auto-merge on, a PR whose checks are green is
+   * merged first. Called by the timer, by the page when it gets focus, and by tests.
+   * Looks never overlap: a second call while one runs waits for that one.
+   */
+  tick(): Promise<number> {
+    this.ticking ??= this.lookAtPrs().finally(() => {
+      this.ticking = null;
+    });
+    return this.ticking;
+  }
+
+  private async lookAtPrs(): Promise<number> {
     let merged = 0;
     for (const table of listTables(this.db)) {
       for (const task of listTasks(this.db, table.id)) {
         if (task.state !== "review" || !task.prUrl || this.active.has(task.id)) continue;
         try {
-          const state = await prState(this.gh, task.prUrl, table.path);
-          if (state === "merged" && moveTaskIf(this.db, task.id, "review", "done")) {
-            merged++;
-            this.note(task, "The pull request was merged on GitHub. Done.");
-            const wt = taskWorktree(this.db, task.id).path;
-            if (wt) {
-              const r = await removeWorktree(table.path, wt, this.opts.dataDir);
-              this.note(task, r.message);
-              if (r.removed) this.db.prepare("UPDATE tasks SET worktree_path = NULL WHERE id = ?").run(task.id);
-            }
-            this.tasksChanged(table.id);
-          } else if (state === "closed" && !this.closedSeen.has(task.id)) {
+          const pr = await prDetails(this.gh, task.prUrl, table.path);
+          if (pr?.state === "open" && table.autoMerge && (await this.autoMerge(table, task, pr))) {
+            merged += (await this.markMerged(table, task)) ? 1 : 0;
+          } else if (pr?.state === "merged") {
+            merged += (await this.markMerged(table, task)) ? 1 : 0;
+          } else if (pr?.state === "closed" && !this.closedSeen.has(task.id)) {
             this.closedSeen.add(task.id);
             this.note(task, "The pull request was closed without merging. Send feedback to try again, or move the task on by hand.");
           }
@@ -199,6 +217,69 @@ export class CheckLoop {
       }
     }
     return merged;
+  }
+
+  /** Review → Done after a merge. The page hears about it at once; the worktree is removed after. */
+  private async markMerged(table: TableInfo, task: TaskInfo): Promise<boolean> {
+    if (!moveTaskIf(this.db, task.id, "review", "done")) return false;
+    this.autoMergeSaid.delete(task.id);
+    this.note(task, "The pull request was merged on GitHub. Done.");
+    this.tasksChanged(table.id);
+    const wt = taskWorktree(this.db, task.id).path;
+    if (wt) {
+      const r = await removeWorktree(table.path, wt, this.opts.dataDir);
+      this.note(task, r.message);
+      if (r.removed) this.db.prepare("UPDATE tasks SET worktree_path = NULL WHERE id = ?").run(task.id);
+    }
+    return true;
+  }
+
+  /**
+   * Auto-merge (opt-in per table, A12): the final recheck before merging. Merges only
+   * when the task's latest check passed, GitHub's own checks on the PR's commit all
+   * passed (or there are none), and GitHub says the PR merges cleanly. Failing or
+   * pending checks, conflicts, or branch rules leave it for you, said once in the log.
+   * Returns true when it merged.
+   */
+  private async autoMerge(table: TableInfo, task: TaskInfo, pr: PrDetails): Promise<boolean> {
+    const say = (text: string) => {
+      if (this.autoMergeSaid.get(task.id) === text) return;
+      this.autoMergeSaid.set(task.id, text);
+      this.note(task, text);
+    };
+    const latest = listChecks(this.db, task.id)[0] ?? null;
+    if (!latest || latest.pass !== true) {
+      say("Auto-merge is on, but this task's last check didn't pass, so it waits for you to merge.");
+      return false;
+    }
+    const repo = parsePrUrl(task.prUrl ?? "")?.repo;
+    if (!repo || !pr.headSha) return false;
+    const ci = await ciState(this.gh, repo, pr.headSha, table.path);
+    if (!ci) return false;
+    if (ci.state === "pending") {
+      say("Auto-merge: waiting for GitHub's checks to finish.");
+      return false;
+    }
+    if (ci.state === "failed") {
+      say(`Auto-merge is on, but GitHub's checks failed (${ci.failing.slice(0, 5).join(", ")}), so it won't merge. Send feedback for another round, or merge it yourself.`);
+      return false;
+    }
+    // "clean": mergeable and every rule met. "has_hooks" is clean with hooks. "unknown" means GitHub is still working it out.
+    if (pr.mergeableState === "unknown" || pr.mergeableState === null) return false;
+    if (pr.mergeableState !== "clean" && pr.mergeableState !== "has_hooks") {
+      const why: Record<string, string> = {
+        dirty: "it conflicts with the base branch",
+        behind: "the base branch moved on and GitHub wants it updated first",
+        blocked: "a branch rule (like a required review) blocks it",
+        unstable: "some of GitHub's checks aren't passing",
+        draft: "it's a draft",
+      };
+      say(`Auto-merge is on, but ${why[pr.mergeableState] ?? `GitHub says it can't merge yet (${pr.mergeableState})`}. It waits for you.`);
+      return false;
+    }
+    const result = await mergePr(this.gh, task.prUrl ?? "", pr.headSha, table.path);
+    say(result.merged ? `Auto-merge: the check passed and GitHub's checks are ${ci.state === "none" ? "not set up (none to wait for)" : "green"}. ${result.message}` : `Auto-merge failed. ${result.message}`);
+    return result.merged;
   }
 
   // ---- internals ----
@@ -243,12 +324,11 @@ export class CheckLoop {
 
     const round = run.round;
     const worktree = run.worktreePath ?? taskWorktree(this.db, taskId).path;
-    const mode = SEAT_INFO[run.seat].mode;
     say(`Checking round ${round} of ${table.maxRounds}.`);
 
-    // 1. The project's own check command (no AI usage). Chat-app answers change no code, so it's skipped for them.
+    // 1. The project's own check command (no AI usage).
     let command: { line: string; passed: boolean; output: string } | null = null;
-    if (table.checkCommand && worktree && mode !== "handoff") {
+    if (table.checkCommand && worktree) {
       const timeoutMs = this.opts.commandTimeoutMs ?? 15 * 60_000;
       const install = table.installFirst ? await installIfNeeded(worktree, timeoutMs) : null;
       if (stopped()) return;
@@ -322,7 +402,7 @@ export class CheckLoop {
     say(`The check failed in round ${round}.${list}`);
     if (!isAutomaticSeat(run.seat)) {
       moveTaskIf(this.db, taskId, "checking", "needs_you");
-      say(`${SEAT_INFO[run.seat].name} can't be sent feedback by itself. Send feedback below to start another round with it, or Approve anyway.`);
+      say(`${seatLabel(run.seat)} can't be sent feedback by itself. Send feedback below to start another round with it, or Approve anyway.`);
       return;
     }
     if (round >= table.maxRounds) {
@@ -330,7 +410,7 @@ export class CheckLoop {
       say(`That was round ${round} of ${table.maxRounds}, so it stops here and waits for you, with the Chair's notes.`);
       return;
     }
-    say(`Sending the feedback back to ${SEAT_INFO[run.seat].name} for round ${round + 1}.`);
+    say(`Sending the feedback back to ${seatLabel(run.seat)} for round ${round + 1}.`);
     try {
       this.runs.start(taskId, undefined, { resume: true, round: round + 1 });
     } catch (err) {
@@ -381,7 +461,13 @@ export class CheckLoop {
       return;
     }
     moveTaskIf(this.db, task.id, from, "review");
-    if (result.outcome === "pr") say("It waits in Review. Merge the pull request on GitHub; Roundtable moves the task to Done once it's merged.");
+    if (result.outcome === "pr") {
+      say(
+        table.autoMerge
+          ? "It waits in Review. Auto-merge is on: once GitHub's checks pass and it merges cleanly, Roundtable merges it."
+          : "It waits in Review. Merge the pull request on GitHub; Roundtable moves the task to Done once it's merged.",
+      );
+    }
     else if (result.outcome === "nothing") say("It waits in Review. Move it to Done when you've used the result.");
     else say("It waits in Review. Move it to Done once you've merged the branch.");
   }

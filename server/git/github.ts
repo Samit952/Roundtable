@@ -1,6 +1,6 @@
 // Pushing an rt/ branch and opening its pull request (A12), with the user's own
-// git and `gh` logins. Roundtable never merges and never pushes the base branch
-// (A14 rule 3). PR text goes to `gh api --input <file>`, never on a command line (A15).
+// git and `gh` logins. Roundtable never pushes the base branch, and merges a PR
+// only when the table's auto-merge opt-in is on (A14 rule 3). PR text goes to `gh api --input <file>`, never on a command line (A15).
 import { existsSync, mkdirSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { isSecretFile, redactSecrets } from "../secrets.js";
@@ -194,15 +194,83 @@ export function parsePrUrl(url: string): { repo: string; number: number } | null
   return m?.[1] && m[2] ? { repo: m[1], number: Number(m[2]) } : null;
 }
 
-/** The PR's state on GitHub: "merged", "closed", "open", or null when gh couldn't tell. */
-export async function prState(gh: GhRunner, url: string, cwd: string): Promise<"merged" | "closed" | "open" | null> {
+/** What Roundtable reads about a pull request. */
+export type PrDetails = {
+  state: "merged" | "closed" | "open";
+  /** The commit the PR's branch points at. */
+  headSha: string | null;
+  /** GitHub's word on merging: "clean", "unstable", "dirty" (conflicts), "blocked", "behind", "unknown", ... */
+  mergeableState: string | null;
+};
+
+/** The PR as GitHub sees it, or null when gh couldn't tell. */
+export async function prDetails(gh: GhRunner, url: string, cwd: string): Promise<PrDetails | null> {
   const pr = parsePrUrl(url);
   if (!pr || !gh) return null;
   const r = await gh(["api", `repos/${pr.repo}/pulls/${pr.number}`], cwd);
   const data = r.code === 0 ? (parseJson(r.stdout) as Json | null) : null;
   if (!data) return null;
-  if (data.merged === true || typeof data.merged_at === "string") return "merged";
-  return data.state === "closed" ? "closed" : data.state === "open" ? "open" : null;
+  const state = data.merged === true || typeof data.merged_at === "string" ? "merged" : data.state === "closed" ? "closed" : data.state === "open" ? "open" : null;
+  if (!state) return null;
+  const head = data.head && typeof data.head === "object" ? (data.head as Json) : null;
+  return {
+    state,
+    headSha: typeof head?.sha === "string" ? head.sha : null,
+    mergeableState: typeof data.mergeable_state === "string" ? data.mergeable_state : null,
+  };
+}
+
+/** The PR's state on GitHub: "merged", "closed", "open", or null when gh couldn't tell. */
+export async function prState(gh: GhRunner, url: string, cwd: string): Promise<"merged" | "closed" | "open" | null> {
+  return (await prDetails(gh, url, cwd))?.state ?? null;
+}
+
+export type CiState = "passed" | "pending" | "failed" | "none";
+
+/** Sums up check runs (GitHub Actions and apps) and old-style commit statuses. */
+export function summarizeCi(checkRuns: unknown, status: unknown): { state: CiState; failing: string[] } {
+  const runs = checkRuns && typeof checkRuns === "object" && Array.isArray((checkRuns as Json).check_runs) ? ((checkRuns as Json).check_runs as Json[]) : [];
+  const statuses = status && typeof status === "object" && Array.isArray((status as Json).statuses) ? ((status as Json).statuses as Json[]) : [];
+  const failing: string[] = [];
+  let pending = false;
+  for (const run of runs) {
+    const name = typeof run.name === "string" ? run.name : "a check";
+    if (run.status !== "completed") pending = true;
+    else if (!["success", "neutral", "skipped"].includes(String(run.conclusion))) failing.push(name);
+  }
+  for (const st of statuses) {
+    const name = typeof st.context === "string" ? st.context : "a status";
+    if (st.state === "pending") pending = true;
+    else if (st.state !== "success") failing.push(name);
+  }
+  if (failing.length > 0) return { state: "failed", failing };
+  if (pending) return { state: "pending", failing };
+  return { state: runs.length + statuses.length > 0 ? "passed" : "none", failing };
+}
+
+/** GitHub's own checks on a commit (Actions, apps, statuses). Null when gh couldn't tell. */
+export async function ciState(gh: GhRunner, repo: string, sha: string, cwd: string): Promise<{ state: CiState; failing: string[] } | null> {
+  if (!gh || !/^[0-9a-f]{7,40}$/i.test(sha)) return null;
+  const [runs, status] = await Promise.all([
+    gh(["api", `repos/${repo}/commits/${sha}/check-runs?per_page=100`], cwd),
+    gh(["api", `repos/${repo}/commits/${sha}/status`], cwd),
+  ]);
+  if (runs.code !== 0 && status.code !== 0) return null;
+  return summarizeCi(runs.code === 0 ? parseJson(runs.stdout) : null, status.code === 0 ? parseJson(status.stdout) : null);
+}
+
+/**
+ * Merges a PR (only with the table's auto-merge opt-in, A12). Squash, and only if the
+ * branch still points at `sha`: a commit pushed after the check makes GitHub refuse.
+ */
+export async function mergePr(gh: GhRunner, url: string, sha: string, cwd: string): Promise<{ merged: boolean; message: string }> {
+  const pr = parsePrUrl(url);
+  if (!pr || !gh) return { merged: false, message: "The GitHub CLI isn't available, so Roundtable can't merge." };
+  if (!/^[0-9a-f]{7,40}$/i.test(sha)) return { merged: false, message: "The pull request's commit couldn't be read." };
+  const r = await gh(["api", "-X", "PUT", `repos/${pr.repo}/pulls/${pr.number}/merge`, "-f", "merge_method=squash", "-f", `sha=${sha}`], cwd);
+  const data = r.code === 0 ? (parseJson(r.stdout) as Json | null) : null;
+  if (data?.merged === true) return { merged: true, message: "Merged the pull request (squash)." };
+  return { merged: false, message: `GitHub didn't merge it: ${lastLine(r)}` };
 }
 
 /** Removes a finished task's worktree, only when it is under Roundtable's own worktrees folder. */

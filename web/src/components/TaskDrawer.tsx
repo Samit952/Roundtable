@@ -10,7 +10,7 @@ import { api } from "../api.ts";
 import { cx, errorText, prNumber } from "../lib/meta.ts";
 import { DRAWER_TABS, type DrawerTab } from "../router.ts";
 import { useUpdateTask } from "../taskMutations.ts";
-import { formatTime, queuedText, roundText, waitingOnYou } from "./bits.tsx";
+import { formatTime, queuedText, roundText } from "./bits.tsx";
 import { CheckHistory } from "./Checks.tsx";
 import { RunHistory, useTaskRuns } from "./RunHistory.tsx";
 import { TaskForm, type TaskDraft } from "./TaskForm.tsx";
@@ -167,13 +167,12 @@ function Overview({ table, tasks, task: t, onClose, onSelect }: { table: TableIn
   // Only the runner moves a task into Working (A7): Start lives on the task's card.
   const nextStates = TASK_TRANSITIONS[t.state].filter((s) => s !== "working");
   const round = roundText(t.round, table.maxRounds);
-  const waiting = waitingOnYou(t);
   const queued = queuedText(t, tasks);
   const checker = (t.checker ?? table.checker) === "me" ? "You" : "The Chair";
 
   return (
     <div className="space-y-5 text-sm">
-      {(waiting || queued) && <p className="rounded-md border border-line bg-raised px-3 py-2 text-ink-2">{waiting ?? queued}</p>}
+      {queued && <p className="rounded-md border border-line bg-raised px-3 py-2 text-ink-2">{queued}</p>}
       <div>
         <h3 className="mb-1 font-semibold">Details</h3>
         <p className="whitespace-pre-wrap text-ink-2 [overflow-wrap:anywhere]">{t.details || (t.chairFills ? "Just one line so far. The Chair can fill in the rest." : "No details.")}</p>

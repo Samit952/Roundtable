@@ -15,7 +15,6 @@ import { createTable, updateTable } from "../db/tables.js";
 import { createTask, getTask } from "../db/tasks.js";
 import { EventBus } from "../events.js";
 import { isRtBranch, parsePrUrl, trimDiff } from "../git/github.js";
-import { HandoffManager } from "../runs/handoffs.js";
 import { RunManager } from "../runs/manager.js";
 import { makeStarter } from "../runs/starter.js";
 import { TOKEN_HEADER, allowedHosts, generateToken } from "../security.js";
@@ -53,9 +52,12 @@ function answers(list: unknown[]): string {
 }
 const verdict = (v: unknown) => ({ result: JSON.stringify(v) });
 
-/** A fake gh: records every call; PR #5 is open until `merged` is set. */
+/** A fake gh: records every call; PR #5 is open until `merged` is set (or auto-merge merges it). */
 const ghCalls: string[][] = [];
 let merged = false;
+/** What GitHub says about PR #5 and its checks, for the auto-merge test. */
+let mergeableState = "clean";
+let ciRuns: { name: string; status: string; conclusion: string | null }[] = [];
 const ok = (stdout: string): RunResult => ({ code: 0, stdout, stderr: "", timedOut: false });
 async function fakeGh(args: string[]): Promise<RunResult> {
   ghCalls.push(args);
@@ -64,27 +66,35 @@ async function fakeGh(args: string[]): Promise<RunResult> {
   if (endpoint === "repos/me/demo/pulls") return ok(JSON.stringify({ html_url: "https://github.com/me/demo/pull/5", number: 5 }));
   if (endpoint === "user") return ok("me\n");
   if (endpoint.endsWith("requested_reviewers")) return { code: 1, stdout: "", stderr: "Review cannot be requested from pull request author.", timedOut: false };
-  if (endpoint === "repos/me/demo/pulls/5") return ok(JSON.stringify({ state: merged ? "closed" : "open", merged }));
+  if (endpoint === "repos/me/demo/pulls/5") return ok(JSON.stringify({ state: merged ? "closed" : "open", merged, head: { sha: "abc1234" }, mergeable_state: mergeableState }));
+  if (endpoint === "repos/me/demo/pulls/5/merge") {
+    merged = true;
+    return ok(JSON.stringify({ merged: true, sha: "def5678" }));
+  }
+  if (endpoint.startsWith("repos/me/demo/commits/abc1234/check-runs")) return ok(JSON.stringify({ total_count: ciRuns.length, check_runs: ciRuns }));
+  if (endpoint === "repos/me/demo/commits/abc1234/status") return ok(JSON.stringify({ state: "pending", statuses: [] }));
   return { code: 1, stdout: "", stderr: "unknown", timedOut: false };
 }
 
 const runs = new RunManager(db, bus, {
   dataDir,
   findClaude: () => ({ file: process.execPath, prefixArgs: [path.join(fixtures, "fake-claude.mjs"), path.join(fixtures, "claude-add-line.jsonl"), "replay"] }),
+  // Never the real programs: a test must not spend anyone's usage.
+  findAgy: () => null,
+  findCodex: () => null,
   publishDelayMs: 5,
 });
-const handoffs = new HandoffManager(db, bus, runs, { dataDir });
 const checks = new CheckLoop(db, bus, runs, {
   dataDir,
   call: claudeChairCall(() => ({ file: process.execPath, prefixArgs: [path.join(fixtures, "fake-chair.mjs"), answersFile] })),
   gh: (args) => fakeGh(args),
   timeoutMs: 10_000,
 });
-const starter = makeStarter(db, runs, handoffs, checks);
+const starter = makeStarter(runs, checks);
 checks.attach(starter);
 
 const token = generateToken();
-const app = createApp({ token, hosts: allowedHosts(4545), version: "test", db, bus, runs, handoffs, checks });
+const app = createApp({ token, hosts: allowedHosts(4545), version: "test", db, bus, runs, checks });
 const headers = { host: "127.0.0.1:4545", [TOKEN_HEADER]: token, "content-type": "application/json" };
 async function call<T>(method: string, url: string, body?: unknown): Promise<{ status: number; json: T }> {
   const res = await app.request(`/api${url}`, { method, headers, ...(body ? { body: JSON.stringify(body) } : {}) });
@@ -231,6 +241,54 @@ describe("the check loop", () => {
     const t = await settle(task.id);
     expect(t.state).toBe("needs_you");
     expect(checks.checks(task.id)[0]).toMatchObject({ pass: null, error: expect.stringContaining("boom") });
+  });
+
+  it("auto-merge: waits for GitHub's checks, won't merge on a failure, and merges once they're green", async () => {
+    // Earlier tests left tasks in Review on the same fake PR: move them on so only this one is looked at.
+    db.prepare("UPDATE tasks SET state = 'done' WHERE state = 'review'").run();
+    updateTable(db, tableId, { checkCommand: null, checker: "chair", maxRounds: 3, autoMerge: true });
+    answers([verdict({ pass: true, problems: [], feedback_for_seat: "" })]);
+    const task = newTask("Merge me");
+    runs.start(task.id);
+    const done = await settle(task.id);
+    expect(done).toMatchObject({ state: "review", prUrl: "https://github.com/me/demo/pull/5" });
+    expect(logText(done.runId ?? 0)).toMatch(/Auto-merge is on/);
+
+    ciRuns = [{ name: "check", status: "in_progress", conclusion: null }];
+    await checks.tick();
+    expect(getTask(db, task.id)?.state).toBe("review");
+    expect(logText(done.runId ?? 0)).toMatch(/waiting for GitHub's checks/);
+
+    ciRuns = [{ name: "check", status: "completed", conclusion: "failure" }];
+    await checks.tick();
+    expect(getTask(db, task.id)?.state).toBe("review");
+    expect(logText(done.runId ?? 0)).toMatch(/GitHub's checks failed \(check\), so it won't merge/);
+    expect(ghCalls.some((a) => a.includes("repos/me/demo/pulls/5/merge"))).toBe(false);
+
+    ciRuns = [{ name: "check", status: "completed", conclusion: "success" }];
+    mergeableState = "dirty";
+    await checks.tick();
+    expect(getTask(db, task.id)?.state).toBe("review");
+    expect(logText(done.runId ?? 0)).toMatch(/conflicts with the base branch/);
+
+    mergeableState = "clean";
+    expect(await checks.tick()).toBe(1);
+    expect(getTask(db, task.id)?.state).toBe("done");
+    const mergeCall = ghCalls.find((a) => a.includes("repos/me/demo/pulls/5/merge")) ?? [];
+    expect(mergeCall).toEqual(expect.arrayContaining(["-X", "PUT", "merge_method=squash", "sha=abc1234"]));
+    expect(logText(done.runId ?? 0)).toMatch(/Merged the pull request \(squash\)/);
+
+    updateTable(db, tableId, { autoMerge: false });
+    merged = false;
+    ciRuns = [];
+  });
+
+  it("two looks at the same time make one round of GitHub calls", async () => {
+    const before = ghCalls.length;
+    const [a, b] = [checks.tick(), checks.tick()];
+    expect(a).toBe(b);
+    await a;
+    expect(ghCalls.length - before).toBeLessThanOrEqual(1);
   });
 
   it("on startup, a task left in Checking goes to Needs you", () => {
