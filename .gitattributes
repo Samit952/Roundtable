@@ -1,0 +1,2 @@
+# The Graphify code map is generated on main; hide it from diffs and language stats.
+graphify-out/** linguist-generated=true -diff
