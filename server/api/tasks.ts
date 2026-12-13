@@ -14,6 +14,7 @@ import {
   type TaskInfo,
   type TasksResponse,
 } from "../../shared/types.js";
+import { DIFFICULTIES, EFFORT_LEVELS, TASK_KINDS, isModelName } from "../../shared/models.js";
 import { getTable } from "../db/tables.js";
 import { createTask, deleteTask, foreignTaskIds, getTask, listTasks, updateTask, wouldCycle } from "../db/tasks.js";
 import type { EventBus } from "../events.js";
@@ -49,6 +50,11 @@ const updateBody = z.object({
   state: z.enum(TASK_STATES).optional(),
   chairFills: z.boolean().optional(),
   checker: z.enum(CHECKERS).nullable().optional(),
+  kind: z.enum(TASK_KINDS).nullable().optional(),
+  difficulty: z.enum(DIFFICULTIES).nullable().optional(),
+  /** A pinned model for this task; null = the seat's setting. */
+  model: z.string().trim().refine(isModelName, "That isn't a model name the CLI would take").nullable().optional(),
+  effort: z.enum(EFFORT_LEVELS).nullable().optional(),
 });
 
 function firstIssue(err: z.ZodError): string {
@@ -138,7 +144,10 @@ export function tasksApi(db: Database, bus: EventBus, opts: TaskRunHooks = NO_RU
 
     // Back to To do from Waiting for limit: it waits for you now, not for the seat.
     const unqueue = current.state === "waiting_for_limit" && p.state === "todo";
-    const task = updateTask(db, taskId, unqueue ? { ...p, queued: false } : p);
+    // A pinned model belongs to its seat: a new seat drops it, unless a new one comes with it.
+    const seatMoved = p.seat !== undefined && p.seat !== current.seat && p.model === undefined && current.model !== null;
+    const patch = { ...p, ...(unqueue ? { queued: false } : {}), ...(seatMoved ? { model: null } : {}) };
+    const task = updateTask(db, taskId, patch);
     changed(current.tableId);
     return c.json(task);
   });

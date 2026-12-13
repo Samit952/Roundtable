@@ -9,11 +9,33 @@ import {
   type Plan,
   type PlanInfo,
   type PlanTask,
+  type RouteInfo,
   type SeatId,
   type TableInfo,
   type TaskInfo,
 } from "../../../shared/types.ts";
+import {
+  DIFFICULTIES,
+  EFFORT_LEVELS,
+  EFFORT_NAMES,
+  KIND_NAMES,
+  SEAT_MODELS,
+  TASK_KINDS,
+  findModel,
+  isDifficulty,
+  isEffort,
+  isTaskKind,
+  type Difficulty,
+  type Effort,
+  type TaskKind,
+} from "../../../shared/models.ts";
 import { useApprovePlan, useCancelPlan } from "../chairMutations.ts";
+
+const DIFFICULTY_NAMES: Record<Difficulty, string> = {
+  easy: "Easy",
+  medium: "Medium",
+  hard: "Hard",
+};
 
 function message(err: unknown): string {
   return err instanceof Error ? err.message : "Something went wrong";
@@ -31,7 +53,44 @@ type EditTask = {
   why: string;
   acceptance: string;
   dependsOn: string[];
+  kind: TaskKind | "";
+  difficulty: Difficulty | "";
+  /** "" = Roundtable picks when the run starts. */
+  model: string;
+  effort: Effort | "";
+  /** Roundtable's pick when the plan was made (shown, not sent back). */
+  route: RouteInfo | null;
 };
+
+type Routed = {
+  kind?: TaskKind;
+  difficulty?: Difficulty;
+  model?: string | null;
+  effort?: Effort | null;
+  route?: RouteInfo;
+};
+
+function routing(
+  t: Routed,
+): Pick<EditTask, "kind" | "difficulty" | "model" | "effort" | "route"> {
+  return {
+    kind: t.kind ?? "",
+    difficulty: t.difficulty ?? "",
+    model: t.model ?? "",
+    effort: t.effort ?? "",
+    route: t.route ?? null,
+  };
+}
+
+/** What you set in the editor; an empty field is left for Roundtable. */
+function pins(t: EditTask) {
+  return {
+    ...(t.kind ? { kind: t.kind } : {}),
+    ...(t.difficulty ? { difficulty: t.difficulty } : {}),
+    ...(t.model ? { model: t.model } : {}),
+    ...(t.effort ? { effort: t.effort } : {}),
+  };
+}
 
 function toEdit(plan: PlanInfo): EditTask[] {
   if (plan.kind === "goal") {
@@ -44,6 +103,7 @@ function toEdit(plan: PlanInfo): EditTask[] {
       why: t.why_this_seat,
       acceptance: t.acceptance.join("\n"),
       dependsOn: t.depends_on,
+      ...routing(t),
     }));
   }
   return (plan.draft?.tasks ?? []).map((t) => ({
@@ -55,6 +115,7 @@ function toEdit(plan: PlanInfo): EditTask[] {
     why: t.why_this_seat,
     acceptance: t.acceptance.join("\n"),
     dependsOn: [],
+    ...routing(t),
   }));
 }
 
@@ -64,18 +125,41 @@ const lines = (text: string) =>
     .map((l) => l.replace(/^\s*[-*]\s+/, "").trim())
     .filter(Boolean);
 
-function fromEdit(plan: PlanInfo, tasks: EditTask[], summary: string): Plan | FillPlan {
+function fromEdit(
+  plan: PlanInfo,
+  tasks: EditTask[],
+  summary: string,
+): Plan | FillPlan {
   if (plan.kind === "goal") {
     return {
       summary,
       tasks: tasks.map(
-        (t): PlanTask => ({ key: t.key, title: t.title, details: t.details, seat: t.seat, why_this_seat: t.why, acceptance: lines(t.acceptance), depends_on: t.dependsOn }),
+        (t): PlanTask => ({
+          key: t.key,
+          title: t.title,
+          details: t.details,
+          seat: t.seat,
+          why_this_seat: t.why,
+          acceptance: lines(t.acceptance),
+          depends_on: t.dependsOn,
+          ...pins(t),
+        }),
       ),
     };
   }
   return {
     summary,
-    tasks: tasks.map((t): FillTask => ({ id: t.taskId ?? 0, title: t.title, details: t.details, seat: t.seat, why_this_seat: t.why, acceptance: lines(t.acceptance) })),
+    tasks: tasks.map(
+      (t): FillTask => ({
+        id: t.taskId ?? 0,
+        title: t.title,
+        details: t.details,
+        seat: t.seat,
+        why_this_seat: t.why,
+        acceptance: lines(t.acceptance),
+        ...pins(t),
+      }),
+    ),
   };
 }
 
@@ -88,7 +172,17 @@ const STATUS_NOTE: Record<PlanInfo["status"], string | null> = {
 };
 
 /** The drawer body for ?plan=<id>: every planned task, editable until approved. */
-export function PlanEditor({ table, plan, tasks, onDone }: { table: TableInfo; plan: PlanInfo; tasks: TaskInfo[]; onDone: () => void }) {
+export function PlanEditor({
+  table,
+  plan,
+  tasks,
+  onDone,
+}: {
+  table: TableInfo;
+  plan: PlanInfo;
+  tasks: TaskInfo[];
+  onDone: () => void;
+}) {
   const [edit, setEdit] = useState<EditTask[]>(() => toEdit(plan));
   const summary = plan.draft?.summary ?? "";
   const [dirty, setDirty] = useState(false);
@@ -100,13 +194,23 @@ export function PlanEditor({ table, plan, tasks, onDone }: { table: TableInfo; p
 
   const change = (key: string, patch: Partial<EditTask>) => {
     setDirty(true);
-    setEdit((list) => list.map((t) => (t.key === key ? { ...t, ...patch } : t)));
+    setEdit((list) =>
+      list.map((t) => (t.key === key ? { ...t, ...patch } : t)),
+    );
   };
   const remove = (key: string) => {
     setDirty(true);
-    setEdit((list) => list.filter((t) => t.key !== key).map((t) => ({ ...t, dependsOn: t.dependsOn.filter((d) => d !== key) })));
+    setEdit((list) =>
+      list
+        .filter((t) => t.key !== key)
+        .map((t) => ({
+          ...t,
+          dependsOn: t.dependsOn.filter((d) => d !== key),
+        })),
+    );
   };
-  const titleOf = (key: string) => edit.find((t) => t.key === key)?.title ?? key;
+  const titleOf = (key: string) =>
+    edit.find((t) => t.key === key)?.title ?? key;
 
   return (
     <div className="plan-edit">
@@ -120,7 +224,9 @@ export function PlanEditor({ table, plan, tasks, onDone }: { table: TableInfo; p
           <p className="task-view__details">{summary}</p>
         </section>
       )}
-      {STATUS_NOTE[plan.status] && <p className="notice">{STATUS_NOTE[plan.status]}</p>}
+      {STATUS_NOTE[plan.status] && (
+        <p className="notice">{STATUS_NOTE[plan.status]}</p>
+      )}
       {plan.error && <p className="notice notice--error">{plan.error}</p>}
 
       <ol className="plan-edit__tasks">
@@ -131,19 +237,42 @@ export function PlanEditor({ table, plan, tasks, onDone }: { table: TableInfo; p
           return (
             <li key={t.key} className="plan-task">
               <fieldset className="plan-task__fields" disabled={!open}>
-                <legend className="plan-task__legend">{t.taskId !== null ? `Task #${t.taskId}` : `Task ${i + 1}`}</legend>
-                {before && <p className="plan-task__was">You wrote: {before.details || before.title}</p>}
+                <legend className="plan-task__legend">
+                  {t.taskId !== null ? `Task #${t.taskId}` : `Task ${i + 1}`}
+                </legend>
+                {before && (
+                  <p className="plan-task__was">
+                    You wrote: {before.details || before.title}
+                  </p>
+                )}
                 <div className="field">
                   <label className="field__label" htmlFor={`${id}-title`}>
                     Title
                   </label>
-                  <input id={`${id}-title`} className="input" value={t.title} maxLength={200} onChange={(e) => change(t.key, { title: e.target.value })} />
+                  <input
+                    id={`${id}-title`}
+                    className="input"
+                    value={t.title}
+                    maxLength={200}
+                    onChange={(e) => change(t.key, { title: e.target.value })}
+                  />
                 </div>
                 <div className="field">
                   <label className="field__label" htmlFor={`${id}-seat`}>
                     Seat
                   </label>
-                  <select id={`${id}-seat`} className="input select" value={t.seat} onChange={(e) => change(t.key, { seat: e.target.value as SeatId })}>
+                  <select
+                    id={`${id}-seat`}
+                    className="input select"
+                    value={t.seat}
+                    onChange={(e) =>
+                      change(t.key, {
+                        seat: e.target.value as SeatId,
+                        model: "",
+                        effort: "",
+                      })
+                    }
+                  >
                     {seats.map((s) => (
                       <option key={s.seat} value={s.seat}>
                         {SEAT_INFO[s.seat].name}
@@ -155,13 +284,144 @@ export function PlanEditor({ table, plan, tasks, onDone }: { table: TableInfo; p
                   <label className="field__label" htmlFor={`${id}-why`}>
                     Why this seat
                   </label>
-                  <input id={`${id}-why`} className="input" value={t.why} maxLength={300} onChange={(e) => change(t.key, { why: e.target.value })} />
+                  <input
+                    id={`${id}-why`}
+                    className="input"
+                    value={t.why}
+                    maxLength={300}
+                    onChange={(e) => change(t.key, { why: e.target.value })}
+                  />
+                  {t.route && t.route.seat === t.seat && (
+                    <p className="field__help">{t.route.why}</p>
+                  )}
                 </div>
+                <div className="grid grid-cols-2 gap-2">
+                  <div className="field">
+                    <label className="field__label" htmlFor={`${id}-kind`}>
+                      Kind
+                    </label>
+                    <select
+                      id={`${id}-kind`}
+                      className="input select"
+                      value={t.kind}
+                      onChange={(e) =>
+                        change(t.key, {
+                          kind: isTaskKind(e.target.value)
+                            ? e.target.value
+                            : "",
+                        })
+                      }
+                    >
+                      <option value="">Guess</option>
+                      {TASK_KINDS.map((k) => (
+                        <option key={k} value={k}>
+                          {KIND_NAMES[k]}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                  <div className="field">
+                    <label
+                      className="field__label"
+                      htmlFor={`${id}-difficulty`}
+                    >
+                      Difficulty
+                    </label>
+                    <select
+                      id={`${id}-difficulty`}
+                      className="input select"
+                      value={t.difficulty}
+                      onChange={(e) =>
+                        change(t.key, {
+                          difficulty: isDifficulty(e.target.value)
+                            ? e.target.value
+                            : "",
+                        })
+                      }
+                    >
+                      <option value="">Guess</option>
+                      {DIFFICULTIES.map((d) => (
+                        <option key={d} value={d}>
+                          {DIFFICULTY_NAMES[d]}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                  <div className="field">
+                    <label className="field__label" htmlFor={`${id}-model`}>
+                      Model
+                    </label>
+                    <select
+                      id={`${id}-model`}
+                      className="input select"
+                      value={t.model}
+                      aria-describedby={`${id}-model-help`}
+                      onChange={(e) =>
+                        change(t.key, { model: e.target.value, effort: "" })
+                      }
+                    >
+                      <option value="">
+                        Auto
+                        {t.route?.seat === t.seat && t.route.model
+                          ? ` (${findModel(t.seat, t.route.model)?.label ?? t.route.model})`
+                          : ""}
+                      </option>
+                      {t.model && !findModel(t.seat, t.model) && (
+                        <option value={t.model}>{t.model}</option>
+                      )}
+                      {SEAT_MODELS[t.seat].models.map((m) => (
+                        <option key={m.id} value={m.id}>
+                          {m.label}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                  <div className="field">
+                    <label className="field__label" htmlFor={`${id}-effort`}>
+                      Effort
+                    </label>
+                    <select
+                      id={`${id}-effort`}
+                      className="input select"
+                      value={t.effort}
+                      onChange={(e) =>
+                        change(t.key, {
+                          effort: isEffort(e.target.value)
+                            ? e.target.value
+                            : "",
+                        })
+                      }
+                    >
+                      <option value="">
+                        Auto
+                        {t.route?.seat === t.seat && t.route.effort
+                          ? ` (${EFFORT_NAMES[t.route.effort]})`
+                          : ""}
+                      </option>
+                      {(
+                        findModel(t.seat, t.model)?.efforts ?? EFFORT_LEVELS
+                      ).map((e) => (
+                        <option key={e} value={e}>
+                          {EFFORT_NAMES[e]}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                </div>
+                <p id={`${id}-model-help`} className="field__help">
+                  Auto lets Roundtable pick when the task starts, from usage and
+                  past results, and step up after a failed check.
+                </p>
                 <div className="field">
                   <label className="field__label" htmlFor={`${id}-details`}>
                     Details
                   </label>
-                  <textarea id={`${id}-details`} className="input textarea" value={t.details} onChange={(e) => change(t.key, { details: e.target.value })} />
+                  <textarea
+                    id={`${id}-details`}
+                    className="input textarea"
+                    value={t.details}
+                    onChange={(e) => change(t.key, { details: e.target.value })}
+                  />
                 </div>
                 <div className="field">
                   <label className="field__label" htmlFor={`${id}-done`}>
@@ -172,7 +432,9 @@ export function PlanEditor({ table, plan, tasks, onDone }: { table: TableInfo; p
                     className="input textarea plan-task__done"
                     value={t.acceptance}
                     aria-describedby={`${id}-done-help`}
-                    onChange={(e) => change(t.key, { acceptance: e.target.value })}
+                    onChange={(e) =>
+                      change(t.key, { acceptance: e.target.value })
+                    }
                   />
                   <p id={`${id}-done-help`} className="field__help">
                     One check per line.
@@ -189,7 +451,11 @@ export function PlanEditor({ table, plan, tasks, onDone }: { table: TableInfo; p
                               type="checkbox"
                               checked={t.dependsOn.includes(o.key)}
                               onChange={(e) =>
-                                change(t.key, { dependsOn: e.target.checked ? [...t.dependsOn, o.key] : t.dependsOn.filter((d) => d !== o.key) })
+                                change(t.key, {
+                                  dependsOn: e.target.checked
+                                    ? [...t.dependsOn, o.key]
+                                    : t.dependsOn.filter((d) => d !== o.key),
+                                })
                               }
                             />
                             {titleOf(o.key)}
@@ -200,7 +466,11 @@ export function PlanEditor({ table, plan, tasks, onDone }: { table: TableInfo; p
                   </fieldset>
                 )}
                 {plan.kind === "goal" && edit.length > 1 && (
-                  <button type="button" className="btn btn--text btn--small plan-task__remove" onClick={() => remove(t.key)}>
+                  <button
+                    type="button"
+                    className="btn btn--text btn--small plan-task__remove"
+                    onClick={() => remove(t.key)}
+                  >
                     Leave this task out
                   </button>
                 )}
@@ -213,18 +483,40 @@ export function PlanEditor({ table, plan, tasks, onDone }: { table: TableInfo; p
       <div className="task-view__foot">
         {open ? (
           <div className="plan-edit__foot">
-            <p className="field__help">Approved tasks start by themselves once what they wait for is done and their seat is free.</p>
+            <p className="field__help">
+              Approved tasks start by themselves once what they wait for is done
+              and their seat is free.
+            </p>
             <div className="actions">
               <button
                 type="button"
                 className="btn btn--primary"
                 disabled={approve.isPending || cancel.isPending}
                 aria-busy={approve.isPending ? "true" : undefined}
-                onClick={() => approve.mutate({ id: plan.id, ...(dirty ? { draft: fromEdit(plan, edit, summary) } : {}) }, { onSuccess: onDone })}
+                onClick={() =>
+                  approve.mutate(
+                    {
+                      id: plan.id,
+                      ...(dirty
+                        ? { draft: fromEdit(plan, edit, summary) }
+                        : {}),
+                    },
+                    { onSuccess: onDone },
+                  )
+                }
               >
-                {approve.isPending ? "Approving" : dirty ? "Approve with my changes" : "Approve"}
+                {approve.isPending
+                  ? "Approving"
+                  : dirty
+                    ? "Approve with my changes"
+                    : "Approve"}
               </button>
-              <button type="button" className="btn btn--text" disabled={approve.isPending || cancel.isPending} onClick={() => cancel.mutate(plan.id, { onSuccess: onDone })}>
+              <button
+                type="button"
+                className="btn btn--text"
+                disabled={approve.isPending || cancel.isPending}
+                onClick={() => cancel.mutate(plan.id, { onSuccess: onDone })}
+              >
                 Cancel the plan
               </button>
             </div>

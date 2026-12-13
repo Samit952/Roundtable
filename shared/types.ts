@@ -1,4 +1,5 @@
 // Types shared by the server and the web app.
+import type { Difficulty, Effort, RoutingMode, SeatModels, TaskKind } from "./models.js";
 
 export const SEAT_IDS = ["claude", "agy", "codex"] as const;
 export type SeatId = (typeof SEAT_IDS)[number];
@@ -12,8 +13,12 @@ export type RetiredSeatId = (typeof RETIRED_SEAT_IDS)[number];
 /** A seat named by a saved record (a run, a note): today's seats or a retired one. */
 export type AnySeatId = SeatId | RetiredSeatId;
 
-/** Seats that can run on their own, so they can be the Chair (A4). */
-export const CHAIR_SEATS = ["claude", "agy"] as const satisfies readonly SeatId[];
+/**
+ * Seats that can be the Chair (A4, A8): their CLI reads the whole request on stdin
+ * and answers once with no tools. Both are recommended; the Antigravity CLI can't
+ * take a request on stdin in headless mode, so it can't be the Chair.
+ */
+export const CHAIR_SEATS = ["claude", "codex"] as const satisfies readonly SeatId[];
 export type ChairSeat = (typeof CHAIR_SEATS)[number];
 
 /** Static facts about each seat (A5). Every seat is automatic: Roundtable starts its official CLI. */
@@ -22,7 +27,7 @@ export const SEAT_INFO: Record<SeatId, { name: string; defaultRole: string; enab
     name: "Claude Code",
     defaultRole: "Website and app code",
     enabledByDefault: true,
-    strengths: "the most careful coder: multi-file changes, tricky bugs, UI work, following project rules closely",
+    strengths: "Anthropic's Claude models: multi-file changes, refactors, UI work, following project rules closely",
   },
   agy: {
     name: "Antigravity CLI",
@@ -153,7 +158,14 @@ export type SeatConfig = {
   seat: SeatId;
   role: string;
   enabled: boolean;
+  /** "auto" = Roundtable picks per task, "default" = the CLI's own default, else a model name. */
+  model: string;
+  /** "auto", "default", or an effort level. */
+  effort: string;
 };
+
+/** What PATCH /tables takes for a seat: model and effort may be left out. */
+export type SeatConfigPatch = { seat: SeatId; role: string; enabled: boolean; model?: string; effort?: string };
 
 export type TableInfo = {
   id: number;
@@ -164,10 +176,16 @@ export type TableInfo = {
   chairSeat: ChairSeat;
   /** Check-loop rounds before a task goes to Needs you (A8). */
   maxRounds: number;
-  /** The model the Chair plans with (A8: the cheapest good one, default Haiku). */
+  /** The model the Chair plans with (A8: the cheapest good one, default Haiku, or GPT-6.1 Terra for Codex). */
   planModel: string;
-  /** The model the Chair checks with (A8: stronger than planning, default Sonnet). */
+  /** The model the Chair checks with (A8: stronger than planning, default Sonnet, or GPT-6.2 Sol for Codex). */
   checkModel: string;
+  /** The Chair's effort when planning. Null = the CLI's default. */
+  planEffort: Effort | null;
+  /** The Chair's effort when checking. Null = the CLI's default, one level up for a hard task. */
+  checkEffort: Effort | null;
+  /** How the router trades usage against quality when it picks seats, models and effort. */
+  routingMode: RoutingMode;
   /** The project's own test command, run in the worktree after every run (A8). Null = none. */
   checkCommand: string | null;
   /** Run `npm ci` first when the worktree has package.json but no node_modules (A12). */
@@ -192,9 +210,14 @@ export type ConnectRequest = { path: string };
 export type CloneRequest = { url: string; parentDir: string };
 export type UpdateTableRequest = {
   chairSeat?: ChairSeat;
-  seats?: SeatConfig[];
-  planModel?: PlanModel;
-  checkModel?: PlanModel;
+  seats?: SeatConfigPatch[];
+  /** A model of the Chair's seat. Changing the Chair resets both models to its defaults unless given. */
+  planModel?: string;
+  checkModel?: string;
+  /** null = the CLI's default. */
+  planEffort?: Effort | null;
+  checkEffort?: Effort | null;
+  routingMode?: RoutingMode;
   /** "" or null clears it. */
   checkCommand?: string | null;
   installFirst?: boolean;
@@ -220,6 +243,13 @@ export type TaskInfo = {
   /** null = "let the Chair pick". */
   seat: SeatId | null;
   whyThisSeat: string | null;
+  /** What kind of work it is and how hard, for routing. Null = not known yet (guessed at start). */
+  kind: TaskKind | null;
+  difficulty: Difficulty | null;
+  /** A model you pinned for this task. Null = the seat's setting (usually picked per task). */
+  model: string | null;
+  /** An effort you pinned for this task. Null = the seat's setting. */
+  effort: Effort | null;
   state: TaskState;
   acceptance: string[];
   /** Ids of tasks that must finish first ("this task waits for those"). */
@@ -275,6 +305,11 @@ export type UpdateTaskRequest = {
   chairFills?: boolean;
   /** null = use the table's setting. */
   checker?: Checker | null;
+  kind?: TaskKind | null;
+  difficulty?: Difficulty | null;
+  /** null = not pinned. */
+  model?: string | null;
+  effort?: Effort | null;
 };
 
 // ---- Live updates (GET /api/events, Server-Sent Events) ----
@@ -357,6 +392,13 @@ export type RunInfo = {
   summary: string | null;
   /** The rt/ branch it worked on. */
   branch: string | null;
+  /** The model and effort it ran with. Null = the CLI's default. */
+  model: string | null;
+  effort: Effort | null;
+  /** Why that model and effort, in a few words. */
+  routeWhy: string | null;
+  /** What it used, as the seat reported it. Null = not reported. */
+  tokens: TokenUsage | null;
   /** Files the run changed (from its first to its last commit). */
   files: ChangedFile[];
   /** Why it failed or what went wrong, in plain words. Null when all went fine. */
@@ -365,6 +407,18 @@ export type RunInfo = {
   note: string | null;
   startedAt: string;
   endedAt: string | null;
+};
+
+/** Tokens a run used, as its seat reported them. Fields a seat doesn't report are null. */
+export type TokenUsage = {
+  input: number | null;
+  output: number | null;
+  /** Input tokens read from the cache (cheaper). */
+  cached: number | null;
+  /** Thinking or reasoning tokens, when counted apart from output. */
+  reasoning: number | null;
+  /** What the run would cost at API prices, when the seat says (Claude Code does). */
+  costUsd: number | null;
 };
 
 /** One line of a run's log, already parsed from the seat's output. */
@@ -389,6 +443,8 @@ export type RunEventData =
       durationMs: number | null;
       /** Tools the seat tried but wasn't allowed to use. */
       denied: string[];
+      /** Tokens used, when the seat reports them. */
+      usage?: TokenUsage | null;
     }
   /** The "## For the team" block, saved as a shared note. */
   | { kind: "note"; text: string }
@@ -520,9 +576,19 @@ export type UsageBridgeInfo = {
 
 // ---- The Chair (Step 5, A8) ----
 
-/** Models the Chair may plan with. Short names Claude Code understands. */
-export const PLAN_MODELS = ["haiku", "sonnet", "opus"] as const;
-export type PlanModel = (typeof PLAN_MODELS)[number];
+/** The router's pick for a task: shown on the card and in plan review. */
+export type RouteInfo = {
+  seat: SeatId;
+  /** null = the CLI's default. */
+  model: string | null;
+  effort: Effort | null;
+  /** The expected chance it passes the check, 0 to 1. */
+  pass: number;
+  /** Expected usage per success, in "lightest model of a seat = 1" units. */
+  cost: number;
+  /** One plain line: why this pick. */
+  why: string;
+};
 
 /** One task in a goal plan, exactly as A8's schema names it. */
 export type PlanTask = {
@@ -535,6 +601,14 @@ export type PlanTask = {
   why_this_seat: string;
   acceptance: string[];
   depends_on: string[];
+  /** What kind of work and how hard (the Chair says; Roundtable guesses if it doesn't). */
+  kind?: TaskKind;
+  difficulty?: Difficulty;
+  /** A model or effort you pinned in plan review. Null or missing = picked per task. */
+  model?: string | null;
+  effort?: Effort | null;
+  /** The router's pick, for showing. Not saved on the task: the pick is made again when it starts. */
+  route?: RouteInfo;
 };
 
 /** What the Chair answers for a goal (A8). */
@@ -549,6 +623,11 @@ export type FillTask = {
   seat: SeatId;
   why_this_seat: string;
   acceptance: string[];
+  kind?: TaskKind;
+  difficulty?: Difficulty;
+  model?: string | null;
+  effort?: Effort | null;
+  route?: RouteInfo;
 };
 
 /** What the Chair answers when filling in one-line tasks. */
@@ -635,3 +714,24 @@ export type UpdateNotifySettingsRequest = {
   /** Make a new random topic (the old one stops getting pushes). */
   newTopic?: boolean;
 };
+
+// ---- Routing (seat, model and effort per task) ----
+
+/** One row of GET /routing/stats: how a seat, model and effort did on a kind of task. */
+export type RoutingStat = {
+  seat: SeatId;
+  model: string | null;
+  effort: Effort | null;
+  kind: TaskKind | null;
+  /** Runs with a verdict (passed or failed). */
+  runs: number;
+  passed: number;
+  /** Average tokens per run (input + output), where reported. */
+  avgTokens: number | null;
+  avgDurationMs: number | null;
+};
+
+export type RoutingStatsResponse = { stats: RoutingStat[]; total: number };
+
+/** GET /models: the model catalog the pickers show, and where the names came from. */
+export type ModelsResponse = { seats: Record<SeatId, SeatModels>; sources: Record<SeatId, string> };

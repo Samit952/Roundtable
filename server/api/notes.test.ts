@@ -76,9 +76,9 @@ describe("AGENTS.md", () => {
   const table = {
     chairSeat: "claude" as const,
     seats: [
-      { seat: "claude" as const, role: "Website code", enabled: true },
-      { seat: "agy" as const, role: "", enabled: true },
-      { seat: "codex" as const, role: "Odd jobs", enabled: false },
+      { seat: "claude" as const, role: "Website code", enabled: true, model: "auto", effort: "auto" },
+      { seat: "agy" as const, role: "", enabled: true, model: "auto", effort: "auto" },
+      { seat: "codex" as const, role: "Odd jobs", enabled: false, model: "auto", effort: "auto" },
     ],
   };
 

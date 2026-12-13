@@ -61,6 +61,10 @@ export function useCreateTask(table: TableInfo) {
         issueUrl: null,
         runId: null,
         running: false,
+        kind: null,
+        difficulty: null,
+        model: null,
+        effort: null,
         createdAt: now,
         updatedAt: now,
       };
@@ -101,6 +105,10 @@ export function useUpdateTask(table: TableInfo, taskId: number) {
           if (patch.state !== undefined) next.state = patch.state;
           if (patch.chairFills !== undefined) next.chairFills = patch.chairFills;
           if (patch.checker !== undefined) next.checker = patch.checker;
+          if (patch.kind !== undefined) next.kind = patch.kind;
+          if (patch.difficulty !== undefined) next.difficulty = patch.difficulty;
+          if (patch.model !== undefined) next.model = patch.model;
+          if (patch.effort !== undefined) next.effort = patch.effort;
           return next;
         }),
       );

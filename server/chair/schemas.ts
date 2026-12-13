@@ -1,6 +1,7 @@
 // The Chair answers in JSON (A8). These schemas check every answer, and every
 // plan the user edits, before anything is saved. Pure code, tested directly.
 import { z } from "zod";
+import { DIFFICULTIES, EFFORT_LEVELS, TASK_KINDS, isModelName } from "../../shared/models.js";
 import { SEAT_IDS, SEAT_INFO, type FillPlan, type Plan, type SeatId } from "../../shared/types.js";
 
 export const MAX_PLAN_TASKS = 12;
@@ -13,6 +14,28 @@ const acceptance = z
   .max(20, "Keep acceptance under 20 criteria")
   .transform((list) => list.filter((c) => c.length > 0));
 
+// Routing words. A wrong kind or difficulty from the Chair doesn't fail the plan:
+// it's dropped and Roundtable guesses it from the task's words instead.
+const routing = {
+  kind: z.enum(TASK_KINDS).optional().catch(undefined),
+  difficulty: z.enum(DIFFICULTIES).optional().catch(undefined),
+  /** A model or effort you pinned in plan review; null = picked per task. */
+  model: z.string().trim().refine(isModelName, "model must be a model name like sonnet or gpt-6.2-sol").nullable().optional(),
+  effort: z.enum(EFFORT_LEVELS).nullable().optional(),
+  /** The router's pick, for showing only: recomputed, never trusted. */
+  route: z
+    .object({
+      seat,
+      model: z.string().nullable(),
+      effort: z.enum(EFFORT_LEVELS).nullable(),
+      pass: z.number(),
+      cost: z.number(),
+      why: z.string().max(600),
+    })
+    .optional()
+    .catch(undefined),
+};
+
 const planTask = z.object({
   key: z.string().trim().min(1, "Every task needs a key").max(20, "Keep keys short, like t1"),
   title,
@@ -21,6 +44,7 @@ const planTask = z.object({
   why_this_seat: text(300, "why_this_seat").default(""),
   acceptance: acceptance.default([]),
   depends_on: z.array(z.string().trim()).max(MAX_PLAN_TASKS).default([]),
+  ...routing,
 });
 
 export const planSchema = z
@@ -51,6 +75,7 @@ const fillTask = z.object({
   seat,
   why_this_seat: text(300, "why_this_seat").default(""),
   acceptance: acceptance.default([]),
+  ...routing,
 });
 
 export const fillSchema = z.object({

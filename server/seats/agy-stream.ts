@@ -16,7 +16,7 @@
 // No process code here: this is pure and tested with recorded output.
 import type { RunEventData } from "../../shared/types.js";
 import { isSecretFile, mentionsSecretFile, redactSecrets } from "../secrets.js";
-import { LineSplitter, MAX_RESULT_CHARS, clip, type SeatResult } from "./claude-stream.js";
+import { LineSplitter, MAX_RESULT_CHARS, clip, tokenUsage, type SeatResult } from "./claude-stream.js";
 
 const MAX_SUMMARY_CHARS = 200;
 const MAX_TEXT_CHARS = 20_000;
@@ -179,7 +179,10 @@ export class AgyStreamParser {
       : [];
     const ok = status === "SUCCESS" && !error;
     const shown = ok ? text : error || text;
-    this.result = { ok, subtype: status.toLowerCase(), text: shown, denied };
+    const u = isObj(r.usage) ? r.usage : {};
+    const usage = tokenUsage({ input: u.input_tokens, output: u.output_tokens, cached: u.cache_read_tokens, reasoning: u.thinking_tokens });
+    const durationMs = num(r.duration_seconds) === null ? null : Math.round((num(r.duration_seconds) ?? 0) * 1000);
+    this.result = { ok, subtype: status.toLowerCase(), text: shown, denied, usage, turns: num(r.num_turns), durationMs };
     if (text) this.lastText = text;
     const sessionId = str(r.conversation_id);
     if (sessionId && !this.sessionId) this.sessionId = sessionId;
@@ -190,8 +193,9 @@ export class AgyStreamParser {
         subtype: status.toLowerCase(),
         text: clip(redactSecrets(shown), MAX_TEXT_CHARS),
         turns: num(r.num_turns),
-        durationMs: num(r.duration_seconds) === null ? null : Math.round((num(r.duration_seconds) ?? 0) * 1000),
+        durationMs,
         denied,
+        usage,
       },
     ];
   }

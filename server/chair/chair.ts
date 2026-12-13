@@ -5,9 +5,11 @@
 import path from "node:path";
 import type { Database } from "better-sqlite3";
 import { parseChat, quickDraft } from "../../shared/chat.js";
+import type { Difficulty, TaskKind } from "../../shared/models.js";
 import {
   SEAT_INFO,
   type ChatMessage,
+  type RouteInfo,
   type FillPlan,
   type Plan,
   type PlanInfo,
@@ -24,9 +26,15 @@ import type { UsageService } from "../usage/service.js";
 import type { EventBus } from "../events.js";
 import { clip } from "../seats/claude-stream.js";
 import { findClaude } from "../seats/claude.js";
+import { findCodex } from "../seats/codex.js";
+import { CHAIR_SEAT_IDS } from "../../shared/models.js";
+import { seatPassRates } from "../db/outcomes.js";
+import { classifyTask } from "../routing/classify.js";
+import { routeContext } from "../routing/context.js";
+import { routePlan } from "../routing/router.js";
 import { redactSecrets } from "../secrets.js";
 import { fillPrompt, planPrompt, type ChairContext, type Retry } from "./prompts.js";
-import { claudeChairCall, type ChairCall } from "./runner.js";
+import { seatChairCall, type ChairCall } from "./runner.js";
 import { checkFill, checkPlan, readFillAnswer, readPlanAnswer, type Checked } from "./schemas.js";
 
 export class ChairError extends Error {
@@ -45,6 +53,8 @@ export type ChairOptions = {
   timeoutMs?: number;
   /** Live usage, so the Chair picks seats with room left (A8). Without it the Chair sees runs today only. */
   usage?: UsageService;
+  /** Whether a seat's program is on this computer. The router skips seats that aren't (all count as there when not given). */
+  installed?: (seat: SeatId) => boolean;
 };
 
 const NOW = "strftime('%Y-%m-%dT%H:%M:%fZ', 'now')";
@@ -79,7 +89,7 @@ export class Chair {
     private readonly bus: EventBus,
     private readonly opts: ChairOptions,
   ) {
-    this.call = opts.call ?? claudeChairCall(findClaude);
+    this.call = opts.call ?? seatChairCall({ claude: findClaude, codex: findCodex });
   }
 
   /** Resolves when the plan's background work has ended (tests). */
@@ -116,7 +126,15 @@ export class Chair {
     const ask = `Fill in ${list(ids)}`;
     const plan = createPlan(this.db, { tableId, kind: "fill", goal: ask, seat: table.chairSeat, model: table.planModel });
     const message = addMessage(this.db, { tableId, role: "user", text: ask, planId: plan.id });
-    this.work(plan, table, (retry) => fillPrompt(this.context(table), waiting, retry), (answer) => readFillAnswer(answer, this.assignable(table), ids));
+    const picked = new Map<number, SeatId>();
+    for (const t of waiting) if (t.seat !== null) picked.set(t.id, t.seat);
+    this.work(
+      plan,
+      table,
+      (retry) => fillPrompt(this.context(table), waiting, retry),
+      (answer) => readFillAnswer(answer, this.assignable(table), ids),
+      (value) => this.routeFill(table, value, picked),
+    );
     this.chatChanged(tableId);
     return { message, plan };
   }
@@ -215,15 +233,64 @@ export class Chair {
     this.chairCanPlan(table);
     const plan = createPlan(this.db, { tableId: table.id, kind: "goal", goal, seat: table.chairSeat, model: table.planModel });
     const message = addMessage(this.db, { tableId: table.id, role: "user", text: goal, planId: plan.id });
-    this.work(plan, table, (retry) => planPrompt(this.context(table), goal, retry), (answer) => readPlanAnswer(answer, this.assignable(table)));
+    this.work(
+      plan,
+      table,
+      (retry) => planPrompt(this.context(table), goal, retry),
+      (answer) => readPlanAnswer(answer, this.assignable(table)),
+      (value) => this.routeGoal(table, value),
+    );
     this.chatChanged(table.id);
     return { message, plan };
   }
 
   private chairCanPlan(table: TableInfo): void {
-    if (table.chairSeat !== "claude") {
-      throw new ChairError(`The ${SEAT_INFO[table.chairSeat].name} can't be the Chair yet. Pick Claude Code as the Chair on the welcome page, or start with @claude to skip planning.`, 400);
+    if (!(CHAIR_SEAT_IDS as readonly SeatId[]).includes(table.chairSeat)) {
+      throw new ChairError(`The ${SEAT_INFO[table.chairSeat].name} can't be the Chair. Pick Claude Code or Codex CLI as the Chair in the table's settings, or start with @${table.chairSeat} to skip planning.`, 400);
     }
+  }
+
+  /**
+   * The router's pass over a goal plan (A8 "routing"): every task gets a kind and
+   * difficulty (the Chair's, or a guess from its words) and then the seat, model
+   * and effort with the least usage that is still likely to pass. The Chair's
+   * seat only breaks near ties.
+   */
+  private routeGoal(table: TableInfo, plan: Plan): Plan {
+    const tasks = plan.tasks.map((t) => this.shape(noPins(t)));
+    const routes = routePlan(tasks, this.routeContext(table));
+    return { ...plan, tasks: tasks.map((t, i) => this.applyRoute(t, routes[i] ?? null)) };
+  }
+
+  /** The same for a fill plan, keeping a seat you picked yourself on the one-line task. */
+  private routeFill(table: TableInfo, fill: FillPlan, picked: Map<number, SeatId>): FillPlan {
+    const tasks = fill.tasks.map((t) => {
+      const mine = picked.get(t.id);
+      return { ...this.shape(noPins(t)), seat: mine ?? t.seat };
+    });
+    const routes = routePlan(
+      tasks.map((t) => ({ ...t, keepSeat: picked.has(t.id) })),
+      this.routeContext(table),
+    );
+    return { ...fill, tasks: tasks.map((t, i) => this.applyRoute(t, routes[i] ?? null)) };
+  }
+
+  private shape<T extends { title: string; details: string; acceptance: string[]; kind?: TaskKind; difficulty?: Difficulty }>(t: T): T & { kind: TaskKind; difficulty: Difficulty } {
+    const guess = classifyTask(t);
+    return { ...t, kind: t.kind ?? guess.kind, difficulty: t.difficulty ?? guess.difficulty };
+  }
+
+  private applyRoute<T extends { seat: SeatId; why_this_seat: string }>(t: T, r: RouteInfo | null): T & { route?: RouteInfo } {
+    if (!r) return t;
+    if (r.seat === t.seat) return { ...t, route: r };
+    const was = SEAT_INFO[t.seat].name;
+    return { ...t, seat: r.seat, why_this_seat: clip(`Picked for usage and past results (the Chair suggested ${was}).`, 300), route: r };
+  }
+
+  private routeContext(table: TableInfo) {
+    const seats = this.assignable(table);
+    const here = this.opts.installed ? seats.filter((s) => this.opts.installed?.(s)) : seats;
+    return routeContext(this.db, table, { seats: here.length > 0 ? here : seats, usage: this.opts.usage?.snapshot().seats ?? null });
   }
 
   private context(table: TableInfo): ChairContext {
@@ -236,6 +303,7 @@ export class Chair {
       usage: usage?.seats ?? null,
       stopAt: usage?.stopAt ?? 90,
       out: usage?.out ?? {},
+      track: seatPassRates(this.db),
     };
   }
 
@@ -247,10 +315,18 @@ export class Chair {
    * Asks the Chair in the background. An answer that doesn't fit the format
    * gets one more try, with the problem spelled out (A8: retry once).
    */
-  private work<T extends Plan | FillPlan>(plan: PlanInfo, table: TableInfo, prompt: (retry?: Retry) => string, read: (answer: string) => Checked<T>): void {
+  private work<T extends Plan | FillPlan>(plan: PlanInfo, table: TableInfo, prompt: (retry?: Retry) => string, read: (answer: string) => Checked<T>, refine: (value: T) => T): void {
     const abort = new AbortController();
     const ask = (input: string) =>
-      this.call({ input, model: table.planModel, cwd: path.join(this.opts.dataDir, "chair", String(table.id)), timeoutMs: this.opts.timeoutMs ?? 180_000, signal: abort.signal });
+      this.call({
+        input,
+        seat: table.chairSeat === "codex" ? "codex" : "claude",
+        model: table.planModel,
+        effort: table.planEffort,
+        cwd: path.join(this.opts.dataDir, "chair", String(table.id)),
+        timeoutMs: this.opts.timeoutMs ?? 180_000,
+        signal: abort.signal,
+      });
 
     const done = (async () => {
       let outcome: Checked<T>;
@@ -270,6 +346,14 @@ export class Chair {
         outcome = { ok: false, error: err instanceof Error ? err.message : String(err) };
       }
 
+      if (outcome.ok) {
+        try {
+          outcome = { ok: true, value: refine(outcome.value) };
+        } catch (err) {
+          // Routing is an improvement, never a reason to lose the plan: keep the Chair's seats.
+          console.error("Couldn't route the plan:", err instanceof Error ? err.message : err);
+        }
+      }
       if (outcome.ok) {
         if (movePlan(this.db, plan.id, "planning", "ready", { draft: outcome.value })) {
           const count = outcome.value.tasks.length;
@@ -298,7 +382,19 @@ export class Chair {
   private makeTasks(tableId: number, planId: number, plan: Plan): number[] {
     const idByKey = new Map<string, number>();
     for (const t of plan.tasks) {
-      const created = createTask(this.db, { tableId, title: t.title, details: t.details, seat: t.seat, acceptance: t.acceptance, dependsOn: [] });
+      const shape = this.shape(t);
+      const created = createTask(this.db, {
+        tableId,
+        title: t.title,
+        details: t.details,
+        seat: t.seat,
+        acceptance: t.acceptance,
+        dependsOn: [],
+        kind: shape.kind,
+        difficulty: shape.difficulty,
+        model: t.model ?? null,
+        effort: t.effort ?? null,
+      });
       idByKey.set(t.key, created.id);
     }
     const setDep = this.db.prepare("INSERT OR IGNORE INTO task_deps (task_id, depends_on) VALUES (?, ?)");
@@ -316,11 +412,13 @@ export class Chair {
     const ids: number[] = [];
     const skipped: number[] = [];
     const update = this.db.prepare(
-      `UPDATE tasks SET title = ?, details = ?, seat = ?, why_this_seat = ?, acceptance = ?, chair_fills = 0, queued = 1, plan_id = ?, updated_at = ${NOW}
+      `UPDATE tasks SET title = ?, details = ?, seat = ?, why_this_seat = ?, acceptance = ?, kind = ?, difficulty = ?, model = ?, effort = ?,
+                        chair_fills = 0, queued = 1, plan_id = ?, updated_at = ${NOW}
        WHERE id = ? AND table_id = ? AND chair_fills = 1 AND state = 'todo'`,
     );
     for (const t of fill.tasks) {
-      const res = update.run(t.title, t.details, t.seat, t.why_this_seat || null, JSON.stringify(t.acceptance), planId, t.id, tableId);
+      const shape = this.shape(t);
+      const res = update.run(t.title, t.details, t.seat, t.why_this_seat || null, JSON.stringify(t.acceptance), shape.kind, shape.difficulty, t.model ?? null, t.effort ?? null, planId, t.id, tableId);
       (res.changes > 0 ? ids : skipped).push(t.id);
     }
     return { ids, skipped };
@@ -346,4 +444,15 @@ export class Chair {
   private chatChanged(tableId: number): void {
     this.bus.publish({ type: "chat", tableId });
   }
+}
+
+/**
+ * Drops a model or effort the Chair wrote itself. Only you pin those (in the
+ * plan editor or on a task); Roundtable picks the rest when each run starts.
+ */
+function noPins<T extends { model?: string | null; effort?: unknown }>(t: T): T {
+  const copy = { ...t };
+  delete copy.model;
+  delete copy.effort;
+  return copy;
 }

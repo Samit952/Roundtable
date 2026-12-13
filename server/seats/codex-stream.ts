@@ -16,7 +16,7 @@
 // No process code here: this is pure and tested with a recorded-shape fixture.
 import type { RunEventData } from "../../shared/types.js";
 import { isSecretFile, mentionsSecretFile, redactSecrets } from "../secrets.js";
-import { LineSplitter, MAX_RESULT_CHARS, clip, type SeatResult } from "./claude-stream.js";
+import { LineSplitter, MAX_RESULT_CHARS, clip, tokenUsage, type SeatResult } from "./claude-stream.js";
 
 const MAX_SUMMARY_CHARS = 200;
 const MAX_TEXT_CHARS = 20_000;
@@ -77,8 +77,14 @@ export class CodexStreamParser {
         return isObj(e.item) ? this.completed(e.item) : [];
       case "turn.completed": {
         const text = (this.lastText ?? "").trim();
-        this.result = { ok: true, subtype: "success", text, denied: [] };
-        return [{ kind: "result", ok: true, subtype: "success", text: clip(redactSecrets(text), MAX_TEXT_CHARS), turns: 1, durationMs: null, denied: [] }];
+        // Codex's input_tokens include the cached ones; Roundtable counts them apart.
+        const u = isObj(e.usage) ? e.usage : {};
+        const num = (v: unknown) => (typeof v === "number" && Number.isFinite(v) ? v : null);
+        const input = num(u.input_tokens);
+        const cached = num(u.cached_input_tokens);
+        const usage = tokenUsage({ input: input === null ? null : Math.max(0, input - (cached ?? 0)), output: u.output_tokens, cached, reasoning: u.reasoning_output_tokens });
+        this.result = { ok: true, subtype: "success", text, denied: [], usage, turns: 1 };
+        return [{ kind: "result", ok: true, subtype: "success", text: clip(redactSecrets(text), MAX_TEXT_CHARS), turns: 1, durationMs: null, denied: [], usage }];
       }
       case "turn.failed": {
         const message = (isObj(e.error) ? str(e.error.message) : null) ?? this.lastError ?? "The turn failed";

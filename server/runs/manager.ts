@@ -13,9 +13,15 @@ import {
   type RunEventData,
   type RunInfo,
   type SeatId,
+  type SeatUsage,
   type StartableSeat,
   type TaskInfo,
 } from "../../shared/types.js";
+import { isEffort, type Effort } from "../../shared/models.js";
+import { recordOutcome } from "../db/outcomes.js";
+import { classifyTask } from "../routing/classify.js";
+import { routeContext } from "../routing/context.js";
+import { modelRefused, pickForRun, type RunPick } from "../routing/router.js";
 import {
   addNote,
   addRunError,
@@ -29,7 +35,9 @@ import {
   setRunPid,
   runBaseSha,
   setRunChanges,
+  setRunModel,
   setRunSession,
+  setRunStats,
   setRunWorktree,
   setTaskWorktree,
   taskWorktree,
@@ -38,7 +46,7 @@ import { pendingFeedback } from "../db/checks.js";
 import { getTable } from "../db/tables.js";
 import { getTask } from "../db/tasks.js";
 import type { EventBus } from "../events.js";
-import { changedFiles, commitLeftovers, commitsAhead, headSha, prepareWorktree, writeRoundtableFile } from "../git/worktrees.js";
+import { changedFiles, commitLeftovers, commitsAhead, headSha, lineCounts, prepareWorktree, writeRoundtableFile } from "../git/worktrees.js";
 import { AGY_SETTINGS_FILE, agyArgs, agySettings, findAgy, spawnAgy } from "../seats/agy.js";
 import { AgyStreamParser } from "../seats/agy-stream.js";
 import { CodexStreamParser } from "../seats/codex-stream.js";
@@ -144,6 +152,9 @@ type Active = {
   wakeStalled: boolean;
   /** Set when a failed run should be resumed once it has fully ended. */
   resumeAfter: Interruption | null;
+  /** The model and effort this run passes to its CLI; null = the CLI's default. */
+  model: string | null;
+  effort: Effort | null;
 };
 
 /** Called when a run finished well and its task moved to Checking (the check loop, Step 9). */
@@ -162,6 +173,8 @@ export type StartOptions = {
   round?: number;
   /** Picks up after an interruption (A13): resumes the last session and says "You were interrupted". */
   interrupted?: Interruption;
+  /** The check failed last round: the parts Roundtable picks go one step up (effort, then model). */
+  escalate?: boolean;
 };
 
 /** What the manager needs from a seat's output parser (Claude's and agy's both fit). */
@@ -172,6 +185,8 @@ interface SeatParser {
   readonly lastText: string | null;
 }
 
+type RunArgs = { checkCommand: string | null; skipPermissions: boolean; resumeId: string | null; model: string | null; effort: Effort | null };
+
 /** Everything that differs between the automatic seats. */
 type SeatDriver = {
   name: string;
@@ -179,7 +194,7 @@ type SeatDriver = {
   parser: () => SeatParser;
   /** Writes seat-specific files into the worktree's .roundtable folder before the run. */
   prepare: (worktree: string, o: { checkCommand: string | null }) => void;
-  args: (o: { checkCommand: string | null; skipPermissions: boolean; resumeId: string | null }) => string[];
+  args: (o: RunArgs) => string[];
   spawn: (cmd: SeatCommand, args: string[], cwd: string) => ChildProcess;
 };
 
@@ -191,6 +206,7 @@ export class RunManager {
   private readonly tableLocks = new Map<number, Promise<unknown>>();
   private readonly publishTimers = new Map<number, NodeJS.Timeout>();
   private readonly drivers: Record<StartableSeat, SeatDriver>;
+  private readonly found = new Map<SeatId, { at: number; ok: boolean }>();
 
   constructor(
     private readonly db: Database,
@@ -203,7 +219,7 @@ export class RunManager {
         find: opts.findClaude ?? findClaude,
         parser: () => new ClaudeStreamParser(),
         prepare: () => undefined,
-        args: ({ checkCommand, resumeId }) => claudeArgs({ checkCommand, resumeSessionId: resumeId }),
+        args: ({ checkCommand, resumeId, model, effort }) => claudeArgs({ checkCommand, resumeSessionId: resumeId, model, effort }),
         spawn: spawnClaude,
       },
       agy: {
@@ -211,7 +227,7 @@ export class RunManager {
         find: opts.findAgy ?? findAgy,
         parser: () => new AgyStreamParser(),
         prepare: (worktree, { checkCommand }) => writeRoundtableFile(worktree, AGY_SETTINGS_FILE, agySettings(checkCommand)),
-        args: ({ skipPermissions, resumeId }) => agyArgs({ skipPermissions, resumeConversationId: resumeId }),
+        args: ({ skipPermissions, resumeId, model, effort }) => agyArgs({ skipPermissions, resumeConversationId: resumeId, model, effort }),
         spawn: spawnAgy,
       },
       codex: {
@@ -219,7 +235,7 @@ export class RunManager {
         find: opts.findCodex ?? findCodex,
         parser: () => new CodexStreamParser(),
         prepare: () => undefined,
-        args: ({ skipPermissions, resumeId }) => codexArgs({ skipPermissions, resumeSessionId: resumeId }),
+        args: ({ skipPermissions, resumeId, model, effort }) => codexArgs({ skipPermissions, resumeSessionId: resumeId, model, effort }),
         spawn: spawnCodex,
       },
     };
@@ -230,6 +246,8 @@ export class RunManager {
   private resumer: Resumer = (taskId, why) => {
     this.start(taskId, undefined, { interrupted: why });
   };
+  /** Each seat's live usage, for the router. Set by the server once usage is wired. */
+  private usageReader: (() => Partial<Record<SeatId, SeatUsage | null>> | null) | null = null;
   /** When the computer last woke up (ms), or 0. */
   private lastWakeAt = 0;
   private readonly stallTimers = new Set<NodeJS.Timeout>();
@@ -261,6 +279,28 @@ export class RunManager {
     return moveTaskIf(this.db, taskId, "working", "needs_you") ? "needs_you" : null;
   }
 
+  /**
+   * Whether this seat's program can be found on this computer (cached for a
+   * minute). The router only sends work to seats that can run it.
+   */
+  installed(seat: SeatId): boolean {
+    const hit = this.found.get(seat);
+    if (hit && Date.now() - hit.at < 60_000) return hit.ok;
+    let ok: boolean;
+    try {
+      ok = this.drivers[seat as StartableSeat]?.find() != null;
+    } catch {
+      ok = false;
+    }
+    this.found.set(seat, { at: Date.now(), ok });
+    return ok;
+  }
+
+  /** Gives the router each seat's live usage, so it picks lighter models on a seat that is filling up. */
+  setUsageReader(fn: (() => Partial<Record<SeatId, SeatUsage | null>> | null) | null): void {
+    this.usageReader = fn;
+  }
+
   /** How a task is started again after an interruption. The server passes the starter (limits, checks). */
   setResumer(fn: Resumer): void {
     this.resumer = fn;
@@ -280,12 +320,13 @@ export class RunManager {
     const { task, seat } = checkStart(this.db, taskId, pickedSeat);
 
     const round = opts.round ?? Math.max(1, task.round);
+    const pick = this.pickModel(task, seat, opts);
     const run = this.db.transaction(() => {
       // Start skips the Chair, so a one-line task stops waiting for it.
       this.db
         .prepare("UPDATE tasks SET seat = ?, state = 'working', chair_fills = 0, queued = 0, round = ?, updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now') WHERE id = ?")
         .run(seat, round, taskId);
-      return createRun(this.db, { taskId, seat, round, resumedAfter: opts.interrupted ?? null });
+      return createRun(this.db, { taskId, seat, round, resumedAfter: opts.interrupted ?? null, model: pick.model, effort: pick.effort, routeWhy: pick.why });
     })();
 
     const now = Date.now();
@@ -303,16 +344,44 @@ export class RunManager {
       toolsOpen: 0,
       wakeStalled: false,
       resumeAfter: null,
+      model: pick.model,
+      effort: pick.effort,
     };
     this.active.set(taskId, entry);
     const why = opts.interrupted === "restart" ? " Roundtable stopped while the last run was going, so this one picks up where it left off." : opts.interrupted === "wake" ? " The computer slept while the last run was going, so this one picks up where it left off." : "";
     this.log(entry, { kind: "status", text: `Starting ${SEAT_INFO[seat].name}.${why}` });
+    this.log(entry, { kind: "status", text: `Model: ${pick.why}` });
     entry.done = this.execute(entry, seat);
     this.tasksChanged(task.tableId);
 
     const fresh = getTask(this.db, taskId);
     if (!fresh) throw new RunError("No such task", 404);
     return { task: fresh, run };
+  }
+
+  /**
+   * The model and effort for a run (A8 "routing"): the task's pin, the seat's
+   * setting, or the router's pick. A pickup after an interruption keeps what the
+   * cut-off run used; a round after a failed check goes one step up. Never throws:
+   * on any problem the run uses the CLI's own defaults.
+   */
+  private pickModel(task: TaskInfo, seat: SeatId, opts: StartOptions): RunPick {
+    try {
+      const last = this.db
+        .prepare("SELECT model, effort FROM runs WHERE task_id = ? AND seat = ? ORDER BY id DESC LIMIT 1")
+        .get(task.id, seat) as { model: string | null; effort: string | null } | undefined;
+      const previous = last ? { model: last.model, effort: isEffort(last.effort) ? last.effort : null } : null;
+      if (opts.interrupted && previous) return { ...previous, why: "The same model and effort as the run that was cut off." };
+      const table = getTable(this.db, task.tableId);
+      if (!table) return { model: null, effort: null, why: "The CLI's own defaults." };
+      const guess = classifyTask(task);
+      const shape = { kind: task.kind ?? guess.kind, difficulty: task.difficulty ?? guess.difficulty, model: task.model, effort: task.effort };
+      const ctx = routeContext(this.db, table, { seats: [seat], usage: this.usageReader?.() ?? null, exceptTaskId: task.id });
+      return pickForRun(seat, shape, ctx, opts.escalate ? previous : null);
+    } catch (err) {
+      console.error("Couldn't pick a model:", err instanceof Error ? err.message : err);
+      return { model: null, effort: null, why: "The CLI's own defaults (Roundtable couldn't pick one)." };
+    }
   }
 
   /** Stops a task's run: kills the whole process tree. Returns false if nothing was running. */
@@ -472,13 +541,26 @@ export class RunManager {
       } else if (entry.interrupted) {
         this.log(entry, { kind: "status", text: "No session to resume, so the seat starts a fresh one in the same worktree. TASK.md says it was interrupted." });
       }
-      let outcome = await this.runSeat(entry, driver, cmd, wt.path, { ...settings, resumeId });
+      const startedAt = Date.now();
+      let outcome = await this.runSeat(entry, driver, cmd, wt.path, { ...settings, resumeId, model: entry.model, effort: entry.effort });
       if (entry.stopped) return this.endStopped(entry);
+      if ((entry.model || entry.effort) && Date.now() - startedAt < 90_000 && !(outcome.exitCode === 0 && outcome.parser.result?.ok)) {
+        const said = `${outcome.stderrTail} ${outcome.parser.result?.text ?? ""}`;
+        if (modelRefused(said)) {
+          // The CLI doesn't know this model or effort (an older CLI, another plan): run again with its own defaults.
+          this.log(entry, { kind: "status", text: `${driver.name} refused the model or effort Roundtable picked, so it runs again with its own defaults.` });
+          entry.model = null;
+          entry.effort = null;
+          setRunModel(this.db, runId, { model: null, effort: null, routeWhy: "The CLI refused the picked model, so it ran with its own defaults." });
+          outcome = await this.runSeat(entry, driver, cmd, wt.path, { ...settings, resumeId, model: null, effort: null });
+          if (entry.stopped) return this.endStopped(entry);
+        }
+      }
       if (resumeId && !(outcome.exitCode === 0 && outcome.parser.result?.ok)) {
         // The session may be gone (cleaned up, another computer): start fresh, the feedback is in TASK.md.
         const kept = entry.interrupted ? "TASK.md says it was interrupted" : "The feedback is in TASK.md";
         this.log(entry, { kind: "status", text: `Couldn't resume the last session, so the seat starts a fresh one. ${kept}.` });
-        outcome = await this.runSeat(entry, driver, cmd, wt.path, { ...settings, resumeId: null });
+        outcome = await this.runSeat(entry, driver, cmd, wt.path, { ...settings, resumeId: null, model: entry.model, effort: entry.effort });
         if (entry.stopped) return this.endStopped(entry);
       }
       const { exitCode, parser, stderrTail } = outcome;
@@ -492,6 +574,7 @@ export class RunManager {
       if (commit.committed) this.log(entry, { kind: "status", text: `Committed the leftover changes (${commit.sha}).` });
       else if (commit.reason === "failed") this.fail(entry, `Couldn't commit the leftover changes: ${commit.error}`);
       const files = await this.recordChanges(entry, wt.path, wt.branch, wt.startPoint);
+      await this.recordStats(entry, wt.path, result, Date.now() - startedAt);
 
       // The shared note (A9): the seat's own "For the team" block, or, when a run that
       // finished left none, a plain one built from what it changed, so the others still hear about it.
@@ -524,7 +607,8 @@ export class RunManager {
         this.fail(entry, why);
         endRun(this.db, runId, { status: "failed", exitCode, summary });
         moveTaskIf(this.db, taskId, "working", "failed");
-        this.checkLimit(entry, seat, limitEvidence(result, stderrTail));
+        const hitLimit = this.checkLimit(entry, seat, limitEvidence(result, stderrTail));
+        recordOutcome(this.db, runId, hitLimit ? "limit" : "fail_run");
         this.afterWakeFailure(entry);
       }
     } catch (err) {
@@ -578,14 +662,34 @@ export class RunManager {
     this.bus.publish({ type: "run", tableId: r.tableId, taskId: r.taskId, runId: r.runId });
   }
 
-  /** A failed run that hit its usage limit: the limit hook takes it from here. Never throws. */
-  private checkLimit(entry: Active, seat: SeatId, text: string): void {
-    if (!this.limitHook) return;
+  /** A failed run that hit its usage limit: the limit hook takes it from here. Never throws. True = it was a limit. */
+  private checkLimit(entry: Active, seat: SeatId, text: string): boolean {
+    if (!this.limitHook) return false;
     try {
       const line = this.limitHook(entry.taskId, seat, text);
       if (line) this.log(entry, { kind: "status", text: line });
+      return line !== null;
     } catch (err) {
       console.error("Usage limit hook failed:", err instanceof Error ? err.message : err);
+      return false;
+    }
+  }
+
+  /** Saves what the run used (tokens, turns, time) and how many lines it changed. Never throws. */
+  private async recordStats(entry: Active, worktree: string, result: SeatResult | null, elapsedMs: number): Promise<void> {
+    try {
+      const head = await headSha(worktree);
+      const base = runBaseSha(this.db, entry.runId);
+      const lines = base && head ? await lineCounts(worktree, base, head) : null;
+      setRunStats(this.db, entry.runId, {
+        usage: result?.usage ?? null,
+        turns: result?.turns ?? null,
+        durationMs: result?.durationMs ?? elapsedMs,
+        linesAdded: lines?.added ?? null,
+        linesRemoved: lines?.removed ?? null,
+      });
+    } catch (err) {
+      console.error("Couldn't save the run's stats:", err instanceof Error ? err.message : err);
     }
   }
 
@@ -614,7 +718,7 @@ export class RunManager {
     driver: SeatDriver,
     cmd: SeatCommand,
     cwd: string,
-    settings: { checkCommand: string | null; skipPermissions: boolean; resumeId: string | null },
+    settings: RunArgs,
   ): Promise<{ exitCode: number | null; parser: SeatParser; stderrTail: string }> {
     const parser = driver.parser();
     const lastErr: string[] = [];

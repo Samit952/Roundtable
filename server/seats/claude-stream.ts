@@ -12,7 +12,7 @@
 // a new Claude Code version can't break a run.
 //
 // No process code here: this is pure and tested with recorded output.
-import type { RunEventData } from "../../shared/types.js";
+import type { RunEventData, TokenUsage } from "../../shared/types.js";
 import { isSecretFile, mentionsSecretFile, redactSecrets } from "../secrets.js";
 
 /** Longest tool result kept in the log. The worktree has the full files. */
@@ -45,7 +45,21 @@ export type SeatResult = {
   subtype: string;
   text: string;
   denied: string[];
+  /** Tokens it used, when the seat reports them. */
+  usage?: TokenUsage | null;
+  turns?: number | null;
+  durationMs?: number | null;
 };
+
+/**
+ * A seat's token counts in one shape. `input` counts input tokens not read from
+ * a cache; `cached` the ones that were. Returns null when there is nothing to read.
+ */
+export function tokenUsage(u: { input?: unknown; output?: unknown; cached?: unknown; reasoning?: unknown; costUsd?: unknown }): TokenUsage | null {
+  const n = (v: unknown) => (typeof v === "number" && Number.isFinite(v) && v >= 0 ? v : null);
+  const out: TokenUsage = { input: n(u.input), output: n(u.output), cached: n(u.cached), reasoning: n(u.reasoning), costUsd: n(u.costUsd) };
+  return Object.values(out).some((v) => v !== null) ? out : null;
+}
 export type ClaudeResult = SeatResult;
 
 type Json = Record<string, unknown>;
@@ -212,7 +226,15 @@ export class ClaudeStreamParser {
       ? e.permission_denials.map((d) => (isObj(d) ? (str(d.tool_name) ?? "a tool") : "a tool"))
       : [];
     const ok = e.is_error !== true && subtype === "success";
-    this.result = { ok, subtype, text, denied };
+    const u = isObj(e.usage) ? e.usage : {};
+    const fresh = (num(u.input_tokens) ?? 0) + (num(u.cache_creation_input_tokens) ?? 0);
+    const usage = tokenUsage({
+      input: isObj(e.usage) ? fresh : undefined,
+      output: u.output_tokens,
+      cached: u.cache_read_input_tokens,
+      costUsd: e.total_cost_usd,
+    });
+    this.result = { ok, subtype, text, denied, usage, turns: num(e.num_turns), durationMs: num(e.duration_ms) };
     if (text) this.lastText = text;
     return [
       {
@@ -223,6 +245,7 @@ export class ClaudeStreamParser {
         turns: num(e.num_turns),
         durationMs: num(e.duration_ms),
         denied,
+        usage,
       },
     ];
   }

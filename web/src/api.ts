@@ -10,6 +10,7 @@ import type {
   NotifySettings,
   PowerSettings,
   HealthResponse,
+  RoutingStatsResponse,
   UpdatePowerRequest,
   UpdateNotifySettingsRequest,
   UsageSettings,
@@ -116,6 +117,7 @@ export const api = {
   saveNotify: (body: UpdateNotifySettingsRequest) => request<NotifySettings>("PUT", "/notify", body),
   testNotify: () => request<NotifySettings>("POST", "/notify/test"),
   health: () => request<HealthResponse>("GET", "/health"),
+  routingStats: () => request<RoutingStatsResponse>("GET", "/routing/stats"),
   power: () => request<PowerSettings>("GET", "/power"),
   savePower: (body: UpdatePowerRequest) => request<PowerSettings>("PUT", "/power", body),
   /** Ask GitHub about the PRs in Review now (merged ones move to Done). */

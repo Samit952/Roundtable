@@ -20,6 +20,7 @@ import { openBrowser } from "./system/open-browser.js";
 import { WakeDetector } from "./system/wake.js";
 import { KeepAwake } from "./system/keep-awake.js";
 import { DEMO_PORT, demoAgyUsage, demoChairCall, demoCheck, demoChecks, demoDir, demoSeat, isDemo, resetDemo, seedDemo } from "./demo/demo.js";
+import type { SeatId } from "../shared/types.js";
 
 // Environment:
 //   ROUNDTABLE_PORT      port to listen on (default 4545)
@@ -68,6 +69,8 @@ const stuckChecks = checks.recover();
 const bridge = demo ? undefined : new ClaudeBridge({ dataDir: dir });
 const usage = new UsageService(db, bus, bridge ? { claudeStatusFile: bridge.usageFile } : { readAgy: () => Promise.resolve(demoAgyUsage()), codexSessionsDir: null });
 void usage.refreshAgy(true);
+// The router reads each seat's meter, so a seat that is filling up gets lighter models.
+runs.setUsageReader(() => usage.snapshot().seats);
 // Usage limits (A10): a seat out of usage holds or moves its tasks, and alerts fire once per window.
 const limits = new LimitService(db, bus, usage);
 runs.setLimitHook((taskId, seat, text) => limits.runFailed(taskId, seat, text));
@@ -90,7 +93,8 @@ limits.onAlert((alert) => notifier.alert(alert));
 const issues = demo ? undefined : new IssueSync(db, bus, { gh: realGh(), dataDir: dir });
 checks.attach(starter);
 checks.watch();
-const chair = new Chair(db, bus, demo ? { dataDir: dir, usage, call: demoChairCall } : { dataDir: dir, usage });
+const installed = (seat: SeatId) => runs.installed(seat);
+const chair = new Chair(db, bus, demo ? { dataDir: dir, usage, installed, call: demoChairCall } : { dataDir: dir, usage, installed });
 chair.recover();
 // Starts queued tasks (approved plans, "@seat ...") once they are ready.
 const dispatcher = new Dispatcher(db, starter, bus);

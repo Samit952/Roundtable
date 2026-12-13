@@ -1,7 +1,8 @@
 // Every run of a task, newest first: what happened, the branch, the files it
 // changed, its "For the team" note, any error, and the full saved log.
 import { useQuery } from "@tanstack/react-query";
-import { seatLabel, type RunInfo, type RunStatus } from "../../../shared/types.ts";
+import { EFFORT_NAMES, modelLabel } from "../../../shared/models.ts";
+import { seatLabel, type RunInfo, type RunStatus, type TokenUsage } from "../../../shared/types.ts";
 import { api } from "../api.ts";
 import { keys } from "../useTableEvents.ts";
 import { formatTime } from "./bits.tsx";
@@ -19,6 +20,17 @@ const FILE_STATUS: Record<string, string> = { A: "added", M: "changed", D: "dele
 
 export function useTaskRuns(taskId: number, enabled = true) {
   return useQuery({ queryKey: keys.runs(taskId), queryFn: () => api.taskRuns(taskId), enabled });
+}
+
+const count = (n: number) => (n >= 1_000_000 ? `${(n / 1_000_000).toFixed(1)}M` : n >= 1000 ? `${Math.round(n / 1000)}k` : String(n));
+
+/** "41k in (30k cached), 6k out", from what the CLI reported. */
+function tokenText(t: TokenUsage | null): string | null {
+  if (!t || (t.input === null && t.output === null)) return null;
+  const parts: string[] = [];
+  if (t.input !== null) parts.push(`${count(t.input)} in${t.cached ? ` (${count(t.cached)} cached)` : ""}`);
+  if (t.output !== null) parts.push(`${count(t.output)} out`);
+  return parts.join(", ");
 }
 
 function took(run: RunInfo): string | null {
@@ -51,6 +63,18 @@ function RunDetail({ run, number, open }: { run: RunInfo; number: number; open: 
         <dl className="links">
           <dt>Seat</dt>
           <dd>{seatLabel(run.seat)}</dd>
+          <dt>Model</dt>
+          <dd>
+            {modelLabel(run.seat, run.model)}
+            {run.effort ? `, ${EFFORT_NAMES[run.effort].toLowerCase()} effort` : ""}
+            {run.routeWhy && <span className="drawer__empty"> · {run.routeWhy}</span>}
+          </dd>
+          {tokenText(run.tokens) && (
+            <>
+              <dt>Tokens</dt>
+              <dd>{tokenText(run.tokens)}</dd>
+            </>
+          )}
           <dt>Branch</dt>
           <dd>{run.branch ? <code className="run__code">{run.branch}</code> : <span className="drawer__empty">Not made yet</span>}</dd>
           <dt>Files</dt>

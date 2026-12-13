@@ -3,6 +3,7 @@ import type { Database } from "better-sqlite3";
 import { AUTOMATIC_SEATS_SQL } from "./runs.js";
 import { SEAT_IDS, TASK_STATES, type Checker, type LimitRule, type SeatId, type TaskInfo, type TaskState } from "../../shared/types.js";
 import { asLimitRule } from "./tables.js";
+import { isDifficulty, isEffort, isTaskKind, type Difficulty, type Effort, type TaskKind } from "../../shared/models.js";
 
 type TaskRow = {
   id: number;
@@ -11,6 +12,10 @@ type TaskRow = {
   details: string;
   seat: string | null;
   why_this_seat: string | null;
+  kind: string | null;
+  difficulty: string | null;
+  model: string | null;
+  effort: string | null;
   state: string;
   acceptance: string;
   round: number;
@@ -55,6 +60,10 @@ function toInfo(row: TaskRow, deps: number[]): TaskInfo {
     details: row.details,
     seat: asSeat(row.seat),
     whyThisSeat: row.why_this_seat,
+    kind: isTaskKind(row.kind) ? row.kind : null,
+    difficulty: isDifficulty(row.difficulty) ? row.difficulty : null,
+    model: row.model || null,
+    effort: isEffort(row.effort) ? row.effort : null,
     state: asState(row.state),
     acceptance: parseList(row.acceptance),
     dependsOn: deps,
@@ -118,13 +127,17 @@ export type NewTask = {
   acceptance: string[];
   dependsOn: number[];
   chairFills?: boolean | undefined;
+  kind?: TaskKind | null | undefined;
+  difficulty?: Difficulty | null | undefined;
+  model?: string | null | undefined;
+  effort?: Effort | null | undefined;
 };
 
 export function createTask(db: Database, t: NewTask): TaskInfo {
   const id = db.transaction(() => {
     const res = db
-      .prepare("INSERT INTO tasks (table_id, title, details, seat, acceptance, chair_fills) VALUES (?, ?, ?, ?, ?, ?)")
-      .run(t.tableId, t.title, t.details, t.seat, JSON.stringify(t.acceptance), t.chairFills ? 1 : 0);
+      .prepare("INSERT INTO tasks (table_id, title, details, seat, acceptance, chair_fills, kind, difficulty, model, effort) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)")
+      .run(t.tableId, t.title, t.details, t.seat, JSON.stringify(t.acceptance), t.chairFills ? 1 : 0, t.kind ?? null, t.difficulty ?? null, t.model ?? null, t.effort ?? null);
     const taskId = Number(res.lastInsertRowid);
     setDeps(db, taskId, t.dependsOn);
     return taskId;
@@ -145,6 +158,10 @@ export type TaskPatch = {
   checker?: Checker | null | undefined;
   limitFallback?: LimitRule | null | undefined;
   queued?: boolean | undefined;
+  kind?: TaskKind | null | undefined;
+  difficulty?: Difficulty | null | undefined;
+  model?: string | null | undefined;
+  effort?: Effort | null | undefined;
 };
 
 /** Applies a patch (already validated) and bumps updated_at. Returns null if the task doesn't exist. */
@@ -166,6 +183,10 @@ export function updateTask(db: Database, id: number, patch: TaskPatch): TaskInfo
     if (patch.checker !== undefined) set("checker", patch.checker);
     if (patch.limitFallback !== undefined) set("limit_fallback", patch.limitFallback);
     if (patch.queued !== undefined) set("queued", patch.queued ? 1 : 0);
+    if (patch.kind !== undefined) set("kind", patch.kind);
+    if (patch.difficulty !== undefined) set("difficulty", patch.difficulty);
+    if (patch.model !== undefined) set("model", patch.model);
+    if (patch.effort !== undefined) set("effort", patch.effort);
     db.prepare(`UPDATE tasks SET ${sets.join(", ")} WHERE id = ?`).run(...values, id);
     if (patch.dependsOn !== undefined) setDeps(db, id, patch.dependsOn);
   })();

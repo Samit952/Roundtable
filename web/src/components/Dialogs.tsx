@@ -2,7 +2,7 @@
 // backed by the real API.
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { useState, type ReactNode } from "react";
-import { CHAIR_SEATS, PLAN_MODELS, SEAT_INFO, type ChairSeat, type Checker, type LimitRule, type PlanModel, type TableInfo, type TaskInfo, type UpdateTableRequest } from "../../../shared/types.ts";
+import { CHAIR_SEATS, SEAT_INFO, type ChairSeat, type Checker, type LimitRule, type TableInfo, type TaskInfo, type UpdateTableRequest } from "../../../shared/types.ts";
 import { api } from "../api.ts";
 import { cx, errorText } from "../lib/meta.ts";
 import { useCreateTask } from "../taskMutations.ts";
@@ -10,6 +10,7 @@ import { keys } from "../useTableEvents.ts";
 import { TaskForm } from "./TaskForm.tsx";
 import { NotifySettingsSection } from "./NotifySettings.tsx";
 import { PowerSettingsSection } from "./PowerSettings.tsx";
+import { RoutingSettingsSection } from "./RoutingSettings.tsx";
 import { UsageSettingsSection } from "./UsageSettings.tsx";
 import { Button, Dialog, InlineError, Kbd } from "./ui.tsx";
 
@@ -77,7 +78,6 @@ const LIMIT_HINTS: Record<LimitRule, string> = {
   wait: "Its tasks start by themselves once it's back",
 };
 
-const MODEL_NAMES: Record<PlanModel, string> = { haiku: "Haiku", sonnet: "Sonnet", opus: "Opus" };
 
 /* The table's settings (A6, A8): who checks, how many rounds, the check command, the Chair and its models. */
 export function SettingsDialog({ open, table, onClose }: { open: boolean; table: TableInfo | undefined; onClose: () => void }) {
@@ -100,12 +100,10 @@ function SettingsBody({ table }: { table: TableInfo }) {
   });
   const dirty = command.trim() !== (table.checkCommand ?? "");
   const seg = (active: boolean) => cx("h-9 flex-1 rounded px-3 text-sm font-medium transition-colors", active ? "bg-raised text-ink shadow-[var(--shadow)]" : "text-ink-3 hover:text-ink-2");
-  const planModel = (PLAN_MODELS as readonly string[]).includes(table.planModel) ? (table.planModel as PlanModel) : "haiku";
-  const checkModel = (PLAN_MODELS as readonly string[]).includes(table.checkModel) ? (table.checkModel as PlanModel) : "sonnet";
 
   return (
     <div className="space-y-5 text-sm">
-      <Row label="The Chair" hint="Plans the work and checks it">
+      <Row label="The Chair" hint="Plans and checks the work. Claude and Codex are both recommended">
         <Segmented label="The Chair" value={table.chairSeat} options={CHAIR_SEATS.map((s) => [s, SEAT_INFO[s].name] as const)} seg={seg} onChange={(v) => save.mutate({ chairSeat: v as ChairSeat })} />
       </Row>
       <Row label="Checked by" hint="Who reviews each round">
@@ -166,16 +164,6 @@ function SettingsBody({ table }: { table: TableInfo }) {
       <Row label="Rounds before it asks you" hint="Then the task moves to Needs you">
         <Segmented label="Rounds" value={String(table.maxRounds)} options={[1, 2, 3, 4, 5].map((n) => [String(n), String(n)] as const)} seg={seg} onChange={(v) => save.mutate({ maxRounds: Number(v) })} />
       </Row>
-      {table.chairSeat === "claude" && (
-        <>
-          <Row label="Plans with" hint="The cheapest good model is enough">
-            <Segmented label="Plans with" value={planModel} options={PLAN_MODELS.map((m) => [m, MODEL_NAMES[m]] as const)} seg={seg} onChange={(v) => save.mutate({ planModel: v as PlanModel })} />
-          </Row>
-          <Row label="Checks with" hint={table.checker === "me" ? "Not used while you check" : "Stronger than planning"}>
-            <Segmented label="Checks with" value={checkModel} options={PLAN_MODELS.map((m) => [m, MODEL_NAMES[m]] as const)} seg={seg} disabled={table.checker === "me"} onChange={(v) => save.mutate({ checkModel: v as PlanModel })} />
-          </Row>
-        </>
-      )}
       <form
         onSubmit={(e) => {
           e.preventDefault();
@@ -201,6 +189,7 @@ function SettingsBody({ table }: { table: TableInfo }) {
         </div>
       </form>
       {save.error && <InlineError>{errorText(save.error)}</InlineError>}
+      <RoutingSettingsSection table={table} seg={seg} />
       <UsageSettingsSection />
       <NotifySettingsSection />
       <PowerSettingsSection />
