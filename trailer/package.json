@@ -1,0 +1,18 @@
+{
+  "name": "roundtable-trailer",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "description": "The Roundtable trailer, built in code with Three.js. Renders docs/trailer.mp4 and docs/trailer.gif.",
+  "scripts": {
+    "preview": "node render.mjs --preview",
+    "render": "node render.mjs",
+    "stills": "node render.mjs --stills 3,10,15.5,21,25,28.5,32,36.5,40,46"
+  },
+  "dependencies": {
+    "@fontsource-variable/inter": "^5.2.8",
+    "@fontsource-variable/jetbrains-mono": "^5.2.8",
+    "puppeteer-core": "^24.43.1",
+    "three": "^0.187.0"
+  }
+}
