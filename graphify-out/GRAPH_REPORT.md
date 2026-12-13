@@ -1,26 +1,26 @@
 # Graph Report - Roundtable  (2026-12-13)
 
 ## Corpus Check
-- 216 files · ~178,131 words
+- 217 files · ~178,404 words
 - Verdict: corpus is large enough that graph structure adds value.
 - Unclassified: 7 file(s) not represented in the graph (top: (none) 3, .jsonl 3, .zip 1)
 
 ## Summary
-- 2190 nodes · 6765 edges · 93 communities (86 shown, 7 thin omitted)
+- 2193 nodes · 6778 edges · 91 communities (83 shown, 8 thin omitted)
 - Extraction: 98% EXTRACTED · 2% INFERRED · 0% AMBIGUOUS · INFERRED: 163 edges (avg confidence: 0.85)
 - Token cost: 0 input · 0 output
 
 ## Graph Freshness
-- Built from commit: `02068b8a`
+- Built from commit: `d5528c1c`
 - Run `git rev-parse HEAD` and compare to check if the graph is stale.
 - Run `graphify update .` after code changes (no API cost).
 
 ## Community Hubs (Navigation)
 - checks.ts
 - shared/types.ts
-- check.ts
+- github.ts
 - TablePage.tsx
-- web/src/components/Middle.tsx
+- web/src/components/ChatBar.tsx
 - web/src/components/ui.tsx
 - web/src/components/TaskDrawer.tsx
 - prototype/package.json
@@ -28,41 +28,41 @@
 - Part A: What we are building
 - vitest
 - schemas.ts
+- detect.ts
 - which.ts
-- starter.ts
 - compilerOptions
-- prototype/src/components/Dialogs.tsx
+- ref_react
 - routing/router.ts
 - TaskInfo
 - web/src/components/ActionCard.tsx
 - check.test.ts
 - db/runs.ts
-- ref_react
-- api/tasks.ts
+- web/src/components/flow/buildFlow.ts
+- db/tasks.ts
 - server/index.ts
 - prototype/src/components/Middle.tsx
 - prototype/src/components/flow/buildFlow.ts
-- ref_node_path
+- tables.test.ts
 - useStore
 - prototype/src/components/ui.tsx
 - plans.ts
 - chair.test.ts
-- manager.ts
+- RunManager
 - usage/limits.ts
 - manager.test.ts
-- cx
+- web/src/components/Middle.tsx
 - devDependencies
 - app.ts
 - compilerOptions
-- outcomes.ts
+- routing/context.ts
 - web/src/components/RightPanel.tsx
 - SeatId
 - web/src/components/Dialogs.tsx
 - compilerOptions
 - dependencies
 - api/tables.ts
-- notes.test.ts
-- claude.ts
+- runner.ts
+- manager.ts
 - chair.ts
 - code-map.yml
 - Welcome.tsx
@@ -74,7 +74,7 @@
 - worktrees.ts
 - prompts.ts
 - qr.ts
-- Checklist.tsx
+- .check
 - Code map (Graphify)
 - scripts
 - eslint.config.js
@@ -83,31 +83,30 @@
 - resume.ts
 - graphify-setup.sh
 - CLAUDE.md
-- db/tables.ts
-- TableInfo
+- SEAT_INFO
+- Chair
 - PlanReview.tsx
-- dispatcher.ts
+- getTask
 - allowScripts
 - repository
 - notifier.ts
-- claude-bridge.ts
-- task-files.ts
+- api/usage.test.ts
+- AgyStreamParser
+- TableInfo
 - Part B: Step-by-step build guide
-- api/usage.ts
+- WakeDetector
 - Roundtable
-- service.ts
+- web/vite.config.ts
 - UsageService
-- git/issues.ts
-- api/runs.ts
+- db/tables.ts
+- shutdown
 - Routing data: what Roundtable records, and how to use it
 - readings.ts
-- agents-md.ts
-- .askChair
+- fake-claude.mjs
+- check.ts
 - Roundtable: the plan
-- eslint@^10.16.0
-- RunManagerOptions
-- Props
-- @types/node@^26.6.11
+- vite@^8.4.2
+- agy-stream.test.ts
 
 ## God Nodes (most connected - your core abstractions)
 1. `SeatId` - 60 edges
@@ -115,8 +114,8 @@
 3. `TableInfo` - 54 edges
 4. `redactSecrets()` - 52 edges
 5. `cx()` - 51 edges
-6. `RunManager` - 49 edges
-7. `vitest` - 48 edges
+6. `vitest` - 49 edges
+7. `RunManager` - 49 edges
 8. `EventBus` - 44 edges
 9. `getTask()` - 43 edges
 10. `getTable()` - 42 edges
@@ -136,35 +135,35 @@
 ## Import Cycles
 - None detected.
 
-## Communities (93 total, 7 thin omitted)
+## Communities (91 total, 8 thin omitted)
 
 ### Community 0 - "checks.ts"
 Cohesion: 0.23
-Nodes (9): CheckRow, createCheck(), getCheck(), listChecks(), parseList(), pendingFeedback(), setVerdict(), toCheck() (+1 more)
+Nodes (9): CheckRow, createCheck(), getCheck(), listChecks(), parseList(), pendingFeedback(), toCheck(), Checker (+1 more)
 
 ### Community 1 - "shared/types.ts"
 Cohesion: 0.08
-Nodes (29): SeatModels, ApiError, ApprovePlanRequest, ChatRequest, CloneRequest, ConnectRequest, CreateNoteRequest, CreateTaskRequest (+21 more)
+Nodes (35): after, feedbackBody, id, startBody, SeatModels, ApiError, ApprovePlanRequest, ChatRequest (+27 more)
 
-### Community 2 - "check.ts"
-Cohesion: 0.10
-Nodes (32): say(), CheckLoopOptions, CONFLICT_FEEDBACK, MAX_CONFLICT_FIXES, POLL_MS, prBody(), WAIT_FEEDBACK, waitFeedback() (+24 more)
+### Community 2 - "github.ts"
+Cohesion: 0.12
+Nodes (25): say(), baseRef(), bodyFile(), branchDiff(), CiState, ciState(), commitsAheadOf(), DIFF_PER_FILE (+17 more)
 
 ### Community 3 - "TablePage.tsx"
-Cohesion: 0.08
-Nodes (42): App(), Session, HelpDialog(), NewTaskDialog(), SettingsDialog(), Mark(), readTheme(), Shell() (+34 more)
+Cohesion: 0.09
+Nodes (36): App(), Session, useChat(), HelpDialog(), NewTaskDialog(), SettingsDialog(), Mark(), readTheme() (+28 more)
 
-### Community 4 - "web/src/components/Middle.tsx"
-Cohesion: 0.14
-Nodes (24): parseChat(), refresh(), useApprovePlan(), useCancelPlan(), useFill(), useSendChat(), ChatBar(), ChatBarReady() (+16 more)
+### Community 4 - "web/src/components/ChatBar.tsx"
+Cohesion: 0.22
+Nodes (15): parseChat(), refresh(), useApprovePlan(), useCancelPlan(), useFill(), useSendChat(), ChatBar(), ChatBarReady() (+7 more)
 
 ### Community 5 - "web/src/components/ui.tsx"
-Cohesion: 0.11
-Nodes (27): STATE_LABELS, TaskState, useChat(), roundText(), StateChip(), FillBar(), Props, subline() (+19 more)
+Cohesion: 0.16
+Nodes (17): Props, subline(), TaskCard(), SeatBadge(), Size, Variant, variants, PreviewNodeView() (+9 more)
 
 ### Community 6 - "web/src/components/TaskDrawer.tsx"
 Cohesion: 0.09
-Nodes (26): ChatParse, quickDraft(), SEAT_ALIASES, TITLE_WORDS, titleFrom(), SEAT_MODELS, Checker, SEAT_INFO (+18 more)
+Nodes (32): EFFORT_NAMES, RunStatus, TASK_TRANSITIONS, TokenUsage, formatTime(), queuedText(), roundText(), StateChip() (+24 more)
 
 ### Community 7 - "prototype/package.json"
 Cohesion: 0.07
@@ -172,207 +171,207 @@ Nodes (38): dependencies, @fontsource-variable/inter@^5.3.1, @fontsource-variabl
 
 ### Community 8 - "store.tsx"
 Cohesion: 0.08
-Nodes (36): alerts, chat, fakePlanFor(), liveLogScript, notes, otherTables, seats, table (+28 more)
+Nodes (33): alerts, chat, fakePlanFor(), liveLogScript, notes, otherTables, seats, table (+25 more)
 
 ### Community 9 - "Part A: What we are building"
 Cohesion: 0.12
 Nodes (16): A10. Usage meters and alerts, A11. Notifications, A12. Git and GitHub, A13. Sleep, lid closed, restarts, A14. Safety rules (non-negotiable), A15. How it's built, A1. The idea in one paragraph, A2. Goals for v1 (+8 more)
 
 ### Community 10 - "vitest"
-Cohesion: 0.09
-Nodes (31): better-sqlite3, vitest, app, db, headers, token, openDb(), loadMigrations() (+23 more)
+Cohesion: 0.10
+Nodes (23): better-sqlite3, vitest, openDb(), loadMigrations(), migrate(), Migration, A15_TABLES, runsToday() (+15 more)
 
 ### Community 11 - "schemas.ts"
 Cohesion: 0.11
-Nodes (23): ChairContext, acceptance, checkFill(), checkPlan(), checkSchema, describeIssues(), extractJson(), fillSchema (+15 more)
+Nodes (23): readyToStart(), ChairContext, acceptance, checkFill(), checkPlan(), checkSchema, describeIssues(), extractJson() (+15 more)
 
-### Community 12 - "which.ts"
-Cohesion: 0.06
-Nodes (48): CommandResult, installIfNeeded(), MAX_CHECK_OUTPUT, runShell(), tailOf(), realGh(), shutdown(), findClaude() (+40 more)
+### Community 12 - "detect.ts"
+Cohesion: 0.11
+Nodes (22): CheckDef, CHECKS, COMMAND_FIXES, detectAgy(), detectClaude(), detectCodex(), detectGh(), detectGit() (+14 more)
 
-### Community 13 - "starter.ts"
-Cohesion: 0.12
-Nodes (7): settle(), waitFor(), settle(), StartOptions, CheckHooks, LimitGate, RunInfo
+### Community 13 - "which.ts"
+Cohesion: 0.15
+Nodes (25): CommandResult, installIfNeeded(), MAX_CHECK_OUTPUT, runShell(), tailOf(), realGh(), spawnAgy(), systemProbe() (+17 more)
 
 ### Community 14 - "compilerOptions"
 Cohesion: 0.07
 Nodes (26): compilerOptions, noEmit, outDir, rootDir, sourceMap, exclude, extends, include (+18 more)
 
-### Community 15 - "prototype/src/components/Dialogs.tsx"
-Cohesion: 0.36
-Nodes (9): HelpDialog(), NewTaskDialog(), reset(), submit(), Row(), SettingsDialog(), seg(), Dialog() (+1 more)
+### Community 15 - "ref_react"
+Cohesion: 0.15
+Nodes (18): App(), MobileTab, Shell(), HelpDialog(), NewTaskDialog(), reset(), submit(), Row() (+10 more)
 
 ### Community 16 - "routing/router.ts"
-Cohesion: 0.08
-Nodes (41): ask(), AUTO_EFFORTS, Candidate, candidates(), checkEffortFor(), choose(), CLOSENESS, closeness() (+33 more)
+Cohesion: 0.05
+Nodes (58): routingApi(), ask(), exportOutcomes(), Joined, num(), OUTCOME_RESULTS, OutcomeExport, OutcomeResult (+50 more)
 
 ### Community 17 - "TaskInfo"
-Cohesion: 0.15
-Nodes (18): runsApi(), CheckLoop, say(), stopped(), say(), say(), say(), conflictFeedback() (+10 more)
+Cohesion: 0.21
+Nodes (8): CheckLoop, say(), conflictFeedback(), settle(), taskWorktree(), GhRunner, mergeBaseIntoBranch(), TaskInfo
 
 ### Community 18 - "web/src/components/ActionCard.tsx"
-Cohesion: 0.20
-Nodes (21): ActionCard(), ApprovalCard(), Card(), CheckingNote(), DoneCard(), FailedCard(), highestUse(), LimitCard() (+13 more)
+Cohesion: 0.19
+Nodes (24): ActionCard(), ApprovalCard(), Card(), CheckingNote(), DoneCard(), FailedCard(), highestUse(), LimitCard() (+16 more)
 
 ### Community 19 - "check.test.ts"
 Cohesion: 0.09
 Nodes (19): app, bus, checks, ciRuns, dataDir, db, fakeGh(), fixtures (+11 more)
 
 ### Community 20 - "db/runs.ts"
-Cohesion: 0.14
-Nodes (22): id, MAX_NOTE, noteBody, notesApi(), addNote(), asSeat(), deleteNote(), listNotes() (+14 more)
+Cohesion: 0.07
+Nodes (41): id, MAX_NOTE, noteBody, notesApi(), app, bus, db, fakeCheck (+33 more)
 
-### Community 21 - "ref_react"
-Cohesion: 0.14
-Nodes (17): buildTaskFlow(), add(), handlePositions(), labelBgStyle, labelStyle, place(), StepData, StepFields (+9 more)
+### Community 21 - "web/src/components/flow/buildFlow.ts"
+Cohesion: 0.12
+Nodes (19): PlanTask, STATE_LABELS, buildTaskFlow(), add(), handlePositions(), labelBgStyle, labelStyle, place() (+11 more)
 
-### Community 22 - "api/tasks.ts"
-Cohesion: 0.10
-Nodes (22): acceptance, createBody, dependsOn, details, firstIssue(), HEARTBEAT_MS, id, NO_RUNS (+14 more)
+### Community 22 - "db/tasks.ts"
+Cohesion: 0.08
+Nodes (35): acceptance, createBody, dependsOn, details, firstIssue(), HEARTBEAT_MS, id, NO_RUNS (+27 more)
 
 ### Community 23 - "server/index.ts"
 Cohesion: 0.05
-Nodes (43): @hono/node-server@^2.1.11, @hono/node-server, claudeLimits(), DEMO_PARTS, DEMO_PORT, DEMO_TABLE, demoAgyUsage(), demoChairCall() (+35 more)
+Nodes (54): app, db, headers, token, setup(), createRun(), endRun(), setRunSession() (+46 more)
 
 ### Community 24 - "prototype/src/components/Middle.tsx"
-Cohesion: 0.18
-Nodes (24): App(), MobileTab, Shell(), ChatBar(), Toasts(), DrawerTab, kindColor, LiveLog() (+16 more)
+Cohesion: 0.25
+Nodes (15): ChatBar(), DrawerTab, kindColor, LiveLog(), TaskHeader(), DiffBar(), tabs, TaskDrawer() (+7 more)
 
 ### Community 25 - "prototype/src/components/flow/buildFlow.ts"
-Cohesion: 0.15
-Nodes (17): buildPlanFlow(), buildTaskFlow(), add(), handlePositions(), place(), stateWord(), StepData, StepFields (+9 more)
+Cohesion: 0.13
+Nodes (21): buildPlanFlow(), buildTaskFlow(), add(), handlePositions(), place(), stateWord(), StepData, StepFields (+13 more)
 
-### Community 26 - "ref_node_path"
-Cohesion: 0.06
-Nodes (28): children, env, root, token, app, db, fakeCheck, headers (+20 more)
+### Community 26 - "tables.test.ts"
+Cohesion: 0.17
+Nodes (9): app, db, fakeCheck, headers, root, token, CheckItem, ConnectResponse (+1 more)
 
 ### Community 27 - "useStore"
 Cohesion: 0.32
 Nodes (19): ActionCard(), ApprovalCard(), DoneCard(), FailedCard(), HandoffCard(), HandsOnCard(), LimitCard(), ReviewCard() (+11 more)
 
 ### Community 28 - "prototype/src/components/ui.tsx"
-Cohesion: 0.15
-Nodes (16): mentions, subline(), TaskCard(), TaskList(), GithubMark(), Meter(), Size, Variant (+8 more)
+Cohesion: 0.16
+Nodes (15): mentions, subline(), TaskCard(), TaskList(), GithubMark(), Meter(), Size, Variant (+7 more)
 
 ### Community 29 - "plans.ts"
 Cohesion: 0.13
-Nodes (23): approveBody, chatApi(), chatBody, fillBody, firstIssue(), id, createPlan(), getPlan() (+15 more)
+Nodes (19): approveBody, chatBody, fillBody, firstIssue(), id, latestMessages(), MessageRow, parseDraft() (+11 more)
 
 ### Community 30 - "chair.test.ts"
 Cohesion: 0.10
-Nodes (15): app, askGoal(), bus, chair, dataDir, db, dispatcher, fixtures (+7 more)
+Nodes (17): app, askGoal(), bus, chair, dataDir, db, dispatcher, fixtures (+9 more)
 
-### Community 31 - "manager.ts"
-Cohesion: 0.07
-Nodes (26): addRunError(), addRunEvent(), runBaseSha(), setRunChanges(), setRunModel(), setRunPid(), setRunWorktree(), setTaskWorktree() (+18 more)
+### Community 31 - "RunManager"
+Cohesion: 0.09
+Nodes (13): addRunError(), setRunModel(), setRunPid(), setRunWorktree(), setTaskWorktree(), installed(), RunPick, fallbackNote() (+5 more)
 
 ### Community 32 - "usage/limits.ts"
-Cohesion: 0.15
+Cohesion: 0.14
 Nodes (21): activeAlerts(), addAlert(), AlertRow, cleanLevels(), DEFAULT_ALERT_LEVELS, DEFAULT_STOP_AT, dismissAlert(), dismissOutAlerts() (+13 more)
 
 ### Community 33 - "manager.test.ts"
 Cohesion: 0.10
-Nodes (18): logText(), listRunEvents(), agyFixture, bus, codexFixture, dataDir, db, events() (+10 more)
+Nodes (19): logText(), listRunEvents(), agyFixture, bus, codexFixture, dataDir, db, events() (+11 more)
 
-### Community 34 - "cx"
-Cohesion: 0.09
-Nodes (35): EFFORT_NAMES, modelLabel(), ROUTING_MODE_NAMES, RunEvent, RunStatus, TokenUsage, seg(), LiveLog() (+27 more)
+### Community 34 - "web/src/components/Middle.tsx"
+Cohesion: 0.12
+Nodes (28): buildPlanFlow(), depthOf(), StepFlow(), LiveLog(), Middle(), Overview(), PlanHeader(), Props (+20 more)
 
 ### Community 35 - "devDependencies"
-Cohesion: 0.11
-Nodes (18): devDependencies, @tailwindcss/vite@^4.3.5, tsx@^4.23.15, @types/better-sqlite3@^9.6.0, @types/react@^19.3.3, @types/react-dom@^19.3.0, typescript@^6.0.3, vite@^8.4.2 (+10 more)
+Cohesion: 0.10
+Nodes (20): devDependencies, eslint@^10.16.0, tailwindcss@^4.3.5, @tailwindcss/vite@^4.3.5, @types/better-sqlite3@^9.6.0, @types/node@^26.6.11, @types/react@^19.3.3, @types/react-dom@^19.3.0 (+12 more)
 
 ### Community 36 - "app.ts"
-Cohesion: 0.07
-Nodes (39): id, issuesApi(), app, bus, db, headers, notifier, posted (+31 more)
+Cohesion: 0.05
+Nodes (52): hono, children, env, root, token, id, issuesApi(), app (+44 more)
 
 ### Community 37 - "compilerOptions"
 Cohesion: 0.12
 Nodes (16): compilerOptions, isolatedModules, jsx, lib, module, moduleResolution, noEmit, noFallthroughCasesInSwitch (+8 more)
 
-### Community 38 - "outcomes.ts"
-Cohesion: 0.15
-Nodes (19): routingApi(), exportOutcomes(), Joined, num(), OUTCOME_RESULTS, outcomeCounts(), OutcomeExport, OutcomeResult (+11 more)
+### Community 38 - "routing/context.ts"
+Cohesion: 0.50
+Nodes (7): outcomeCounts(), routeContext(), seatLoad(), usagePercents(), RouteContext, highestUse(), isSeatId()
 
 ### Community 39 - "web/src/components/RightPanel.tsx"
-Cohesion: 0.23
-Nodes (14): UsageWindow, agentsText(), Alerts(), LimitRow(), Notes(), RETURN_TIMES, RightPanel(), SeatCard() (+6 more)
+Cohesion: 0.25
+Nodes (13): agentsText(), Alerts(), LimitRow(), Notes(), RETURN_TIMES, RightPanel(), SeatCard(), Seats() (+5 more)
 
 ### Community 40 - "SeatId"
-Cohesion: 0.19
-Nodes (8): getTable(), getTask(), checkStart(), RunError, LimitService, LimitWait, whenText(), SeatId
+Cohesion: 0.26
+Nodes (5): server, LimitService, whenText(), SeatId, SeatOut
 
 ### Community 41 - "web/src/components/Dialogs.tsx"
-Cohesion: 0.19
-Nodes (26): @tanstack/react-query, api, IssuesSyncRow(), LIMIT_HINTS, NewTaskBody(), Row(), Segmented(), SettingsBody() (+18 more)
+Cohesion: 0.10
+Nodes (39): @tanstack/react-query, modelLabel(), QUALITY_FLOOR, ROUTING_MODE_NAMES, RoutingMode, UpdateTableRequest, api, IssuesSyncRow() (+31 more)
 
 ### Community 42 - "compilerOptions"
 Cohesion: 0.12
 Nodes (16): compilerOptions, allowImportingTsExtensions, isolatedModules, jsx, lib, module, moduleResolution, noEmit (+8 more)
 
 ### Community 43 - "dependencies"
-Cohesion: 0.12
-Nodes (16): dependencies, better-sqlite3@^13.2.0, @fontsource-variable/inter@^5.3.1, @fontsource-variable/jetbrains-mono@^5.3.1, hono@^5.0.0, lucide-react@^1.90.0, react@^19.3.1, react-dom@^19.3.1 (+8 more)
+Cohesion: 0.10
+Nodes (20): dependencies, better-sqlite3@^13.2.0, @fontsource-variable/inter@^5.3.1, @fontsource-variable/jetbrains-mono@^5.3.1, hono@^5.0.0, @hono/node-server@^2.1.11, lucide-react@^1.90.0, react@^19.3.1 (+12 more)
 
 ### Community 44 - "api/tables.ts"
-Cohesion: 0.14
-Nodes (14): ApiDeps, cloneBody, connect(), connectBody, firstIssue(), folderPath, modelName, tablesApi() (+6 more)
+Cohesion: 0.12
+Nodes (24): ApiDeps, cloneBody, connect(), connectBody, firstIssue(), folderPath, modelName, tablesApi() (+16 more)
 
-### Community 45 - "notes.test.ts"
-Cohesion: 0.20
-Nodes (8): app, bus, db, fakeCheck, folder, headers, root, token
+### Community 45 - "runner.ts"
+Cohesion: 0.12
+Nodes (20): cwd, fixtures, root, setup(), CHAIR_PROMPT, ChairAnswer, ChairCallInput, claudeChairCall() (+12 more)
 
-### Community 46 - "claude.ts"
-Cohesion: 0.14
-Nodes (29): FIXED_PROMPT, AGY_SETTINGS_FILE, agyArgs(), agyModelFlags(), agyPermissions(), agySettings(), escapeRegex(), findAgy() (+21 more)
+### Community 46 - "manager.ts"
+Cohesion: 0.13
+Nodes (32): Active, AfterRun, Interruption, LimitHook, RecoveredRun, Resumer, RunArgs, INTERRUPTED_TEXT (+24 more)
 
 ### Community 47 - "chair.ts"
-Cohesion: 0.15
-Nodes (14): assignableSeats(), ChairOptions, enabledSeats(), Retry, seatPassRates(), classifyTask(), guessDifficulty(), guessKind() (+6 more)
+Cohesion: 0.13
+Nodes (15): assignableSeats(), ChairOptions, enabledSeats(), noPins(), ChairCall, seatPassRates(), classifyTask(), guessDifficulty() (+7 more)
 
 ### Community 48 - "code-map.yml"
 Cohesion: 0.08
 Nodes (23): concurrency, cancel-in-progress, group, jobs, rebuild, name, on, push (+15 more)
 
 ### Community 49 - "Welcome.tsx"
-Cohesion: 0.15
-Nodes (16): CHAIR_DEFAULTS, CHAIR_SEATS, ChairSeat, SeatConfig, ChairStep(), ConnectedTable(), ConnectStep(), handle() (+8 more)
+Cohesion: 0.11
+Nodes (22): CHAIR_DEFAULTS, ChairSeat, CheckId, CheckStatus, Checklist(), CheckRow(), ChecksState, CopyButton() (+14 more)
 
 ### Community 50 - "package.json"
 Cohesion: 0.14
-Nodes (13): bugs, url, description, tailwindcss@^4.3.5, engines, node, homepage, tailwindcss (+5 more)
+Nodes (13): bugs, url, description, tsx@^4.23.15, engines, node, homepage, license (+5 more)
 
 ### Community 51 - "EventBus"
-Cohesion: 0.08
-Nodes (22): hono, body, powerApi(), app, bus, db, fakeCheck, headers (+14 more)
+Cohesion: 0.09
+Nodes (17): body, powerApi(), EventBus, encodeCommand(), getKeepAwake(), HelperCommand, helperCommand(), KeepAwake (+9 more)
 
 ### Community 52 - "redactSecrets"
-Cohesion: 0.05
-Nodes (52): cwd, fixtures, root, setup(), CHAIR_PROMPT, ChairAnswer, ChairCallInput, claudeChairCall() (+44 more)
+Cohesion: 0.10
+Nodes (27): readCodexJson(), SeatParser, Json, ClaudeResult, ClaudeStreamParser, clip(), extractForTheTeam(), isObj() (+19 more)
 
 ### Community 53 - "components/Workflow.tsx"
-Cohesion: 0.12
-Nodes (19): PlanTask, AnyNode, FitOnCountChange(), nodeTypes, PreviewNode, PreviewNodeData, Props, TaskNode (+11 more)
+Cohesion: 0.13
+Nodes (18): AnyNode, FitOnCountChange(), nodeTypes, PreviewNode, PreviewNodeData, Props, TaskNode, TaskNodeData (+10 more)
 
 ### Community 54 - "limit-rules.ts"
-Cohesion: 0.19
-Nodes (12): SavedOut, DueAlert, dueAlerts(), isLimitText(), limitResetFromText(), pickMoveSeat(), seatOut(), none (+4 more)
+Cohesion: 0.17
+Nodes (13): SavedOut, DueAlert, dueAlerts(), isLimitText(), limitResetFromText(), pickMoveSeat(), seatOut(), none (+5 more)
 
 ### Community 55 - "worktrees.ts"
-Cohesion: 0.14
-Nodes (30): mergeBaseIntoBranch(), cloneRepo(), git(), gitBinary(), GitError, githubRepoFromRemote(), initRepo(), inspectFolder() (+22 more)
+Cohesion: 0.17
+Nodes (23): runBaseSha(), git(), branchName(), changedFiles(), commitLeftovers(), CommitResult, commitsAhead(), excludeRoundtableDir() (+15 more)
 
 ### Community 56 - "prompts.ts"
-Cohesion: 0.34
-Nodes (13): checkPrompt(), fillPrompt(), finish(), HOW_TO_PLAN, notesSection(), planPrompt(), projectSection(), retrySection() (+5 more)
+Cohesion: 0.24
+Nodes (16): checkPrompt(), fillPrompt(), finish(), HOW_TO_PLAN, notesSection(), planPrompt(), projectSection(), retrySection() (+8 more)
 
 ### Community 57 - "qr.ts"
-Cohesion: 0.12
-Nodes (22): addEccAndInterleave(), alignmentPositions(), applyMask(), BLOCKS_M, dataCodewords(), drawCodewords(), drawFinder(), drawFormatBits() (+14 more)
+Cohesion: 0.11
+Nodes (23): addEccAndInterleave(), alignmentPositions(), applyMask(), BLOCKS_M, dataCodewords(), drawCodewords(), drawFinder(), drawFormatBits() (+15 more)
 
-### Community 58 - "Checklist.tsx"
-Cohesion: 0.21
-Nodes (11): CHECK_IDS, CheckId, CheckItem, CheckStatus, Checklist(), CheckRow(), ChecksState, CopyButton() (+3 more)
+### Community 58 - ".check"
+Cohesion: 0.18
+Nodes (9): say(), stopped(), say(), say(), prBody(), setVerdict(), addRunEvent(), moveTaskIf() (+1 more)
 
 ### Community 59 - "Code map (Graphify)"
 Cohesion: 0.40
@@ -398,21 +397,21 @@ Nodes (8): resumeStreak(), MAX_RESUMES, ResumeDecision, resumeDecision(), Resume
 Cohesion: 0.33
 Nodes (5): Code map (read this first), Commands (once Step 1 exists), How we work, Rules, What this is
 
-### Community 67 - "db/tables.ts"
-Cohesion: 0.10
-Nodes (28): AUTOMATIC_SEATS_SQL, asLimitRule(), findByPath(), isChair(), SeatRow, seatsFor(), TableRow, toInfo() (+20 more)
+### Community 67 - "SEAT_INFO"
+Cohesion: 0.16
+Nodes (11): ChatParse, quickDraft(), SEAT_ALIASES, TITLE_WORDS, titleFrom(), SEAT_INFO, SeatConfig, Props (+3 more)
 
-### Community 68 - "TableInfo"
+### Community 68 - "Chair"
 Cohesion: 0.20
-Nodes (7): Chair, ChairError, noPins(), addMessage(), routePlan(), ChatMessage, TableInfo
+Nodes (10): chatApi(), Chair, ChairError, Checked, addMessage(), createPlan(), getPlan(), movePlan() (+2 more)
 
 ### Community 69 - "PlanReview.tsx"
 Cohesion: 0.14
 Nodes (15): DIFFICULTIES, KIND_NAMES, TASK_KINDS, FillTask, DIFFICULTY_NAMES, EditTask, fromEdit(), lines() (+7 more)
 
-### Community 70 - "dispatcher.ts"
-Cohesion: 0.21
-Nodes (4): Dispatcher, readyToStart(), listTables(), Starter
+### Community 70 - "getTask"
+Cohesion: 0.28
+Nodes (5): runsApi(), getTask(), checkStart(), RunError, Starter
 
 ### Community 71 - "allowScripts"
 Cohesion: 0.67
@@ -423,82 +422,70 @@ Cohesion: 0.67
 Nodes (3): repository, type, url
 
 ### Community 73 - "notifier.ts"
-Cohesion: 0.11
-Nodes (24): body, notifyApi(), cleanServer(), DEFAULT_NTFY_SERVER, defaults(), getNotifySettings(), newTopic(), NotifyPatch (+16 more)
+Cohesion: 0.10
+Nodes (28): body, notifyApi(), cleanServer(), DEFAULT_NTFY_SERVER, defaults(), getNotifySettings(), newTopic(), NotifyPatch (+20 more)
 
-### Community 74 - "claude-bridge.ts"
-Cohesion: 0.16
-Nodes (10): BRIDGE_SCRIPT, BridgeError, BridgeOptions, ClaudeBridge, claudeSettingsPath(), q(), State, StatusLine (+2 more)
+### Community 74 - "api/usage.test.ts"
+Cohesion: 0.07
+Nodes (31): firstIssue(), id, levels, limitBody, moveBody, seat, settingsBody, app (+23 more)
 
-### Community 75 - "task-files.ts"
-Cohesion: 0.17
-Nodes (14): latestNotes(), RT_DIR, buildContext(), parsePorcelainZ(), touchedFiles(), WAITING_TO_MERGE, INTERRUPTED_TEXT, BusyTask (+6 more)
+### Community 75 - "AgyStreamParser"
+Cohesion: 0.29
+Nodes (5): AgyStreamParser, isObj(), num(), shortPath(), parseAll()
 
 ### Community 77 - "Part B: Step-by-step build guide"
 Cohesion: 0.11
 Nodes (18): How to work through this (and save usage), Part B: Step-by-step build guide, Step 0. Your computer (once, about 15 minutes), Step 10. Usage meters, alerts, limit fallback ✅ done, Step 11. Phone notifications ✅ done, Step 12. GitHub Issues sync ✅ done, Step 13. Sleep, wake, and restarts ✅ done, Step 14. Polish and first impression ✅ done (+10 more)
 
-### Community 78 - "api/usage.ts"
-Cohesion: 0.17
-Nodes (12): firstIssue(), id, levels, limitBody, moveBody, seat, settingsBody, usageApi() (+4 more)
-
 ### Community 79 - "Roundtable"
 Cohesion: 0.22
 Nodes (9): Demo mode, FAQ, For developers, Install (about 5 minutes, Windows), Roundtable, Safety, Settings worth knowing, The seats (+1 more)
 
-### Community 80 - "service.ts"
-Cohesion: 0.23
-Nodes (8): runsToday(), codexSessionsDir(), findCodexRollout(), readCodexTokenLines(), subdirs(), STOP_AT, UsageOptions, SEAT_IDS
-
 ### Community 81 - "UsageService"
-Cohesion: 0.32
+Cohesion: 0.29
 Nodes (3): rereset(), UsageService, SeatUsage
 
-### Community 82 - "git/issues.ts"
-Cohesion: 0.10
-Nodes (19): updateTable(), setDeps(), updateTask(), issueBody(), IssueSync, IssueSyncOptions, Json, LABEL_COLORS (+11 more)
-
-### Community 83 - "api/runs.ts"
-Cohesion: 0.18
-Nodes (10): zod@^4.6.7, zod, after, feedbackBody, id, startBody, RunEventsResponse, StartTaskResponse (+2 more)
+### Community 82 - "db/tables.ts"
+Cohesion: 0.07
+Nodes (40): Dispatcher, latestNotes(), getTable(), isChair(), listTables(), SeatRow, seatsFor(), TableRow (+32 more)
 
 ### Community 84 - "Routing data: what Roundtable records, and how to use it"
 Cohesion: 0.29
 Nodes (6): Getting the data, How the router uses it, One row, Results, Routing data: what Roundtable records, and how to use it, Training your own model later
 
 ### Community 85 - "readings.ts"
-Cohesion: 0.24
-Nodes (18): agyUsage(), fullest(), Bucket, clampPct(), claudeStatusUsage(), one(), claudeUsage(), one() (+10 more)
+Cohesion: 0.25
+Nodes (17): agyUsage(), fullest(), Bucket, clampPct(), claudeStatusUsage(), one(), claudeUsage(), one() (+9 more)
 
-### Community 86 - "agents-md.ts"
-Cohesion: 0.47
-Nodes (5): AGENTS_FILE, AgentsResult, agentsSection(), mergeAgents(), writeAgents()
-
-### Community 87 - ".askChair"
-Cohesion: 0.40
-Nodes (3): CheckRequest, Checked, CheckVerdict
+### Community 87 - "check.ts"
+Cohesion: 0.15
+Nodes (13): CheckLoopOptions, CONFLICT_FEEDBACK, MAX_CONFLICT_FIXES, POLL_MS, WAIT_FEEDBACK, waitFeedback(), CheckRequest, Retry (+5 more)
 
 ### Community 88 - "Roundtable: the plan"
 Cohesion: 0.33
 Nodes (3): Part C: Later, Part D: Open questions (fill in during the build), Roundtable: the plan
 
+### Community 90 - "agy-stream.test.ts"
+Cohesion: 0.12
+Nodes (8): RunManagerOptions, agyPermissions(), agySettings(), escapeRegex(), here, recorded, here, recorded
+
 ## Knowledge Gaps
-- **7 thin communities (<3 nodes) omitted from report** — run `graphify query` to explore isolated nodes.
+- **8 thin communities (<3 nodes) omitted from report** — run `graphify query` to explore isolated nodes.
 
 ## Suggested Questions
 _Questions this graph is uniquely positioned to answer:_
 
-- **Why does `TaskInfo` connect `TaskInfo` to `shared/types.ts`, `check.ts`, `TablePage.tsx`, `web/src/components/Middle.tsx`, `web/src/components/ui.tsx`, `web/src/components/TaskDrawer.tsx`, `vitest`, `schemas.ts`, `starter.ts`, `web/src/components/ActionCard.tsx`, `check.test.ts`, `ref_react`, `api/tasks.ts`, `plans.ts`, `chair.test.ts`, `manager.ts`, `manager.test.ts`, `app.ts`, `web/src/components/RightPanel.tsx`, `SeatId`, `web/src/components/Dialogs.tsx`, `chair.ts`, `EventBus`, `components/Workflow.tsx`, `worktrees.ts`, `prompts.ts`, `db/tables.ts`, `TableInfo`, `PlanReview.tsx`, `dispatcher.ts`, `notifier.ts`, `task-files.ts`, `api/usage.ts`, `git/issues.ts`, `api/runs.ts`?**
-  _High betweenness centrality (0.049) - this node is a cross-community bridge._
+- **Why does `TaskInfo` connect `TaskInfo` to `shared/types.ts`, `github.ts`, `TablePage.tsx`, `web/src/components/ui.tsx`, `web/src/components/TaskDrawer.tsx`, `schemas.ts`, `web/src/components/ActionCard.tsx`, `check.test.ts`, `web/src/components/flow/buildFlow.ts`, `db/tasks.ts`, `server/index.ts`, `chair.test.ts`, `RunManager`, `manager.test.ts`, `web/src/components/Middle.tsx`, `app.ts`, `web/src/components/RightPanel.tsx`, `web/src/components/Dialogs.tsx`, `manager.ts`, `chair.ts`, `components/Workflow.tsx`, `prompts.ts`, `.check`, `SEAT_INFO`, `Chair`, `PlanReview.tsx`, `getTask`, `notifier.ts`, `api/usage.test.ts`, `db/tables.ts`, `check.ts`?**
+  _High betweenness centrality (0.048) - this node is a cross-community bridge._
 - **Should `shared/types.ts` be split into smaller, more focused modules?**
-  _Cohesion score 0.0846774193548387 - nodes in this community are weakly interconnected._
-- **Why does `SeatId` connect `SeatId` to `shared/types.ts`, `web/src/components/Middle.tsx`, `web/src/components/ui.tsx`, `web/src/components/TaskDrawer.tsx`, `schemas.ts`, `starter.ts`, `routing/router.ts`, `web/src/components/ActionCard.tsx`, `db/runs.ts`, `server/index.ts`, `plans.ts`, `manager.ts`, `usage/limits.ts`, `cx`, `outcomes.ts`, `web/src/components/RightPanel.tsx`, `web/src/components/Dialogs.tsx`, `chair.ts`, `limit-rules.ts`, `prompts.ts`, `db/tables.ts`, `TableInfo`, `PlanReview.tsx`, `task-files.ts`, `api/usage.ts`, `service.ts`, `UsageService`, `git/issues.ts`?**
-  _High betweenness centrality (0.045) - this node is a cross-community bridge._
-- **Should `check.ts` be split into smaller, more focused modules?**
-  _Cohesion score 0.0990990990990991 - nodes in this community are weakly interconnected._
-- **Why does `TableInfo` connect `TableInfo` to `shared/types.ts`, `check.ts`, `TablePage.tsx`, `web/src/components/Middle.tsx`, `web/src/components/ui.tsx`, `web/src/components/TaskDrawer.tsx`, `vitest`, `schemas.ts`, `TaskInfo`, `web/src/components/ActionCard.tsx`, `ref_node_path`, `cx`, `app.ts`, `outcomes.ts`, `web/src/components/RightPanel.tsx`, `web/src/components/Dialogs.tsx`, `chair.ts`, `Welcome.tsx`, `worktrees.ts`, `prompts.ts`, `db/tables.ts`, `PlanReview.tsx`, `task-files.ts`, `git/issues.ts`, `agents-md.ts`, `.askChair`?**
-  _High betweenness centrality (0.030) - this node is a cross-community bridge._
+  _Cohesion score 0.07692307692307693 - nodes in this community are weakly interconnected._
+- **Why does `SeatId` connect `SeatId` to `shared/types.ts`, `web/src/components/ChatBar.tsx`, `web/src/components/ui.tsx`, `web/src/components/TaskDrawer.tsx`, `vitest`, `schemas.ts`, `routing/router.ts`, `web/src/components/ActionCard.tsx`, `db/runs.ts`, `db/tasks.ts`, `server/index.ts`, `plans.ts`, `RunManager`, `usage/limits.ts`, `app.ts`, `routing/context.ts`, `web/src/components/RightPanel.tsx`, `web/src/components/Dialogs.tsx`, `manager.ts`, `chair.ts`, `limit-rules.ts`, `prompts.ts`, `SEAT_INFO`, `Chair`, `PlanReview.tsx`, `api/usage.test.ts`, `UsageService`, `db/tables.ts`?**
+  _High betweenness centrality (0.041) - this node is a cross-community bridge._
+- **Should `github.ts` be split into smaller, more focused modules?**
+  _Cohesion score 0.1206896551724138 - nodes in this community are weakly interconnected._
+- **Why does `vitest` connect `vitest` to `github.ts`, `schemas.ts`, `detect.ts`, `which.ts`, `routing/router.ts`, `check.test.ts`, `db/runs.ts`, `server/index.ts`, `tables.test.ts`, `chair.test.ts`, `manager.test.ts`, `devDependencies`, `app.ts`, `web/src/components/Dialogs.tsx`, `runner.ts`, `manager.ts`, `chair.ts`, `package.json`, `EventBus`, `redactSecrets`, `components/Workflow.tsx`, `limit-rules.ts`, `prompts.ts`, `qr.ts`, `resume.ts`, `SEAT_INFO`, `notifier.ts`, `api/usage.test.ts`, `WakeDetector`, `db/tables.ts`, `readings.ts`, `agy-stream.test.ts`?**
+  _High betweenness centrality (0.035) - this node is a cross-community bridge._
 - **Should `TablePage.tsx` be split into smaller, more focused modules?**
-  _Cohesion score 0.08176100628930817 - nodes in this community are weakly interconnected._
-- **Should `web/src/components/Middle.tsx` be split into smaller, more focused modules?**
-  _Cohesion score 0.13978494623655913 - nodes in this community are weakly interconnected._
+  _Cohesion score 0.09250693802035152 - nodes in this community are weakly interconnected._
+- **Should `web/src/components/TaskDrawer.tsx` be split into smaller, more focused modules?**
+  _Cohesion score 0.08943089430894309 - nodes in this community are weakly interconnected._
