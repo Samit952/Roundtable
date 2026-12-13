@@ -11,7 +11,7 @@ Give Claude Code, Codex and Antigravity one project. Roundtable splits the work,
 ![Node 22+](https://img.shields.io/badge/node-22%2B-339933)
 ![Runs locally](https://img.shields.io/badge/runs-100%25%20on%20your%20PC-success)
 
-[Quick start](#quick-start) · [How it works](#how-it-works) · [Features](#what-you-get) · [Demo mode](#try-it-without-spending-any-usage) · [Phone alerts](#get-notifications-on-your-phone) · [FAQ](#faq)
+[Quick start](#quick-start) · [How it works](#how-it-works) · [Features](#what-you-get) · [Cost](#what-it-costs) · [Demo mode](#try-it-without-spending-any-usage) · [Phone alerts](#get-notifications-on-your-phone) · [FAQ](#faq)
 
 </div>
 
@@ -90,9 +90,27 @@ A few words you'll see everywhere:
 
 ---
 
+## What it costs
+
+**Roundtable itself is free** (MIT license). It has no plan of its own and never asks you to pay. It runs the AI programs you already have, signed in with your own plans, so the only cost is whatever those plans cost you.
+
+- **Just looking around:** nothing at all. [Demo mode](#try-it-without-spending-any-usage) needs no AI and no account.
+- **The real thing:** at least one of **Claude Code** or **Codex CLI**, because the Chair (the AI that plans and checks the work) has to be one of those two.
+- **Cheapest real setup:** one of those as your Chair, plus Antigravity on its free plan as an extra worker.
+
+| AI | Cheapest way to use it here | Can be the Chair? | Pricing |
+|---|---|---|---|
+| Claude Code | Claude Pro or higher, or pay-as-you-go API credits. Not on the Free plan. | ✅ | [claude.com/pricing](https://claude.com/pricing) |
+| Codex CLI | ChatGPT Plus or higher, or an OpenAI API key paid per use. Free and Go only get Codex in the desktop app, not the CLI. | ✅ | [Codex pricing](https://developers.openai.com/codex/pricing) |
+| Antigravity CLI | The free plan works: a weekly quota and Gemini models only. | ❌ | [Antigravity plans](https://antigravity.google/docs/plans) |
+
+Plans change, so check each company's own page before you buy anything. Roundtable never uses your AI logins itself; it only starts the official programs, which sign in on their own.
+
+---
+
 ## Quick start
 
-**You need:** Windows, [Node.js](https://nodejs.org) 22 or newer, [Git](https://git-scm.com/download/win), and **at least one** of the AIs below, signed in once the normal way.
+**You need:** Windows, [Node.js](https://nodejs.org) 22 or newer, [Git](https://git-scm.com/download/win), and **at least one** of the AIs below, signed in once the normal way (see [What it costs](#what-it-costs)).
 
 | AI | How to sign in once |
 |---|---|
