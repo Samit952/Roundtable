@@ -12,6 +12,20 @@ export type NoteLine = { seat: AnySeatId | null; taskId: number | null; text: st
 /** Another task in Working. `files` is what its branch is changing. */
 export type BusyTask = Pick<TaskInfo, "id" | "title" | "seat" | "branch"> & { files?: string[]; moreFiles?: number; waitingToMerge?: boolean };
 
+/**
+ * "round 2 of 3", or for a round past the table's limit (feedback you sent after
+ * the last round) "round 4, one more than the 3 set for this table".
+ */
+export function roundOf(round: number, maxRounds: number): string {
+  return round <= maxRounds ? `round ${round} of ${maxRounds}` : `round ${round}, one more than the ${maxRounds} set for this table`;
+}
+
+/** roundOf with a capital first letter, for the start of a sentence. */
+export function roundAtStart(round: number, maxRounds: number): string {
+  const text = roundOf(round, maxRounds);
+  return text.charAt(0).toUpperCase() + text.slice(1);
+}
+
 export function taskMarkdown(task: TaskInfo, opts: { seat: SeatId; branch: string; round: number; maxRounds: number; feedback?: string | null; interrupted?: boolean }): string {
   const lines = [`# Task ${task.id}: ${task.title}`, ""];
   lines.push(task.details.trim() || task.title, "");
@@ -19,7 +33,7 @@ export function taskMarkdown(task: TaskInfo, opts: { seat: SeatId; branch: strin
   if (task.acceptance.length > 0) for (const c of task.acceptance) lines.push(`- ${c}`);
   else lines.push("- The task above is done and nothing else is broken.");
   lines.push("");
-  lines.push(`Round ${opts.round} of ${opts.maxRounds}.`);
+  lines.push(`${roundAtStart(opts.round, opts.maxRounds)}.`);
   if (opts.interrupted) lines.push("", "## You were interrupted", INTERRUPTED_TEXT);
   if (opts.feedback?.trim()) lines.push("", "## Feedback from the last check", opts.feedback.trim());
   lines.push(

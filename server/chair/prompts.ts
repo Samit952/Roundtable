@@ -3,7 +3,7 @@
 import { SEAT_INFO, STATE_LABELS, seatLabel, type AnySeatId, type SeatId, type SeatOut, type SeatUsage, type TableInfo, type TaskInfo, type UsageWindow } from "../../shared/types.js";
 import { DIFFICULTIES, TASK_KINDS } from "../../shared/models.js";
 import { highestUse } from "../usage/readings.js";
-import type { NoteLine } from "../runs/task-files.js";
+import { roundAtStart, type NoteLine } from "../runs/task-files.js";
 import { redactSecrets } from "../secrets.js";
 import { clip } from "../seats/claude-stream.js";
 
@@ -251,7 +251,7 @@ export function checkPrompt(req: CheckRequest, retry?: Retry): string {
     "## Done when",
     ...(task.acceptance.length > 0 ? task.acceptance.map((c) => `- ${c}`) : ["- The task above is done and nothing else is broken."]),
     "",
-    `Seat: ${seatLabel(req.seat)}. Round ${req.round} of ${req.table.maxRounds}.`,
+    `Seat: ${seatLabel(req.seat)}. ${roundAtStart(req.round, req.table.maxRounds)}.`,
     "",
     "# The project's check command",
   ];
