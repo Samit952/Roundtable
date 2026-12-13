@@ -14,6 +14,8 @@ It runs on your own computer, with your own logins. Nothing is hosted.
 
 - **One screen.** Tasks on the left, the live workflow in the middle with the chat bar under it, seats and usage on the right.
 - **A Chair that plans and checks.** Give it a goal and it proposes tasks for you to approve. When a seat finishes, the Chair reviews the change (plus your project's own test command) and sends it back with feedback until it passes, or until you step in.
+- **Spends as little usage as it can.** Each task gets the cheapest seat, model and effort level that should still pass the Chair's check, based on the kind of task, how hard it is, each seat's usage right now and how past runs went. After a failed check it steps up the effort, then the model. You can see and pin the model and effort for every seat, for the Chair and for each task.
+- **Learns what works.** Every checked run is recorded (seat, model, effort, kind of task, result, tokens). The router uses it from the next task on, and you can download it as JSON Lines to keep or to train your own routing model: see [docs/ROUTING-DATA.md](docs/ROUTING-DATA.md).
 - **Shared notes.** Every seat reads the team's notes before it starts and adds to them after, so each one knows what the others did.
 - **Usage meters and alerts.** See how much of each AI's 5-hour and weekly limit is used. Get a heads-up at 75% and 90%, and choose what happens to a seat's tasks when it runs out: wait, move to another seat, or ask you.
 - **Phone notifications** through the free ntfy app: a task is ready to merge, needs you, failed, or a seat is running low.
@@ -51,11 +53,11 @@ Roundtable keeps its database, logs and the AIs' working copies in `%LOCALAPPDAT
 
 | Seat | What Roundtable starts | Good at (default role) |
 |---|---|---|
-| **Claude Code** | The installed `claude` program, headless (`claude -p`), with your own login | Website and app code. The default Chair. |
+| **Claude Code** | The installed `claude` program, headless (`claude -p`), with your own login | Website and app code. A recommended Chair. |
 | **Antigravity CLI** | The installed `agy` program, headless (`agy -p`), with your own Google AI plan | Pages, writing, research, media scripts |
-| **Codex CLI** | The installed `codex` program (`codex exec --json`), with your ChatGPT plan or API key | Second coder: tests, fixes, small features |
+| **Codex CLI** | The installed `codex` program (`codex exec --json`), with your ChatGPT plan or API key | Second coder: tests, fixes, small features. A recommended Chair. |
 
-You can turn any seat off and change any role per table. The Chair can be Claude Code or the Antigravity CLI.
+You can turn any seat off and change any role per table. The Chair can be Claude Code or the Codex CLI, and both are recommended. The Antigravity CLI works as a seat but can't be the Chair.
 
 ## Safety
 
@@ -85,6 +87,7 @@ Demo mode keeps its own folder (`%LOCALAPPDATA%\Roundtable\demo`) and starts fre
 
 Open them with the gear in the top bar.
 
+- **Models and usage:** how the router trades usage against quality (Save usage, Balanced, Best quality), each seat's model and effort (Auto lets Roundtable pick per task), the Chair's models and effort for planning and checking, what has worked so far, and the routing data download.
 - **Usage:** alert levels, what happens when a seat runs out, and an optional usage bridge that shows Claude Code's usage between runs.
 - **Phone notifications:** scan the QR code with the ntfy app and pick which events you want.
 - **GitHub Issues:** turn sync on per table. Add the label `seat:claude`, `seat:agy` or `seat:codex` to an issue to pick its seat.

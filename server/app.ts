@@ -11,6 +11,7 @@ import { notesApi } from "./api/notes.js";
 import { runsApi } from "./api/runs.js";
 import { tasksApi } from "./api/tasks.js";
 import { usageApi } from "./api/usage.js";
+import { routingApi } from "./api/routing.js";
 import { notifyApi } from "./api/notify.js";
 import { issuesApi } from "./api/issues.js";
 import { powerApi } from "./api/power.js";
@@ -128,6 +129,7 @@ export function createApp(opts: AppOptions): Hono {
   api.route("/", notesApi(opts.db, bus));
   api.route("/", chatApi(opts.db, chair));
   api.route("/", usageApi({ db: opts.db, usage, limits, bridge: opts.bridge ?? null }));
+  api.route("/", routingApi(opts.db));
   api.route("/", issuesApi({ db: opts.db, issues: opts.issues ?? null }));
   api.route("/", powerApi(opts.keepAwake ?? new KeepAwake(opts.db, bus, { helper: null })));
   api.route("/", notifyApi({ db: opts.db, notifier: opts.notifier ?? new Notifier({ db: opts.db, bus }) }));

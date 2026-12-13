@@ -1,6 +1,7 @@
 // The Claude Code automatic seat (A5): starts the user's own, unmodified
 // `claude` program in headless mode. Roundtable never touches its login (A14 rule 2).
 import type { ChildProcess } from "node:child_process";
+import { isEffort, isModelName, type Effort } from "../../shared/models.js";
 import { FIXED_PROMPT } from "../runs/task-files.js";
 import { freshEnv, spawnProgram, which } from "../system/which.js";
 
@@ -21,7 +22,7 @@ export const CLAUDE_ALLOWED_TOOLS = ["Read", "Edit", "Write", "Glob", "Grep", "B
 /** A check command simple enough to allow as a Bash rule. */
 const SIMPLE_COMMAND = /^[\w .:/\\=-]{1,200}$/;
 
-export function claudeArgs(opts: { checkCommand?: string | null; resumeSessionId?: string | null } = {}): string[] {
+export function claudeArgs(opts: { checkCommand?: string | null; resumeSessionId?: string | null; model?: string | null; effort?: Effort | null } = {}): string[] {
   const tools = [...CLAUDE_ALLOWED_TOOLS];
   const check = opts.checkCommand?.trim();
   if (check && SIMPLE_COMMAND.test(check)) tools.push(`Bash(${check})`, `Bash(${check}:*)`);
@@ -30,6 +31,7 @@ export function claudeArgs(opts: { checkCommand?: string | null; resumeSessionId
     "-p",
     FIXED_PROMPT,
     ...(opts.resumeSessionId ? ["--resume", opts.resumeSessionId] : []),
+    ...modelFlags(opts.model, opts.effort),
     "--output-format",
     "stream-json",
     "--verbose",
@@ -38,6 +40,15 @@ export function claudeArgs(opts: { checkCommand?: string | null; resumeSessionId
     "--allowedTools",
     ...tools,
   ];
+}
+
+/**
+ * `--model` and `--effort` (code.claude.com/docs/en/model-config). Only names that
+ * pass isModelName reach the command line; anything else is dropped, so the CLI's
+ * default is used. null = no flag.
+ */
+export function modelFlags(model: string | null | undefined, effort: Effort | null | undefined): string[] {
+  return [...(model && isModelName(model) ? ["--model", model] : []), ...(effort && isEffort(effort) ? ["--effort", effort] : [])];
 }
 
 /** Variables that mark "running inside another Claude Code session". A seat is its own session. */
@@ -51,6 +62,8 @@ const PARENT_SESSION_VARS = ["CLAUDECODE", "CLAUDE_CODE_ENTRYPOINT", "CLAUDE_COD
 export function spawnClaude(cmd: SeatCommand, args: string[], cwd: string, opts: { stdin?: boolean } = {}): ChildProcess {
   const env = freshEnv();
   for (const key of Object.keys(env)) if (PARENT_SESSION_VARS.includes(key.toUpperCase())) delete env[key];
+  // CLAUDE_CODE_EFFORT_LEVEL outranks --effort, so when Roundtable picks one it is dropped from the child's environment.
+  if (args.includes("--effort")) for (const key of Object.keys(env)) if (key.toUpperCase() === "CLAUDE_CODE_EFFORT_LEVEL") delete env[key];
   return spawnProgram(cmd.file, [...cmd.prefixArgs, ...args], { cwd, env, stdio: [opts.stdin ? "pipe" : "ignore", "pipe", "pipe"] });
 }
 
@@ -62,13 +75,14 @@ export function spawnClaude(cmd: SeatCommand, args: string[], cwd: string, opts:
  * settings files, no slash commands: that also cuts the request from about
  * 80K tokens of context to under 1K (measured with Claude Code 2.1.345).
  */
-export function chairArgs(prompt: string, model: string): string[] {
-  if (!/^[\w.[\]-]{1,60}$/.test(model)) throw new Error(`Not a model name: ${model}`);
+export function chairArgs(prompt: string, model: string, effort: Effort | null = null): string[] {
+  if (!isModelName(model)) throw new Error(`Not a model name: ${model}`);
   return [
     "-p",
     prompt,
     "--model",
     model,
+    ...(effort && isEffort(effort) ? ["--effort", effort] : []),
     "--output-format",
     "json",
     "--tools",

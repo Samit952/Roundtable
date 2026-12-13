@@ -83,7 +83,15 @@ describe("ClaudeStreamParser on recorded output", () => {
   });
 
   it("reads the result and the For the team block", () => {
-    expect(parser.result).toEqual({ ok: true, subtype: "success", text: expect.stringContaining("## For the team"), denied: [] });
+    expect(parser.result).toEqual({
+      ok: true,
+      subtype: "success",
+      text: expect.stringContaining("## For the team"),
+      denied: [],
+      usage: { input: null, output: null, cached: null, reasoning: null, costUsd: 0.005959630000000001 },
+      turns: 5,
+      durationMs: 6067,
+    });
     const result = events.at(-1);
     expect(result).toMatchObject({ kind: "result", ok: true, turns: 5, durationMs: 6067, denied: [] });
     expect(extractForTheTeam(parser.result?.text ?? "")).toBe(

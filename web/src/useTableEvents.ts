@@ -18,6 +18,7 @@ export const keys = {
   notify: ["notify"] as const,
   power: ["power"] as const,
   health: ["health"] as const,
+  routingStats: ["routingStats"] as const,
   runEvents: (runId: number) => ["runEvents", runId] as const,
   runs: (taskId: number) => ["runs", taskId] as const,
   checks: (taskId: number) => ["checks", taskId] as const,

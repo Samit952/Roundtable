@@ -10,7 +10,7 @@ import type { ApprovePlanResponse, ChatReply, ChatResponse, PlanInfo, ServerEven
 import { createApp } from "../app.js";
 import { openDb } from "../db/index.js";
 import { createPlan, getPlan } from "../db/plans.js";
-import { createTable, updateTable } from "../db/tables.js";
+import { createTable, getTable, updateTable } from "../db/tables.js";
 import { createTask, getTask, listTasks } from "../db/tasks.js";
 import { EventBus } from "../events.js";
 import { RunManager } from "../runs/manager.js";
@@ -115,6 +115,8 @@ const footerPlan = {
       details: "Add a link to the Instagram profile in the site footer. Open it in a new tab.",
       seat: "claude",
       why_this_seat: "It's a website code change",
+      kind: "ui",
+      difficulty: "easy",
       acceptance: ["The footer shows an Instagram link", "It opens in a new tab"],
       depends_on: [],
     },
@@ -200,8 +202,8 @@ describe("the Chair plans a goal", { timeout: 30_000 }, () => {
         result: JSON.stringify({
           summary: "Two steps",
           tasks: [
-            { key: "a", title: "First step", details: "", seat: "claude", why_this_seat: "", acceptance: [], depends_on: [] },
-            { key: "b", title: "Second step", details: "", seat: "claude", why_this_seat: "", acceptance: [], depends_on: ["a"] },
+            { key: "a", title: "First step", details: "", seat: "claude", why_this_seat: "", acceptance: [], depends_on: [], kind: "ui", difficulty: "easy" },
+            { key: "b", title: "Second step", details: "", seat: "claude", why_this_seat: "", acceptance: [], depends_on: ["a"], kind: "ui", difficulty: "easy" },
           ],
         }),
       },
@@ -322,11 +324,12 @@ describe("the chat bar and one-line tasks", { timeout: 30_000 }, () => {
     expect(approved.json.tasks[0]).toMatchObject({ id: one.id, title: "Write captions for tonight's reel", seat: "agy", chairFills: false, acceptance: ["Three options"] });
   });
 
-  it("refuses to plan when the Antigravity CLI is the Chair (until Step 6)", async () => {
-    updateTable(db, tableId, { chairSeat: "agy" });
-    const res = await call<{ error: string }>("POST", "/chat", { tableId, text: "Plan something" });
+  it("reads an old Antigravity Chair as Claude Code (the Antigravity CLI takes no request on stdin)", async () => {
+    // The API no longer accepts agy as the Chair, and migration 010 moves it; an old row still reads safely.
+    db.prepare("UPDATE tables SET chair_seat = 'agy' WHERE id = ?").run(tableId);
+    expect(getTable(db, tableId)?.chairSeat).toBe("claude");
+    const res = await call<{ error: string }>("PATCH", `/tables/${tableId}`, { chairSeat: "agy" });
     expect(res.status).toBe(400);
-    expect(res.json.error).toMatch(/can't be the Chair yet/);
     updateTable(db, tableId, { chairSeat: "claude" });
   });
 

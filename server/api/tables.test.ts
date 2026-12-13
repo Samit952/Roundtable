@@ -137,10 +137,13 @@ describe("tables API", () => {
     const { json } = await call<TablesResponse>("GET", "/tables");
     const table = json.tables[0] as TableInfo;
     const seats = table.seats.map((s) => (s.seat === "agy" ? { ...s, role: "Reels" } : s));
-    const ok = await call<TableInfo>("PATCH", `/tables/${table.id}`, { chairSeat: "agy", seats });
+    const ok = await call<TableInfo>("PATCH", `/tables/${table.id}`, { chairSeat: "codex", seats });
     expect(ok.status).toBe(200);
-    expect(ok.json.chairSeat).toBe("agy");
+    expect(ok.json.chairSeat).toBe("codex");
     expect(ok.json.seats.find((s) => s.seat === "agy")?.role).toBe("Reels");
+    // The Antigravity CLI takes no request on stdin, so it can't be the Chair.
+    const agy = await call<{ error: string }>("PATCH", `/tables/${table.id}`, { chairSeat: "agy" });
+    expect(agy.status).toBe(400);
 
     const off = seats.map((s) => (s.seat === "claude" ? { ...s, enabled: false } : s));
     const bad = await call<{ error: string }>("PATCH", `/tables/${table.id}`, { chairSeat: "claude", seats: off });
