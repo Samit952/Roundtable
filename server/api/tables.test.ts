@@ -26,7 +26,7 @@ async function call<T>(method: string, url: string, body?: unknown): Promise<{ s
   return { status: res.status, json: (await res.json()) as T };
 }
 
-// Paths with spaces, like OneDrive\Desktop\Claude For Fun\...
+// Paths with spaces, like OneDrive\Desktop\My Projects\...
 const root = mkdtempSync(path.join(tmpdir(), "rt tables test "));
 afterAll(() => {
   db.close();
