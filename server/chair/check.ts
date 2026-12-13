@@ -22,7 +22,7 @@ import { findCodex } from "../seats/codex.js";
 import { redactSecrets } from "../secrets.js";
 import { installIfNeeded, runShell } from "./check-command.js";
 import { fileOwners } from "../runs/context.js";
-import { extractWaitingOnFiles, type FileWait } from "../runs/task-files.js";
+import { extractWaitingOnFiles, roundOf, type FileWait } from "../runs/task-files.js";
 import { checkPrompt, type CheckRequest, type Retry } from "./prompts.js";
 import { seatChairCall, type ChairCall } from "./runner.js";
 import { CHAIR_SEAT_IDS } from "../../shared/models.js";
@@ -89,7 +89,7 @@ export function prBody(task: TaskInfo, check: CheckInfo | null, note: string | n
   const lines = ["## Task", "", task.details.trim() || task.title, "", "## Done when", ""];
   if (task.acceptance.length > 0) for (const c of task.acceptance) lines.push(`- [x] ${c}`);
   else lines.push("- The task above is done and nothing else is broken.");
-  lines.push("", `## Check (round ${check?.round ?? task.round} of ${maxRounds})`, "");
+  lines.push("", `## Check (${roundOf(check?.round ?? task.round, maxRounds)})`, "");
   if (check?.command) lines.push(`- Check command \`${check.command}\`: ${check.commandPassed ? "passed" : "failed"}`);
   else lines.push("- No check command is set for this project.");
   if (check?.checker === "chair" && check.pass) lines.push("- The Chair checked the work against the list above: passed.");
@@ -536,7 +536,7 @@ export class CheckLoop {
 
     const round = run.round;
     const worktree = run.worktreePath ?? taskWorktree(this.db, taskId).path;
-    say(`Checking round ${round} of ${table.maxRounds}.`);
+    say(`Checking ${roundOf(round, table.maxRounds)}.`);
 
     // 1. The project's own check command (no AI usage).
     let command: { line: string; passed: boolean; output: string } | null = null;
@@ -620,7 +620,7 @@ export class CheckLoop {
     }
     if (round >= table.maxRounds) {
       moveTaskIf(this.db, taskId, "checking", "needs_you");
-      say(`That was round ${round} of ${table.maxRounds}, so it stops here and waits for you, with the Chair's notes.`);
+      say(`That was ${roundOf(round, table.maxRounds)}, so it stops here and waits for you, with the Chair's notes.`);
       return;
     }
     say(`Sending the feedback back to ${seatLabel(run.seat)} for round ${round + 1}.`);
