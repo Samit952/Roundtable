@@ -282,7 +282,7 @@ Design notes: limits and alert levels are per seat for the whole app (`seat_limi
 **Windows gotchas to handle from the start**
 - `claude`, `agy`, `npm`, `gh` are often `.cmd` or `.ps1` shims. PowerShell may refuse `.ps1` (that's the "running scripts is disabled" error). Find the real path with `where.exe <name>`, prefer the `.exe` or `.cmd`, and spawn `.cmd` files through `cmd.exe /d /s /c` (Node refuses to spawn `.cmd` directly without a shell since 2024).
 - **Never put the task text on the command line.** Windows command lines have length and quoting limits. The prompt is always the same short line: `Read .roundtable/TASK.md and .roundtable/CONTEXT.md, then do the task.` The real content lives in those files. The Chair, which has no tools and so can't read a file, gets its whole request on stdin instead; its command line is fixed flags only (no `--json-schema` or `--system-prompt` text, which a `.cmd` shim couldn't pass).
-- Paths with spaces (`OneDrive\Desktop\Claude For Fun\...`): always quote, and test with such a path.
+- Paths with spaces (`OneDrive\Desktop\My Projects\...`): always quote, and test with such a path.
 - Kill a run's whole process tree with `taskkill /pid <pid> /T /F`.
 - npm 12 blocks package install scripts unless `allowScripts` in package.json allows them. `better-sqlite3` 13 ships prebuilt binaries (win32-x64 included), so its `node-gyp rebuild` fallback is denied there on purpose (no Visual Studio Build Tools needed). esbuild's postinstall is allowed.
 
@@ -358,11 +358,11 @@ In a **normal** PowerShell window (not "Run as administrator"):
 5. Antigravity CLI: install it from antigravity.google/docs/cli (the docs give the Windows command), then run `agy` once and sign in with your Google account (the one with Google AI Pro). Then `agy models` should list models.
 6. You don't need Gemini CLI. Google moved Google AI Pro to the Antigravity CLI. To remove it: `npm.cmd uninstall -g @google/gemini-cli`.
 7. ntfy on your phone (App Store / Play Store). We'll subscribe to the topic in Step 11.
-8. The repo is at `C:\Users\myaka\OneDrive\Desktop\Claude For Fun\Roundtable`. That's fine because Roundtable keeps its heavy stuff (database, worktrees) in `%LOCALAPPDATA%\Roundtable`, outside OneDrive. If `npm install` ever gets slow or throws "EPERM / file locked" errors, pause OneDrive syncing while installing, or move the repo to `C:\Users\myaka\code\Roundtable`.
+8. The repo can live in a OneDrive folder. That's fine because Roundtable keeps its heavy stuff (database, worktrees) in `%LOCALAPPDATA%\Roundtable`, outside OneDrive. If `npm install` ever gets slow or throws "EPERM / file locked" errors, pause OneDrive syncing while installing, or move the repo to a folder outside OneDrive, like `C:\Users\you\code\Roundtable`.
 
 Then open Claude Code in the folder:
 ```
-cd "C:\Users\myaka\OneDrive\Desktop\Claude For Fun\Roundtable"
+cd "C:\path\to\Roundtable"
 claude
 ```
 

@@ -16,7 +16,7 @@ Guidance for Claude Code (and other AI assistants) working in this repo.
 - Build **one step of PLAN.md Part B at a time**. Don't start the next step unless asked. If a step is too big, say so and split it.
 - When you learn something that answers a question in PLAN.md Part D, or a fact in A5 turns out wrong, update PLAN.md in the same change.
 - The user is on Windows PowerShell, where `.ps1` shims are blocked. Use `npm.cmd`, `claude.cmd`, `gh`, `agy.cmd` (or the `.exe`), `codex.cmd` in commands you give them.
-- Paths can contain spaces (`OneDrive\Desktop\Claude For Fun\...`). Always quote paths.
+- Paths can contain spaces (`OneDrive\Desktop\My Projects\...`). Always quote paths.
 - For any UI, styling, layout or visual work, use the **Hallmark** design skill (nutlope/hallmark). If it isn't installed: `npx skills add nutlope/hallmark -g`.
 - Keep replies plain and short. Say what changed and how to test it.
 
