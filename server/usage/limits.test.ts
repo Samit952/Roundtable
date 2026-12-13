@@ -190,6 +190,16 @@ describe("alerts", () => {
     limits.setOut("codex", null, undefined, true, NOW);
     expect(limits.alerts(NOW)).toEqual([]);
   });
+
+  it("running out again after It's back alerts again, even with the same return time", () => {
+    const pushed: UsageAlert[] = [];
+    limits.onAlert((a) => pushed.push(a));
+    limits.setOut("claude", later(1), "x", true, NOW);
+    limits.setOut("claude", null, undefined, true, NOW);
+    limits.setOut("claude", later(1), "x", true, NOW);
+    expect(limits.alerts(NOW).map((a) => [a.seat, a.level])).toEqual([["claude", 100]]);
+    expect(pushed.map((a) => a.seat)).toEqual(["claude", "claude"]);
+  });
 });
 
 describe("usage settings", () => {
