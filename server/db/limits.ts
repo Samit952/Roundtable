@@ -132,7 +132,10 @@ export function dismissAlert(db: Database, id: number): boolean {
   return db.prepare("UPDATE alerts_sent SET dismissed = 1 WHERE id = ? AND dismissed = 0").run(id).changes > 0;
 }
 
-/** Hides a seat's "out of usage" alerts once it is back. */
+/**
+ * Clears a seat's "out of usage" alerts once it is back. They are deleted, not
+ * dismissed, so running out again with the same return time alerts again.
+ */
 export function dismissOutAlerts(db: Database, seat: SeatId): number {
-  return db.prepare("UPDATE alerts_sent SET dismissed = 1 WHERE seat = ? AND period = 'out' AND dismissed = 0").run(seat).changes;
+  return db.prepare("DELETE FROM alerts_sent WHERE seat = ? AND period = 'out'").run(seat).changes;
 }
