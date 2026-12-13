@@ -11,7 +11,7 @@ Give Claude Code, Codex and Antigravity one project. Roundtable splits the work,
 ![Node 22+](https://img.shields.io/badge/node-22%2B-339933)
 ![Runs locally](https://img.shields.io/badge/runs-100%25%20on%20your%20PC-success)
 
-[Quick start](#quick-start) · [How it works](#how-it-works) · [Features](#what-you-get) · [Demo mode](#try-it-without-spending-any-usage) · [FAQ](#faq)
+[Quick start](#quick-start) · [How it works](#how-it-works) · [Features](#what-you-get) · [Demo mode](#try-it-without-spending-any-usage) · [Phone alerts](#get-notifications-on-your-phone) · [FAQ](#faq)
 
 </div>
 
@@ -83,7 +83,7 @@ A few words you'll see everywhere:
 - ⚡ **Real teamwork, not taking turns.** Several AIs work at once in separate copies of your project. If two tasks need the same file, the second one waits for the first to be merged instead of causing a conflict.
 - 💸 **Saves your usage.** Each task gets the cheapest AI, model and effort level that should still pass the check. If a check fails, it steps up the effort, then the model.
 - 📊 **Usage meters and alerts.** See how much of each AI's 5-hour and weekly limit is gone. Get a heads-up at 75% and 90%, and choose what happens when one runs out: wait, move the task to another AI, or ask you.
-- 📱 **Phone notifications** through the free ntfy app: a task is ready to merge, needs you, failed, or an AI is running low.
+- 📱 **Phone notifications** through the free ntfy app: a task is ready to merge, needs you, failed, or an AI is running low. [Set it up in 2 minutes](#get-notifications-on-your-phone).
 - 🐙 **GitHub built in.** Every finished task is a pull request. Label a GitHub issue `roundtable` and it becomes a task, and the issue closes itself when the work is merged.
 - 😴 **Sleep-proof.** Close the laptop mid-task, or restart Roundtable. Work picks up where it left off.
 - 🧠 **Learns what works.** Every checked run is saved (which AI, which model, how hard the task was, pass or fail), and the next task is routed using it. You can download it as data, too: see [docs/ROUTING-DATA.md](docs/ROUTING-DATA.md).
@@ -207,13 +207,65 @@ It stays on your computer, in `%LOCALAPPDATA%\Roundtable`. The only things that 
 
 ---
 
+## Get notifications on your phone
+
+Roundtable can buzz your phone when something needs you, so you don't have to sit and watch the screen. It uses [ntfy](https://ntfy.sh), a free notification app. No account, no sign-up.
+
+**On your phone**
+
+1. Install **ntfy**: [Google Play](https://play.google.com/store/apps/details?id=io.heckel.ntfy), [F-Droid](https://f-droid.org/packages/io.heckel.ntfy/) or the [App Store](https://apps.apple.com/us/app/ntfy/id1625396347).
+
+**In Roundtable**
+
+2. Open a project, then click the **gear icon** in the top bar and scroll down to **Phone notifications**.
+3. You'll see a QR code and your own private topic name (it starts with `roundtable-`). Roundtable made it for you the first time you opened this.
+4. Subscribe to it on your phone, either way works:
+   - Scan the QR code with your phone's camera, or
+   - In the ntfy app, tap **+**, then paste the topic (use **Copy topic** in Roundtable and send it to yourself) and tap **Subscribe**.
+5. Back in Roundtable, press **Send test**. Your phone should buzz with "Roundtable test" within a few seconds.
+6. Flip the **Phone notifications** switch **on**. It starts off, so nothing is sent until you say so.
+7. Under **Push me when**, untick anything you don't want. All of these start on:
+
+| Push | When it's sent |
+|---|---|
+| A PR is ready for review | A task passed its check. Tap the push to open the PR on GitHub. |
+| A task needs you | The Chair wants you to decide what's next. |
+| A task failed | An AI stopped and couldn't finish. |
+| Every task in a plan is done | The whole plan you approved is finished. |
+| A usage alert | An AI crossed one of your usage alert levels (75% and 90% by default). |
+| A seat is out of usage | An AI hit its limit. |
+
+One setup covers every project you connect.
+
+<details>
+<summary><b>The test didn't arrive</b></summary>
+
+- Check that the topic in the ntfy app matches the one in Roundtable exactly.
+- Make sure ntfy is allowed to send notifications in your phone's settings, and isn't being put to sleep by battery saver.
+- If Roundtable shows a red "The last push didn't go out" message, your PC couldn't reach the ntfy server. Check your internet or firewall.
+</details>
+
+<details>
+<summary><b>Is it private?</b></summary>
+
+Anyone who knows your topic name can read your pushes, so don't share it or post a screenshot of it. The name is long and random, so nobody will guess it. If it ever leaks, press **New topic** in Roundtable and subscribe to the new one on your phone. Pushes only hold the task title, the project name and a short note, never your code.
+</details>
+
+<details>
+<summary><b>Can I use my own ntfy server?</b></summary>
+
+Yes. Put its address in the **ntfy server** box (for example `https://ntfy.example.com`), press **Save**, and subscribe to the topic on that server in the app. Leave it as `https://ntfy.sh` if you don't run one.
+</details>
+
+---
+
 ## Handy settings
 
 Open them with the gear icon in the top bar.
 
 - **Models and usage:** choose *Save usage*, *Balanced* or *Best quality*, or pin a model and effort for any AI.
 - **Usage:** alert levels and what happens when an AI runs out.
-- **Phone notifications:** scan the QR code with the ntfy app.
+- **Phone notifications:** see [Get notifications on your phone](#get-notifications-on-your-phone).
 - **GitHub Issues:** turn on sync. Add a `seat:claude`, `seat:codex` or `seat:agy` label to pick which AI takes the issue.
 - **Keep awake while working:** stops the PC from sleeping while AIs are busy.
 
