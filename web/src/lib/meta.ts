@@ -1,4 +1,4 @@
-// Seat colours and task-state icons for the table screen (from prototype/src/lib/meta.ts).
+// Seat colours and task-state icons for the table screen.
 import { CheckCircle2, CircleDashed, CircleDot, GitPullRequestArrow, Hand, Hourglass, ScanSearch, XCircle, type LucideIcon } from "lucide-react";
 import { STATE_LABELS, seatLabel, type AnySeatId, type SeatId, type TaskState } from "../../../shared/types.ts";
 
@@ -10,7 +10,7 @@ export const seatMention: Record<SeatId, string> = {
   codex: "@codex",
 };
 
-/** The left column's group order (A6, as in the prototype): what needs you first. */
+/** The left column's group order (A6): what needs you first. */
 export const stateOrder: TaskState[] = ["needs_you", "working", "checking", "review", "failed", "waiting_for_limit", "todo", "done"];
 
 export type Tone = "neutral" | "attention" | "danger" | "good" | "live";

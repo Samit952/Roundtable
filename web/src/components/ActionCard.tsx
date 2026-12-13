@@ -1,5 +1,5 @@
 // The card above the graph that asks for the one thing a task needs from you
-// (prototype/src/components/ActionCard.tsx): the check loop's approval, the merge,
+// the check loop's approval, the merge,
 // a retry or a start. Backed by the real API.
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState, type ReactNode } from "react";

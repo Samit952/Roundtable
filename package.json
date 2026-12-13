@@ -16,8 +16,7 @@
     "typecheck": "tsc -p tsconfig.json --noEmit && tsc -p web/tsconfig.json --noEmit",
     "lint": "eslint .",
     "test": "vitest run",
-    "check": "npm run typecheck && npm run lint && npm run test",
-    "prototype": "npm --prefix prototype run dev"
+    "check": "npm run typecheck && npm run lint && npm run test"
   },
   "repository": {
     "type": "git",

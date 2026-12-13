@@ -1,7 +1,6 @@
 // Models, effort and routing in table settings (A8 "routing"): which model and
 // effort the Chair and each seat use, how the router trades usage for quality,
-// and what it has learned so far. Built from the existing settings rows and
-// selects (the Hallmark skill wasn't available when this was written).
+// and what it has learned so far. Built from the existing settings rows and selects.
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import type { ReactNode } from "react";
 import { ChevronDown, Download } from "lucide-react";

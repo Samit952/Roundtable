@@ -1,5 +1,4 @@
-// The chat bar under the workflow, with the Chair's thread above it (A6, A8), in the
-// prototype's look (prototype/src/components/ChatBar.tsx). A message goes to the Chair,
+// The chat bar under the workflow, with the Chair's thread above it (A6, A8), A message goes to the Chair,
 // who answers with a plan to approve. "@claude …", "@agy …" or "@codex …"
 // skips planning: a quick task for that seat.
 import { useMutation, useQueryClient } from "@tanstack/react-query";

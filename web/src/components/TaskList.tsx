@@ -1,5 +1,4 @@
-// Left column (A6): tasks grouped by state, in the prototype's look
-// (prototype/src/components/TaskList.tsx), backed by the real task list.
+// Left column (A6): tasks grouped by state, backed by the real task list.
 import { useMemo, useRef, useState, type KeyboardEvent } from "react";
 import { ChevronRight, GitPullRequest, Plus, Sparkles } from "lucide-react";
 import type { TableInfo, TaskInfo } from "../../../shared/types.ts";

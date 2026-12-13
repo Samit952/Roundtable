@@ -1,4 +1,4 @@
-/* The table screen in the prototype's look: motion, dialogs and the workflow graph. Tokens in tokens.css. */
+/* The table screen: motion, dialogs and the workflow graph. Tokens in tokens.css. */
 .tabular { font-variant-numeric: tabular-nums; }
 .scroll-quiet { scrollbar-width: thin; scrollbar-color: var(--line-strong) transparent; }
 

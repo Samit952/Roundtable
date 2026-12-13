@@ -1,4 +1,4 @@
-// The table screen's top bar (prototype/src/components/TopBar.tsx): table menu, branch,
+// The table screen's top bar: table menu, branch,
 // open pull requests, live status, shortcuts, theme and settings.
 import { useEffect, useRef, useState } from "react";
 import { useQuery } from "@tanstack/react-query";

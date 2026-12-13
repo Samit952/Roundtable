@@ -1,8 +1,4 @@
-/* Hallmark · shape: app screen · genre: modern-minimal · theme: custom (by request: the Claude Duet prototype in prototype/, "Quiet studio") · seed roundtable-prototype-restyle·2026-12-12·r0
- * nav: top bar with the table menu, branch, open PRs, live status, shortcuts, theme and settings · signature: the selected task's workflow (Chair, seat, check loop, you, pull request, merge) with the one card that asks for your call · states: loading, empty, error, full
- * axes: dark/inter-sans/neutral with seat accents · posture: restrained · contrast: pass · v2.0.0 */
-/* Hallmark · pre-emit critique: P4 H4 E4 S4 R4 V4 · weakest: R, three columns on a 1280 laptop; the side columns cap at 290 and 310px and fold into bottom tabs under 1024px */
-/* waive 63: the prototype's design (the user's chosen target) uses a status dot for the live connection and the running log, and "mode · role" lines on seat cards; CLAUDE.md says not to change its design without being asked */
+/* Global styles: Tailwind, fonts and the theme tokens. */
 @import "tailwindcss";
 @import "@fontsource-variable/inter";
 @import "@fontsource-variable/jetbrains-mono";

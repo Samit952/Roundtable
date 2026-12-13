@@ -1,5 +1,4 @@
-// New task, keyboard shortcuts and table settings (prototype/src/components/Dialogs.tsx),
-// backed by the real API.
+// New task, keyboard shortcuts and table settings, backed by the real API.
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { useState, type ReactNode } from "react";
 import { CHAIR_SEATS, SEAT_INFO, type ChairSeat, type Checker, type LimitRule, type TableInfo, type TaskInfo, type UpdateTableRequest } from "../../../shared/types.ts";

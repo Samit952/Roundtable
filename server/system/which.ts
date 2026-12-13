@@ -1,4 +1,4 @@
-// Windows-safe binary lookup and spawning (PLAN.md A15 "Windows gotchas").
+// Windows-safe binary lookup and spawning (A15 "Windows gotchas").
 //
 // - Find binaries with `where.exe`, prefer .exe then .cmd/.bat, never .ps1 or
 //   the extensionless npm shim (PowerShell may block .ps1; the shim is for sh).

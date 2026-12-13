@@ -1,5 +1,5 @@
-/* Roundtable tokens ("Quiet studio", from prototype/src/index.css). Every colour and font lives here.
- * Dark is the default (PLAN.md A6); [data-theme="light"] on <html> switches. The older names
+/* Roundtable tokens ("Quiet studio"). Every colour and font lives here.
+ * Dark is the default (A6); [data-theme="light"] on <html> switches. The older names
  * (--color-paper, --color-ink, ...) are kept as aliases so the welcome page and the drawer's forms follow too. */
 :root {
   color-scheme: dark;

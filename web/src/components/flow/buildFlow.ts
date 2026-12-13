@@ -1,5 +1,5 @@
 // Turns one task (or a Chair plan) into nodes and edges for React Flow
-// (prototype/src/components/flow/buildFlow.ts), from the real task, its checks and its last run.
+// from the real task, its checks and its last run.
 // Layout is fixed and simple on purpose: left to right on desktop, top to bottom on a phone.
 import type { CSSProperties } from "react";
 import { MarkerType, Position, type Edge, type Node } from "@xyflow/react";
