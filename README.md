@@ -15,11 +15,8 @@ Give Claude Code, Codex and Antigravity one project. Roundtable splits the work,
 
 </div>
 
-<!--
-  DEMO GIF GOES HERE. A 20 to 30 second clip does more for stars than anything else in this file.
-  Record it in demo mode (npm.cmd start -- --demo), save it as docs/demo.gif, then replace this comment with:
-  <p align="center"><img src="docs/demo.gif" alt="Roundtable: the Chair plans, three AIs work at once, each task lands as a pull request" width="900"></p>
--->
+<p align="center"><a href="docs/trailer.mp4"><img src="docs/trailer.gif" alt="Roundtable trailer: the Chair plans the work, three AIs build it at the same time, and each task lands as a pull request" width="900"></a></p>
+<p align="center"><a href="docs/trailer.mp4">Watch it in full quality (MP4)</a></p>
 
 ---
 
