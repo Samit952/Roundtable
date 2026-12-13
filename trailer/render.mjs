@@ -1,6 +1,6 @@
 // Renders the trailer frame by frame in a headless browser and encodes it with ffmpeg.
 //
-//   npm.cmd run render                  -> ../docs/trailer.mp4 and ../docs/trailer.gif
+//   npm.cmd run render                  -> ../docs/trailer.mp4 (with sound) and ../docs/trailer.webp
 //   npm.cmd run preview                 -> serves the page so you can watch it in your browser
 //   npm.cmd run stills                  -> a few PNG frames in stills/
 //   node render.mjs --from 10 --to 20   -> render only part of it (still writes the MP4)
@@ -11,6 +11,8 @@ import { createServer } from "node:http";
 import { readFile, mkdir, writeFile, stat } from "node:fs/promises";
 import { existsSync } from "node:fs";
 import { spawn } from "node:child_process";
+import os from "node:os";
+import { makeSoundtrack, toWav } from "./sound.mjs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -26,9 +28,10 @@ const FPS = Number(opt("fps", 30));
 const W = 1920;
 const H = 1080;
 const OUT_MP4 = path.resolve(here, opt("mp4", "../docs/trailer.mp4"));
-const OUT_GIF = path.resolve(here, opt("gif", "../docs/trailer.gif"));
-const GIF_WIDTH = Number(opt("gif-width", 720));
-const GIF_FPS = Number(opt("gif-fps", 10));
+const OUT_WEBP = path.resolve(here, opt("webp", "../docs/trailer.webp"));
+const WEBP_WIDTH = Number(opt("webp-width", 960));
+const WEBP_FPS = Number(opt("webp-fps", 24));
+const WEBP_QUALITY = Number(opt("webp-quality", 55));
 
 // ------------------------------------------------------------ a tiny static server for this folder
 const TYPES = { ".html": "text/html", ".js": "text/javascript", ".mjs": "text/javascript", ".css": "text/css", ".woff2": "font/woff2", ".json": "application/json" };
@@ -123,8 +126,20 @@ if (flag("preview")) {
       const to = Math.min(Number(opt("to", duration)), duration);
       const frames = Math.round((to - from) * FPS);
       await mkdir(path.dirname(OUT_MP4), { recursive: true });
+      // The soundtrack is made in code (sound.mjs) and mixed in while the frames are encoded.
+      const audio = [];
+      if (!flag("no-sound")) {
+        const wav = path.join(os.tmpdir(), "roundtable-trailer-sound.wav");
+        await writeFile(wav, toWav(makeSoundtrack()));
+        audio.push("-ss", String(from), "-i", wav);
+      }
       const enc = ffmpeg(
-        ["-y", "-f", "image2pipe", "-framerate", String(FPS), "-c:v", "png", "-i", "-", "-c:v", "libx264", "-preset", "slow", "-crf", "18", "-pix_fmt", "yuv420p", "-movflags", "+faststart", OUT_MP4],
+        [
+          "-y", "-f", "image2pipe", "-framerate", String(FPS), "-c:v", "png", "-i", "-", ...audio,
+          "-map", "0:v", ...(audio.length ? ["-map", "1:a", "-c:a", "aac", "-b:a", "160k", "-shortest"] : []),
+          // crf 23 keeps the file under GitHub's 10 MB limit for videos played in a README.
+          "-c:v", "libx264", "-preset", "slow", "-crf", "23", "-pix_fmt", "yuv420p", "-movflags", "+faststart", OUT_MP4,
+        ],
         { input: true },
       );
       const started = Date.now();
@@ -137,11 +152,12 @@ if (flag("preview")) {
       await enc.done;
       console.log(`\n${OUT_MP4}  ${((await stat(OUT_MP4)).size / 1e6).toFixed(1)} MB`);
 
-      if (!flag("no-gif")) {
-        const filter = `fps=${GIF_FPS},scale=${GIF_WIDTH}:-1:flags=lanczos,split[a][b];[a]palettegen=max_colors=64:stats_mode=diff[p];[b][p]paletteuse=dither=none:diff_mode=rectangle`;
-        const gif = ffmpeg(["-y", "-i", OUT_MP4, "-vf", filter, "-loop", "0", OUT_GIF]);
-        await gif.done;
-        console.log(`${OUT_GIF}  ${((await stat(OUT_GIF)).size / 1e6).toFixed(1)} MB`);
+      if (!flag("no-webp")) {
+        // An animated WebP for the README: silent, but smooth, and smaller and sharper than a GIF.
+        const vf = `fps=${WEBP_FPS},scale=${WEBP_WIDTH}:-1:flags=lanczos`;
+        const webp = ffmpeg(["-y", "-i", OUT_MP4, "-vf", vf, "-an", "-c:v", "libwebp_anim", "-lossless", "0", "-q:v", String(WEBP_QUALITY), "-compression_level", "4", "-loop", "0", OUT_WEBP]);
+        await webp.done;
+        console.log(`${OUT_WEBP}  ${((await stat(OUT_WEBP)).size / 1e6).toFixed(1)} MB`);
       }
     }
   } finally {
