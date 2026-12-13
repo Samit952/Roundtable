@@ -463,7 +463,9 @@ describe("RunManager with the Codex CLI", () => {
     });
     const wt = path.join(dataDir, "worktrees", String(tableId), `task-${task.id}`);
     const seen = JSON.parse(readFileSync(path.join(wt, ".roundtable", "seen.json"), "utf8")) as { args: string[] };
-    expect(seen.args).toEqual(["exec", "--json", "--sandbox", "workspace-write", FIXED_PROMPT]);
+    // Roundtable picked the model and effort for the run; they go before the prompt.
+    expect(seen.args).toEqual(["exec", "--json", "--sandbox", "workspace-write", "-m", "gpt-6.2-sol", "-c", "model_reasoning_effort=low", FIXED_PROMPT]);
+    expect(db.prepare("SELECT model, effort FROM runs WHERE id = ?").get(run.id)).toEqual({ model: "gpt-6.2-sol", effort: "low" });
     expect(git(repo, "log", "-1", "--format=%s", getTask(db, task.id)?.branch ?? "")).toBe("rt(codex): Add a codex line");
     expect(events(run.id).map((e) => e.kind)).toEqual(expect.arrayContaining(["session", "tool", "tool_result", "text", "result", "note"]));
   });

@@ -6,15 +6,14 @@ import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useRef, useState, type RefObject } from "react";
 import { ChevronDown, Crown, SendHorizontal } from "lucide-react";
 import { parseChat } from "../../../shared/chat.ts";
-import { PLAN_MODELS, type ChatMessage, type PlanInfo, type PlanModel, type SeatId, type TableInfo } from "../../../shared/types.ts";
+import { CHAIR_SEAT_IDS, SEAT_MODELS } from "../../../shared/models.ts";
+import { type ChatMessage, type PlanInfo, type SeatId, type TableInfo } from "../../../shared/types.ts";
 import { api } from "../api.ts";
 import { useCancelPlan, useChat, useSendChat } from "../chairMutations.ts";
 import { cx, errorText, seatColor } from "../lib/meta.ts";
 import { navigate, planUrl, tableUrl } from "../router.ts";
 import { keys } from "../useTableEvents.ts";
 import { Kbd } from "./ui.tsx";
-
-const MODEL_NAMES: Record<PlanModel, string> = { haiku: "Haiku", sonnet: "Sonnet", opus: "Opus" };
 
 const PLAN_STATUS: Record<PlanInfo["status"], string> = {
   planning: "Planning",
@@ -41,13 +40,15 @@ export function ChatBar({ table, inputRef }: { table: TableInfo | undefined; inp
   return <ChatBarReady table={table} inputRef={inputRef} />;
 }
 
+/** The Chair's planning model, from its seat's catalog (a typed-in name shows as itself). */
 function ModelPicker({ table }: { table: TableInfo }) {
   const qc = useQueryClient();
   const save = useMutation({
-    mutationFn: (planModel: PlanModel) => api.updateTable(table.id, { planModel }),
+    mutationFn: (planModel: string) => api.updateTable(table.id, { planModel }),
     onSuccess: (saved) => qc.setQueryData(keys.table(table.id), saved),
   });
-  const value = (PLAN_MODELS as readonly string[]).includes(table.planModel) ? table.planModel : "haiku";
+  const models = SEAT_MODELS[table.chairSeat].models;
+  const value = table.planModel;
   return (
     <label className="flex shrink-0 items-center gap-1 text-xs text-ink-3">
       <span className="hidden sm:inline">Plans with</span>
@@ -56,12 +57,13 @@ function ModelPicker({ table }: { table: TableInfo }) {
           aria-label="Planning model"
           value={value}
           disabled={save.isPending}
-          onChange={(e) => save.mutate(e.target.value as PlanModel)}
+          onChange={(e) => save.mutate(e.target.value)}
           className="h-7 appearance-none rounded border border-line bg-raised pr-6 pl-2 text-xs text-ink-2"
         >
-          {PLAN_MODELS.map((m) => (
-            <option key={m} value={m}>
-              {MODEL_NAMES[m]}
+          {!models.some((m) => m.id === value) && <option value={value}>{value}</option>}
+          {models.map((m) => (
+            <option key={m.id} value={m.id} title={m.note}>
+              {m.label}
             </option>
           ))}
         </select>
@@ -137,7 +139,7 @@ function ChatBarReady({ table, inputRef }: { table: TableInfo; inputRef: RefObje
           <span className="shrink-0 font-medium text-ink-2">Chair thread</span>
           {!threadOpen && <span className="truncate">{planning.length > 0 ? "Planning…" : last ? last.text : "Tell the Chair what you want done"}</span>}
         </button>
-        {table.chairSeat === "claude" && <ModelPicker table={table} />}
+        {(CHAIR_SEAT_IDS as readonly SeatId[]).includes(table.chairSeat) && <ModelPicker table={table} />}
       </div>
 
       {threadOpen && (

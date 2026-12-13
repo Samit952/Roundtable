@@ -18,12 +18,16 @@ import { RunError, type RunManager } from "../runs/manager.js";
 import type { Starter } from "../runs/starter.js";
 import { clip } from "../seats/claude-stream.js";
 import { findClaude } from "../seats/claude.js";
+import { findCodex } from "../seats/codex.js";
 import { redactSecrets } from "../secrets.js";
 import { installIfNeeded, runShell } from "./check-command.js";
 import { fileOwners } from "../runs/context.js";
 import { extractWaitingOnFiles, type FileWait } from "../runs/task-files.js";
 import { checkPrompt, type CheckRequest, type Retry } from "./prompts.js";
-import { claudeChairCall, type ChairCall } from "./runner.js";
+import { seatChairCall, type ChairCall } from "./runner.js";
+import { CHAIR_SEAT_IDS } from "../../shared/models.js";
+import { recordOutcome } from "../db/outcomes.js";
+import { checkEffortFor } from "../routing/router.js";
 import { readCheckAnswer, type CheckVerdict, type Checked } from "./schemas.js";
 
 export type CheckLoopOptions = {
@@ -114,7 +118,7 @@ export class CheckLoop {
     private readonly runs: RunManager,
     private readonly opts: CheckLoopOptions,
   ) {
-    this.call = opts.call ?? claudeChairCall(findClaude);
+    this.call = opts.call ?? seatChairCall({ claude: findClaude, codex: findCodex });
     this.gh = opts.gh === undefined ? realGh() : opts.gh;
   }
 
@@ -159,6 +163,8 @@ export class CheckLoop {
     const runId = task.runId;
     const latest = listChecks(this.db, taskId)[0] ?? null;
     if (latest && latest.pass === null) setVerdict(this.db, latest.id, { checker: "me", pass: true, problems: [], feedback: null });
+    // Your verdict on the run, for learning which seat and model work (run_outcomes).
+    if (runId !== null) recordOutcome(this.db, runId, "user_approved");
     const check = latest ? getCheck(this.db, latest.id) : null;
     const abort = new AbortController();
     const done = this.publish(task, table, runId, check, "needs_you");
@@ -212,6 +218,7 @@ export class CheckLoop {
     }
     const round = Math.max(1, task.round) + 1;
     createCheck(this.db, { taskId, runId: task.runId, round: Math.max(1, task.round), checker: "me", source: "user", pass: false, feedback: redactSecrets(full) });
+    if (task.runId !== null) recordOutcome(this.db, task.runId, "user_rejected");
     this.db.prepare(`UPDATE tasks SET round = ?, updated_at = ${NOW} WHERE id = ?`).run(round, taskId);
     const started = isAutomaticSeat(task.seat) ? this.runs.start(taskId, undefined, { resume: true, round }) : this.starter.start(taskId);
     return started.task;
@@ -552,7 +559,7 @@ export class CheckLoop {
     }
 
     let checker = task.checker ?? table.checker;
-    if (checker === "chair" && table.chairSeat !== "claude") {
+    if (checker === "chair" && !(CHAIR_SEAT_IDS as readonly string[]).includes(table.chairSeat)) {
       say(`The ${SEAT_INFO[table.chairSeat].name} can't check work yet, so you are the Checker for this one.`);
       checker = "me";
     }
@@ -594,6 +601,7 @@ export class CheckLoop {
       problems.push(`The check command \`${command.line}\` failed.`);
     }
     setVerdict(this.db, check.id, { pass, problems, feedback: v.feedback_for_seat || null });
+    recordOutcome(this.db, runId, pass ? "pass" : "fail_check", { commandPassed: command ? command.passed : null, problems: problems.length });
 
     // 3. Pass: push and open the PR.
     if (pass) {
@@ -617,7 +625,8 @@ export class CheckLoop {
     }
     say(`Sending the feedback back to ${seatLabel(run.seat)} for round ${round + 1}.`);
     try {
-      this.runs.start(taskId, undefined, { resume: true, round: round + 1 });
+      // escalate: the parts Roundtable picks go one step up (more effort, then a stronger model).
+      this.runs.start(taskId, undefined, { resume: true, round: round + 1, escalate: true });
     } catch (err) {
       moveTaskIf(this.db, taskId, "checking", "needs_you");
       this.log(taskId, runId, { kind: "error", text: `Couldn't start round ${round + 1}: ${err instanceof Error ? err.message : String(err)}` });
@@ -627,7 +636,16 @@ export class CheckLoop {
   /** Asks the Chair for a verdict; an answer that doesn't fit gets one more try (like planning). */
   private async askChair(table: TableInfo, req: CheckRequest, signal: AbortSignal): Promise<Checked<CheckVerdict>> {
     const ask = (input: string) =>
-      this.call({ input, model: table.checkModel, cwd: path.join(this.opts.dataDir, "chair", String(table.id)), timeoutMs: this.opts.timeoutMs ?? 180_000, signal });
+      this.call({
+        input,
+        seat: table.chairSeat === "codex" ? "codex" : "claude",
+        model: table.checkModel,
+        // Hard tasks get a closer look when the table leaves the check effort to Roundtable.
+        effort: checkEffortFor(req.task.difficulty, table.checkEffort),
+        cwd: path.join(this.opts.dataDir, "chair", String(table.id)),
+        timeoutMs: this.opts.timeoutMs ?? 180_000,
+        signal,
+      });
     const first = await ask(checkPrompt(req));
     if (!first.ok) return first;
     const read = readCheckAnswer(first.text);

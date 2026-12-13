@@ -70,8 +70,8 @@ describe("AgyStreamParser on recorded output", () => {
 describe("AgyStreamParser edge cases", () => {
   it("reports an ERROR result as not ok, with the error text", () => {
     const { parser, events } = parseAll(line({ event: "result", result: { conversation_id: "c1", status: "ERROR", response: "", error: "unknown model", num_turns: 0 } }));
-    expect(parser.result).toEqual({ ok: false, subtype: "error", text: "unknown model", denied: [] });
-    expect(events).toEqual([{ kind: "result", ok: false, subtype: "error", text: "unknown model", turns: 0, durationMs: null, denied: [] }]);
+    expect(parser.result).toMatchObject({ ok: false, subtype: "error", text: "unknown model", denied: [], turns: 0 });
+    expect(events).toEqual([{ kind: "result", ok: false, subtype: "error", text: "unknown model", turns: 0, durationMs: null, usage: null, denied: [] }]);
     expect(parser.sessionId).toBe("c1");
   });
 

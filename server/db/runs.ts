@@ -1,6 +1,7 @@
 // Queries for runs, their log events, and shared notes.
 import type { Database } from "better-sqlite3";
-import { RETIRED_SEAT_IDS, SEAT_IDS, STARTABLE_SEATS, type AnySeatId, type ChangedFile, type NoteInfo, type RunEvent, type RunEventData, type RunInfo, type RunStatus, type SeatId } from "../../shared/types.js";
+import { isEffort, type Effort } from "../../shared/models.js";
+import { RETIRED_SEAT_IDS, SEAT_IDS, STARTABLE_SEATS, type AnySeatId, type ChangedFile, type NoteInfo, type RunEvent, type RunEventData, type RunInfo, type RunStatus, type SeatId, type TokenUsage } from "../../shared/types.js";
 import type { NoteLine } from "../runs/task-files.js";
 
 type RunRow = {
@@ -18,9 +19,25 @@ type RunRow = {
   files: string;
   error: string | null;
   note: string | null;
+  model: string | null;
+  effort: string | null;
+  route_why: string | null;
+  usage: string | null;
   started_at: string;
   ended_at: string | null;
 };
+
+function parseUsage(json: string | null): TokenUsage | null {
+  if (!json) return null;
+  try {
+    const v = JSON.parse(json) as Partial<TokenUsage> | null;
+    if (!v || typeof v !== "object") return null;
+    const n = (x: unknown) => (typeof x === "number" && Number.isFinite(x) ? x : null);
+    return { input: n(v.input), output: n(v.output), cached: n(v.cached), reasoning: n(v.reasoning), costUsd: n(v.costUsd) };
+  } catch {
+    return null;
+  }
+}
 
 /** Run columns plus the note it left. */
 const SELECT_RUN = "SELECT r.*, (SELECT n.text FROM notes n WHERE n.run_id = r.id ORDER BY n.id DESC LIMIT 1) AS note FROM runs r";
@@ -59,6 +76,10 @@ function toRun(r: RunRow): RunInfo {
     exitCode: r.exit_code,
     summary: r.summary,
     branch: r.branch,
+    model: r.model ?? null,
+    effort: isEffort(r.effort) ? r.effort : null,
+    routeWhy: r.route_why ?? null,
+    tokens: parseUsage(r.usage ?? null),
     files: parseFiles(r.files),
     error: r.error,
     note: r.note,
@@ -67,10 +88,13 @@ function toRun(r: RunRow): RunInfo {
   };
 }
 
-export function createRun(db: Database, r: { taskId: number; seat: SeatId; round: number; resumedAfter?: "restart" | "wake" | null }): RunInfo {
+export function createRun(
+  db: Database,
+  r: { taskId: number; seat: SeatId; round: number; resumedAfter?: "restart" | "wake" | null; model?: string | null; effort?: Effort | null; routeWhy?: string | null },
+): RunInfo {
   const res = db
-    .prepare("INSERT INTO runs (task_id, seat, round, resumed_after) VALUES (?, ?, ?, ?)")
-    .run(r.taskId, r.seat, r.round, r.resumedAfter ?? null);
+    .prepare("INSERT INTO runs (task_id, seat, round, resumed_after, model, effort, route_why) VALUES (?, ?, ?, ?, ?, ?, ?)")
+    .run(r.taskId, r.seat, r.round, r.resumedAfter ?? null, r.model ?? null, r.effort ?? null, r.routeWhy ?? null);
   const run = getRun(db, Number(res.lastInsertRowid));
   if (!run) throw new Error("Run vanished right after insert");
   return run;
@@ -105,6 +129,27 @@ export function runBaseSha(db: Database, id: number): string | null {
 /** What the run changed, worked out once it has ended. */
 export function setRunChanges(db: Database, id: number, c: { headSha: string | null; files: ChangedFile[] }): void {
   db.prepare("UPDATE runs SET head_sha = ?, files = ? WHERE id = ?").run(c.headSha, JSON.stringify(c.files), id);
+}
+
+/** What the run used and did, as its seat reported it, saved once it has ended. */
+export function setRunStats(
+  db: Database,
+  id: number,
+  s: { usage?: TokenUsage | null; turns?: number | null; durationMs?: number | null; linesAdded?: number | null; linesRemoved?: number | null },
+): void {
+  db.prepare("UPDATE runs SET usage = COALESCE(?, usage), turns = COALESCE(?, turns), duration_ms = COALESCE(?, duration_ms), lines_added = COALESCE(?, lines_added), lines_removed = COALESCE(?, lines_removed) WHERE id = ?").run(
+    s.usage ? JSON.stringify(s.usage) : null,
+    s.turns ?? null,
+    s.durationMs ?? null,
+    s.linesAdded ?? null,
+    s.linesRemoved ?? null,
+    id,
+  );
+}
+
+/** Changes the model a run is using (a model the CLI didn't know was dropped, and it ran with the default). */
+export function setRunModel(db: Database, id: number, m: { model: string | null; effort: Effort | null; routeWhy: string | null }): void {
+  db.prepare("UPDATE runs SET model = ?, effort = ?, route_why = ? WHERE id = ?").run(m.model, m.effort, m.routeWhy, id);
 }
 
 /** Ends a run. Only a run that is still running changes, so a late close can't overwrite a stop. */

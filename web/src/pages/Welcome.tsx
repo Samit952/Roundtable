@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useId, useRef, useState, type CSSProperties, type FormEvent } from "react";
+import { CHAIR_DEFAULTS, modelLabel } from "../../../shared/models.ts";
 import { CHAIR_SEATS, SEAT_INFO, type ChairSeat, type CheckId, type ConnectResponse, type SeatConfig, type TableInfo } from "../../../shared/types.ts";
 import { api, ApiError } from "../api.ts";
 import { Checklist, type ChecksState } from "../components/Checklist.tsx";
@@ -252,7 +253,7 @@ function ChairStep({ chair, setChair, checks, seats }: { chair: ChairSeat; setCh
             <input type="radio" name="chair" value={id} checked={chair === id} disabled={missing || off} onChange={() => setChair(id)} />
             <span className="choice__name">{SEAT_INFO[id].name}</span>
             <span className="choice__note">
-              {missing ? "Not installed on this computer" : off ? "Turned off below" : id === "claude" ? "The default. Plans with Haiku, checks with Sonnet" : "Plans and checks through the Antigravity CLI"}
+              {missing ? "Not installed on this computer" : off ? "Turned off below" : `Recommended. Plans with ${modelLabel(id, CHAIR_DEFAULTS[id].plan)}, checks with ${modelLabel(id, CHAIR_DEFAULTS[id].check)}`}
             </span>
           </label>
         );
@@ -436,7 +437,7 @@ export function Welcome() {
               <span className="step__num" aria-hidden="true">03</span>
               <h2 id="step-chair">Pick your Chair</h2>
             </div>
-            <p className="step__note">The Chair splits goals into tasks, hands them out, and checks the work.</p>
+            <p className="step__note">The Chair splits goals into tasks and checks the work. Roundtable picks each task's seat by cost and past results, so the Chair doesn't favor itself. Claude and Codex are both recommended; you can change models in Settings.</p>
             <ChairStep chair={chairSeat} setChair={setChair} checks={checks} seats={seats} />
           </section>
 

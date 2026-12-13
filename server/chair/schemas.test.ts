@@ -93,6 +93,9 @@ const table: TableInfo = {
   maxRounds: 3,
   planModel: "haiku",
   checkModel: "sonnet",
+  planEffort: null,
+  checkEffort: null,
+  routingMode: "balanced",
   checkCommand: null,
   installFirst: true,
   checker: "chair",
@@ -102,9 +105,9 @@ const table: TableInfo = {
   issuesError: null,
   createdAt: "",
   seats: [
-    { seat: "claude", role: "Website code", enabled: true },
-    { seat: "agy", role: "Research, captions", enabled: true },
-    { seat: "codex", role: "Odd jobs", enabled: false },
+    { seat: "claude", role: "Website code", enabled: true, model: "auto", effort: "auto" },
+    { seat: "agy", role: "Research, captions", enabled: true, model: "auto", effort: "auto" },
+    { seat: "codex", role: "Odd jobs", enabled: false, model: "auto", effort: "auto" },
   ],
 };
 
@@ -130,6 +133,10 @@ function taskInfo(id: number, extra: Partial<TaskInfo> = {}): TaskInfo {
     issueUrl: null,
     runId: null,
     running: false,
+    kind: null,
+    difficulty: null,
+    model: null,
+    effort: null,
     createdAt: "",
     updatedAt: "",
     ...extra,
@@ -155,7 +162,9 @@ describe("the Chair's request", () => {
     expect(p).toContain("# The goal\nAdd an Instagram link to the footer");
     expect(p).toMatch(/"claude" \(Claude Code\)\. Role: Website code\. Good at: .*Usage: 5-hour 34% used, resets 2026-12-10T15:00:00.000Z, weekly 95% used; 2 runs today\. FULL/);
     expect(p).toMatch(/"agy" \(Antigravity CLI\)\. Role: Research, captions\. .*Usage: limits not reported; 0 runs today\.$/m);
-    expect(p).toContain("# How to pick a seat");
+    expect(p).toContain("# Kind, difficulty and seat");
+    expect(p).toContain("don't favor any");
+    expect(p).not.toContain("You sit in this seat");
     expect(p).toContain('Turned off, never assign: "codex"');
     expect(p).toContain("#3 [Working, Claude Code] Fix the header");
     expect(p).not.toContain("#4 [Done");
@@ -208,7 +217,7 @@ describe("which queued tasks start", () => {
 });
 
 describe("seats the Chair may pick", () => {
-  const t = { seats: [{ seat: "claude", role: "", enabled: true }, { seat: "agy", role: "", enabled: true }, { seat: "codex", role: "", enabled: false }] } as TableInfo;
+  const t = { seats: [{ seat: "claude", role: "", enabled: true, model: "auto", effort: "auto" }, { seat: "agy", role: "", enabled: true, model: "auto", effort: "auto" }, { seat: "codex", role: "", enabled: false, model: "auto", effort: "auto" }] } as TableInfo;
   it("leaves out seats that are off or full, unless every seat is full", () => {
     expect(assignableSeats(t, [])).toEqual(["claude", "agy"]);
     expect(assignableSeats(t, ["claude"])).toEqual(["agy"]);

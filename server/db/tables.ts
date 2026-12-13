@@ -1,6 +1,7 @@
 // Queries for tables (connected projects) and their seats.
 import type { Database } from "better-sqlite3";
-import { CHAIR_SEATS, LIMIT_RULES, SEAT_IDS, SEAT_INFO, type ChairSeat, type Checker, type LimitRule, type PlanModel, type SeatConfig, type SeatId, type TableInfo } from "../../shared/types.js";
+import { CHAIR_DEFAULTS, isEffort, isRoutingMode, type Effort, type RoutingMode } from "../../shared/models.js";
+import { CHAIR_SEATS, LIMIT_RULES, SEAT_IDS, SEAT_INFO, type ChairSeat, type Checker, type LimitRule, type SeatConfig, type SeatConfigPatch, type SeatId, type TableInfo } from "../../shared/types.js";
 import type { RepoInfo } from "../git/repo.js";
 
 type TableRow = {
@@ -13,6 +14,9 @@ type TableRow = {
   max_rounds: number;
   plan_model: string;
   check_model: string;
+  plan_effort: string | null;
+  check_effort: string | null;
+  routing_mode: string;
   check_command: string | null;
   install_first: number;
   checker: string;
@@ -22,7 +26,7 @@ type TableRow = {
   issues_error: string | null;
   created_at: string;
 };
-type SeatRow = { seat: string; role: string; enabled: number };
+type SeatRow = { seat: string; role: string; enabled: number; model: string | null; effort: string | null };
 
 /** A saved limit rule, or null when the text isn't one. */
 export function asLimitRule(s: string | null): LimitRule | null {
@@ -34,11 +38,11 @@ function isChair(s: string): s is ChairSeat {
 }
 
 function seatsFor(db: Database, tableId: number): SeatConfig[] {
-  const rows = db.prepare("SELECT seat, role, enabled FROM seats WHERE table_id = ?").all(tableId) as SeatRow[];
+  const rows = db.prepare("SELECT seat, role, enabled, model, effort FROM seats WHERE table_id = ?").all(tableId) as SeatRow[];
   // Always in A5 order.
   return SEAT_IDS.flatMap((id) => {
     const r = rows.find((row) => row.seat === id);
-    return r ? [{ seat: id, role: r.role, enabled: r.enabled === 1 }] : [];
+    return r ? [{ seat: id, role: r.role, enabled: r.enabled === 1, model: r.model || "auto", effort: r.effort || "auto" }] : [];
   });
 }
 
@@ -53,6 +57,9 @@ function toInfo(db: Database, row: TableRow): TableInfo {
     maxRounds: row.max_rounds,
     planModel: row.plan_model,
     checkModel: row.check_model,
+    planEffort: isEffort(row.plan_effort) ? row.plan_effort : null,
+    checkEffort: isEffort(row.check_effort) ? row.check_effort : null,
+    routingMode: isRoutingMode(row.routing_mode) ? row.routing_mode : "balanced",
     checkCommand: row.check_command?.trim() ? row.check_command.trim() : null,
     installFirst: row.install_first === 1,
     checker: row.checker === "me" ? "me" : "chair",
@@ -112,9 +119,12 @@ export function updateTable(
   id: number,
   patch: {
     chairSeat?: ChairSeat | undefined;
-    seats?: SeatConfig[] | undefined;
-    planModel?: PlanModel | undefined;
-    checkModel?: PlanModel | undefined;
+    seats?: (SeatConfig | SeatConfigPatch)[] | undefined;
+    planModel?: string | undefined;
+    checkModel?: string | undefined;
+    planEffort?: Effort | null | undefined;
+    checkEffort?: Effort | null | undefined;
+    routingMode?: RoutingMode | undefined;
     checkCommand?: string | null | undefined;
     installFirst?: boolean | undefined;
     checker?: Checker | undefined;
@@ -124,11 +134,22 @@ export function updateTable(
     issuesSync?: boolean | undefined;
   },
 ): TableInfo | null {
-  if (!getTable(db, id)) return null;
+  const before = getTable(db, id);
+  if (!before) return null;
   db.transaction(() => {
-    if (patch.chairSeat) db.prepare("UPDATE tables SET chair_seat = ? WHERE id = ?").run(patch.chairSeat, id);
+    if (patch.chairSeat) {
+      db.prepare("UPDATE tables SET chair_seat = ? WHERE id = ?").run(patch.chairSeat, id);
+      // A new Chair seat can't use the old one's models: start from its defaults.
+      if (patch.chairSeat !== before.chairSeat) {
+        const d = CHAIR_DEFAULTS[patch.chairSeat];
+        db.prepare("UPDATE tables SET plan_model = ?, check_model = ? WHERE id = ?").run(d.plan, d.check, id);
+      }
+    }
     if (patch.planModel) db.prepare("UPDATE tables SET plan_model = ? WHERE id = ?").run(patch.planModel, id);
     if (patch.checkModel) db.prepare("UPDATE tables SET check_model = ? WHERE id = ?").run(patch.checkModel, id);
+    if (patch.planEffort !== undefined) db.prepare("UPDATE tables SET plan_effort = ? WHERE id = ?").run(patch.planEffort, id);
+    if (patch.checkEffort !== undefined) db.prepare("UPDATE tables SET check_effort = ? WHERE id = ?").run(patch.checkEffort, id);
+    if (patch.routingMode) db.prepare("UPDATE tables SET routing_mode = ? WHERE id = ?").run(patch.routingMode, id);
     if (patch.checkCommand !== undefined) db.prepare("UPDATE tables SET check_command = ? WHERE id = ?").run(patch.checkCommand?.trim() || null, id);
     if (patch.installFirst !== undefined) db.prepare("UPDATE tables SET install_first = ? WHERE id = ?").run(patch.installFirst ? 1 : 0, id);
     if (patch.checker) db.prepare("UPDATE tables SET checker = ? WHERE id = ?").run(patch.checker, id);
@@ -140,8 +161,8 @@ export function updateTable(
     }
     if (patch.maxRounds !== undefined) db.prepare("UPDATE tables SET max_rounds = ? WHERE id = ?").run(patch.maxRounds, id);
     if (patch.seats) {
-      const upd = db.prepare("UPDATE seats SET role = ?, enabled = ? WHERE table_id = ? AND seat = ?");
-      for (const s of patch.seats) upd.run(s.role, s.enabled ? 1 : 0, id, s.seat satisfies SeatId);
+      const upd = db.prepare("UPDATE seats SET role = ?, enabled = ?, model = COALESCE(?, model), effort = COALESCE(?, effort) WHERE table_id = ? AND seat = ?");
+      for (const s of patch.seats) upd.run(s.role, s.enabled ? 1 : 0, s.model ?? null, s.effort ?? null, id, s.seat satisfies SeatId);
     }
   })();
   return getTable(db, id);

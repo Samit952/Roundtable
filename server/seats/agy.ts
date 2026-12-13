@@ -1,6 +1,7 @@
 // The Antigravity CLI automatic seat (A5): starts the user's own, unmodified
 // `agy` program in headless mode. Roundtable never touches its login (A14 rule 2).
 import type { ChildProcess } from "node:child_process";
+import { agySlug, isEffort, isModelName, type Effort } from "../../shared/models.js";
 import { FIXED_PROMPT } from "../runs/task-files.js";
 import { freshEnv, spawnProgram, which } from "../system/which.js";
 import type { SeatCommand } from "./claude.js";
@@ -49,11 +50,12 @@ export function agySettings(checkCommand?: string | null): string {
   return `${JSON.stringify({ agentMode: "accept-edits", toolPermission: "request-review", permissions: agyPermissions(checkCommand) }, null, 2)}\n`;
 }
 
-export function agyArgs(opts: { resumeConversationId?: string | null; skipPermissions?: boolean } = {}): string[] {
+export function agyArgs(opts: { resumeConversationId?: string | null; skipPermissions?: boolean; model?: string | null; effort?: Effort | null } = {}): string[] {
   return [
     "-p",
     FIXED_PROMPT,
     ...(opts.resumeConversationId ? ["--conversation", opts.resumeConversationId] : []),
+    ...agyModelFlags(opts.model, opts.effort),
     "--output-format",
     "stream-json",
     "--mode",
@@ -63,6 +65,16 @@ export function agyArgs(opts: { resumeConversationId?: string | null; skipPermis
     // Only with the table's opt-in (A14 rule 5).
     ...(opts.skipPermissions ? ["--dangerously-skip-permissions"] : []),
   ];
+}
+
+/**
+ * `--model <slug>` (antigravity.google/docs/cli/headless): the effort is part of
+ * the slug, "gemini-4-neon-high". A model the catalog doesn't know goes as typed.
+ * No model = no flag (agy's default), even with an effort, since agy has no separate effort flag.
+ */
+export function agyModelFlags(model: string | null | undefined, effort: Effort | null | undefined): string[] {
+  if (!model || !isModelName(model)) return [];
+  return ["--model", agySlug(model, effort && isEffort(effort) ? effort : null)];
 }
 
 /** Starts agy in the worktree. stdin is closed: headless mode takes its prompt from -p. */
