@@ -1,6 +1,7 @@
 // Renders the trailer frame by frame in a headless browser and encodes it with ffmpeg.
 //
-//   npm.cmd run render                  -> ../docs/trailer.mp4 (with sound) and ../docs/trailer.webp
+//   npm.cmd run render                  -> ../docs/trailer.mp4, with music, effects and the voiceover
+//   (python trailer/preview.py then makes ../docs/trailer.webp, the short loop in the README)
 //   npm.cmd run preview                 -> serves the page so you can watch it in your browser
 //   npm.cmd run stills                  -> a few PNG frames in stills/
 //   node render.mjs --from 10 --to 20   -> render only part of it (still writes the MP4)
@@ -28,10 +29,6 @@ const FPS = Number(opt("fps", 30));
 const W = 1920;
 const H = 1080;
 const OUT_MP4 = path.resolve(here, opt("mp4", "../docs/trailer.mp4"));
-const OUT_WEBP = path.resolve(here, opt("webp", "../docs/trailer.webp"));
-const WEBP_WIDTH = Number(opt("webp-width", 960));
-const WEBP_FPS = Number(opt("webp-fps", 24));
-const WEBP_QUALITY = Number(opt("webp-quality", 55));
 
 // ------------------------------------------------------------ a tiny static server for this folder
 const TYPES = { ".html": "text/html", ".js": "text/javascript", ".mjs": "text/javascript", ".css": "text/css", ".woff2": "font/woff2", ".json": "application/json" };
@@ -130,7 +127,7 @@ if (flag("preview")) {
       const audio = [];
       if (!flag("no-sound")) {
         const wav = path.join(os.tmpdir(), "roundtable-trailer-sound.wav");
-        await writeFile(wav, toWav(makeSoundtrack()));
+        await writeFile(wav, toWav(flag("no-voice") ? makeSoundtrack(null) : makeSoundtrack()));
         audio.push("-ss", String(from), "-i", wav);
       }
       const enc = ffmpeg(
@@ -152,13 +149,6 @@ if (flag("preview")) {
       await enc.done;
       console.log(`\n${OUT_MP4}  ${((await stat(OUT_MP4)).size / 1e6).toFixed(1)} MB`);
 
-      if (!flag("no-webp")) {
-        // An animated WebP for the README: silent, but smooth, and smaller and sharper than a GIF.
-        const vf = `fps=${WEBP_FPS},scale=${WEBP_WIDTH}:-1:flags=lanczos`;
-        const webp = ffmpeg(["-y", "-i", OUT_MP4, "-vf", vf, "-an", "-c:v", "libwebp_anim", "-lossless", "0", "-q:v", String(WEBP_QUALITY), "-compression_level", "4", "-loop", "0", OUT_WEBP]);
-        await webp.done;
-        console.log(`${OUT_WEBP}  ${((await stat(OUT_WEBP)).size / 1e6).toFixed(1)} MB`);
-      }
     }
   } finally {
     await browser.close();
