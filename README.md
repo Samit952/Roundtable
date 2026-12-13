@@ -1,130 +1,257 @@
+<div align="center">
+
 # Roundtable
 
-Roundtable puts several AI coding agents at one table and has them work on the same project together.
+### Your AI coding tools, working together as one team.
 
-Each AI gets a **seat** with a **role**: Claude Code for the website, the Antigravity CLI for writing and research, the Codex CLI for tests and fixes. You ask for something in plain words, and the **Chair** (a manager AI you pick) splits it into tasks, hands each one to the seat that fits it best and has room left in its usage, then checks the work before it reaches you. Every finished task comes back as a pull request you merge, from your desk or from the GitHub app on your phone.
+Give Claude Code, Codex and Antigravity one project. Roundtable splits the work, hands each task to the right AI, checks the result, and sends you a pull request to merge.
 
-It runs on your own computer, with your own logins. Nothing is hosted.
+[![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
+![Windows](https://img.shields.io/badge/platform-Windows-0078D6)
+![Node 22+](https://img.shields.io/badge/node-22%2B-339933)
+![Runs locally](https://img.shields.io/badge/runs-100%25%20on%20your%20PC-success)
 
-![The table screen: tasks on the left, the workflow and chat in the middle, seats and usage on the right](docs/screenshot.png)
+[Quick start](#quick-start) · [How it works](#how-it-works) · [Features](#what-you-get) · [Demo mode](#try-it-without-spending-any-usage) · [FAQ](#faq)
 
-*(No screenshot yet? Run `npm.cmd start -- --demo` and take one: see [Demo mode](#demo-mode).)*
+</div>
+
+<!--
+  DEMO GIF GOES HERE. A 20 to 30 second clip does more for stars than anything else in this file.
+  Record it in demo mode (npm.cmd start -- --demo), save it as docs/demo.gif, then replace this comment with:
+  <p align="center"><img src="docs/demo.gif" alt="Roundtable: the Chair plans, three AIs work at once, each task lands as a pull request" width="900"></p>
+-->
+
+---
+
+## The problem
+
+If you use more than one AI for coding, your day probably looks like this:
+
+- Copy a task into Claude Code. Wait.
+- Copy the next one into Codex. Wait.
+- Hit a usage limit. Switch tools. Explain the whole project again.
+- Forget which AI changed which file, and clean up when two of them edit the same thing.
+
+You end up being the manager, the messenger and the tester for a bunch of AIs that can't see each other.
+
+## The fix
+
+Roundtable puts all of them at **one table**. You type what you want in plain words, like *"Add a contact page and fix the broken RSS feed."* Then:
+
+1. A manager AI called **the Chair** turns it into small tasks.
+2. Each task goes to the AI that fits it best **and** still has usage left.
+3. The AIs work **at the same time**, each in its own copy of your project, so they never step on each other.
+4. When one finishes, the Chair **checks the work** (and runs your tests). If it's not right, it goes back with notes.
+5. Good work shows up as a **pull request**. You merge it, even from the GitHub app on your phone.
+
+It all runs on your own computer, with the AI logins you already have. Nothing is hosted, and there's no account to make.
+
+---
+
+## How it works
+
+```mermaid
+flowchart LR
+    You["🧑 You<br/>'Add a contact page<br/>and fix the RSS feed'"] --> Chair["🪑 The Chair<br/>plans the tasks"]
+    Chair --> C["Claude Code<br/>website code"]
+    Chair --> X["Codex CLI<br/>tests and fixes"]
+    Chair --> A["Antigravity CLI<br/>writing and research"]
+    C --> Check{"✅ Chair checks<br/>+ your tests"}
+    X --> Check
+    A --> Check
+    Check -- "not yet" --> Chair
+    Check -- "passes" --> PR["📬 Pull request<br/>you merge"]
+```
+
+A few words you'll see everywhere:
+
+| Word | What it means |
+|---|---|
+| **Table** | One project you connect (a folder with git, and optionally its GitHub repo). |
+| **Seat** | One AI at the table, with a job. Example: Claude Code, job "website code". |
+| **Chair** | The AI that plans and reviews. You pick which one. |
+| **Task** | One small piece of work for one seat. |
+| **Check** | The Chair's review of a finished task, plus your project's own test command. |
+| **Notes** | Shared notes every AI reads before it starts and adds to when it's done, so they know what the others did. |
+
+---
 
 ## What you get
 
-- **One screen.** Tasks on the left, the live workflow in the middle with the chat bar under it, seats and usage on the right.
-- **A Chair that plans and checks.** Give it a goal and it proposes tasks for you to approve. When a seat finishes, the Chair reviews the change (plus your project's own test command) and sends it back with feedback until it passes, or until you step in.
-- **Spends as little usage as it can.** Each task gets the cheapest seat, model and effort level that should still pass the Chair's check, based on the kind of task, how hard it is, each seat's usage right now and how past runs went. After a failed check it steps up the effort, then the model. You can see and pin the model and effort for every seat, for the Chair and for each task.
-- **Learns what works.** Every checked run is recorded (seat, model, effort, kind of task, result, tokens). The router uses it from the next task on, and you can download it as JSON Lines to keep or to train your own routing model: see [docs/ROUTING-DATA.md](docs/ROUTING-DATA.md).
-- **Shared notes.** Every seat reads the team's notes before it starts and adds to them after, so each one knows what the others did.
-- **Usage meters and alerts.** See how much of each AI's 5-hour and weekly limit is used. Get a heads-up at 75% and 90%, and choose what happens to a seat's tasks when it runs out: wait, move to another seat, or ask you.
-- **Phone notifications** through the free ntfy app: a task is ready to merge, needs you, failed, or a seat is running low.
-- **GitHub Issues sync.** Label an issue `roundtable` and it becomes a task. The issue is updated and closed as the task moves.
-- **Sleep and restarts are safe.** Each task's work is kept in its own folder. If Roundtable or the computer stops mid-task, the run is picked back up where it left off.
+- 🖥️ **One screen for everything.** Tasks on the left, a live map of the work in the middle with a chat bar, and each AI's usage on the right.
+- 🪑 **A Chair that plans and double-checks.** It proposes a plan for you to approve, then reviews every finished task and sends it back with feedback until it passes, or until you step in.
+- ⚡ **Real teamwork, not taking turns.** Several AIs work at once in separate copies of your project. If two tasks need the same file, the second one waits for the first to be merged instead of causing a conflict.
+- 💸 **Saves your usage.** Each task gets the cheapest AI, model and effort level that should still pass the check. If a check fails, it steps up the effort, then the model.
+- 📊 **Usage meters and alerts.** See how much of each AI's 5-hour and weekly limit is gone. Get a heads-up at 75% and 90%, and choose what happens when one runs out: wait, move the task to another AI, or ask you.
+- 📱 **Phone notifications** through the free ntfy app: a task is ready to merge, needs you, failed, or an AI is running low.
+- 🐙 **GitHub built in.** Every finished task is a pull request. Label a GitHub issue `roundtable` and it becomes a task, and the issue closes itself when the work is merged.
+- 😴 **Sleep-proof.** Close the laptop mid-task, or restart Roundtable. Work picks up where it left off.
+- 🧠 **Learns what works.** Every checked run is saved (which AI, which model, how hard the task was, pass or fail), and the next task is routed using it. You can download it as data, too: see [docs/ROUTING-DATA.md](docs/ROUTING-DATA.md).
 
-## Install (about 5 minutes, Windows)
+---
 
-Commands are for **PowerShell**. Use `npm.cmd` rather than `npm`, because PowerShell blocks the `npm.ps1` shim on many machines.
+## Quick start
 
-1. **Install the basics** if you don't have them:
-   - [Node.js](https://nodejs.org) 22 or newer
-   - [Git](https://git-scm.com/download/win)
-   - Optional: the [GitHub CLI](https://cli.github.com) (`gh`), then run `gh auth login` once. Without it Roundtable works on a local folder and skips pull requests and issues.
-2. **Install at least one AI seat** and sign in to it once, the normal way:
-   - Claude Code: install it, then run `claude.cmd` once and sign in.
-   - Antigravity CLI: install it, then run `agy.exe` once and sign in.
-   - Codex CLI: install it, then run `codex.cmd login`.
-3. **Get Roundtable and start it:**
+**You need:** Windows, [Node.js](https://nodejs.org) 22 or newer, [Git](https://git-scm.com/download/win), and **at least one** of the AIs below, signed in once the normal way.
 
-   ```powershell
-   git clone https://github.com/Samit952/Roundtable.git
-   cd Roundtable
-   npm.cmd install
-   npm.cmd start
-   ```
+| AI | How to sign in once |
+|---|---|
+| Claude Code | install it, run `claude.cmd`, sign in |
+| Codex CLI | install it, run `codex.cmd login` |
+| Antigravity CLI | install it, run `agy.exe`, sign in |
 
-   Your browser opens on Roundtable. If it doesn't, open the link the terminal prints. It holds this session's key, so don't share it.
-4. **Connect a table.** Pick a project folder (it must be a git repo) or paste a GitHub address to clone it. Roundtable checks which AIs it can find, then you pick the Chair and set each seat's role. Press **Open the table**.
-5. **Run your first task.** A 30-second tour shows you around the first time. Then type something into the chat bar, like "Add a contact page with an email link", and approve the Chair's plan. You'll see the seats work live, and each finished task lands in Review with its pull request.
+Optional but recommended: the [GitHub CLI](https://cli.github.com), then run `gh auth login` once. That turns on pull requests and issue sync.
 
-Roundtable keeps its database, logs and the AIs' working copies in `%LOCALAPPDATA%\Roundtable`, never inside your project folder. Stop it with Ctrl+C, and run `npm.cmd start` again next time.
+Then, in **PowerShell**:
 
-## The seats
+```powershell
+git clone https://github.com/Samit952/Roundtable.git
+cd Roundtable
+npm.cmd install
+npm.cmd start
+```
 
-| Seat | What Roundtable starts | Good at (default role) |
-|---|---|---|
-| **Claude Code** | The installed `claude` program, headless (`claude -p`), with your own login | Website and app code. A recommended Chair. |
-| **Antigravity CLI** | The installed `agy` program, headless (`agy -p`), with your own Google AI plan | Pages, writing, research, media scripts |
-| **Codex CLI** | The installed `codex` program (`codex exec --json`), with your ChatGPT plan or API key | Second coder: tests, fixes, small features. A recommended Chair. |
+Your browser opens on Roundtable. Pick a project folder (or paste a GitHub link), choose your Chair, and press **Open the table**. Type your first request in the chat bar, approve the plan, and watch it go.
 
-You can turn any seat off and change any role per table. The Chair can be Claude Code or the Codex CLI, and both are recommended. The Antigravity CLI works as a seat but can't be the Chair.
+> **Why `npm.cmd` and not `npm`?** PowerShell blocks the `npm` script on a lot of Windows machines. `npm.cmd` always works.
 
-## Safety
+---
 
-These rules are built in:
+## Try it without spending any usage
 
-1. **Local only.** The server listens on `127.0.0.1`, checks the `Host` header and needs a random session key, so other websites and other computers can't reach it.
-2. **Your logins stay yours.** Roundtable never reads, copies, logs or sends any AI login token. It only starts the official `claude`, `agy` and `codex` programs, unmodified.
-3. **Your main branch is never touched.** Seats work on `rt/...` branches. Roundtable merges a pull request only if you turn on Auto-merge for that table (off by default), and only after a final recheck.
-4. **Separate working copies.** Each AI works in its own git worktree under `%LOCALAPPDATA%\Roundtable`, never in your own folder.
-5. **Limited permissions.** Claude Code and the Antigravity CLI can edit files in their working copy and run only git, npm, node and your check command. The Codex CLI runs in its own sandbox, limited to its working copy with no network.
-6. **No secrets in prompts.** `.env` files and anything that looks like a key are kept out of prompts and notes.
-7. **One account per AI.** Roundtable never switches between accounts to stretch usage limits.
-
-## Demo mode
-
-Want to look around, or take screenshots and record a video, without spending any AI usage?
+Want to look around first? Demo mode opens a pretend project with tasks in every state, fake AIs that "work" on their own, usage bars and alerts. No real AI is started and no usage is spent.
 
 ```powershell
 npm.cmd start -- --demo
 ```
 
-This opens a made-up table, "AI-News-Website", on port 4546 with a **Demo** badge in the top bar. It has tasks in every state, notes, usage bars and an alert. Three tasks start by themselves so you can watch the live log, and anything you ask the Chair gets a quick made-up plan. Nothing real runs: the seats and the Chair are small scripts, and no AI program or `gh` is started.
+It runs on its own port with its own data, starts fresh every time, and never touches your real projects. It's also the easiest way to take screenshots or record a demo.
 
-Demo mode keeps its own folder (`%LOCALAPPDATA%\Roundtable\demo`) and starts fresh every time, so it never touches your real tables. It can run beside a normal Roundtable.
+---
 
-## Settings worth knowing
+## The AIs (seats)
 
-Open them with the gear in the top bar.
+| Seat | What Roundtable runs | Good at |
+|---|---|---|
+| **Claude Code** | The official `claude` program, with your own Claude plan | Website and app code. Great Chair. |
+| **Codex CLI** | The official `codex` program, with your ChatGPT plan or API key | Tests, fixes and small features. Great Chair. |
+| **Antigravity CLI** | The official `agy` program, with your own Google AI plan | Writing, research, pages and media scripts |
 
-- **Models and usage:** how the router trades usage against quality (Save usage, Balanced, Best quality), each seat's model and effort (Auto lets Roundtable pick per task), the Chair's models and effort for planning and checking, what has worked so far, and the routing data download.
-- **Usage:** alert levels, what happens when a seat runs out, and an optional usage bridge that shows Claude Code's usage between runs.
-- **Phone notifications:** scan the QR code with the ntfy app and pick which events you want.
-- **GitHub Issues:** turn sync on per table. Add the label `seat:claude`, `seat:agy` or `seat:codex` to an issue to pick its seat.
-- **Sleep and wake:** "Keep awake while working" keeps the computer awake while seats work. To keep working with the lid closed, set **Control Panel > Power Options > Choose what closing the lid does > Plugged in** to **Do nothing**.
+Turn any seat off, or change its job, per project. The Chair can be Claude Code or the Codex CLI.
 
-Shortcuts: **N** new task, **/** chat, **?** help (where you can also take the tour again).
+---
+
+## Is it safe?
+
+These rules are built in:
+
+1. **Only your computer can open it.** The server only listens on your own machine and needs a secret key, so other websites and other computers can't reach it.
+2. **Your AI logins stay yours.** Roundtable never reads, copies or sends any AI login. It only starts the official AI programs, unchanged.
+3. **Your main branch is never touched.** AIs work on their own branches. Roundtable only merges a pull request if *you* turn on Auto-merge for that project (it's off by default), and only after one more check.
+4. **Separate copies.** Each AI works in its own copy of your project, never in your actual folder.
+5. **Limited permissions.** The AIs can edit files in their copy and run a short list of safe commands. Codex runs in its own sandbox.
+6. **No secrets in prompts.** `.env` files and anything that looks like a key are kept out of what the AIs see.
+7. **One account per AI.** Roundtable never swaps accounts to dodge usage limits.
+
+---
 
 ## FAQ
 
-**Does it cost anything?**
-Roundtable is free. Each AI uses your own plan (Claude Pro or Max, Google AI Pro, ChatGPT) the same way it would if you ran it yourself.
+<details>
+<summary><b>Does it cost anything?</b></summary>
 
-**Is this allowed by the AI companies?**
-Roundtable only starts each official program in its documented headless mode on your own computer, with your own single login. Antigravity's FAQ allows calling its CLI from another tool this way. Roundtable never touches the programs' login files.
+Roundtable is free and open source. Each AI uses your existing plan (Claude Pro or Max, ChatGPT, Google AI Pro) exactly like it would if you ran it yourself.
+</details>
 
-**Do I need all three AIs?**
-No. One seat is enough to start. Seats that aren't installed show as missing and are skipped.
+<details>
+<summary><b>Do I need all three AIs?</b></summary>
 
-**Do I need GitHub?**
-No. With a local folder, finished work waits in Review on its own branch. With GitHub and `gh`, each task gets a pull request, and you can sync issues.
+No. One is enough to start. Any AI that isn't installed just shows up as missing and gets skipped.
+</details>
 
-**My laptop went to sleep in the middle of a task. What now?**
-Nothing. When it wakes, a run that went quiet is stopped and started again from where it was, using the work already in its folder. The same happens if Roundtable itself was closed.
+<details>
+<summary><b>Do I need GitHub?</b></summary>
 
-**Does it work on Mac or Linux?**
-It's built and tested for Windows first. The code is cross-platform and much of it works elsewhere, but Mac and Linux aren't supported yet.
+No. With a plain local folder, finished work waits in Review on its own branch. With GitHub and `gh`, every task becomes a pull request and you can sync issues.
+</details>
 
-**Where does my data go?**
-It stays in `%LOCALAPPDATA%\Roundtable` on your computer. The only things that leave it are what the AI programs themselves send, your pushes to GitHub, and phone notifications if you turn them on.
+<details>
+<summary><b>Is this allowed by the AI companies?</b></summary>
+
+Roundtable only starts each official program in its normal "headless" mode on your own computer, with your one login, the same as running it from a script. It never touches their login files and never switches accounts.
+</details>
+
+<details>
+<summary><b>My laptop went to sleep in the middle of a task. Now what?</b></summary>
+
+Nothing. When it wakes up, Roundtable notices and keeps going from where the work was. The same happens if you close Roundtable and start it again.
+</details>
+
+<details>
+<summary><b>What happens when an AI runs out of usage?</b></summary>
+
+You choose per project: the task waits until that AI is back, moves to another AI with room, or Roundtable asks you. You get an alert either way.
+</details>
+
+<details>
+<summary><b>Does it work on Mac or Linux?</b></summary>
+
+Not officially yet. It's built and tested for Windows first. The code is written to be cross-platform, and Mac and Linux are on the to-do list.
+</details>
+
+<details>
+<summary><b>Where does my data go?</b></summary>
+
+It stays on your computer, in `%LOCALAPPDATA%\Roundtable`. The only things that leave are what the AI programs themselves send, your pushes to GitHub, and phone notifications if you turn them on.
+</details>
+
+---
+
+## Handy settings
+
+Open them with the gear icon in the top bar.
+
+- **Models and usage:** choose *Save usage*, *Balanced* or *Best quality*, or pin a model and effort for any AI.
+- **Usage:** alert levels and what happens when an AI runs out.
+- **Phone notifications:** scan the QR code with the ntfy app.
+- **GitHub Issues:** turn on sync. Add a `seat:claude`, `seat:codex` or `seat:agy` label to pick which AI takes the issue.
+- **Keep awake while working:** stops the PC from sleeping while AIs are busy.
+
+Keyboard shortcuts: **N** new task, **/** chat, **?** help and the tour.
+
+---
+
+## What's next
+
+Ideas on the list, not promises:
+
+- Mac and Linux support
+- `npx roundtable` with no clone needed
+- A guide for adding your own AI as a seat
+- A morning summary push ("3 PRs waiting, Claude at 40%")
+- Opening the Roundtable screen from your phone
+
+Got an idea or found a bug? [Open an issue](https://github.com/Samit952/Roundtable/issues).
+
+---
 
 ## For developers
 
 ```powershell
 npm.cmd install
-npm.cmd run dev      # server and web with hot reload
+npm.cmd run dev      # server and web app with hot reload
 npm.cmd run check    # typecheck, lint and tests
 npm.cmd run build
 ```
 
-The full design and build plan is in [PLAN.md](PLAN.md), and notes for AI assistants working on the code are in [CLAUDE.md](CLAUDE.md).
+The full design and build plan is in [PLAN.md](PLAN.md). Notes for AI assistants working on the code are in [CLAUDE.md](CLAUDE.md). Pull requests are welcome: run `npm.cmd run check` before you open one.
+
+---
+
+<div align="center">
+
+**If Roundtable saves you some copy-pasting, a ⭐ helps other people find it.**
+
+Made by [Samit Myaka](https://github.com/Samit952) · [MIT License](LICENSE)
+
+</div>
