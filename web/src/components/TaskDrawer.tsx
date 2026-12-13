@@ -5,7 +5,24 @@
 import { useMutation } from "@tanstack/react-query";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { ArrowUpRight, Check, X } from "lucide-react";
-import { STATE_LABELS, TASK_TRANSITIONS, type TableInfo, type TaskInfo } from "../../../shared/types.ts";
+import {
+  DIFFICULTIES,
+  EFFORT_LEVELS,
+  EFFORT_NAMES,
+  KIND_NAMES,
+  SEAT_MODELS,
+  TASK_KINDS,
+  findModel,
+  isDifficulty,
+  isEffort,
+  isTaskKind,
+} from "../../../shared/models.ts";
+import {
+  STATE_LABELS,
+  TASK_TRANSITIONS,
+  type TableInfo,
+  type TaskInfo,
+} from "../../../shared/types.ts";
 import { api } from "../api.ts";
 import { cx, errorText, prNumber } from "../lib/meta.ts";
 import { DRAWER_TABS, type DrawerTab } from "../router.ts";
@@ -14,12 +31,34 @@ import { formatTime, queuedText, roundText } from "./bits.tsx";
 import { CheckHistory } from "./Checks.tsx";
 import { RunHistory, useTaskRuns } from "./RunHistory.tsx";
 import { TaskForm, type TaskDraft } from "./TaskForm.tsx";
-import { Button, IconButton, InlineError, LinkButton, SeatBadge, StateBadge } from "./ui.tsx";
+import {
+  Button,
+  IconButton,
+  InlineError,
+  LinkButton,
+  SeatBadge,
+  StateBadge,
+} from "./ui.tsx";
 
-const TAB_LABEL: Record<DrawerTab, string> = { overview: "Overview", log: "Log", changes: "Changes", checks: "Checks" };
+const TAB_LABEL: Record<DrawerTab, string> = {
+  overview: "Overview",
+  log: "Log",
+  changes: "Changes",
+  checks: "Checks",
+};
 
 /** The side sheet: focus moves in when it opens and back when it closes; Escape closes it. */
-export function DrawerShell({ label, head, onClose, children }: { label: string; head: ReactNode; onClose: () => void; children: ReactNode }) {
+export function DrawerShell({
+  label,
+  head,
+  onClose,
+  children,
+}: {
+  label: string;
+  head: ReactNode;
+  onClose: () => void;
+  children: ReactNode;
+}) {
   const ref = useRef<HTMLDivElement>(null);
   // Read during the first render, before anything inside the drawer takes focus.
   const [before] = useState(() => document.activeElement as HTMLElement | null);
@@ -37,7 +76,11 @@ export function DrawerShell({ label, head, onClose, children }: { label: string;
 
   return (
     <>
-      <div className="fixed inset-0 z-40 bg-scrim" onClick={onClose} aria-hidden="true" />
+      <div
+        className="fixed inset-0 z-40 bg-scrim"
+        onClick={onClose}
+        aria-hidden="true"
+      />
       <div
         ref={ref}
         tabIndex={-1}
@@ -68,12 +111,26 @@ type Props = {
   onSelect: (id: number) => void;
 };
 
-export function TaskDrawer({ table, tasks, taskId, tab, onTab, onClose, onSelect }: Props) {
+export function TaskDrawer({
+  table,
+  tasks,
+  taskId,
+  tab,
+  onTab,
+  onClose,
+  onSelect,
+}: Props) {
   const t = tasks.find((x) => x.id === taskId);
   if (!t) {
     return (
-      <DrawerShell label="Task not found" head={<h2 className="text-lg font-semibold">Task not found</h2>} onClose={onClose}>
-        <p className="p-4 text-sm text-ink-3">This task was deleted, maybe in another tab.</p>
+      <DrawerShell
+        label="Task not found"
+        head={<h2 className="text-lg font-semibold">Task not found</h2>}
+        onClose={onClose}
+      >
+        <p className="p-4 text-sm text-ink-3">
+          This task was deleted, maybe in another tab.
+        </p>
       </DrawerShell>
     );
   }
@@ -94,7 +151,11 @@ export function TaskDrawer({ table, tasks, taskId, tab, onTab, onClose, onSelect
         </>
       }
     >
-      <div role="tablist" aria-label="Task details" className="flex gap-1 border-b border-line px-3">
+      <div
+        role="tablist"
+        aria-label="Task details"
+        className="flex gap-1 border-b border-line px-3"
+      >
         {DRAWER_TABS.map((x) => (
           <button
             key={x}
@@ -106,23 +167,56 @@ export function TaskDrawer({ table, tasks, taskId, tab, onTab, onClose, onSelect
             onClick={() => onTab(x)}
             onKeyDown={(e) => {
               const i = DRAWER_TABS.indexOf(tab);
-              const next = e.key === "ArrowRight" ? DRAWER_TABS[(i + 1) % DRAWER_TABS.length] : e.key === "ArrowLeft" ? DRAWER_TABS[(i + DRAWER_TABS.length - 1) % DRAWER_TABS.length] : undefined;
+              const next =
+                e.key === "ArrowRight"
+                  ? DRAWER_TABS[(i + 1) % DRAWER_TABS.length]
+                  : e.key === "ArrowLeft"
+                    ? DRAWER_TABS[
+                        (i + DRAWER_TABS.length - 1) % DRAWER_TABS.length
+                      ]
+                    : undefined;
               if (next) {
                 onTab(next);
-                requestAnimationFrame(() => document.getElementById(`tab-${next}`)?.focus());
+                requestAnimationFrame(() =>
+                  document.getElementById(`tab-${next}`)?.focus(),
+                );
               }
             }}
             tabIndex={tab === x ? 0 : -1}
-            className={cx("relative h-10 px-2.5 text-sm font-medium transition-colors", tab === x ? "text-ink" : "text-ink-3 hover:text-ink-2")}
+            className={cx(
+              "relative h-10 px-2.5 text-sm font-medium transition-colors",
+              tab === x ? "text-ink" : "text-ink-3 hover:text-ink-2",
+            )}
           >
             {TAB_LABEL[x]}
-            {tab === x && <span className="absolute inset-x-2 bottom-0 h-0.5 rounded-full bg-ink" aria-hidden="true" />}
+            {tab === x && (
+              <span
+                className="absolute inset-x-2 bottom-0 h-0.5 rounded-full bg-ink"
+                aria-hidden="true"
+              />
+            )}
           </button>
         ))}
       </div>
-      <div id="drawer-panel" className="scroll-quiet flex-1 overflow-y-auto p-4" role="tabpanel" aria-labelledby={`tab-${tab}`}>
-        {tab === "overview" && <Overview key={t.id} table={table} tasks={tasks} task={t} onClose={onClose} onSelect={onSelect} />}
-        {tab === "log" && <RunHistory taskId={t.id} hasRuns={t.runId !== null} />}
+      <div
+        id="drawer-panel"
+        className="scroll-quiet flex-1 overflow-y-auto p-4"
+        role="tabpanel"
+        aria-labelledby={`tab-${tab}`}
+      >
+        {tab === "overview" && (
+          <Overview
+            key={t.id}
+            table={table}
+            tasks={tasks}
+            task={t}
+            onClose={onClose}
+            onSelect={onSelect}
+          />
+        )}
+        {tab === "log" && (
+          <RunHistory taskId={t.id} hasRuns={t.runId !== null} />
+        )}
         {tab === "changes" && <Changes table={table} task={t} />}
         {tab === "checks" && <CheckHistory table={table} task={t} />}
       </div>
@@ -130,14 +224,29 @@ export function TaskDrawer({ table, tasks, taskId, tab, onTab, onClose, onSelect
   );
 }
 
-function Overview({ table, tasks, task: t, onClose, onSelect }: { table: TableInfo; tasks: TaskInfo[]; task: TaskInfo; onClose: () => void; onSelect: (id: number) => void }) {
+function Overview({
+  table,
+  tasks,
+  task: t,
+  onClose,
+  onSelect,
+}: {
+  table: TableInfo;
+  tasks: TaskInfo[];
+  task: TaskInfo;
+  onClose: () => void;
+  onSelect: (id: number) => void;
+}) {
   const [editing, setEditing] = useState(false);
   // A failed save brings the form back with what was typed.
   const [draft, setDraft] = useState<TaskDraft | undefined>(undefined);
   const [confirmDelete, setConfirmDelete] = useState(false);
   const save = useUpdateTask(table, t.id);
   const move = useUpdateTask(table, t.id);
-  const remove = useMutation({ mutationFn: () => api.deleteTask(t.id), onSuccess: onClose });
+  const remove = useMutation({
+    mutationFn: () => api.deleteTask(t.id),
+    onSuccess: onClose,
+  });
 
   if (editing) {
     return (
@@ -151,7 +260,10 @@ function Overview({ table, tasks, task: t, onClose, onSelect }: { table: TableIn
         onSave={(d) => {
           setDraft(d);
           setEditing(false); // shown at once; the form comes back if the server says no
-          save.mutate(d, { onSuccess: () => setDraft(undefined), onError: () => setEditing(true) });
+          save.mutate(d, {
+            onSuccess: () => setDraft(undefined),
+            onError: () => setEditing(true),
+          });
         }}
         onCancel={() => {
           save.reset();
@@ -172,10 +284,19 @@ function Overview({ table, tasks, task: t, onClose, onSelect }: { table: TableIn
 
   return (
     <div className="space-y-5 text-sm">
-      {queued && <p className="rounded-md border border-line bg-raised px-3 py-2 text-ink-2">{queued}</p>}
+      {queued && (
+        <p className="rounded-md border border-line bg-raised px-3 py-2 text-ink-2">
+          {queued}
+        </p>
+      )}
       <div>
         <h3 className="mb-1 font-semibold">Details</h3>
-        <p className="whitespace-pre-wrap text-ink-2 [overflow-wrap:anywhere]">{t.details || (t.chairFills ? "Just one line so far. The Chair can fill in the rest." : "No details.")}</p>
+        <p className="whitespace-pre-wrap text-ink-2 [overflow-wrap:anywhere]">
+          {t.details ||
+            (t.chairFills
+              ? "Just one line so far. The Chair can fill in the rest."
+              : "No details.")}
+        </p>
       </div>
       <div>
         <h3 className="mb-1.5 font-semibold">Done when</h3>
@@ -183,13 +304,24 @@ function Overview({ table, tasks, task: t, onClose, onSelect }: { table: TableIn
           <ul className="space-y-1.5">
             {t.acceptance.map((a, i) => (
               <li key={i} className="flex gap-2 text-ink-2">
-                <Check size={15} className={cx("mt-0.5 shrink-0", ["review", "done"].includes(t.state) ? "text-good" : "text-ink-3")} aria-hidden="true" />
+                <Check
+                  size={15}
+                  className={cx(
+                    "mt-0.5 shrink-0",
+                    ["review", "done"].includes(t.state)
+                      ? "text-good"
+                      : "text-ink-3",
+                  )}
+                  aria-hidden="true"
+                />
                 {a}
               </li>
             ))}
           </ul>
         ) : (
-          <p className="text-ink-3">Not written yet. Add some so the check knows what done means.</p>
+          <p className="text-ink-3">
+            Not written yet. Add some so the check knows what done means.
+          </p>
         )}
       </div>
       {(waitsFor.length > 0 || neededBy.length > 0) && (
@@ -224,12 +356,17 @@ function Overview({ table, tasks, task: t, onClose, onSelect }: { table: TableIn
         )}
         <dt className="text-ink-3">Checker</dt>
         <dd>{checker}</dd>
+      </dl>
+      <Routing table={table} task={t} />
+      <dl className="grid grid-cols-[auto_1fr] gap-x-4 gap-y-2 text-ink-2">
         <dt className="text-ink-3">Rounds</dt>
         <dd className="tabular">{round ?? `0 of ${table.maxRounds}`}</dd>
         {t.branch && (
           <>
             <dt className="text-ink-3">Branch</dt>
-            <dd className="font-mono text-xs leading-5 break-all">{t.branch}</dd>
+            <dd className="font-mono text-xs leading-5 break-all">
+              {t.branch}
+            </dd>
           </>
         )}
         <dt className="text-ink-3">Made</dt>
@@ -245,13 +382,22 @@ function Overview({ table, tasks, task: t, onClose, onSelect }: { table: TableIn
         ) : nextStates.length > 0 ? (
           <div className="flex flex-wrap gap-2">
             {nextStates.map((s) => (
-              <Button key={s} size="sm" disabled={move.isPending} onClick={() => move.mutate({ state: s })}>
+              <Button
+                key={s}
+                size="sm"
+                disabled={move.isPending}
+                onClick={() => move.mutate({ state: s })}
+              >
                 To {STATE_LABELS[s].toLowerCase()}
               </Button>
             ))}
           </div>
         ) : (
-          <p className="text-ink-3">{t.state === "done" ? "Done is the end of the line." : "Start, on the task's card, is the way on from here."}</p>
+          <p className="text-ink-3">
+            {t.state === "done"
+              ? "Done is the end of the line."
+              : "Start, on the task's card, is the way on from here."}
+          </p>
         )}
         {move.error && (
           <div className="mt-2">
@@ -264,20 +410,34 @@ function Overview({ table, tasks, task: t, onClose, onSelect }: { table: TableIn
         {confirmDelete ? (
           <div className="space-y-2" role="group" aria-label="Confirm delete">
             <p className="text-ink">
-              Delete this task?{neededBy.length > 0 ? ` ${neededBy.length === 1 ? "One task waits" : `${neededBy.length} tasks wait`} for it and will stop waiting.` : ""}
+              Delete this task?
+              {neededBy.length > 0
+                ? ` ${neededBy.length === 1 ? "One task waits" : `${neededBy.length} tasks wait`} for it and will stop waiting.`
+                : ""}
             </p>
             <div className="flex flex-wrap gap-2">
-              <Button variant="danger" disabled={remove.isPending} onClick={() => remove.mutate()}>
+              <Button
+                variant="danger"
+                disabled={remove.isPending}
+                onClick={() => remove.mutate()}
+              >
                 Delete
               </Button>
               <Button onClick={() => setConfirmDelete(false)}>Keep it</Button>
             </div>
-            {remove.error && <InlineError>{errorText(remove.error)}</InlineError>}
+            {remove.error && (
+              <InlineError>{errorText(remove.error)}</InlineError>
+            )}
           </div>
         ) : (
           <div className="flex flex-wrap gap-2">
             <Button onClick={() => setEditing(true)}>Edit</Button>
-            <Button variant="ghost" disabled={t.running} title={t.running ? "Stop the run first" : undefined} onClick={() => setConfirmDelete(true)}>
+            <Button
+              variant="ghost"
+              disabled={t.running}
+              title={t.running ? "Stop the run first" : undefined}
+              onClick={() => setConfirmDelete(true)}
+            >
               Delete
             </Button>
           </div>
@@ -287,7 +447,147 @@ function Overview({ table, tasks, task: t, onClose, onSelect }: { table: TableIn
   );
 }
 
-const FILE_STATUS: Record<string, string> = { A: "added", M: "changed", D: "deleted", R: "renamed", C: "copied", T: "type changed" };
+const DIFFICULTY_NAMES = {
+  easy: "Easy",
+  medium: "Medium",
+  hard: "Hard",
+} as const;
+
+function Pick({
+  label,
+  value,
+  disabled,
+  onChange,
+  children,
+}: {
+  label: string;
+  value: string;
+  disabled: boolean;
+  onChange: (v: string) => void;
+  children: ReactNode;
+}) {
+  return (
+    <select
+      aria-label={label}
+      value={value}
+      disabled={disabled}
+      onChange={(e) => onChange(e.target.value)}
+      className="h-8 w-full min-w-0 rounded border border-line bg-raised px-1.5 text-sm text-ink-2 disabled:opacity-50"
+    >
+      {children}
+    </select>
+  );
+}
+
+/**
+ * The task's kind, difficulty, and model and effort pins. "Auto" leaves the pick
+ * to Roundtable when each run starts (from usage and past results).
+ */
+function Routing({ table, task: t }: { table: TableInfo; task: TaskInfo }) {
+  const save = useUpdateTask(table, t.id);
+  const busy = save.isPending || t.running;
+  const seatId = t.seat;
+  const seat = table.seats.find((s) => s.seat === seatId);
+  const seatSays = (v: string | undefined, label: (x: string) => string) =>
+    !v || v === "auto" ? "Auto" : v === "default" ? "CLI default" : label(v);
+  const efforts =
+    (seatId && findModel(seatId, t.model)?.efforts) || EFFORT_LEVELS;
+  return (
+    <div>
+      <h3 className="mb-1.5 font-semibold">Model</h3>
+      <div className="grid grid-cols-2 gap-2">
+        <Pick
+          label="Kind"
+          value={t.kind ?? ""}
+          disabled={busy}
+          onChange={(v) => save.mutate({ kind: isTaskKind(v) ? v : null })}
+        >
+          <option value="">Kind: guess</option>
+          {TASK_KINDS.map((k) => (
+            <option key={k} value={k}>
+              {KIND_NAMES[k]}
+            </option>
+          ))}
+        </Pick>
+        <Pick
+          label="Difficulty"
+          value={t.difficulty ?? ""}
+          disabled={busy}
+          onChange={(v) =>
+            save.mutate({ difficulty: isDifficulty(v) ? v : null })
+          }
+        >
+          <option value="">Difficulty: guess</option>
+          {DIFFICULTIES.map((d) => (
+            <option key={d} value={d}>
+              {DIFFICULTY_NAMES[d]}
+            </option>
+          ))}
+        </Pick>
+        {seatId && (
+          <>
+            <Pick
+              label="Model"
+              value={t.model ?? ""}
+              disabled={busy}
+              onChange={(v) => save.mutate({ model: v || null, effort: null })}
+            >
+              <option value="">
+                Seat setting (
+                {seatSays(seat?.model, (m) => findModel(seatId, m)?.label ?? m)}
+                )
+              </option>
+              {t.model && !findModel(seatId, t.model) && (
+                <option value={t.model}>{t.model}</option>
+              )}
+              {SEAT_MODELS[seatId].models.map((m) => (
+                <option key={m.id} value={m.id}>
+                  {m.label}
+                </option>
+              ))}
+            </Pick>
+            <Pick
+              label="Effort"
+              value={t.effort ?? ""}
+              disabled={busy}
+              onChange={(v) => save.mutate({ effort: isEffort(v) ? v : null })}
+            >
+              <option value="">
+                Seat setting (
+                {seatSays(seat?.effort, (e) =>
+                  isEffort(e) ? EFFORT_NAMES[e] : e,
+                )}
+                )
+              </option>
+              {efforts.map((e) => (
+                <option key={e} value={e}>
+                  {EFFORT_NAMES[e]}
+                </option>
+              ))}
+            </Pick>
+          </>
+        )}
+      </div>
+      <p className="mt-1.5 text-ink-3">
+        The run log shows the model each run used and why.
+      </p>
+      {save.error && (
+        <div className="mt-2">
+          <InlineError>{errorText(save.error)}</InlineError>
+        </div>
+      )}
+    </div>
+  );
+}
+
+const FILE_STATUS: Record<string, string> = {
+  A: "added",
+  M: "changed",
+  D: "deleted",
+  R: "renamed",
+  C: "copied",
+  T: "type changed",
+};
 
 /** Files the latest finished run changed, its branch, and the pull request. */
 function Changes({ table, task: t }: { table: TableInfo; task: TaskInfo }) {
@@ -298,8 +598,16 @@ function Changes({ table, task: t }: { table: TableInfo; task: TaskInfo }) {
     <div className="space-y-4 text-sm">
       {t.prUrl && (
         <div className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-line bg-raised px-3 py-2.5">
-          <span className="text-ink-2">{pr !== null ? `Pull request #${pr}` : "Pull request"} is open on GitHub.</span>
-          <LinkButton size="sm" href={t.prUrl} target="_blank" rel="noopener noreferrer">
+          <span className="text-ink-2">
+            {pr !== null ? `Pull request #${pr}` : "Pull request"} is open on
+            GitHub.
+          </span>
+          <LinkButton
+            size="sm"
+            href={t.prUrl}
+            target="_blank"
+            rel="noopener noreferrer"
+          >
             Open
             <ArrowUpRight size={14} aria-hidden="true" />
           </LinkButton>
@@ -307,8 +615,18 @@ function Changes({ table, task: t }: { table: TableInfo; task: TaskInfo }) {
       )}
       {t.issueUrl && (
         <div className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-line bg-raised px-3 py-2.5">
-          <span className="text-ink-2">{issueNumber(t.issueUrl) !== null ? `Issue #${issueNumber(t.issueUrl)}` : "The issue"} on GitHub closes when this task is done.</span>
-          <LinkButton size="sm" href={t.issueUrl} target="_blank" rel="noopener noreferrer">
+          <span className="text-ink-2">
+            {issueNumber(t.issueUrl) !== null
+              ? `Issue #${issueNumber(t.issueUrl)}`
+              : "The issue"}{" "}
+            on GitHub closes when this task is done.
+          </span>
+          <LinkButton
+            size="sm"
+            href={t.issueUrl}
+            target="_blank"
+            rel="noopener noreferrer"
+          >
             Open
             <ArrowUpRight size={14} aria-hidden="true" />
           </LinkButton>
@@ -321,7 +639,11 @@ function Changes({ table, task: t }: { table: TableInfo; task: TaskInfo }) {
       ) : !runs.data ? (
         <p className="text-ink-3">Loading the changes.</p>
       ) : !run || run.files.length === 0 ? (
-        <p className="text-ink-3">{run?.status === "running" ? "Files are counted when the run ends." : "No files changed."}</p>
+        <p className="text-ink-3">
+          {run?.status === "running"
+            ? "Files are counted when the run ends."
+            : "No files changed."}
+        </p>
       ) : (
         <>
           <p className="text-ink-2">
@@ -332,15 +654,30 @@ function Changes({ table, task: t }: { table: TableInfo; task: TaskInfo }) {
                 on <span className="font-mono text-xs">{run.branch}</span>
               </>
             )}
-            , against <span className="font-mono text-xs">{table.baseBranch}</span>
+            , against{" "}
+            <span className="font-mono text-xs">{table.baseBranch}</span>
           </p>
           <ul className="divide-y divide-line rounded-md border border-line">
             {run.files.map((f) => (
               <li key={f.path} className="flex items-center gap-3 px-3 py-2">
-                <span className="flex-1 truncate font-mono text-xs" title={f.path}>
+                <span
+                  className="flex-1 truncate font-mono text-xs"
+                  title={f.path}
+                >
                   {f.path}
                 </span>
-                <span className={cx("text-xs", f.status === "A" ? "text-good" : f.status === "D" ? "text-danger" : "text-ink-3")}>{FILE_STATUS[f.status] ?? f.status}</span>
+                <span
+                  className={cx(
+                    "text-xs",
+                    f.status === "A"
+                      ? "text-good"
+                      : f.status === "D"
+                        ? "text-danger"
+                        : "text-ink-3",
+                  )}
+                >
+                  {FILE_STATUS[f.status] ?? f.status}
+                </span>
               </li>
             ))}
           </ul>
@@ -350,12 +687,22 @@ function Changes({ table, task: t }: { table: TableInfo; task: TaskInfo }) {
   );
 }
 
-function TaskLinks({ tasks, onSelect }: { tasks: TaskInfo[]; onSelect: (id: number) => void }) {
+function TaskLinks({
+  tasks,
+  onSelect,
+}: {
+  tasks: TaskInfo[];
+  onSelect: (id: number) => void;
+}) {
   return (
     <ul className="space-y-1">
       {tasks.map((x) => (
         <li key={x.id} className="flex items-center justify-between gap-2">
-          <button type="button" className="min-w-0 truncate text-left text-ink underline decoration-line-strong underline-offset-2 hover:decoration-ink" onClick={() => onSelect(x.id)}>
+          <button
+            type="button"
+            className="min-w-0 truncate text-left text-ink underline decoration-line-strong underline-offset-2 hover:decoration-ink"
+            onClick={() => onSelect(x.id)}
+          >
             <span className="tabular text-ink-3">#{x.id}</span> {x.title}
           </button>
           <StateBadge state={x.state} />

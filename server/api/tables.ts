@@ -8,7 +8,6 @@ import {
   CHECKERS,
   CHECK_IDS,
   LIMIT_RULES,
-  PLAN_MODELS,
   SEAT_IDS,
   type CheckId,
   type CheckItem,
@@ -17,6 +16,7 @@ import {
   type PickFolderResponse,
   type TablesResponse,
 } from "../../shared/types.js";
+import { EFFORT_LEVELS, ROUTING_MODES, isModelName } from "../../shared/models.js";
 import { createTable, getTable, listTables, updateTable } from "../db/tables.js";
 import { cloneRepo, initRepo, inspectFolder } from "../git/repo.js";
 import type { EventBus } from "../events.js";
@@ -36,12 +36,18 @@ const folderPath = z
   .transform((p) => p.replace(/^"(.*)"$/, "$1"))
   .refine((p) => path.isAbsolute(p), "Use a full path, like C:\\Users\\you\\code\\project");
 
+/** A model name as the CLIs take it (letters, digits, . _ - [ ]): never anything a shell would read. */
+const modelName = z.string().trim().refine(isModelName, "That isn't a model name the CLI would take");
+
 const connectBody = z.object({ path: folderPath });
 const cloneBody = z.object({ url: z.string().trim().min(1, "Paste a GitHub repo link").max(300), parentDir: folderPath });
 const updateBody = z.object({
   chairSeat: z.enum(CHAIR_SEATS).optional(),
-  planModel: z.enum(PLAN_MODELS).optional(),
-  checkModel: z.enum(PLAN_MODELS).optional(),
+  planModel: modelName.optional(),
+  checkModel: modelName.optional(),
+  planEffort: z.enum(EFFORT_LEVELS).nullable().optional(),
+  checkEffort: z.enum(EFFORT_LEVELS).nullable().optional(),
+  routingMode: z.enum(ROUTING_MODES).optional(),
   checkCommand: z.string().trim().max(300, "Keep the check command under 300 characters").refine((c) => !/[\r\n\0]/.test(c), "The check command must be one line").nullable().optional(),
   installFirst: z.boolean().optional(),
   checker: z.enum(CHECKERS).optional(),
@@ -50,7 +56,15 @@ const updateBody = z.object({
   limitFallback: z.enum(LIMIT_RULES).optional(),
   issuesSync: z.boolean().optional(),
   seats: z
-    .array(z.object({ seat: z.enum(SEAT_IDS), role: z.string().trim().max(200), enabled: z.boolean() }))
+    .array(
+      z.object({
+        seat: z.enum(SEAT_IDS),
+        role: z.string().trim().max(200),
+        enabled: z.boolean(),
+        model: z.union([z.literal("auto"), z.literal("default"), modelName]).optional(),
+        effort: z.enum(["auto", "default", ...EFFORT_LEVELS]).optional(),
+      }),
+    )
     .max(SEAT_IDS.length)
     .optional(),
 });
@@ -106,7 +120,7 @@ export function tablesApi(db: Database, deps: ApiDeps, bus?: EventBus): Hono {
     if (!current) return c.json({ error: "No such table" }, 404);
     const chair = body.data.chairSeat ?? current.chairSeat;
     // The patch may list only some seats; the rest keep their current setting.
-    const seatsAfter = current.seats.map((s) => body.data.seats?.find((p) => p.seat === s.seat) ?? s);
+    const seatsAfter = current.seats.map((s) => ({ ...s, ...body.data.seats?.find((p) => p.seat === s.seat) }));
     const chairEnabled = seatsAfter.find((s) => s.seat === chair)?.enabled ?? false;
     if (!chairEnabled) return c.json({ error: "The Chair's seat has to be turned on" }, 400);
     const table = updateTable(db, id, body.data);

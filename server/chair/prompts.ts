@@ -1,6 +1,7 @@
-// What the Chair is told (A8). The whole request goes to `claude -p` on
+// What the Chair is told (A8). The whole request goes to the Chair's CLI on
 // standard input, never on the command line (A15). Pure code, tested directly.
 import { SEAT_INFO, STATE_LABELS, seatLabel, type AnySeatId, type SeatId, type SeatOut, type SeatUsage, type TableInfo, type TaskInfo, type UsageWindow } from "../../shared/types.js";
+import { DIFFICULTIES, TASK_KINDS } from "../../shared/models.js";
 import { highestUse } from "../usage/readings.js";
 import type { NoteLine } from "../runs/task-files.js";
 import { redactSecrets } from "../secrets.js";
@@ -22,6 +23,8 @@ export type ChairContext = {
   stopAt: number;
   /** Seats out of usage right now (A10); missing = none. */
   out?: Partial<Record<SeatId, SeatOut | null>>;
+  /** How each seat's checked runs went at this computer (run_outcomes); missing = none yet. */
+  track?: Partial<Record<SeatId, { runs: number; passed: number } | null>>;
 };
 
 function windowText(label: string, w: UsageWindow | null): string | null {
@@ -42,27 +45,29 @@ function seatsSection(ctx: ChairContext): string[] {
   const lines = ["# Seats you can assign", "Every seat works on its own in its own copy of the repo: it edits files, runs commands, and Roundtable commits and opens the pull request."];
   for (const s of table.seats.filter((x) => x.enabled)) {
     const info = SEAT_INFO[s.seat];
-    const chair = s.seat === table.chairSeat ? " You sit in this seat as the Chair." : "";
     const out = ctx.out?.[s.seat];
     const full = out
       ? ` FULL (out of usage${out.until ? ` until ${out.until}` : ""}): never assign it.`
       : (highestUse(ctx.usage?.[s.seat] ?? null) ?? 0) >= ctx.stopAt
         ? ` FULL (at or above ${ctx.stopAt}%): never assign it.`
         : "";
+    const t = ctx.track?.[s.seat];
+    const track = t && t.runs > 0 ? ` Checked runs here: ${t.passed} of ${t.runs} passed.` : "";
     lines.push(
-      `- "${s.seat}" (${info.name}). Role: ${s.role || info.defaultRole}. Good at: ${info.strengths}. Usage: ${usageText(ctx.usage?.[s.seat])}; ${ctx.runsToday[s.seat] ?? 0} runs today.${full}${chair}`,
+      `- "${s.seat}" (${info.name}). Role: ${s.role || info.defaultRole}. Good at: ${info.strengths}. Usage: ${usageText(ctx.usage?.[s.seat])}; ${ctx.runsToday[s.seat] ?? 0} runs today.${track}${full}`,
     );
   }
   const off = table.seats.filter((x) => !x.enabled);
   if (off.length > 0) lines.push(`- Turned off, never assign: ${off.map((s) => `"${s.seat}"`).join(", ")}.`);
   lines.push(
     "",
-    "# How to pick a seat",
-    "Pick, for each task, the seat that will get it right while spending the least usage:",
-    "1. Fit first: the seat whose role and strengths match the task. Hard or risky code (many files, tricky bugs, UI) goes to the most careful coder; research, writing, captions and media work go to the seat that is good at those; small, well-scoped code (a fix, tests, a script) can go to a lighter seat.",
-    "2. Then usage: when two seats fit about equally, pick the one with the most room left (lowest % used, or fewer runs today when no % is reported). Spread work so no one seat runs out.",
-    `3. Never pick a seat marked FULL. Roundtable refuses those (stop threshold ${ctx.stopAt}%).`,
-    "Say in why_this_seat, in a few words, why this seat fits and, when usage decided it, that it has more room.",
+    "# Kind, difficulty and seat",
+    "For each task, say what kind of work it is and how hard it is. Roundtable then picks the seat, the model and the effort in code: the least usage that is still likely to pass the check, from what has passed and failed at this computer before. So be honest about difficulty; that is what decides how much usage a task gets.",
+    `- kind: one of ${TASK_KINDS.map((k) => `"${k}"`).join(", ")}.`,
+    "- difficulty: \"easy\" = small and well scoped (one or two files, a clear fix, a test, a script, docs). \"medium\" = an ordinary feature or fix across a few files. \"hard\" = many files, tricky logic, concurrency, security, data migrations, or a design decision.",
+    "- seat: the seat whose role and strengths fit best. Roundtable uses it only to break a near tie. No seat is better by default, including the one you run on: don't favor any.",
+    `- Never pick a seat marked FULL. Roundtable refuses those (stop threshold ${ctx.stopAt}%).`,
+    "Say in why_this_seat, in a few words, why this seat fits.",
   );
   return lines;
 }
@@ -103,6 +108,8 @@ const PLAN_TYPE = `type Plan = {
     key: string;                // "t1", "t2", ... used by depends_on
     title: string;              // short, starts with a verb
     details: string;            // what to do, in plain words: where, what, what not to touch
+    kind: KIND;                 // what kind of work it is
+    difficulty: DIFFICULTY;     // how hard it is
     seat: "claude" | "agy" | "codex";
     why_this_seat: string;      // one short line, shown on the card
     acceptance: string[];       // 2 to 5 checkable criteria
@@ -116,11 +123,16 @@ const FILL_TYPE = `type Fill = {
     id: number;                 // the task's number, as given above
     title: string;              // short, starts with a verb
     details: string;            // what to do, in plain words: where, what, what not to touch
+    kind: KIND;                 // what kind of work it is
+    difficulty: DIFFICULTY;     // how hard it is
     seat: "claude" | "agy" | "codex";
     why_this_seat: string;      // one short line, shown on the card
     acceptance: string[];       // 2 to 5 checkable criteria
   }>;
 };`;
+
+const WORD_TYPES = `type KIND = ${TASK_KINDS.map((k) => `"${k}"`).join(" | ")};
+type DIFFICULTY = ${DIFFICULTIES.map((d) => `"${d}"`).join(" | ")};`;
 
 const HOW_TO_PLAN = [
   "# How to plan",
@@ -173,6 +185,7 @@ export function planPrompt(ctx: ChairContext, goal: string, retry?: Retry): stri
     "",
     "# Your answer",
     "Answer with one JSON object of this TypeScript type, and nothing else: no prose, no code fence.",
+    WORD_TYPES,
     PLAN_TYPE,
     ...retrySection(retry),
   ]);
@@ -201,6 +214,7 @@ export function fillPrompt(ctx: ChairContext, tasks: TaskInfo[], retry?: Retry):
     "",
     "# Your answer",
     `Answer with one JSON object of this TypeScript type, and nothing else: no prose, no code fence. Include every task above exactly once: ${tasks.map((t) => t.id).join(", ")}.`,
+    WORD_TYPES,
     FILL_TYPE,
     ...retrySection(retry),
   ]);
@@ -247,7 +261,7 @@ export function checkPrompt(req: CheckRequest, retry?: Retry): string {
   } else {
     lines.push(
       "None is set for this table, so nothing has run the tests or the linter, and the seat may not be allowed to run them either.",
-      "Judge the code itself. Don't fail the work only because a test or lint result can't be shown; if that is the only gap, pass it and say in a problem that a check command would prove it.",
+      "So the diff is all the evidence there is: read it closely. Don't fail the work only because a test or lint result can't be shown, but do fail it for any real bug you can see in the code.",
     );
   }
   lines.push("", "# What the seat said when it finished", req.summary?.trim() ? clip(req.summary.trim(), 4000) : "(nothing)");
@@ -261,8 +275,10 @@ export function checkPrompt(req: CheckRequest, retry?: Retry): string {
   lines.push(
     "",
     "# How to check",
-    "- Pass when the work does what the task asks and meets each \"done when\" item. Small style choices are not problems.",
-    "- Fail when an item is not met, something is clearly broken, or the check command failed. Then say exactly what to change.",
+    "- Read the diff yourself, line by line. What the seat said is a claim, not evidence: never pass on its word alone.",
+    "- Look for real bugs: wrong logic, off-by-one and edge cases that normal use will hit, errors that aren't handled, new code that is never called or wired in, missing imports or files, mismatched names or types, and a \"done when\" item that is met only on paper.",
+    "- Pass when the work does what the task asks, meets each \"done when\" item and has none of those bugs. Small style choices and work the task didn't ask for are not problems.",
+    "- Fail when an item is not met, you find a real bug, or the check command failed. Then say exactly what to change, file by file.",
     "- The seat works on its own branch and Roundtable opens the pull request; never ask for git steps.",
     "",
     "# Your answer",

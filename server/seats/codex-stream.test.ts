@@ -20,7 +20,14 @@ describe("codex exec --json parser", () => {
     expect(events[1]).toMatchObject({ kind: "tool", name: "Bash", summary: "bash -lc 'cat .roundtable/TASK.md'" });
     expect(events[2]).toMatchObject({ kind: "tool_result", isError: false, text: expect.stringContaining("Add a line") });
     expect(events[3]).toMatchObject({ kind: "tool", name: "Edit", summary: "README.md" });
-    expect(parser.result).toEqual({ ok: true, subtype: "success", text: expect.stringContaining("## For the team"), denied: [] });
+    expect(parser.result).toEqual({
+      ok: true,
+      subtype: "success",
+      text: expect.stringContaining("## For the team"),
+      denied: [],
+      usage: { input: 315, output: 122, cached: 24448, reasoning: null, costUsd: null },
+      turns: 1,
+    });
   });
 
   it("a failed turn is a failed result, with the error's words", () => {

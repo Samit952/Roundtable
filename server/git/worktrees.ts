@@ -224,3 +224,22 @@ export async function changedFiles(worktree: string, from: string, to: string, m
   const r = await git(["diff", "--name-status", "-z", "--no-renames", from, to], { cwd: worktree });
   return r.code === 0 ? parseNameStatus(r.stdout).slice(0, max) : [];
 }
+
+/** Lines added and removed between two commits (binary files count as 0). null = git couldn't say. */
+export function parseNumstat(output: string): { added: number; removed: number } {
+  let added = 0;
+  let removed = 0;
+  for (const line of output.split(/\r?\n/)) {
+    const m = /^(\d+|-)\t(\d+|-)\t/.exec(line);
+    if (!m) continue;
+    if (m[1] !== "-") added += Number(m[1]);
+    if (m[2] !== "-") removed += Number(m[2]);
+  }
+  return { added, removed };
+}
+
+export async function lineCounts(worktree: string, from: string, to: string): Promise<{ added: number; removed: number } | null> {
+  if (from === to) return { added: 0, removed: 0 };
+  const r = await git(["diff", "--numstat", "--no-renames", from, to], { cwd: worktree });
+  return r.code === 0 ? parseNumstat(r.stdout) : null;
+}
