@@ -1,4 +1,4 @@
--- 001: the tables from PLAN.md A15.
+-- 001: the tables from A15.
 -- Times are ISO-8601 UTC text. JSON columns hold arrays/objects as text.
 
 -- A table is one connected project (a git repo, optionally on GitHub).

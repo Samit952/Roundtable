@@ -1,4 +1,4 @@
-// The details drawer (prototype/src/components/TaskDrawer.tsx): a side sheet with
+// The details drawer: a side sheet with
 // Overview (details, done-when, order, moves, edit, delete), Log (every run),
 // Changes (files and the pull request) and Checks (the Checker and every round).
 // The same sheet holds the Chair's plan editor.

@@ -135,7 +135,7 @@ export function tablesApi(db: Database, deps: ApiDeps, bus?: EventBus): Hono {
     if (!(CHECK_IDS as readonly string[]).includes(id)) return c.json({ error: "No such check" }, 404);
     return c.json(await deps.detectOne(id as CheckId));
   });
-  // PLAN.md A15 route name; same checks.
+  // A15 route name; same checks.
   api.post("/tables/:id/detect", async (c) => {
     if (!getTable(db, Number(c.req.param("id")))) return c.json({ error: "No such table" }, 404);
     return c.json<ChecksResponse>({ checks: await deps.detectAll() });

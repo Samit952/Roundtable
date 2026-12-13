@@ -314,7 +314,7 @@ npm.cmd run check    # typecheck, lint and tests
 npm.cmd run build
 ```
 
-The full design and build plan is in [PLAN.md](PLAN.md). Notes for AI assistants working on the code are in [CLAUDE.md](CLAUDE.md). Pull requests are welcome: run `npm.cmd run check` before you open one.
+The code lives in `server/` (the local API, the Chair, seats and runs), `web/` (the screen) and `shared/` (types both use). Pull requests are welcome: run `npm.cmd run check` before you open one.
 
 ---
 

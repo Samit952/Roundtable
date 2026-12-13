@@ -34,7 +34,7 @@ function seconds(ms: number | null): string {
   return ms === null ? "" : ms < 60_000 ? `${(ms / 1000).toFixed(1)} s` : `${Math.round(ms / 60_000)} min`;
 }
 
-/** One log line in the prototype's look: the time, then what happened, coloured by kind. */
+/** One log line: the time, then what happened, coloured by kind. */
 function Row({ e, tone = "text-ink-2", children }: { e: RunEvent; tone?: string; children: ReactNode }) {
   return (
     <li className="anim-fade-up flex gap-3 py-0.5">

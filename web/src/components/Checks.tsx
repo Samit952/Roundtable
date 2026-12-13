@@ -28,7 +28,7 @@ function verdictText(c: CheckInfo): string {
   return "Waiting for you";
 }
 
-/** The task's own Checker, and every check so far, newest first (prototype's Checks tab). */
+/** The task's own Checker, and every check so far, newest first. */
 export function CheckHistory({ table, task }: { table: TableInfo; task: TaskInfo }) {
   const checks = useTaskChecks(task.id, task.runId !== null);
   const setChecker = useUpdateTask(table, task.id);

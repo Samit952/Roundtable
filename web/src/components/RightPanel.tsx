@@ -1,4 +1,4 @@
-// Right column (A6, prototype/src/components/RightPanel.tsx): seats and usage, then the
+// Right column (A6): seats and usage, then the
 // shared notes. Meters show only numbers a seat reported (Claude Code from its runs,
 // the Antigravity CLI from `agy usage`), never a made-up figure.
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";

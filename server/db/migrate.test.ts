@@ -27,7 +27,7 @@ function tableNames(db: ReturnType<typeof openDb>): string[] {
 }
 
 describe("migrations", () => {
-  it("creates every table from PLAN.md A15", () => {
+  it("creates every table from A15", () => {
     const db = openDb(":memory:");
     expect(tableNames(db)).toEqual(expect.arrayContaining([...A15_TABLES, "schema_migrations"]));
     db.close();

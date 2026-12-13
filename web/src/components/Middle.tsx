@@ -1,4 +1,4 @@
-// The middle column (A6, prototype/src/components/Middle.tsx): the picked task's header,
+// The middle column (A6): the picked task's header,
 // the card that asks for your call, its workflow and its live log. With no task picked,
 // the whole table's graph and any plan waiting for you. The chat bar sits under it all.
 import { useState, type RefObject } from "react";

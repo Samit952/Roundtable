@@ -1,4 +1,4 @@
-// The graph for one task or one plan (prototype/src/components/flow/Workflow.tsx).
+// The graph for one task or one plan.
 import { useMemo } from "react";
 import { Background, BackgroundVariant, Controls, ReactFlow, ReactFlowProvider, type Edge } from "@xyflow/react";
 import type { StepData, StepNode as StepNodeType } from "./buildFlow.ts";

@@ -1,4 +1,4 @@
-// Buttons, badges, meters and the dialog in the prototype's look (prototype/src/components/ui.tsx).
+// Buttons, badges, meters and the dialog.
 import { forwardRef, useEffect, useRef, type AnchorHTMLAttributes, type ButtonHTMLAttributes, type ReactNode } from "react";
 import { X } from "lucide-react";
 import type { SeatId, TaskState } from "../../../shared/types.ts";

@@ -6,7 +6,7 @@
 //
 // Antigravity CLI: `agy usage --json` lists, per model group, a weekly and a
 // 5-hour bucket with `remaining_fraction` and `reset_time`. The exact nesting
-// hasn't been recorded yet (PLAN.md Part D Q2), so the reader walks the JSON
+// hasn't been recorded yet (open question 2), so the reader walks the JSON
 // for any object with a remaining fraction and tells the windows apart by the
 // words around it. The fullest bucket per window is shown: that is the one
 // that stops the seat first.

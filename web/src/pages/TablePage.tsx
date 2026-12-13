@@ -1,4 +1,4 @@
-// The main screen (A6), in the prototype's layout (prototype/src/App.tsx): tasks on the
+// The main screen (A6): tasks on the
 // left, the picked task's workflow and the chat bar in the middle, seats, usage and
 // notes on the right. Under 1024px the three become bottom tabs.
 // ?task=<id> picks a task, &tab= opens its details, ?task=new the new-task dialog,
