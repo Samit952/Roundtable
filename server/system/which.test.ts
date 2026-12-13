@@ -81,14 +81,14 @@ describe("cmd.exe quoting", () => {
 });
 
 describe.skipIf(!isWin)("spawning a real .cmd (Windows)", () => {
-  // A folder with spaces and cmd specials in its name, like OneDrive\Desktop\Claude For Fun.
+  // A folder with spaces and cmd specials in its name, like OneDrive\Desktop\My Projects.
   const dir = mkdtempSync(path.join(tmpdir(), "rt which (a&b) "));
   writeFileSync(path.join(dir, "echo.js"), "console.log(JSON.stringify(process.argv.slice(2)))");
   writeFileSync(path.join(dir, "echo-args.cmd"), `@"${process.execPath}" "%~dp0echo.js" %*\r\n`);
   afterAll(() => rmSync(dir, { recursive: true, force: true }));
 
   it("passes arguments with spaces and cmd specials through unchanged", async () => {
-    const args = ["plain", "", "has space", "C:\\Claude For Fun\\x", "a&b|c", "100%", "%PATH%", "(x)", "<y>", "^z", "trail\\"];
+    const args = ["plain", "", "has space", "C:\\My Projects\\x", "a&b|c", "100%", "%PATH%", "(x)", "<y>", "^z", "trail\\"];
     const r = await runProgram(path.join(dir, "echo-args.cmd"), args);
     expect(r.error).toBeUndefined();
     expect(r.code).toBe(0);

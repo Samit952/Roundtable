@@ -25,8 +25,8 @@
 {"event":"step_update","step_update":{"conversation_id":"b488e917-0533-41fc-9924-87dbda66650c","step_index":9,"state":"ACTIVE","step_type":"agent_response","text_delta":"or the team\n- Appended `"}}
 {"event":"step_update","step_update":{"conversation_id":"b488e917-0533-41fc-9924-87dbda66650c","step_index":9,"state":"ACTIVE","step_type":"agent_response","text_delta":"Hello from agy` on line "}}
 {"event":"step_update","step_update":{"conversation_id":"b488e917-0533-41fc-9924-87dbda66650c","step_index":9,"state":"ACTIVE","step_type":"agent_response","text_delta":"2 of [README.md](file://"}}
-{"event":"step_update","step_update":{"conversation_id":"b488e917-0533-41fc-9924-87dbda66650c","step_index":9,"state":"ACTIVE","step_type":"agent_response","text_delta":"/C:/Users/my"}}
-{"event":"step_update","step_update":{"conversation_id":"b488e917-0533-41fc-9924-87dbda66650c","step_index":9,"state":"ACTIVE","step_type":"agent_response","text_delta":"aka/AppData/Local/"}}
+{"event":"step_update","step_update":{"conversation_id":"b488e917-0533-41fc-9924-87dbda66650c","step_index":9,"state":"ACTIVE","step_type":"agent_response","text_delta":"/C:/Users/de"}}
+{"event":"step_update","step_update":{"conversation_id":"b488e917-0533-41fc-9924-87dbda66650c","step_index":9,"state":"ACTIVE","step_type":"agent_response","text_delta":"v/AppData/Local/"}}
 {"event":"step_update","step_update":{"conversation_id":"b488e917-0533-41fc-9924-87dbda66650c","step_index":9,"state":"ACTIVE","step_type":"agent_response","text_delta":"Temp/agytest"}}
 {"event":"step_update","step_update":{"conversation_id":"b488e917-0533-41fc-9924-87dbda66650c","step_index":9,"state":"ACTIVE","step_type":"agent_response","text_delta":"/README.md#L1-L2) and verified the u"}}
 {"event":"step_update","step_update":{"conversation_id":"b488e917-0533-41fc-9924-87dbda66650c","step_index":9,"state":"DONE","step_type":"agent_response","text_delta":"pdated file contents.\n","duration_seconds":2.3423827,"usage":{"input_tokens":2141,"output_tokens":255,"thinking_tokens":111,"cache_read_tokens":8879,"total_tokens":2396}}}
