@@ -5,6 +5,7 @@
 //
 // render.mjs calls makeSoundtrack() and mixes the result into docs/trailer.mp4.
 // The event times below match the timeline in trailer.js. Change them together.
+import { readFileSync } from "node:fs";
 import { mkdir, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -359,24 +360,68 @@ function addEffects(out) {
   chime(out, 48.0, [57, 64, 69, 76], 0.03, 2.4, 0.15);
 }
 
+// ---------------------------------------------------------------- narration
+// The voiceover is recorded once by narration.py and kept in narration.wav (24 kHz mono),
+// with each line's start and end in narration.json. The music ducks under every line.
+const VOICE_GAIN = 1.0;
+const MUSIC_GAIN = 0.8; // the music on its own, between lines
+const MUSIC_UNDER_VOICE = 0.22; // about 11 dB quieter while someone is speaking
+
+export function loadNarration(dir) {
+  const lines = JSON.parse(readFileSync(path.join(dir, "narration.json"), "utf8"));
+  const wav = readFileSync(path.join(dir, "narration.wav"));
+  // Find the "data" chunk of a 16-bit mono WAV.
+  let o = 12;
+  while (wav.toString("ascii", o, o + 4) !== "data") o += 8 + wav.readUInt32LE(o + 4);
+  const rate = wav.readUInt32LE(24);
+  const count = wav.readUInt32LE(o + 4) / 2;
+  const src = new Float32Array(count);
+  for (let i = 0; i < count; i++) src[i] = wav.readInt16LE(o + 8 + i * 2) / 32768;
+  // Resample to SR with cubic interpolation.
+  const n = Math.floor(DURATION * SR);
+  const voice = new Float32Array(n);
+  const at = (k) => src[clamp(k, 0, count - 1)];
+  for (let i = 0; i < n; i++) {
+    const x = (i * rate) / SR;
+    const k = Math.floor(x);
+    if (k >= count) break;
+    const f = x - k;
+    const p0 = at(k - 1), p1 = at(k), p2 = at(k + 1), p3 = at(k + 2);
+    voice[i] = p1 + 0.5 * f * (p2 - p0 + f * (2 * p0 - 5 * p1 + 4 * p2 - p3 + f * (3 * (p1 - p2) + p3 - p0)));
+  }
+  return { lines, voice };
+}
+
+function duckAt(t, lines) {
+  let d = 0;
+  for (const { start, end } of lines) d = Math.max(d, win(t, start - 0.05, end + 0.1, 0.25, 0.5));
+  return MUSIC_GAIN + (MUSIC_UNDER_VOICE - MUSIC_GAIN) * d;
+}
+
 // ---------------------------------------------------------------- mixdown
-export function makeSoundtrack() {
+/** Music and effects, plus the voiceover unless narration is null. */
+export function makeSoundtrack(narration = loadNarration(path.dirname(fileURLToPath(import.meta.url)))) {
   const n = Math.floor(DURATION * SR);
   const out = { L: new Float32Array(n), R: new Float32Array(n) };
   addMusic(out);
   addEffects(out);
-  // Gentle limiter, then a short fade at each end.
+  // Gentle limiter on the music and effects.
   let peak = 0;
   for (let i = 0; i < n; i++) peak = Math.max(peak, Math.abs(out.L[i]), Math.abs(out.R[i]));
   const drive = 1.25 / Math.max(peak, 1e-6);
   for (let i = 0; i < n; i++) {
     const t = i / SR;
+    const g = narration ? duckAt(t, narration.lines) : 1;
+    const v = narration ? narration.voice[i] * VOICE_GAIN : 0;
     const fade = seg(t, 0, 0.05) * (1 - seg(t, DURATION - 0.6, DURATION));
-    out.L[i] = Math.tanh(out.L[i] * drive) * 0.84 * fade;
-    out.R[i] = Math.tanh(out.R[i] * drive) * 0.84 * fade;
+    out.L[i] = soft(Math.tanh(out.L[i] * drive) * 0.84 * g + v) * fade;
+    out.R[i] = soft(Math.tanh(out.R[i] * drive) * 0.84 * g + v) * fade;
   }
   return out;
 }
+
+// Leaves everything under 0.85 alone and rounds off peaks above it.
+const soft = (x) => (Math.abs(x) <= 0.85 ? x : Math.sign(x) * (0.85 + 0.14 * Math.tanh((Math.abs(x) - 0.85) / 0.14)));
 
 /** 16-bit stereo WAV bytes. */
 export function toWav({ L, R }) {

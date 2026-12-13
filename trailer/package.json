@@ -3,7 +3,7 @@
   "private": true,
   "version": "0.1.0",
   "type": "module",
-  "description": "The Roundtable trailer, built in code with Three.js. Renders docs/trailer.mp4 (with sound) and docs/trailer.webp.",
+  "description": "The Roundtable trailer, built in code with Three.js. Renders docs/trailer.mp4, with a voiceover, music and sound effects.",
   "scripts": {
     "preview": "node render.mjs --preview",
     "render": "node render.mjs",
