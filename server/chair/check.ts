@@ -22,6 +22,7 @@ import { findCodex } from "../seats/codex.js";
 import { redactSecrets } from "../secrets.js";
 import { installIfNeeded, runShell } from "./check-command.js";
 import { fileOwners } from "../runs/context.js";
+import { CONFLICT_FEEDBACK, MAX_CONFLICT_FIXES, conflictFeedback, conflictTries } from "../runs/conflicts.js";
 import { extractWaitingOnFiles, roundOf, type FileWait } from "../runs/task-files.js";
 import { checkPrompt, type CheckRequest, type Retry } from "./prompts.js";
 import { seatChairCall, type ChairCall } from "./runner.js";
@@ -54,10 +55,11 @@ export const POLL_MS = 30_000;
 
 const NOW = "strftime('%Y-%m-%dT%H:%M:%fZ', 'now')";
 
-/** How many times Roundtable sends a conflicting PR back to its seat before it leaves it to you. */
-export const MAX_CONFLICT_FIXES = 2;
-/** The start of the feedback a conflict fix leaves, so the tries can be counted from the checks. */
-export const CONFLICT_FEEDBACK = "GitHub says this pull request conflicts with";
+/** Words a Chair uses when its own feedback says the files are fine as they are. */
+export const NO_CHANGES_NEEDED = /\bno (?:file |code |further |more )?changes? (?:is |are )?(?:needed|required|necessary)\b|\bnothing (?:needs|has) to (?:change|be changed)\b/i;
+
+// The conflict feedback lives in runs/conflicts.ts (the run manager reads it too); re-exported for the tests.
+export { CONFLICT_FEEDBACK, MAX_CONFLICT_FIXES, conflictFeedback };
 
 /** The start of the feedback a task waiting on another's files gets, so a waiting task can be found. */
 export const WAIT_FEEDBACK = "You set some files aside because another task was changing them.";
@@ -70,17 +72,6 @@ export function waitFeedback(owners: number[], baseBranch: string, waits: FileWa
     ...waits.map((w) => `- ${w.path}: ${w.need}`),
     "",
     "Build on what is in those files now; keep the other task's changes.",
-  ].join("\n");
-}
-
-/** What the seat is told when merging the base branch left conflicts in its worktree. */
-export function conflictFeedback(baseBranch: string, files: string[]): string {
-  return [
-    `${CONFLICT_FEEDBACK} ${baseBranch}: other work was merged there since this branch started.`,
-    `Roundtable has started merging origin/${baseBranch} into this branch. These files have conflict markers (<<<<<<<, =======, >>>>>>>):`,
-    ...files.slice(0, 30).map((f) => `- ${f}`),
-    "",
-    "Resolve every conflict so both sides' changes still work (keep the base branch's new work and this task's work). Remove all the markers, run the project's checks, and make sure nothing else changed. Don't start a new merge, rebase or reset: finish this one. Your changes are committed for you when you finish, which completes the merge.",
   ].join("\n");
 }
 
@@ -377,11 +368,11 @@ export class CheckLoop {
     const wt = taskWorktree(this.db, task.id);
     if (!wt.path || !wt.branch) return say(`GitHub says ${what}, and this task has no worktree left to fix it in. Fix it on GitHub, or send feedback.`);
     if (!task.seat || !isAutomaticSeat(task.seat) || !this.starter) return say(`GitHub says ${what}. Fix it on GitHub, or send feedback.`);
-    const tries = (
-      this.db.prepare("SELECT COUNT(*) AS n FROM checks WHERE task_id = ? AND feedback LIKE ?").get(task.id, `${CONFLICT_FEEDBACK}%`) as { n: number }
-    ).n;
+    const tries = conflictTries(this.db, task.id);
     if (tries >= MAX_CONFLICT_FIXES) {
-      return say(`GitHub still says ${what}, after ${tries} tries to fix it. It waits for you: fix it on GitHub, or send feedback.`);
+      const text = `GitHub still says ${what}, after ${tries} tries to fix it. It waits for you: fix it on GitHub, or send feedback.`;
+      if (this.conflictSaid.get(task.id) !== text) this.bus.publish({ type: "waits", tableId: table.id, taskId: task.id, text });
+      return say(text);
     }
 
     const merge = await mergeBaseIntoBranch(wt.path, table.baseBranch);
@@ -405,11 +396,11 @@ export class CheckLoop {
 
     // Conflicts: the merge stays in progress in the worktree, and the seat finishes it.
     const round = Math.max(1, task.round) + 1;
-    createCheck(this.db, { taskId: task.id, runId: task.runId, round: Math.max(1, task.round), checker: "chair", source: "check", pass: false, feedback: conflictFeedback(table.baseBranch, merge.files) });
+    createCheck(this.db, { taskId: task.id, runId: task.runId, round: Math.max(1, task.round), checker: "chair", source: "check", pass: false, feedback: conflictFeedback(table.baseBranch, merge.files, { lastTryLeft: merge.resumed ? merge.files : undefined }) });
     this.db.prepare(`UPDATE tasks SET round = ?, updated_at = ${NOW} WHERE id = ?`).run(round, task.id);
     this.note(
       task,
-      `GitHub says ${what}. Roundtable merged origin/${table.baseBranch} into the branch; these files conflict: ${merge.files.join(", ") || "(none listed)"}. Sending it back to ${seatLabel(task.seat)} to resolve them (try ${tries + 1} of ${MAX_CONFLICT_FIXES}). Then it's checked and pushed as usual.`,
+      `GitHub says ${what}. Roundtable merged origin/${table.baseBranch} into the branch; these files conflict: ${merge.files.join(", ") || "(none listed)"}. Sending it back to ${seatLabel(task.seat)} to resolve them (try ${tries + 1} of ${MAX_CONFLICT_FIXES}). Once no conflict markers are left, it's checked and pushed as usual.`,
     );
     this.conflictSaid.delete(task.id);
     try {
@@ -584,7 +575,7 @@ export class CheckLoop {
     say(`The Chair is checking the work (${table.checkModel}).`);
     const diff = worktree ? await branchDiff(worktree, table.baseBranch) : { stat: "", patch: "", truncated: false };
     if (stopped()) return;
-    const verdict = await this.askChair(table, { table, task, round, seat: run.seat, summary: run.summary, command, diff }, signal);
+    const verdict = await this.askChair(table, { table, task, round, seat: run.seat, summary: run.summary, command, diff, earlier: this.earlierAsk(taskId, check.id) }, signal);
     if (stopped()) return;
     if (!verdict.ok) {
       const error = clip(redactSecrets(verdict.error), 1500);
@@ -596,6 +587,13 @@ export class CheckLoop {
     const v = verdict.value;
     const problems = [...v.problems];
     let pass = v.pass;
+    if (v.minor.length > 0) say(`The Chair's small notes (not a reason to fail): ${v.minor.map((m) => `- ${m}`).join(" ")}`);
+    // A fail whose own feedback says nothing needs to change can't be fixed by another round (the PC test's check 20).
+    const nothingToChange = !pass && NO_CHANGES_NEEDED.test(v.feedback_for_seat) && !(command && !command.passed);
+    if (nothingToChange && problems.length === 0) {
+      pass = true;
+      say("The Chair said no changes are needed and listed no problems, so it counts as a pass.");
+    }
     if (pass && command && !command.passed) {
       pass = false;
       problems.push(`The check command \`${command.line}\` failed.`);
@@ -613,6 +611,11 @@ export class CheckLoop {
     // 4. Fail: back to the same seat, resuming its session, unless the rounds are used up.
     const list = problems.length > 0 ? ` ${problems.map((p) => `- ${p}`).join(" ")}` : "";
     say(`The check failed in round ${round}.${list}`);
+    if (nothingToChange) {
+      moveTaskIf(this.db, taskId, "checking", "needs_you");
+      say("The Chair also said no file changes are needed, so another round wouldn't fix this. It waits for you: Approve, or send feedback.");
+      return;
+    }
     if (!isAutomaticSeat(run.seat)) {
       moveTaskIf(this.db, taskId, "checking", "needs_you");
       say(`${seatLabel(run.seat)} can't be sent feedback by itself. Send feedback below to start another round with it, or Approve anyway.`);
@@ -631,6 +634,14 @@ export class CheckLoop {
       moveTaskIf(this.db, taskId, "checking", "needs_you");
       this.log(taskId, runId, { kind: "error", text: `Couldn't start round ${round + 1}: ${err instanceof Error ? err.message : String(err)}` });
     }
+  }
+
+  /** What the Chair asked for the last time it failed this task (not a conflict, a file wait or your feedback). */
+  private earlierAsk(taskId: number, currentCheckId: number): CheckRequest["earlier"] {
+    const last = listChecks(this.db, taskId).find(
+      (c) => c.id !== currentCheckId && c.source === "check" && c.checker === "chair" && c.pass === false && !c.feedback?.startsWith(CONFLICT_FEEDBACK) && !c.feedback?.startsWith(WAIT_FEEDBACK),
+    );
+    return last ? { round: last.round, problems: last.problems, feedback: last.feedback } : null;
   }
 
   /** Asks the Chair for a verdict; an answer that doesn't fit gets one more try (like planning). */

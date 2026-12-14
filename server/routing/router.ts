@@ -51,6 +51,8 @@ export type RouteContext = {
   /** Tasks already waiting on or running at each seat. */
   load?: Partial<Record<SeatId, number>>;
   outcomes?: readonly OutcomeCount[];
+  /** The models each seat's account can use, where known (usableModels). Auto picks stay inside these. */
+  models?: Partial<Record<SeatId, readonly string[]>>;
 };
 
 export type TaskShape = { kind: TaskKind; difficulty: Difficulty };
@@ -177,12 +179,20 @@ const AUTO_EFFORTS: readonly Effort[] = ["low", "medium", "high"];
 type Pins = { model?: string | null; effort?: Effort | null };
 
 /** Every (model, effort) the router may use for a seat, given its setting and any task pins. */
-export function seatOptions(seat: SeatId, setting: Pick<SeatConfig, "model" | "effort"> | undefined, pins: Pins = {}): { model: string | null; effort: Effort | null; autoModel: boolean; autoEffort: boolean }[] {
+export function seatOptions(
+  seat: SeatId,
+  setting: Pick<SeatConfig, "model" | "effort"> | undefined,
+  pins: Pins = {},
+  available?: readonly string[],
+): { model: string | null; effort: Effort | null; autoModel: boolean; autoEffort: boolean }[] {
   const modelSetting = pins.model ?? setting?.model ?? "auto";
   const effortSetting = pins.effort ?? setting?.effort ?? "auto";
   const autoModel = !pins.model && modelSetting === "auto";
   const autoEffort = !pins.effort && effortSetting === "auto";
-  const models: (string | null)[] = autoModel ? SEAT_MODELS[seat].models.map((m) => m.id) : [modelSetting === "default" ? null : modelSetting];
+  // Auto picks only models the account has, when that is known (a free agy plan has Hydrogen only).
+  const all = SEAT_MODELS[seat].models.map((m) => m.id);
+  const usable = available?.length ? all.filter((id) => available.includes(id)) : all;
+  const models: (string | null)[] = autoModel ? (usable.length > 0 ? usable : all) : [modelSetting === "default" ? null : modelSetting];
   const out: { model: string | null; effort: Effort | null; autoModel: boolean; autoEffort: boolean }[] = [];
   for (const model of models) {
     const info = findModel(seat, model);
@@ -216,7 +226,7 @@ function settingOf(ctx: RouteContext, seat: SeatId) {
 export function candidates(task: TaskShape, ctx: RouteContext, seats: readonly SeatId[] = ctx.seats, pins: Pins = {}): Candidate[] {
   const out: Candidate[] = [];
   for (const seat of seats) {
-    for (const o of seatOptions(seat, settingOf(ctx, seat), pins)) {
+    for (const o of seatOptions(seat, settingOf(ctx, seat), pins, ctx.models?.[seat])) {
       const { pass } = estimatePass(seat, o.model, o.effort, task, ctx.outcomes);
       const cost = runCost(seat, o.model, o.effort, ctx.usagePct?.[seat] ?? 0, ctx.load?.[seat] ?? 0);
       out.push({ seat, model: o.model, effort: o.effort, pass, cost, perSuccess: cost / Math.max(pass, 0.01) });
@@ -341,12 +351,12 @@ export function pickForRun(
   previous: { model: string | null; effort: Effort | null } | null,
 ): RunPick {
   const setting = settingOf(ctx, seat);
-  const options = seatOptions(seat, setting, { model: task.model, effort: task.effort });
+  const options = seatOptions(seat, setting, { model: task.model, effort: task.effort }, ctx.models?.[seat]);
   const autoModel = options[0]?.autoModel ?? false;
   const autoEffort = options[0]?.autoEffort ?? false;
 
   if (previous && (autoModel || autoEffort)) {
-    const up = escalate(seat, previous, { autoModel, autoEffort });
+    const up = escalate(seat, previous, { autoModel, autoEffort }, ctx.models?.[seat]);
     if (up) return up;
   }
 
@@ -365,7 +375,12 @@ export function pickForRun(
  * the next effort the model takes (up to extra high), else the next stronger
  * model at its default effort. null = nothing left to raise.
  */
-export function escalate(seat: SeatId, previous: { model: string | null; effort: Effort | null }, auto: { autoModel: boolean; autoEffort: boolean }): RunPick | null {
+export function escalate(
+  seat: SeatId,
+  previous: { model: string | null; effort: Effort | null },
+  auto: { autoModel: boolean; autoEffort: boolean },
+  available?: readonly string[],
+): RunPick | null {
   const info = findModel(seat, previous.model);
   if (auto.autoEffort && info) {
     const next = nextEffort(info, previous.effort);
@@ -374,7 +389,7 @@ export function escalate(seat: SeatId, previous: { model: string | null; effort:
     }
   }
   if (auto.autoModel && info) {
-    const stronger = strongerModel(seat, info.id);
+    const stronger = strongerModel(seat, info.id, available?.length ? available : undefined);
     if (stronger) {
       const effort = auto.autoEffort ? stronger.defaultEffort : previous.effort;
       return { model: stronger.id, effort, why: `The check failed last round, so ${describe({ seat, model: stronger.id, effort, pass: 0, cost: 0, perSuccess: 0 })} (a stronger model).` };

@@ -50,6 +50,22 @@ describe("the Antigravity CLI's usage", () => {
     expect(agyUsage(out, "", now)).toMatchObject({ weekly: { pct: 75 }, fiveHour: { pct: 0 } });
   });
 
+  it("lists the models the account has, from agy's own words for each group", () => {
+    const free = JSON.stringify({
+      groups: [{ description: "Models within this group: Gemini 4 Hydrogen", weekly: { remaining_fraction: 0.9 }, five_hour: { remaining_fraction: 1 } }],
+    });
+    expect(agyUsage(free, "", now)?.models).toEqual(["gemini-4-hydrogen"]);
+    const pro = JSON.stringify({
+      groups: [
+        { description: "Models within this group: Gemini 4 Hydrogen", weekly: { remaining_fraction: 0.9 } },
+        { models: ["Gemini 4 Carbon", "gemini-4-neon"], weekly: { remaining_fraction: 0.5 } },
+      ],
+    });
+    expect(agyUsage(pro, "", now)?.models).toEqual(["gemini-4-hydrogen", "gemini-4-carbon", "gemini-4-neon"]);
+    // A group name isn't a model list: with no models named, nothing is known.
+    expect(agyUsage(JSON.stringify({ groups: { pro: { name: "Gemini 4 Neon", weekly: { remaining_fraction: 0.5 } } } }), "", now)?.models).toBeUndefined();
+  });
+
   it("gives nothing for text it can't read", () => {
     expect(agyUsage("not json", "", now)).toBeNull();
     expect(agyUsage(JSON.stringify({ status: "SUCCESS" }), "", now)).toBeNull();

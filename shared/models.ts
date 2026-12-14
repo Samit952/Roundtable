@@ -126,12 +126,12 @@ export function nextEffort(model: ModelInfo, effort: Effort | null): Effort | nu
   return model.efforts[i + 1] ?? null;
 }
 
-/** The next stronger model of the same seat (by cost), or null. */
-export function strongerModel(seat: SeatId, id: string): ModelInfo | null {
+/** The next stronger model of the same seat (by cost) that the account can use (`available`, when known), or null. */
+export function strongerModel(seat: SeatId, id: string, available?: readonly string[]): ModelInfo | null {
   const list = SEAT_MODELS[seat].models;
   const m = findModel(seat, id);
   if (!m) return null;
-  return list.filter((x) => x.cost > m.cost).sort((a, b) => a.cost - b.cost)[0] ?? null;
+  return list.filter((x) => x.cost > m.cost && (!available || available.includes(x.id))).sort((a, b) => a.cost - b.cost)[0] ?? null;
 }
 
 // ---- What the Chair can run on ----

@@ -48,12 +48,12 @@ export async function commitsAheadOf(worktree: string, ref: string): Promise<num
  * the merge is left in progress with markers in `files`, for the seat to finish.
  * "failed": nothing changed (a merge already in progress, uncommitted work, no remote).
  */
-export async function mergeBaseIntoBranch(worktree: string, baseBranch: string): Promise<{ outcome: "merged" | "conflicts" | "failed"; files: string[]; message: string }> {
+export async function mergeBaseIntoBranch(worktree: string, baseBranch: string): Promise<{ outcome: "merged" | "conflicts" | "failed"; files: string[]; message: string; resumed?: boolean }> {
   const busy = await git(["rev-parse", "--verify", "--quiet", "MERGE_HEAD"], { cwd: worktree });
   if (busy.code === 0) {
     // A fix from before that the seat didn't finish: send the same files back.
     const left = await filesWithConflictMarkers(worktree);
-    if (left.length > 0) return { outcome: "conflicts", files: left, message: `${left.length} file(s) still conflict.` };
+    if (left.length > 0) return { outcome: "conflicts", files: left, message: `${left.length} file(s) still conflict.`, resumed: true };
     return { outcome: "failed", files: [], message: "a merge is already in progress in the worktree" };
   }
   const status = await git(["status", "--porcelain", "--untracked-files=no"], { cwd: worktree });
@@ -179,9 +179,11 @@ export async function publishBranch(o: PublishOptions): Promise<PublishResult> {
   }
 
   // An explicit refspec: only ever refs/heads/rt/..., never the base branch.
-  const push = await git(["push", "origin", `HEAD:refs/heads/${o.branch}`], { cwd: o.worktree, timeoutMs: 2 * 60_000 });
+  const push = await git(["push", "--porcelain", "origin", `HEAD:refs/heads/${o.branch}`], { cwd: o.worktree, timeoutMs: 2 * 60_000 });
   if (push.code !== 0) return { outcome: "failed", prUrl: null, messages: [`Couldn't push ${o.branch}: ${lastLine(push)}`] };
-  messages.push(`Pushed ${o.branch}.`);
+  // --porcelain marks a ref that was already up to date with "=" (the same in every language): nothing was pushed.
+  const pushedNothing = /^=\t/m.test(push.stdout);
+  messages.push(pushedNothing ? `${o.branch} on GitHub already had these commits, so nothing new was pushed.` : `Pushed ${o.branch}.`);
 
   const compare = o.githubRepo ? `https://github.com/${o.githubRepo}/compare/${o.baseBranch}...${o.branch}?expand=1` : null;
   const noPr = (why: string): PublishResult => ({ outcome: "pushed", prUrl: null, messages: [...messages, `${why}${compare ? ` Open the pull request here: ${compare}` : ""}`] });
@@ -194,7 +196,10 @@ export async function publishBranch(o: PublishOptions): Promise<PublishResult> {
   const existing = open.code === 0 ? parseJson(open.stdout) : null;
   if (Array.isArray(existing) && existing.length > 0) {
     const url = (existing[0] as Json).html_url;
-    if (typeof url === "string") return { outcome: "pr", prUrl: url, messages: [...messages, `The pull request was open already, and now has the new commits: ${url}`] };
+    if (typeof url === "string") {
+      const line = pushedNothing ? `The pull request was open already, and is unchanged: ${url}` : `The pull request was open already, and now has the new commits: ${url}`;
+      return { outcome: "pr", prUrl: url, messages: [...messages, line] };
+    }
   }
 
   const file = bodyFile(o.worktree, "PR.json", { title: o.title, head: o.branch, base: o.baseBranch, body: o.body });

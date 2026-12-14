@@ -21,6 +21,7 @@ import { isEffort, type Effort } from "../../shared/models.js";
 import { recordOutcome } from "../db/outcomes.js";
 import { classifyTask } from "../routing/classify.js";
 import { routeContext } from "../routing/context.js";
+import { noteRefusedModel } from "../routing/refused.js";
 import { modelRefused, pickForRun, type RunPick } from "../routing/router.js";
 import {
   addNote,
@@ -46,7 +47,8 @@ import { pendingFeedback } from "../db/checks.js";
 import { getTable } from "../db/tables.js";
 import { getTask } from "../db/tasks.js";
 import type { EventBus } from "../events.js";
-import { changedFiles, commitLeftovers, commitsAhead, headSha, lineCounts, prepareWorktree, writeRoundtableFile } from "../git/worktrees.js";
+import { changedFiles, commitLeftovers, commitsAhead, headSha, lineCounts, markersIn, prepareWorktree, writeRoundtableFile } from "../git/worktrees.js";
+import { MAX_CONFLICT_FIXES, conflictFiles, conflictTries } from "./conflicts.js";
 import { AGY_SETTINGS_FILE, agyArgs, agySettings, findAgy, spawnAgy } from "../seats/agy.js";
 import { AgyStreamParser } from "../seats/agy-stream.js";
 import { CodexStreamParser } from "../seats/codex-stream.js";
@@ -551,7 +553,11 @@ export class RunManager {
         const said = `${outcome.stderrTail} ${outcome.parser.result?.text ?? ""}`;
         if (modelRefused(said)) {
           // The CLI doesn't know this model or effort (an older CLI, another plan): run again with its own defaults.
-          this.log(entry, { kind: "status", text: `${driver.name} refused the model or effort Roundtable picked, so it runs again with its own defaults.` });
+          // Don't pick that model again: this account's plan doesn't have it (a free agy plan has Hydrogen only).
+          const modelGone = entry.model !== null && !/effort/i.test(said);
+          if (modelGone && entry.model) noteRefusedModel(seat, entry.model);
+          const after = modelGone ? ` Roundtable won't pick ${entry.model} for ${driver.name} again until it restarts.` : "";
+          this.log(entry, { kind: "status", text: `${driver.name} refused the model or effort Roundtable picked, so it runs again with its own defaults.${after}` });
           entry.model = null;
           entry.effort = null;
           setRunModel(this.db, runId, { model: null, effort: null, routeWhy: "The CLI refused the picked model, so it ran with its own defaults." });
@@ -574,8 +580,18 @@ export class RunManager {
         this.log(entry, { kind: "status", text: `Not allowed: ${names}. Seats may read and edit files and run git, npm and node.` });
       }
       const commit = await commitLeftovers(wt.path, `rt(${seat}): ${task.title}`);
+      // A conflict fix that left markers behind isn't finished, whatever the seat says:
+      // it is never checked or pushed (that only cost a Chair check and pushed nothing).
+      const mergeLeft = !commit.committed && commit.reason === "failed" ? (commit.conflicts ?? []) : [];
+      const committedLeft = mergeLeft.length === 0 ? await markersIn(wt.path, conflictFiles(feedback)) : [];
       if (commit.committed) this.log(entry, { kind: "status", text: `Committed the leftover changes (${commit.sha}).` });
-      else if (commit.reason === "failed") this.fail(entry, `Couldn't commit the leftover changes: ${commit.error}`);
+      else if (commit.reason === "failed" && mergeLeft.length === 0) this.fail(entry, `Couldn't commit the leftover changes: ${commit.error}`);
+      if (mergeLeft.length > 0 || committedLeft.length > 0) {
+        await this.recordChanges(entry, wt.path, wt.branch, wt.startPoint);
+        await this.recordStats(entry, wt.path, result, Date.now() - startedAt);
+        this.conflictLeft(entry, task, driver.name, mergeLeft.length > 0 ? mergeLeft : committedLeft, mergeLeft.length > 0, exitCode, parser.result?.text ?? null);
+        return;
+      }
       const files = await this.recordChanges(entry, wt.path, wt.branch, wt.startPoint);
       await this.recordStats(entry, wt.path, result, Date.now() - startedAt);
 
@@ -636,6 +652,36 @@ export class RunManager {
         });
       }
     }
+  }
+
+  /**
+   * A conflict fix ended with conflict markers still in files. Nothing is checked or
+   * pushed. With the merge still open and a PR to watch, the task goes back to Review,
+   * where the next look at the PR sends it back for the next try (or leaves it to you
+   * after MAX_CONFLICT_FIXES). Markers that were committed, or a task with no PR, wait
+   * in Needs you: pushing that would put the markers on GitHub.
+   */
+  private conflictLeft(entry: Active, task: TaskInfo, seatName: string, files: string[], mergeOpen: boolean, exitCode: number | null, text: string | null): void {
+    const { taskId, runId } = entry;
+    const list = files.slice(0, 10).join(", ");
+    const summary = text ? clip(redactSecrets(text), 4000) : null;
+    endRun(this.db, runId, { status: "failed", exitCode, summary });
+    recordOutcome(this.db, runId, "fail_run");
+    if (mergeOpen && task.prUrl && moveTaskIf(this.db, taskId, "working", "review")) {
+      const tries = conflictTries(this.db, taskId);
+      const next =
+        tries < MAX_CONFLICT_FIXES
+          ? `Roundtable sends it back for try ${tries + 1} of ${MAX_CONFLICT_FIXES} at its next look at the pull request (within a minute).`
+          : `That was try ${tries} of ${MAX_CONFLICT_FIXES}, so it waits for you: fix it on GitHub, or send feedback.`;
+      this.fail(entry, `${seatName} finished, but conflict markers are still in ${list}, so the merge isn't done. Nothing was checked or pushed, and the pull request is as it was. ${next}`);
+      if (tries >= MAX_CONFLICT_FIXES) {
+        this.bus.publish({ type: "waits", tableId: task.tableId, taskId, text: `The pull request still conflicts with the base branch after ${tries} tries to fix it (markers are still in ${list}). Fix it on GitHub, or send feedback in Roundtable.` });
+      }
+      return;
+    }
+    const how = mergeOpen ? "the merge isn't done" : "they were committed with the markers in";
+    this.fail(entry, `${seatName} finished, but conflict markers are still in ${list}, so ${how}. Nothing was checked or pushed. Send feedback to try again, or fix it on GitHub.`);
+    moveTaskIf(this.db, taskId, "working", "needs_you");
   }
 
   /**

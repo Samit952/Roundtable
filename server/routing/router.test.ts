@@ -212,6 +212,20 @@ describe("at run time", () => {
     expect(escalate("claude", { model: "fable", effort: "xhigh" }, { autoModel: true, autoEffort: true })).toBeNull();
   });
 
+  it("picks only the models the account has, and never steps up to one it doesn't", () => {
+    const free = ctx({ models: { agy: ["gemini-4-hydrogen"] } });
+    const hard = { kind: "feature" as const, difficulty: "hard" as const, model: null, effort: null };
+    expect(candidates(hard, free, ["agy"]).every((c) => c.model === "gemini-4-hydrogen")).toBe(true);
+    expect(pickForRun("agy", hard, free, null).model).toBe("gemini-4-hydrogen");
+    expect(seatOptions("agy", { model: "auto", effort: "auto" }, {}, ["gemini-4-hydrogen"]).map((o) => o.model)).toEqual(["gemini-4-hydrogen", "gemini-4-hydrogen", "gemini-4-hydrogen"]);
+    // Past extra high there is nothing to step up to on a free plan.
+    expect(escalate("agy", { model: "gemini-4-hydrogen", effort: "xhigh" }, { autoModel: true, autoEffort: true }, ["gemini-4-hydrogen"])).toBeNull();
+    expect(escalate("agy", { model: "gemini-4-hydrogen", effort: "xhigh" }, { autoModel: true, autoEffort: true })).toMatchObject({ model: "gemini-4-carbon" });
+    // A model you set yourself is used as is; an unknown list keeps every model in.
+    expect(pickForRun("agy", { ...hard, model: "gemini-4-neon" }, free, null).model).toBe("gemini-4-neon");
+    expect(seatOptions("agy", { model: "auto", effort: "medium" }, {}, []).map((o) => o.model)).toEqual(["gemini-4-hydrogen", "gemini-4-carbon", "gemini-4-neon"]);
+  });
+
   it("checks hard tasks with more effort unless the table says otherwise", () => {
     expect(checkEffortFor("hard", null)).toBe("high");
     expect(checkEffortFor("easy", null)).toBeNull();

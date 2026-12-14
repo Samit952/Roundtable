@@ -221,9 +221,10 @@ export function fillPrompt(ctx: ChairContext, tasks: TaskInfo[], retry?: Retry):
 }
 
 const CHECK_TYPE = `type Check = {
-  pass: boolean;                // true only when every "done when" item is met and nothing is broken
-  problems: string[];           // what is wrong or missing, one short item each; [] when it passes
+  pass: boolean;                // true when every "done when" item is met and nothing is broken
+  problems: string[];           // only what fails the check, one short item each; [] when it passes
   feedback_for_seat: string;    // when it fails: what the seat must change, in plain steps; "" when it passes
+  minor?: string[];             // small things worth a look that don't fail the check (shown to the user, not sent back)
 };`;
 
 export type CheckRequest = {
@@ -237,6 +238,8 @@ export type CheckRequest = {
   command: { line: string; passed: boolean; output: string } | null;
   /** What the branch changes against its base, trimmed (secret files left out). */
   diff: { stat: string; patch: string; truncated: boolean };
+  /** What the Chair asked for when it failed the last round, so a later round checks that and doesn't move the goalposts. */
+  earlier?: { round: number; problems: string[]; feedback: string | null } | null;
 };
 
 /** The request for checking a finished run (A8 step 2). */
@@ -264,6 +267,15 @@ export function checkPrompt(req: CheckRequest, retry?: Retry): string {
       "So the diff is all the evidence there is: read it closely. Don't fail the work only because a test or lint result can't be shown, but do fail it for any real bug you can see in the code.",
     );
   }
+  if (req.earlier && (req.earlier.problems.length > 0 || req.earlier.feedback?.trim())) {
+    lines.push("", `# What you asked for last time (round ${req.earlier.round})`);
+    for (const p of req.earlier.problems) lines.push(`- ${clip(p, 400)}`);
+    if (req.earlier.feedback?.trim()) lines.push("", clip(req.earlier.feedback.trim(), 1500));
+    lines.push(
+      "",
+      "Check these first. Fail again only if one of them is still not done, or the new changes broke something. Don't raise new problems you could have raised last round, unless one is a real bug that breaks a \"done when\" item.",
+    );
+  }
   lines.push("", "# What the seat said when it finished", req.summary?.trim() ? clip(req.summary.trim(), 4000) : "(nothing)");
   lines.push("", "# What the branch changes");
   if (!req.diff.stat.trim() && !req.diff.patch.trim()) {
@@ -277,8 +289,10 @@ export function checkPrompt(req: CheckRequest, retry?: Retry): string {
     "# How to check",
     "- Read the diff yourself, line by line. What the seat said is a claim, not evidence: never pass on its word alone.",
     "- Look for real bugs: wrong logic, off-by-one and edge cases that normal use will hit, errors that aren't handled, new code that is never called or wired in, missing imports or files, mismatched names or types, and a \"done when\" item that is met only on paper.",
-    "- Pass when the work does what the task asks, meets each \"done when\" item and has none of those bugs. Small style choices and work the task didn't ask for are not problems.",
-    "- Fail when an item is not met, you find a real bug, or the check command failed. Then say exactly what to change, file by file.",
+    "- Judge the work against the task and its \"done when\" list, nothing more. Pass when it does what the task asks, meets each item and has none of those bugs.",
+    "- Not reasons to fail: style, naming, rare edge cases normal use won't hit, hardening or extras the task didn't ask for, and anything the task gives the seat no way to fill in, like a placeholder domain (example.com) when the project has no real one, or a value only the user knows. Put those in `minor` and pass.",
+    "- Fail only when an item is not met, you find a real bug, or the check command failed. Then say exactly what to change, file by file. Every problem must be something the seat can fix by changing files in this project.",
+    "- If nothing needs to change, pass. Never fail with feedback that says no changes are needed.",
     "- The seat works on its own branch and Roundtable opens the pull request; never ask for git steps.",
     "",
     "# Your answer",

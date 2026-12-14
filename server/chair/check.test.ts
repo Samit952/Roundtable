@@ -179,6 +179,10 @@ describe("the check loop", () => {
     expect(first.input).toContain("`node check.mjs` FAILED");
     expect(first.input).toContain("+Hello from Roundtable.");
     expect(first.args).toEqual(expect.arrayContaining(["--model", "sonnet", "--tools", ""]));
+    expect(first.input).not.toContain("What you asked for last time");
+    // Round 2's check is told what round 1 asked for, so it checks that and doesn't move the goalposts.
+    const second = JSON.parse(readFileSync(path.join(dir, "call-1.json"), "utf8")) as { input: string };
+    expect(second.input).toMatch(/What you asked for last time \(round 1\)\n- The check command fails\n\nAdd one more hello line\./);
 
     // The branch went to origin (only the rt/ branch), and the PR was opened from a file.
     const branch = done.branch ?? "";
@@ -288,6 +292,26 @@ describe("the check loop", () => {
     ciRuns = [];
   });
 
+  it("a fail that says no changes are needed passes, or waits for you when it lists problems, instead of another round", async () => {
+    db.prepare("UPDATE tasks SET state = 'done' WHERE state = 'review'").run();
+    updateTable(db, tableId, { checkCommand: null, checker: "chair", maxRounds: 3, autoMerge: false });
+    answers([verdict({ pass: false, problems: [], feedback_for_seat: "No file changes needed: the work already does this.", minor: ["The README could mention it."] })]);
+    const a = newTask("Nothing to change");
+    runs.start(a.id);
+    const passed = await settle(a.id);
+    expect(passed).toMatchObject({ state: "review", round: 1 });
+    expect(logText(passed.runId ?? 0)).toMatch(/The Chair's small notes \(not a reason to fail\): - The README could mention it\./);
+    expect(logText(passed.runId ?? 0)).toMatch(/said no changes are needed and listed no problems, so it counts as a pass/);
+
+    answers([verdict({ pass: false, problems: ["The done-when list expects 7, the code gives 8."], feedback_for_seat: "No code changes are needed; the list is wrong." })]);
+    const b = newTask("Wrong list");
+    runs.start(b.id);
+    const waits = await settle(b.id);
+    expect(waits).toMatchObject({ state: "needs_you", round: 1 });
+    expect(logText(waits.runId ?? 0)).toMatch(/no file changes are needed, so another round wouldn't fix this\. It waits for you/);
+    db.prepare("UPDATE tasks SET state = 'done' WHERE id IN (?, ?)").run(a.id, b.id);
+  });
+
   it("a PR that conflicts after another merge goes back to its seat with the conflicted files, then says when it merges cleanly", async () => {
     db.prepare("UPDATE tasks SET state = 'done' WHERE state = 'review'").run();
     updateTable(db, tableId, { checkCommand: null, checker: "chair", maxRounds: 5, autoMerge: false });
@@ -309,18 +333,24 @@ describe("the check loop", () => {
     const wt = path.join(dataDir, "worktrees", String(tableId), `task-${task.id}`);
     expect(logText(first.runId ?? 0)).toMatch(/these files conflict: README\.md\. Sending it back to Claude Code to resolve them \(try 1 of 2\)/);
 
-    // The fake seat leaves the markers in: Roundtable won't commit them, and nothing with markers is pushed.
+    // The fake seat leaves the markers in: Roundtable won't commit them, doesn't ask the Chair,
+    // pushes nothing, and says so honestly (the PC test's check 25).
+    const pushedBefore = git(origin, "rev-parse", first.branch ?? "");
     const again = await settle(task.id);
-    expect(again.round).toBe(2);
-    expect(readFileSync(path.join(wt, ".roundtable", "TASK.md"), "utf8")).toMatch(/conflicts with main[\s\S]*- README\.md[\s\S]*Resolve every conflict/);
-    expect(logText(again.runId ?? 0)).toMatch(/conflict markers are still in README\.md, so the merge wasn't finished/);
-    expect(git(origin, "show", `${again.branch ?? ""}:README.md`)).not.toContain("<<<<<<<");
+    expect(again).toMatchObject({ state: "review", round: 2 });
+    expect(readFileSync(path.join(wt, ".roundtable", "TASK.md"), "utf8")).toMatch(/conflicts with main[\s\S]*- README\.md[\s\S]*Do this for every file above/);
+    expect(logText(again.runId ?? 0)).toMatch(/conflict markers are still in README\.md, so the merge isn't done\. Nothing was checked or pushed, and the pull request is as it was\. Roundtable sends it back for try 2 of 2/);
+    expect(logText(again.runId ?? 0)).not.toMatch(/The Chair says it passes|Pushed rt\/|now has the new commits/);
+    expect(db.prepare("SELECT COUNT(*) AS n FROM checks WHERE run_id = ?").get(again.runId) as { n: number }).toEqual({ n: 0 });
+    expect(git(origin, "rev-parse", again.branch ?? "")).toBe(pushedBefore);
 
-    // The next look sends the unfinished merge back to the seat (the last try).
-    answers([verdict({ pass: true, problems: [], feedback_for_seat: "" })]);
+    // The next look sends the unfinished merge back to the seat (the last try), saying what went wrong.
     await checks.tick();
     expect(logText(again.runId ?? 0)).toMatch(/these files conflict: README\.md\. Sending it back to Claude Code to resolve them \(try 2 of 2\)/);
-    await settle(task.id);
+    const last = await settle(task.id);
+    expect(readFileSync(path.join(wt, ".roundtable", "TASK.md"), "utf8")).toMatch(/Your last try finished with the markers still in README\.md/);
+    expect(last.state).toBe("review");
+    expect(logText(last.runId ?? 0)).toMatch(/That was try 2 of 2, so it waits for you/);
 
     // Resolved (as a seat would), committed and pushed: GitHub says clean, and Roundtable says so.
     writeFileSync(path.join(wt, "README.md"), "# Demo\nA line from another task.\nHello from Roundtable.\n");
@@ -434,10 +464,13 @@ describe("check helpers", () => {
     const task = { id: 1, title: "T", details: "", acceptance: ["ruff and pytest pass"] } as unknown as TaskInfo;
     const text = checkPrompt({ table, task, round: 1, seat: "claude", summary: null, command: null, diff: { stat: "", patch: "", truncated: false } });
     expect(text).toContain("Don't fail the work only because a test or lint result can't be shown");
+    // Not a reason to fail: what the task gives no way to fill in, and extras it didn't ask for.
+    expect(text).toMatch(/placeholder domain \(example\.com\)[\s\S]*Put those in `minor` and pass/);
+    expect(text).toContain("Never fail with feedback that says no changes are needed.");
   });
 
   it("reads the Chair's verdict, and a fail must say what to fix", () => {
-    expect(readCheckAnswer('{"pass":true,"problems":[],"feedback_for_seat":""}')).toEqual({ ok: true, value: { pass: true, problems: [], feedback_for_seat: "" } });
+    expect(readCheckAnswer('{"pass":true,"problems":[],"feedback_for_seat":""}')).toEqual({ ok: true, value: { pass: true, problems: [], feedback_for_seat: "", minor: [] } });
     expect(readCheckAnswer('{"pass":false}').ok).toBe(false);
     expect(readCheckAnswer('{"pass":"yes"}').ok).toBe(false);
   });
