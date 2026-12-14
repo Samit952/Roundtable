@@ -9,7 +9,7 @@
 //
 // Only the settings file's `statusLine` key is read or changed. Claude Code's
 // login lives elsewhere and is never touched (A14).
-import { copyFileSync, existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
+import { copyFileSync, existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import path from "node:path";
 import type { UsageBridgeInfo } from "../../shared/types.js";
@@ -72,6 +72,26 @@ export type BridgeOptions = {
   nodePath?: string;
 };
 
+/**
+ * Puts `tmp` in place of `target`. On Windows a running Claude Code can hold settings.json
+ * open for a moment, and the rename then fails with EPERM, EACCES or EBUSY: try again a few
+ * times, then write the text over the file in place.
+ */
+function replaceFile(tmp: string, target: string, text: string): void {
+  for (let attempt = 0; ; attempt++) {
+    try {
+      renameSync(tmp, target);
+      return;
+    } catch (err) {
+      const code = (err as NodeJS.ErrnoException).code;
+      if (code !== "EPERM" && code !== "EACCES" && code !== "EBUSY") throw err;
+      if (attempt >= 4) break;
+      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 50 * (attempt + 1));
+    }
+  }
+  writeFileSync(target, text);
+}
+
 export class ClaudeBridge {
   private readonly settingsPath: string;
   private readonly nodePath: string;
@@ -107,8 +127,13 @@ export class ClaudeBridge {
   private writeSettings(settings: Record<string, unknown>): void {
     mkdirSync(path.dirname(this.settingsPath), { recursive: true });
     const tmp = `${this.settingsPath}.roundtable-tmp`;
-    writeFileSync(tmp, `${JSON.stringify(settings, null, 2)}\n`);
-    renameSync(tmp, this.settingsPath);
+    const text = `${JSON.stringify(settings, null, 2)}\n`;
+    writeFileSync(tmp, text);
+    try {
+      replaceFile(tmp, this.settingsPath, text);
+    } finally {
+      rmSync(tmp, { force: true });
+    }
   }
 
   private readState(): State | null {
