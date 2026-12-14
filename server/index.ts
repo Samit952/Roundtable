@@ -43,7 +43,16 @@ const token = process.env.ROUNDTABLE_TOKEN || generateToken();
 
 // Demo mode keeps everything in its own folder, so your real tables are never touched.
 const dir = demo ? demoDir(dataDir()) : dataDir();
-const demoFiles = demo ? resetDemo(dir) : null;
+const demoFiles = demo ? startDemo(dir) : null;
+
+function startDemo(folder: string): ReturnType<typeof resetDemo> {
+  try {
+    return resetDemo(folder);
+  } catch (err) {
+    console.error(err instanceof Error ? err.message : String(err));
+    process.exit(1);
+  }
+}
 const dbFile = path.join(dir, "roundtable.db");
 const db = openDb(dbFile);
 if (demoFiles) seedDemo(db, demoFiles.repo);

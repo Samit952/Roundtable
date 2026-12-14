@@ -105,6 +105,14 @@ export function addAlert(
   db: Database,
   a: { seat: SeatId; period: string; periodKey: string; level: number; text: string; expiresAt: string | null },
 ): UsageAlert | null {
+  // Readers work the reset time out from "now", so one window's reset can come back a few
+  // seconds or minutes apart. Two resets of one seat's window under an hour apart are the same window.
+  const near = db
+    .prepare(
+      "SELECT 1 FROM alerts_sent WHERE seat = ? AND period = ? AND level = ? AND julianday(period_key) IS NOT NULL AND abs(julianday(period_key) - julianday(?)) < 1.0 / 24 LIMIT 1",
+    )
+    .get(a.seat, a.period, a.level, a.periodKey);
+  if (near) return null;
   const res = db
     .prepare("INSERT OR IGNORE INTO alerts_sent (seat, period, period_key, level, text, expires_at) VALUES (?, ?, ?, ?, ?, ?)")
     .run(a.seat, a.period, a.periodKey, a.level, a.text, a.expiresAt);
