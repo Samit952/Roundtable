@@ -332,7 +332,12 @@ export function Welcome() {
     loadChecks();
     api
       .tables()
-      .then(setExisting)
+      .then(async (list) => {
+        setExisting(list);
+        // Demo mode has one made-up table: open it at once, so the board (and its Demo badge) is the first thing seen.
+        const only = list.length === 1 ? list[0] : undefined;
+        if (only && (await api.health().catch(() => null))?.demo) navigate(`/table/${only.id}`, { replace: true });
+      })
       .catch(() => setExisting([]));
   }, [loadChecks]);
 

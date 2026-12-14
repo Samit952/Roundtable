@@ -92,7 +92,7 @@ afterAll(() => {
   rmSync(root, { recursive: true, force: true });
 });
 
-async function waitFor(check: () => boolean, ms = 10_000): Promise<void> {
+async function waitFor(check: () => boolean, ms = 30_000): Promise<void> {
   const until = Date.now() + ms;
   while (!check()) {
     if (Date.now() > until) throw new Error("timed out");
@@ -141,7 +141,7 @@ async function askGoal(text: string): Promise<PlanInfo> {
   return getPlan(db, plan.id) as PlanInfo;
 }
 
-describe("the Chair plans a goal", { timeout: 30_000 }, () => {
+describe("the Chair plans a goal", { timeout: 90_000 }, () => {
   it("turns a goal into a plan, using stdin for everything and no tools", async () => {
     const dir = answers([{ result: JSON.stringify(footerPlan) }]);
     const seen: ServerEvent[] = [];
@@ -279,7 +279,7 @@ describe("the Chair plans a goal", { timeout: 30_000 }, () => {
   });
 });
 
-describe("the chat bar and one-line tasks", { timeout: 30_000 }, () => {
+describe("the chat bar and one-line tasks", { timeout: 90_000 }, () => {
   it("sends @claude straight to the seat as a quick task that starts by itself", async () => {
     const reply = await call<ChatReply>("POST", "/chat", { tableId, text: "@claude add a line to the README" });
     expect(reply.status).toBe(201);

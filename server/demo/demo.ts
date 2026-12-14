@@ -42,7 +42,18 @@ function git(cwd: string, ...args: string[]): void {
  */
 export function resetDemo(dir: string): { dbFile: string; repo: string; seatScript: string } {
   mkdirSync(dir, { recursive: true });
-  for (const part of DEMO_PARTS) rmSync(path.join(dir, part), { recursive: true, force: true });
+  for (const part of DEMO_PARTS) {
+    try {
+      rmSync(path.join(dir, part), { recursive: true, force: true });
+    } catch (err) {
+      // Windows locks the demo's database while another demo has it open.
+      const code = (err as NodeJS.ErrnoException).code;
+      if (code === "EPERM" || code === "EBUSY") {
+        throw new Error("Demo mode is already running in another window. Close that one (Ctrl+C) first, or open its link again.", { cause: err });
+      }
+      throw err;
+    }
+  }
 
   const repo = path.join(dir, DEMO_TABLE);
   mkdirSync(path.join(repo, "src"), { recursive: true });
