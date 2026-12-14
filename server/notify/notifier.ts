@@ -7,7 +7,8 @@ import { SEAT_INFO, type NotifyEvent, type NotifySettings, type TaskInfo, type T
 import { getNotifySettings, saveNotifySettings } from "../db/notify.js";
 import { getPlan } from "../db/plans.js";
 import { getTable, listTables } from "../db/tables.js";
-import { listTasks } from "../db/tasks.js";
+import { getTask, listTasks } from "../db/tasks.js";
+import { redactSecrets } from "../secrets.js";
 import type { EventBus } from "../events.js";
 import { sendNtfy, type FetchFn, type Push } from "./ntfy.js";
 
@@ -20,31 +21,78 @@ export type NotifierOptions = {
 
 const clip = (s: string, n: number) => (s.length > n ? s.slice(0, n - 1).trimEnd() + "…" : s);
 
+/** What a task push needs to know besides the task: each piece is read from the database. */
+export type PushFacts = {
+  /** The PR was announced before (a later round or a conflict fix updated it). */
+  prSeenBefore?: boolean;
+  /** How the work got through: the Chair's check passed, or you approved it. */
+  approvedBy?: "chair" | "you" | null;
+  /** The task's latest run ended without finishing (a conflict fix that left markers). */
+  runFailed?: boolean;
+  /** The last thing the task's log said: why it stopped or waits. */
+  why?: string | null;
+};
+
+/** One line from the log, made short and plain for a phone screen. */
+function reason(text: string | null | undefined): string | null {
+  const t = text ? redactSecrets(text).replace(/\s+/g, " ").trim() : "";
+  return t ? clip(t, 220) : null;
+}
+
 /** The push for a task that moved into `state`, or null when that move sends nothing. */
-export function taskPush(task: TaskInfo, tableName: string, state: TaskState): { event: NotifyEvent; push: Push } | null {
+export function taskPush(task: TaskInfo, tableName: string, state: TaskState, facts: PushFacts = {}): { event: NotifyEvent; push: Push } | null {
   const title = clip(task.title, 80);
   const seat = task.seat ? SEAT_INFO[task.seat].name : "The seat";
+  const why = reason(facts.why);
   switch (state) {
-    case "review":
-      return task.prUrl
-        ? {
-            event: "pr_ready",
-            push: { title: `PR ready: ${title}`, message: `${tableName}: ${seat}'s work passed its check. Tap to open the PR on GitHub.`, click: task.prUrl, tags: ["white_check_mark"] },
-          }
-        : {
-            event: "pr_ready",
-            push: { title: `Ready for review: ${title}`, message: `${tableName}: ${seat} is done. Open Roundtable to look it over.`, tags: ["white_check_mark"] },
-          };
+    case "review": {
+      // Back in Review after a run that didn't finish: nothing new is on GitHub, and Roundtable tries again by itself.
+      if (facts.runFailed) return null;
+      const passed = facts.approvedBy === "chair" ? "passed the Chair's check" : facts.approvedBy === "you" ? "has your approval" : "is done";
+      if (!task.prUrl) {
+        return {
+          event: "pr_ready",
+          push: { title: `Ready to look over: ${title}`, message: `${tableName}: ${seat}'s work ${passed}. There's no pull request for it, so look it over in Roundtable.`, tags: ["white_check_mark"] },
+        };
+      }
+      if (facts.prSeenBefore) {
+        return {
+          event: "pr_ready",
+          push: { title: `Pull request updated: ${title}`, message: `${tableName}: ${seat}'s new work ${passed} and is on the pull request now. Tap to open it on GitHub.`, click: task.prUrl, tags: ["arrows_counterclockwise"] },
+        };
+      }
+      return {
+        event: "pr_ready",
+        push: { title: `Ready to merge: ${title}`, message: `${tableName}: ${seat}'s work ${passed}. Tap to open the pull request on GitHub and merge it.`, click: task.prUrl, tags: ["white_check_mark"] },
+      };
+    }
     case "needs_you":
       return {
         event: "needs_you",
-        push: { title: `Needs you: ${title}`, message: `${tableName}: open Roundtable to decide what's next.`, click: task.prUrl ?? undefined, tags: ["raising_hand"], priority: 4 },
+        push: {
+          title: `Needs you: ${title}`,
+          message: `${tableName}: ${why ?? "It waits for you to look it over. In Roundtable, approve it or send feedback."}`,
+          click: task.prUrl ?? undefined,
+          tags: ["raising_hand"],
+          priority: 4,
+        },
       };
     case "failed":
-      return { event: "task_failed", push: { title: `Failed: ${title}`, message: `${tableName}: ${seat} stopped. The log in Roundtable says why.`, tags: ["x"] } };
+      return {
+        event: "task_failed",
+        push: { title: `Failed: ${title}`, message: `${tableName}: ${why ?? `${seat} stopped. The log in Roundtable says why.`}`, tags: ["x"], priority: 4 },
+      };
     default:
       return null;
   }
+}
+
+/** The push for a task that stays where it is but now waits for you (say, a conflict after the last try). */
+export function waitsPush(task: TaskInfo, tableName: string, text: string): { event: NotifyEvent; push: Push } {
+  return {
+    event: "needs_you",
+    push: { title: `Needs you: ${clip(task.title, 80)}`, message: `${tableName}: ${reason(text) ?? "It waits for you."}`, click: task.prUrl ?? undefined, tags: ["raising_hand"], priority: 4 },
+  };
 }
 
 /** The push for a usage alert: an "out" alert (level 100) is its own event. */
@@ -62,6 +110,9 @@ export class Notifier {
   private readonly log: (line: string) => void;
   /** Last seen state of every task, per table. */
   private readonly seen = new Map<number, Map<number, TaskState>>();
+  /** Pull requests a push already announced (or that were open before Roundtable started). */
+  private readonly prsSeen = new Set<string>();
+  private readonly tablesSeen = new Set<number>();
   private readonly plansDone = new Set<number>();
   private queue: Promise<void> = Promise.resolve();
   private unsubscribe: (() => void) | null = null;
@@ -78,6 +129,7 @@ export class Notifier {
     for (const table of listTables(this.db)) this.snapshot(table.id);
     this.unsubscribe = this.bus.subscribe((e) => {
       if (e.type === "tasks") this.tasksChanged(e.tableId);
+      else if (e.type === "waits") this.waits(e.taskId, e.text);
     });
   }
 
@@ -121,6 +173,11 @@ export class Notifier {
   private snapshot(tableId: number): TaskInfo[] {
     const tasks = listTasks(this.db, tableId);
     this.seen.set(tableId, new Map(tasks.map((t) => [t.id, t.state])));
+    if (!this.tablesSeen.has(tableId)) {
+      // First look at this table: pull requests already open count as announced.
+      for (const t of tasks) if (t.prUrl) this.prsSeen.add(t.prUrl);
+      this.tablesSeen.add(tableId);
+    }
     return tasks;
   }
 
@@ -133,10 +190,40 @@ export class Notifier {
     for (const task of tasks) {
       const was = before.get(task.id) ?? "todo";
       if (was === task.state) continue;
-      const push = taskPush(task, name, task.state);
+      const push = taskPush(task, name, task.state, this.facts(task, was));
       if (push) this.send(push.event, push.push);
+      if (task.state === "review" && task.prUrl && push) this.prsSeen.add(task.prUrl);
       if (task.state === "done" && task.planId !== null) this.checkPlan(task.planId, tasks, name);
     }
+  }
+
+  /** What the push for this task's move needs from its latest run and check. */
+  private facts(task: TaskInfo, was: TaskState): PushFacts {
+    const run = task.runId ? (this.db.prepare("SELECT status FROM runs WHERE id = ?").get(task.runId) as { status: string } | undefined) : undefined;
+    const check = this.db.prepare("SELECT checker, pass FROM checks WHERE task_id = ? ORDER BY id DESC LIMIT 1").get(task.id) as { checker: string; pass: number | null } | undefined;
+    // Approve in Needs you is you, whatever the last check said; otherwise the check that passed.
+    const approvedBy = was === "needs_you" ? "you" : check?.pass === 1 ? (check.checker === "chair" ? "chair" : "you") : null;
+    const kinds = task.state === "failed" ? ["error"] : ["error", "status"];
+    const last = task.runId
+      ? (this.db
+          .prepare(`SELECT data FROM run_events WHERE run_id = ? AND kind IN (${kinds.map(() => "?").join(", ")}) ORDER BY id DESC LIMIT 1`)
+          .get(task.runId, ...kinds) as { data: string } | undefined)
+      : undefined;
+    let why: string | null;
+    try {
+      why = last ? String((JSON.parse(last.data) as { text?: unknown }).text ?? "") || null : null;
+    } catch {
+      why = null;
+    }
+    return { prSeenBefore: task.prUrl ? this.prsSeen.has(task.prUrl) : false, approvedBy, runFailed: was === "working" && run?.status === "failed", why };
+  }
+
+  private waits(taskId: number, text: string): void {
+    const task = getTask(this.db, taskId);
+    if (!task) return;
+    const name = getTable(this.db, task.tableId)?.name ?? "Roundtable";
+    const { event, push } = waitsPush(task, name, text);
+    this.send(event, push);
   }
 
   private checkPlan(planId: number, tasks: TaskInfo[], tableName: string): void {

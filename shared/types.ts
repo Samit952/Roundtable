@@ -327,7 +327,9 @@ export type ServerEvent =
   /** New usage numbers (a run reported them, or agy usage was read), or a seat ran out or came back. */
   | { type: "usage" }
   /** A usage alert fired or was dismissed. */
-  | { type: "alerts" };
+  | { type: "alerts" }
+  /** A task stays where it is but now waits for you (a phone push says why). */
+  | { type: "waits"; tableId: number; taskId: number; text: string };
 
 // ---- Runs (Step 4) ----
 
@@ -506,6 +508,8 @@ export type SeatUsage = {
   readAt: string;
   /** Where they came from, in plain words ("Claude Code's last run", "agy usage"). */
   source: string;
+  /** The catalog models this account can use, when the CLI lists them (agy usage names its model groups). */
+  models?: string[];
 };
 
 /**

@@ -10,6 +10,7 @@
 // for any object with a remaining fraction and tells the windows apart by the
 // words around it. The fullest bucket per window is shown: that is the one
 // that stops the seat first.
+import { SEAT_MODELS } from "../../shared/models.js";
 import type { SeatUsage, UsageWindow } from "../../shared/types.js";
 
 type Json = Record<string, unknown>;
@@ -92,6 +93,38 @@ function collect(v: unknown, path: string[], out: Bucket[]): void {
   for (const [k, child] of Object.entries(v)) if (isObj(child) || Array.isArray(child)) collect(child, [...path, k], out);
 }
 
+/** A key whose value names models: "models", "model", "model_names" and the like. */
+const MODEL_KEY = /^(models?|model_?names?)$/i;
+/** agy's own words for a group: "Models within this group: Gemini 4 Hydrogen". */
+const GROUP_WORDS = /models? (?:with)?in this group:?\s*(.+)/i;
+
+/** Every model name `agy usage --json` mentions where it lists the account's model groups. */
+function modelNames(v: unknown, key: string, out: string[]): void {
+  if (typeof v === "string") {
+    const m = GROUP_WORDS.exec(v);
+    if (m?.[1]) out.push(m[1]);
+    else if (MODEL_KEY.test(key)) out.push(v);
+    return;
+  }
+  if (Array.isArray(v)) {
+    for (const x of v) modelNames(x, key, out);
+    return;
+  }
+  if (isObj(v)) for (const [k, child] of Object.entries(v)) modelNames(child, k, out);
+}
+
+/**
+ * The catalog models (by id) that `agy usage --json` lists for this account. Empty
+ * when it names none: then nothing is known and every model stays in.
+ */
+export function agyModels(json: unknown, catalog: readonly { id: string; label: string }[]): string[] {
+  const names: string[] = [];
+  modelNames(json, "", names);
+  const text = names.join(" | ").toLowerCase();
+  if (!text) return [];
+  return catalog.filter((m) => text.includes(m.label.toLowerCase()) || text.includes(m.id.toLowerCase())).map((m) => m.id);
+}
+
 /** The Antigravity CLI's usage from `agy usage --json` output. Null when nothing in it reads as a usage window. */
 export function agyUsage(stdout: string, readAt: string, now: Date = new Date()): SeatUsage | null {
   let json: unknown;
@@ -111,7 +144,8 @@ export function agyUsage(stdout: string, readAt: string, now: Date = new Date())
   const fiveHour = fullest("fiveHour");
   const weekly = fullest("weekly");
   if (!fiveHour && !weekly) return null;
-  return { fiveHour, weekly, readAt, source: "agy usage" };
+  const models = agyModels(json, SEAT_MODELS.agy.models);
+  return { fiveHour, weekly, readAt, source: "agy usage", ...(models.length > 0 ? { models } : {}) };
 }
 
 /** The highest % a seat has used in any window that hasn't reset yet. Null when nothing is known. */

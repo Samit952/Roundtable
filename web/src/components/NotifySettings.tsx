@@ -12,7 +12,7 @@ import { keys } from "../useTableEvents.ts";
 import { Button, InlineError } from "./ui.tsx";
 
 export const NOTIFY_LABELS: Record<NotifyEvent, string> = {
-  pr_ready: "A PR is ready for review",
+  pr_ready: "A pull request is ready to merge, or got new work",
   needs_you: "A task needs you",
   task_failed: "A task failed",
   plan_done: "Every task in a plan is done",

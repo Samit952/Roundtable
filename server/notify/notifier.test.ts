@@ -3,7 +3,9 @@ import type { Database } from "better-sqlite3";
 import type { TaskState } from "../../shared/types.js";
 import { openDb } from "../db/index.js";
 import { cleanServer, getNotifySettings, saveNotifySettings } from "../db/notify.js";
+import { createCheck } from "../db/checks.js";
 import { createPlan } from "../db/plans.js";
+import { addRunEvent, createRun, endRun } from "../db/runs.js";
 import { createTable } from "../db/tables.js";
 import { createTask } from "../db/tasks.js";
 import { EventBus } from "../events.js";
@@ -83,7 +85,7 @@ describe("the notifier", () => {
     const s = getNotifySettings(db);
     expect(sent[0]).toEqual({
       url: "https://ntfy.sh",
-      body: expect.objectContaining({ topic: s.topic, title: "PR ready: Fix the header", click: "https://github.com/o/r/pull/2" }),
+      body: expect.objectContaining({ topic: s.topic, title: "Ready to merge: Fix the header", click: "https://github.com/o/r/pull/2" }),
     });
     expect(s.lastSentAt).not.toBeNull();
   });
@@ -96,6 +98,63 @@ describe("the notifier", () => {
     move(t.id, "failed");
     await notifier.idle();
     expect(sent.map((s) => s.body.title)).toEqual(["Needs you: Fix the header", "Failed: Fix the header"]);
+  });
+
+  it("says why a task needs you or failed, from the last line of its log", async () => {
+    notifier.start();
+    const t = task();
+    const run = createRun(db, { taskId: t.id, seat: "claude", round: 1 });
+    addRunEvent(db, run.id, { kind: "status", text: "That was round 3 of 3, so it stops here and waits for you, with the Chair's notes." });
+    move(t.id, "needs_you");
+    addRunEvent(db, run.id, { kind: "error", text: "Claude Code ended without finishing (exit code 1). Token sk-ant-api03-abcdefghijklmnopqrstuvwxyz0123456789" });
+    addRunEvent(db, run.id, { kind: "status", text: "The computer slept during this run." });
+    move(t.id, "failed");
+    await notifier.idle();
+    expect(sent.map((s) => s.body.message)).toEqual([
+      "Site: That was round 3 of 3, so it stops here and waits for you, with the Chair's notes.",
+      expect.stringMatching(/^Site: Claude Code ended without finishing \(exit code 1\)\./),
+    ]);
+    expect(JSON.stringify(sent)).not.toContain("abcdefghijklmnop");
+  });
+
+  it("names how the work passed, says 'updated' for a PR it announced before, and stays quiet after a conflict fix that left markers", async () => {
+    notifier.start();
+    const t = task();
+    const url = "https://github.com/o/r/pull/3";
+    const first = createRun(db, { taskId: t.id, seat: "claude", round: 1 });
+    createCheck(db, { taskId: t.id, runId: first.id, round: 1, checker: "chair", pass: true });
+    move(t.id, "checking");
+    move(t.id, "review", url);
+    // A conflict fix that left markers: the run failed, the task goes back to Review, nothing new is on GitHub.
+    const fix = createRun(db, { taskId: t.id, seat: "claude", round: 1 });
+    move(t.id, "working", url);
+    endRun(db, fix.id, { status: "failed" });
+    move(t.id, "review", url);
+    // The next try works and passes the check.
+    const next = createRun(db, { taskId: t.id, seat: "claude", round: 1 });
+    move(t.id, "working", url);
+    endRun(db, next.id, { status: "finished" });
+    createCheck(db, { taskId: t.id, runId: next.id, round: 2, checker: "chair", pass: true });
+    move(t.id, "checking", url);
+    move(t.id, "review", url);
+    // Rounds used up, then you approve.
+    move(t.id, "needs_you", url);
+    move(t.id, "review", url);
+    await notifier.idle();
+    expect(sent.map((s) => [s.body.title, s.body.message])).toEqual([
+      ["Ready to merge: Fix the header", "Site: Claude Code's work passed the Chair's check. Tap to open the pull request on GitHub and merge it."],
+      ["Pull request updated: Fix the header", "Site: Claude Code's new work passed the Chair's check and is on the pull request now. Tap to open it on GitHub."],
+      ["Needs you: Fix the header", expect.stringMatching(/^Site: /)],
+      ["Pull request updated: Fix the header", "Site: Claude Code's new work has your approval and is on the pull request now. Tap to open it on GitHub."],
+    ]);
+  });
+
+  it("sends Needs you for a task that waits where it is", async () => {
+    notifier.start();
+    const t = task();
+    bus.publish({ type: "waits", tableId, taskId: t.id, text: "GitHub still says the pull request conflicts with main, after 2 tries to fix it." });
+    await notifier.idle();
+    expect(sent.map((s) => [s.body.title, s.body.message])).toEqual([["Needs you: Fix the header", "Site: GitHub still says the pull request conflicts with main, after 2 tries to fix it."]]);
   });
 
   it("skips events you turned off, and everything while pushes are off", async () => {

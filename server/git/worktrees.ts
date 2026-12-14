@@ -146,7 +146,7 @@ export function writeRoundtableFile(worktree: string, name: string, content: str
   return file;
 }
 
-export type CommitResult = { committed: true; sha: string } | { committed: false; reason: "clean" } | { committed: false; reason: "failed"; error: string };
+export type CommitResult = { committed: true; sha: string } | { committed: false; reason: "clean" } | { committed: false; reason: "failed"; error: string; conflicts?: string[] };
 
 /**
  * Commits whatever the seat left uncommitted (A12). The message goes through a
@@ -161,7 +161,7 @@ export async function commitLeftovers(worktree: string, message: string): Promis
   const merging = await git(["rev-parse", "--verify", "--quiet", "MERGE_HEAD"], { cwd: worktree });
   if (merging.code === 0) {
     const left = await filesWithConflictMarkers(worktree);
-    if (left.length > 0) return { committed: false, reason: "failed", error: `conflict markers are still in ${left.slice(0, 10).join(", ")}, so the merge wasn't finished. Resolve them (send feedback), or fix it on GitHub.` };
+    if (left.length > 0) return { committed: false, reason: "failed", error: `conflict markers are still in ${left.slice(0, 10).join(", ")}, so the merge wasn't finished. Resolve them (send feedback), or fix it on GitHub.`, conflicts: left };
   }
   const add = await git(["add", "-A"], { cwd: worktree, timeoutMs: GIT_TIMEOUT });
   if (add.code !== 0) return { committed: false, reason: "failed", error: lastLine(add) };
@@ -184,6 +184,16 @@ export async function filesWithConflictMarkers(worktree: string): Promise<string
   const files = unmerged.stdout.split(/\r?\n/).map((f) => f.trim()).filter(Boolean);
   if (files.length === 0) return [];
   const hits = await git(["grep", "-l", "-E", "^(<{7}|>{7})( |$)|^={7}$", "--", ...files], { cwd: worktree });
+  return hits.stdout.split(/\r?\n/).map((f) => f.trim()).filter(Boolean);
+}
+
+/**
+ * Which of these files still hold a conflict marker line in the worktree, merge or
+ * no merge: a seat can commit a file with its markers still in it.
+ */
+export async function markersIn(worktree: string, files: string[]): Promise<string[]> {
+  if (files.length === 0) return [];
+  const hits = await git(["grep", "-l", "--untracked", "-E", "^(<{7}|>{7})( |$)|^={7}$", "--", ...files], { cwd: worktree });
   return hits.stdout.split(/\r?\n/).map((f) => f.trim()).filter(Boolean);
 }
 

@@ -176,12 +176,13 @@ export function readFillAnswer(answer: string, enabled: readonly SeatId[], taskI
 }
 
 /** What the Chair answers when it checks a run (A8). */
-export type CheckVerdict = { pass: boolean; problems: string[]; feedback_for_seat: string };
+export type CheckVerdict = { pass: boolean; problems: string[]; feedback_for_seat: string; minor: string[] };
 
 export const checkSchema = z.object({
   pass: z.boolean({ error: "pass must be true or false" }),
   problems: z.array(text(1000, "each problem")).max(20, "Keep problems under 20").default([]).transform((l) => l.filter((p) => p.length > 0)),
   feedback_for_seat: text(8000, "feedback_for_seat").default(""),
+  minor: z.array(text(500, "each minor note")).max(20, "Keep minor under 20").default([]).transform((l) => l.filter((p) => p.length > 0)),
 });
 
 /** Reads the Chair's verdict out of its answer text. A fail must say what to fix. */
