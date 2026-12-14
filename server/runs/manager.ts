@@ -175,6 +175,8 @@ export type StartOptions = {
   interrupted?: Interruption;
   /** The check failed last round: the parts Roundtable picks go one step up (effort, then model). */
   escalate?: boolean;
+  /** You sent feedback: the run keeps the last run's model and effort, since it resumes that session. */
+  keep?: boolean;
 };
 
 /** What the manager needs from a seat's output parser (Claude's and agy's both fit). */
@@ -361,9 +363,9 @@ export class RunManager {
 
   /**
    * The model and effort for a run (A8 "routing"): the task's pin, the seat's
-   * setting, or the router's pick. A pickup after an interruption keeps what the
-   * cut-off run used; a round after a failed check goes one step up. Never throws:
-   * on any problem the run uses the CLI's own defaults.
+   * setting, or the router's pick. A pickup after an interruption, or a round you
+   * start with feedback, keeps what the last run used; a round after a failed check
+   * goes one step up. Never throws: on any problem the run uses the CLI's own defaults.
    */
   private pickModel(task: TaskInfo, seat: SeatId, opts: StartOptions): RunPick {
     try {
@@ -372,6 +374,7 @@ export class RunManager {
         .get(task.id, seat) as { model: string | null; effort: string | null } | undefined;
       const previous = last ? { model: last.model, effort: isEffort(last.effort) ? last.effort : null } : null;
       if (opts.interrupted && previous) return { ...previous, why: "The same model and effort as the run that was cut off." };
+      if (opts.keep && previous) return { ...previous, why: "The same model and effort as the last run, with your feedback." };
       const table = getTable(this.db, task.tableId);
       if (!table) return { model: null, effort: null, why: "The CLI's own defaults." };
       const guess = classifyTask(task);

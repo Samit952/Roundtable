@@ -220,7 +220,7 @@ export class CheckLoop {
     createCheck(this.db, { taskId, runId: task.runId, round: Math.max(1, task.round), checker: "me", source: "user", pass: false, feedback: redactSecrets(full) });
     if (task.runId !== null) recordOutcome(this.db, task.runId, "user_rejected");
     this.db.prepare(`UPDATE tasks SET round = ?, updated_at = ${NOW} WHERE id = ?`).run(round, taskId);
-    const started = isAutomaticSeat(task.seat) ? this.runs.start(taskId, undefined, { resume: true, round }) : this.starter.start(taskId);
+    const started = isAutomaticSeat(task.seat) ? this.runs.start(taskId, undefined, { resume: true, round, keep: true }) : this.starter.start(taskId);
     return started.task;
   }
 

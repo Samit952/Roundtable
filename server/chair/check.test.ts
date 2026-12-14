@@ -356,6 +356,8 @@ describe("the check loop", () => {
     git(repo, "commit", "-q", "-am", "yet another task");
     git(repo, "push", "-q", "origin", "main");
 
+    // Auto effort never goes past high, so xhigh shows the feedback run kept the last run's pick.
+    db.prepare("UPDATE runs SET model = 'sonnet', effort = 'xhigh' WHERE id = ?").run(first.runId);
     await checks.feedback(task.id, "Fix the merge conflict.");
     expect(logText(first.runId ?? 0)).toMatch(/Merged origin\/main into the branch first; these files conflict: README\.md/);
     const after = await settle(task.id);
@@ -364,6 +366,8 @@ describe("the check loop", () => {
     // The user's own feedback doesn't use up the automatic tries.
     const tries = db.prepare("SELECT COUNT(*) AS n FROM checks WHERE task_id = ? AND feedback LIKE 'GitHub says%'").get(task.id) as { n: number };
     expect(tries.n).toBe(0);
+    // Your feedback resumes the same session, so it keeps the same model and effort.
+    expect(db.prepare("SELECT model, effort FROM runs WHERE task_id = ? ORDER BY id DESC LIMIT 1").get(task.id)).toEqual({ model: "sonnet", effort: "xhigh" });
     db.prepare("UPDATE tasks SET state = 'done' WHERE id = ?").run(after.id);
   });
 
