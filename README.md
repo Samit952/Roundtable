@@ -107,7 +107,15 @@ Plans change, so check each company's own page before you buy anything. Roundtab
 
 ## How much usage it saves
 
-In a small test, Roundtable used **at least 5x less of the Claude limit** than Claude Code working alone, because it gave the work to Codex and Antigravity. Both ways finished all six tasks, with no major bugs.
+We gave the same six small tasks to Claude Code alone, then to the Roundtable team. Claude's usage meter went up 15 points alone and 1 point with the team. That's **about 15x less of the Claude limit**, because Codex and Antigravity did the work. Both ways finished all six tasks, with no major bugs.
+
+**We only claim "at least 5x", though.** 15x is what the meter showed, but we can't promise it:
+
+- **The meter is rough.** It only shows whole percents, so that 1 point could really be almost 2.
+- **Some of the 15 points was us.** The Claude chat running the test used the same limit. Without it, we estimate the tasks took about 11.
+- **So the safe math is** about 11 ÷ 2, or a little over 5x.
+- **It was one small test.** Six easy tasks, one run each way in this table. Bigger or harder work could save more or less.
+- **The work moved, it wasn't free.** It used Codex's and Antigravity's limits instead.
 
 | How much of each limit the six tasks used | Claude Code alone | Roundtable team (*Save usage*) |
 |---|---|---|
@@ -125,10 +133,10 @@ One point is 1% of that limit. 0 points means the meter didn't move, not that th
 <details>
 <summary><b>How it was tested, and what it doesn't show</b></summary>
 
-- **The test:** the same request, for six small tasks on a tiny website, run once each way in December 2026 on a Claude Pro plan. Claude Code alone used its default model, Opus 5.5. In the team run, Codex used gpt-6-luna and Antigravity used gemini-4-hydrogen, both on low effort.
-- **Why "at least 5x" when the table says 15 to 1:** the Claude meter only shows whole percents, so 1 point could really be almost 2. The Claude chat running the test also used some of the 15, leaving an estimated 11 or so for the tasks.
-- **The work moves, it doesn't disappear.** The team run used Codex and Antigravity's limits instead, and cheaper models. It doesn't compare the same model with itself.
-- **Your numbers will differ.** Bigger or harder tasks, other plans and other settings can all change the result.
+- **The test:** the same request, for six small tasks on a tiny website, in December 2026 on a Claude Pro plan. Claude Code alone used its default model, Opus 5.5. In the team run, Codex used gpt-6-luna and Antigravity used gemini-4-hydrogen, both on low effort.
+- **Not the same model twice.** The team run used cheaper models from Codex and Antigravity, so this doesn't compare Opus with Opus.
+- **Other team runs:** we did two more with different settings, one with Claude on its cheaper Haiku model and one with Codex as the Chair. Claude's meter went up 1 point in each of those too.
+- **Your numbers will differ.** Other plans and settings can change the result too.
 - **Bugs:** every result got the same checks, in a real browser and with deliberately broken code. The minor ones were gaps in the tests each way, plus a dark mode button in the team run that fails if the browser blocks storage.
 
 </details>
