@@ -11,7 +11,7 @@ Give Claude Code, Codex and Antigravity one project. Roundtable splits the work,
 ![Node 22+](https://img.shields.io/badge/node-22%2B-339933)
 ![Runs locally](https://img.shields.io/badge/runs-100%25%20on%20your%20PC-success)
 
-[Quick start](#quick-start) · [How it works](#how-it-works) · [Features](#what-you-get) · [Cost](#what-it-costs) · [Demo mode](#try-it-without-spending-any-usage) · [Phone alerts](#get-notifications-on-your-phone) · [FAQ](#faq)
+[Quick start](#quick-start) · [How it works](#how-it-works) · [Features](#what-you-get) · [Cost](#what-it-costs) · [Savings](#how-much-usage-it-saves) · [Demo mode](#try-it-without-spending-any-usage) · [Phone alerts](#get-notifications-on-your-phone) · [FAQ](#faq)
 
 </div>
 
@@ -102,6 +102,36 @@ A few words you'll see everywhere:
 | Antigravity CLI | The free plan works: a weekly quota and Gemini models only. | ❌ | [Antigravity plans](https://antigravity.google/docs/plans) |
 
 Plans change, so check each company's own page before you buy anything. Roundtable never uses your AI logins itself; it only starts the official programs, which sign in on their own.
+
+---
+
+## How much usage it saves
+
+In a small test, Roundtable used **at least 5x less of the Claude limit** than Claude Code working alone, because it gave the work to Codex and Antigravity. Both ways finished all six tasks, with no major bugs.
+
+| How much of each limit the six tasks used | Claude Code alone | Roundtable team (*Save usage*) |
+|---|---|---|
+| **Claude Code**, 5-hour limit | 15 points | 1 point |
+| **Claude Code**, weekly limit | 1 point | 0 points |
+| **Codex CLI**, 5-hour limit | not used | 0 points |
+| **Codex CLI**, weekly limit | not used | 0 points |
+| **Antigravity CLI**, 5-hour limit | not used | 0.8 points |
+| **Antigravity CLI**, weekly limit | not used | 1 point |
+| **Who did the tasks** | Claude 6 | Codex 3, Antigravity 3 (Claude planned and checked) |
+| **Bugs found afterwards** | 0 major, 1 minor | 0 major, 2 minor |
+
+One point is 1% of that limit. 0 points means the meter didn't move, not that the work was free.
+
+<details>
+<summary><b>How it was tested, and what it doesn't show</b></summary>
+
+- **The test:** the same request, for six small tasks on a tiny website, run once each way in December 2026 on a Claude Pro plan. Claude Code alone used its default model, Opus 5.5. In the team run, Codex used gpt-6-luna and Antigravity used gemini-4-hydrogen, both on low effort.
+- **Why "at least 5x" when the table says 15 to 1:** the Claude meter only shows whole percents, so 1 point could really be almost 2. The Claude chat running the test also used some of the 15, leaving an estimated 11 or so for the tasks.
+- **The work moves, it doesn't disappear.** The team run used Codex and Antigravity's limits instead, and cheaper models. It doesn't compare the same model with itself.
+- **Your numbers will differ.** Bigger or harder tasks, other plans and other settings can all change the result.
+- **Bugs:** every result got the same checks, in a real browser and with deliberately broken code. The minor ones were gaps in the tests each way, plus a dark mode button in the team run that fails if the browser blocks storage.
+
+</details>
 
 ---
 
