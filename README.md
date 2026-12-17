@@ -107,37 +107,51 @@ Plans change, so check each company's own page before you buy anything. Roundtab
 
 ## How much usage it saves
 
-We gave the same six small tasks to Claude Code alone, then to the Roundtable team. Claude's usage meter went up 15 points alone and 1 point with the team. That's **about 15x less of the Claude limit**, because Codex and Antigravity did the work. Both ways finished all six tasks, with no major bugs.
+We gave the same six small tasks to one AI working alone, then to the Roundtable team, and read the usage meters before and after. Every run finished all six tasks, with no major bugs.
 
-**We only claim "at least 5x", though.** 15x is what the meter showed, but we can't promise it:
+| | Alone | Roundtable team | What the meter showed | What we claim |
+|---|---|---|---|---|
+| **Claude's 5-hour limit** (Claude as Chair) | 15 points | 1 point | about 15x less | **at least 5x less** |
+| **Codex's 5-hour limit** (Codex as Chair, best model) | 7 points | 3 points | a bit over 2x less | **at least 1.5x less** |
+| **Codex's 5-hour limit** (Codex as Chair, default settings) | about 2 points | about 2 points | no difference | **no saving** |
 
-- **The meter is rough.** It only shows whole percents, so that 1 point could really be almost 2.
-- **Some of the 15 points was us.** The Claude chat running the test used the same limit. Without it, we estimate the tasks took about 11.
-- **So the safe math is** about 11 ÷ 2, or a little over 5x.
-- **It was one small test.** Six easy tasks, one run each way in this table. Bigger or harder work could save more or less.
-- **The work moved, it wasn't free.** It used Codex's and Antigravity's limits instead.
+One point is 1% of that limit.
 
-| How much of each limit the six tasks used | Claude Code alone | Roundtable team (*Save usage*) |
-|---|---|---|
-| **Claude Code**, 5-hour limit | 15 points | 1 point |
-| **Claude Code**, weekly limit | 1 point | 0 points |
-| **Codex CLI**, 5-hour limit | not used | 0 points |
-| **Codex CLI**, weekly limit | not used | 0 points |
-| **Antigravity CLI**, 5-hour limit | not used | 0.8 points |
-| **Antigravity CLI**, weekly limit | not used | 1 point |
-| **Who did the tasks** | Claude 6 | Codex 3, Antigravity 3 (Claude planned and checked) |
-| **Bugs found afterwards** | 0 major, 1 minor | 0 major, 2 minor |
+**Why we claim less than the meter showed:**
 
-One point is 1% of that limit. 0 points means the meter didn't move, not that the work was free.
+- **The meters are rough.** Claude's and Codex's only show whole percents, so 1 point could really be almost 2.
+- **Some of Claude's 15 points was us.** The Claude chat running the test used the same limit. Without it, we estimate the tasks took about 11. About 11 ÷ 2 is a little over 5x.
+- **It was a small test.** Six easy tasks, one run of each setup. Bigger or harder work could save more or less.
+- **The work moved, it wasn't free.** The team used the other AIs' limits, often with cheaper models.
 
 <details>
-<summary><b>How it was tested, and what it doesn't show</b></summary>
+<summary><b>All the numbers, from all seven runs</b></summary>
 
-- **The test:** the same request, for six small tasks on a tiny website, in December 2026 on a Claude Pro plan. Claude Code alone used its default model, Opus 5.5. In the team run, Codex used gpt-6-luna and Antigravity used gemini-4-hydrogen, both on low effort.
-- **Not the same model twice.** The team run used cheaper models from Codex and Antigravity, so this doesn't compare Opus with Opus.
-- **Other team runs:** we did two more with different settings, one with Claude on its cheaper Haiku model and one with Codex as the Chair. Claude's meter went up 1 point in each of those too.
-- **Your numbers will differ.** Other plans and settings can change the result too.
-- **Bugs:** every result got the same checks, in a real browser and with deliberately broken code. The minor ones were gaps in the tests each way, plus a dark mode button in the team run that fails if the browser blocks storage.
+How many points each limit went up, shown as 5-hour / weekly:
+
+| Run | Claude | Codex | Antigravity | Who did the tasks | Minutes | Bugs (major / minor) |
+|---|---|---|---|---|---|---|
+| **Claude alone** (Opus 5.5) | 15 / 1 | not used | not used | Claude 6 | 4 | 0 / 1 |
+| **Team, Claude as Chair** | 1 / 0 | 0 / 0 | 0.8 / 1 | Codex 3, Antigravity 3 | 2.5 | 0 / 2 |
+| **Team, Claude as Chair**, Claude on Haiku | 1 / 0 | 0 / 0 | 0.2 / 0 | Claude 3, Codex 2, Antigravity 1 | 2.5 | 0 / 1 |
+| **Codex alone**, default settings | not used | about 2 / 1 or less | not used | Codex 6 | 10.5 | 0 / 0 |
+| **Team, Codex as Chair**, default settings | not used | about 2 / 0 | 1.1 / 0.3 | Codex 4, Antigravity 2 | 6 | 0 / 3 |
+| **Codex alone**, best model | not used | 7 / 1 | not used | Codex 6 | 5.5 | 0 / 1 |
+| **Team, Codex as Chair**, best model | not used | 3 / 0 | 2.2 / 0 | Antigravity 6 | 3.5 | 0 / 2 |
+
+- **0 doesn't mean free.** It means the meter didn't move.
+- **"About"** means a reading was taken just before that run's last check, so the real number could be slightly different.
+- **"Best model"** is GPT-6.3 Astra on medium effort, for Codex's planning, tasks and checks.
+
+</details>
+
+<details>
+<summary><b>How it was tested</b></summary>
+
+- **Setup:** the same request and the same tiny website each time, in December 2026, with Claude on the Pro plan. Alone runs used *Best quality* and team runs used *Save usage*. Roundtable planned and checked the work in every run, including the alone ones.
+- **Not the same model twice.** In the team runs, Roundtable often gave the work to lighter models (gpt-6-luna and gemini-4-hydrogen). So this shows what the whole setup saves, not how the models compare.
+- **Later runs had a head start.** Roundtable learns from past results, so later runs were routed using the earlier ones.
+- **Bugs:** every result got the same checks, in a real browser and with deliberately broken code. Minor bugs were gaps in the tests, dark mode failing when the browser blocks storage, and FAQ answers that made things up.
 
 </details>
 
