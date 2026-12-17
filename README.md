@@ -107,7 +107,11 @@ Plans change, so check each company's own page before you buy anything. Roundtab
 
 ## How much usage it saves
 
-We gave the same six small tasks to one AI working alone, then to the Roundtable team, and read the usage meters before and after. Every run finished all six tasks, with no major bugs.
+AI plans come with usage limits. Claude Code and Codex each have a **5-hour limit** and a **weekly limit**, and when one runs out, you wait. Roundtable stretches them by giving each task to the AI that should use the least, so the one you rely on most lasts longer.
+
+We tested it: the same six small tasks, first with one AI working alone, then with the Roundtable team. We read the usage meters before and after. Every run finished all six tasks, with no major bugs.
+
+### Less of your limit used
 
 | | Alone | Roundtable team | What the meter showed | What we claim |
 |---|---|---|---|---|
@@ -117,7 +121,26 @@ We gave the same six small tasks to one AI working alone, then to the Roundtable
 
 One point is 1% of that limit.
 
-**Why we claim less than the meter showed:**
+### More work done
+
+| | Alone | Roundtable team | Difference |
+|---|---|---|---|
+| **Small tasks one full Claude 5-hour limit could cover** | about 55 | at least 300 | **at least 5x more** |
+| **Small tasks one full Codex 5-hour limit could cover** (best model) | about 85 | at least 150 | **at least 1.5x more** |
+| **Time for six tasks**, Claude as Chair | 4 minutes | 2.5 minutes | **about 1.6x faster** |
+| **Time for six tasks**, Codex as Chair, best model | 5.5 minutes | 3.5 minutes | **about 1.6x faster** |
+| **Time for six tasks**, Codex as Chair, default settings | 10.5 minutes | 6 minutes | **about 1.75x faster** |
+
+The team is faster because several AIs work at the same time. The "could cover" numbers are worked out from the six-task test, not from running hundreds of tasks. In real use, another AI's limit or a weekly limit could run out first.
+
+### Is it worth it?
+
+- **You mostly use Claude Code:** yes. That's where we saw the biggest saving.
+- **You mostly use Codex on its best model:** yes, but the saving is smaller.
+- **You mostly use Codex on default settings:** not to save usage, but the work finished sooner.
+- **The trade-off:** the team runs had 1 to 3 minor bugs each, and the alone runs had 0 or 1. Look over each pull request before you merge it.
+
+### Why we claim less than the meter showed
 
 - **The meters are rough.** Claude's and Codex's only show whole percents, so 1 point could really be almost 2.
 - **Some of Claude's 15 points was us.** The Claude chat running the test used the same limit. Without it, we estimate the tasks took about 11. About 11 ÷ 2 is a little over 5x.
@@ -141,6 +164,7 @@ How many points each limit went up, shown as 5-hour / weekly:
 
 - **0 doesn't mean free.** It means the meter didn't move.
 - **"About"** means a reading was taken just before that run's last check, so the real number could be slightly different.
+- **Minutes** run from approving the plan to the last task being ready to merge.
 - **"Best model"** is GPT-6.3 Astra on medium effort, for Codex's planning, tasks and checks.
 
 </details>
