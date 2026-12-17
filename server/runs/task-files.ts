@@ -26,7 +26,7 @@ export function roundAtStart(round: number, maxRounds: number): string {
   return text.charAt(0).toUpperCase() + text.slice(1);
 }
 
-export function taskMarkdown(task: TaskInfo, opts: { seat: SeatId; branch: string; round: number; maxRounds: number; feedback?: string | null; interrupted?: boolean }): string {
+export function taskMarkdown(task: TaskInfo, opts: { seat: SeatId; branch: string; round: number; maxRounds: number; feedback?: string | null; interrupted?: boolean; platform?: NodeJS.Platform }): string {
   const lines = [`# Task ${task.id}: ${task.title}`, ""];
   lines.push(task.details.trim() || task.title, "");
   lines.push("## Done when");
@@ -43,6 +43,10 @@ export function taskMarkdown(task: TaskInfo, opts: { seat: SeatId; branch: strin
     "- Work only inside this folder. Don't switch branches, push, or merge; Roundtable and the user do that.",
     "- Commit your work on this branch if you like. Anything left uncommitted is committed for you when you finish.",
     "- Never read, print or copy `.env` files or other secrets.",
+    // Codex runs commands in Windows PowerShell, which often blocks npm.ps1 and npx.ps1 (A15).
+    ...(opts.seat === "codex" && (opts.platform ?? process.platform) === "win32"
+      ? ["- This is Windows PowerShell: run `npm.cmd` and `npx.cmd`, not `npm` and `npx` (for example `npm.cmd test`). The plain names can be blocked here."]
+      : []),
     "- Don't edit anything in `.roundtable/`.",
     "- Other seats work on the same project at the same time, on their own branches, and all of it gets merged. To keep merges clean, put new code in new files where you can, and add to shared files in small pieces (a new function, an import, a line) instead of rewriting, moving or reformatting what is there.",
     "- Files another seat is changing (CONTEXT.md lists them) are taken: don't edit them. If your task needs a change in one, do everything else first, then add a `## Waiting on files` block to your reply, one line per file: `- path/to/file: what you need there`. Roundtable saves your work, waits until that seat's work is merged, brings it into your branch, and gives you the file back to finish.",
