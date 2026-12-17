@@ -3,6 +3,8 @@
 // or an API key; Roundtable never reads or copies that login (A14 rule 2), and
 // never touches ~/.codex/auth.json.
 import type { ChildProcess } from "node:child_process";
+import { existsSync } from "node:fs";
+import path from "node:path";
 import { isEffort, isModelName, type Effort } from "../../shared/models.js";
 import { FIXED_PROMPT } from "../runs/task-files.js";
 import { freshEnv, spawnProgram, which } from "../system/which.js";
@@ -59,9 +61,29 @@ export function chairCodexArgs(model: string | null, effort: Effort | null): str
 }
 
 /**
+ * Lets plain `npm` work inside Codex's Windows sandbox (A5). The sandbox runs
+ * commands as another Windows user. If npm was ever updated with `npm i -g npm`,
+ * npm.ps1 picks that copy in %APPDATA%\npm, which that user can see but not open,
+ * and `npm test` dies with "Cannot find module npm-cli.js". Pointing npm's prefix
+ * at Node's own folder makes it use the copy that comes with Node.
+ * Empty when it isn't needed: not Windows, no sandbox, or no npm next to Node.
+ */
+export function sandboxNpmEnv(
+  args: readonly string[],
+  nodeFile: string | null,
+  platform: NodeJS.Platform = process.platform,
+  exists: (file: string) => boolean = existsSync,
+): NodeJS.ProcessEnv {
+  if (platform !== "win32" || !nodeFile || args.includes("danger-full-access")) return {};
+  const dir = path.win32.dirname(nodeFile);
+  return exists(path.win32.join(dir, "node_modules", "npm", "bin", "npm-cli.js")) ? { npm_config_prefix: dir } : {};
+}
+
+/**
  * Starts codex. stdin is closed unless `stdin` is set: with a prompt argument and
  * stdin open it would wait for piped input. The Chair sends its request on stdin.
  */
 export function spawnCodex(cmd: SeatCommand, args: string[], cwd: string, opts: { stdin?: boolean } = {}): ChildProcess {
-  return spawnProgram(cmd.file, [...cmd.prefixArgs, ...args], { cwd, env: freshEnv(), stdio: [opts.stdin ? "pipe" : "ignore", "pipe", "pipe"] });
+  const env = freshEnv(sandboxNpmEnv(args, process.platform === "win32" ? which("node") : null));
+  return spawnProgram(cmd.file, [...cmd.prefixArgs, ...args], { cwd, env, stdio: [opts.stdin ? "pipe" : "ignore", "pipe", "pipe"] });
 }
