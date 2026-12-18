@@ -4,7 +4,7 @@
 
 This file is the full spec and the step-by-step build guide. Claude Code builds Roundtable from it, one step at a time (see [Part B](#part-b-step-by-step-build-guide)).
 
-- Owner: Samit (`Samit952/Roundtable`, private until v1 works, MIT license)
+- Owner: Samit (`Samit952/Roundtable`, public, MIT license)
 - Platform for v1: Windows 10/11, runs on `localhost`
 - Language: TypeScript everywhere
 - Written: 2026-12-09
