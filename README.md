@@ -131,7 +131,7 @@ One point is 1% of that limit.
 | **Time for six tasks**, Codex as Chair, best model | 5.5 minutes | 3.5 minutes | **about 1.6x faster** |
 | **Time for six tasks**, Codex as Chair, default settings | 10.5 minutes | 6 minutes | **about 1.75x faster** |
 
-The team was faster partly because AIs can work at the same time, and partly because it used lighter, quicker models. The "could cover" numbers are worked out from the six-task test, not from running hundreds of tasks. In real use, another AI's limit or a weekly limit could run out first.
+The team was faster partly because AIs can work at the same time, and partly because it used lighter, quicker models. The "could cover" numbers are worked out from the six-task test, not from running hundreds of tasks. Claude's "about 55" uses our estimate of about 11 points for the six tasks, not the 15 the meter showed, because the chat running the test used some of that limit (see [Why we claim less than the meter showed](#why-we-claim-less-than-the-meter-showed)). The team numbers treat each meter reading as one point higher, since a reading of 1 could really be almost 2. In real use, another AI's limit or a weekly limit could run out first.
 
 ### Is it worth it?
 
