@@ -10,7 +10,8 @@ The voice is Kokoro-82M (Apache 2.0), run on your own computer:
     # https://github.com/thewh1teagle/kokoro-onnx/releases/tag/model-files-v1.0
     python trailer/narration.py --model kokoro-v1.0.onnx --voices voices-v1.0.bin
 
-Each line has a window (start and end in seconds) that matches the captions in trailer.js.
+Each line has a window (start and end in trailer seconds) that matches what is on screen;
+see timeline.js for where each scene sits.
 A line that runs long is read a little faster, up to 1.3x, so it fits its window.
 """
 
@@ -23,23 +24,29 @@ import soundfile as sf
 from kokoro_onnx import Kokoro
 
 HERE = Path(__file__).resolve().parent
-DURATION = 50
+DURATION = 89  # a little over the trailer's length (timeline.js)
 RATE = 24000
 
 LINES = [
     (0.5, 3.5, "You've got three AI coding tools."),
     (3.75, 7.5, "But they work one at a time. Copy, paste, wait. Hit a limit."),
-    (8.3, 11.7, "This is Roundtable. Your AI tools, as one team."),
-    (11.9, 17.4, "Ask once. The Chair breaks it into tasks, and picks the right AI for each one. You approve."),
-    (17.75, 20.6, "Each task goes to the AI that fits it best."),
-    (20.8, 23.9, "And they all work at the same time, each on its own branch."),
-    (24.1, 27.0, "The Chair runs your tests, and checks every task."),
-    (27.2, 30.2, "Not quite right? It goes back, with notes."),
-    (30.5, 35.0, "Good work lands as a pull request. Merge it right from your phone."),
-    (35.35, 38.2, "Live meters track every AI's usage."),
-    (38.35, 40.8, "Out of usage? The work keeps moving."),
-    (41.0, 43.0, "Close the lid. Nothing's lost."),
-    (44.5, 49.6, "Roundtable. Free and open source. Try it today."),
+    (8.3, 11.4, "This is Roundtable. Your AI tools, as one team."),
+    (11.95, 17.3, "Open your project, and pick a Chair: Claude Code, or Codex."),
+    (17.9, 23.4, "Ask once. The Chair breaks it into tasks, and picks the right AI for each one. You approve."),
+    (23.75, 26.6, "Each task goes to the AI that fits it best."),
+    (27.0, 32.95, "Choose Save usage, Balanced, or Best quality. Each task gets the cheapest model that should still pass."),
+    (33.3, 36.4, "And they all work at the same time, each on its own branch."),
+    (36.6, 39.5, "The Chair runs your tests, and checks every task."),
+    (39.7, 42.7, "Not quite right? It goes back, with notes."),
+    (43.0, 47.5, "Good work lands as a pull request. Merge it right from your phone."),
+    (47.85, 50.7, "Live meters track every AI's usage."),
+    (50.85, 53.3, "Out of usage? The work keeps moving."),
+    (53.5, 55.5, "Close the lid. Nothing's lost."),
+    (55.95, 61.4, "Every checked task teaches it which AI and model work best. You can even download the data."),
+    (61.9, 67.0, "In our test, the team used at least five times less of Claude's limit than Claude alone."),
+    (67.3, 72.4, "So the same plan covers at least five times more work, and it finished faster."),
+    (72.9, 78.4, "It all runs on your computer, with the logins you already have. Your main branch is never touched."),
+    (80.0, 87.6, "Roundtable. Free and open source. Try the demo, no usage needed."),
 ]
 
 

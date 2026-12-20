@@ -29,6 +29,9 @@ const FPS = Number(opt("fps", 30));
 const W = 1920;
 const H = 1080;
 const OUT_MP4 = path.resolve(here, opt("mp4", "../docs/trailer.mp4"));
+// GitHub plays a video in a README only if it was uploaded there, up to 10 MB on the free plan,
+// so the MP4 is encoded in two passes to land just under this size.
+const MAX_MB = Number(opt("max-mb", 9.5));
 
 // ------------------------------------------------------------ a tiny static server for this folder
 const TYPES = { ".html": "text/html", ".js": "text/javascript", ".mjs": "text/javascript", ".css": "text/css", ".woff2": "font/woff2", ".json": "application/json" };
@@ -130,13 +133,10 @@ if (flag("preview")) {
         await writeFile(wav, toWav(flag("no-voice") ? makeSoundtrack(null) : makeSoundtrack()));
         audio.push("-ss", String(from), "-i", wav);
       }
+      // First a near-lossless master of the frames, then two passes to hit the size limit.
+      const master = path.join(os.tmpdir(), "roundtable-trailer-master.mp4");
       const enc = ffmpeg(
-        [
-          "-y", "-f", "image2pipe", "-framerate", String(FPS), "-c:v", "png", "-i", "-", ...audio,
-          "-map", "0:v", ...(audio.length ? ["-map", "1:a", "-c:a", "aac", "-b:a", "160k", "-shortest"] : []),
-          // crf 23 keeps the file under GitHub's 10 MB limit for videos played in a README.
-          "-c:v", "libx264", "-preset", "slow", "-crf", "23", "-pix_fmt", "yuv420p", "-movflags", "+faststart", OUT_MP4,
-        ],
+        ["-y", "-f", "image2pipe", "-framerate", String(FPS), "-c:v", "png", "-i", "-", "-c:v", "libx264", "-preset", "veryfast", "-crf", "12", "-pix_fmt", "yuv420p", master],
         { input: true },
       );
       const started = Date.now();
@@ -147,6 +147,17 @@ if (flag("preview")) {
       }
       enc.p.stdin.end();
       await enc.done;
+      process.stdout.write("\nencoding...");
+      const audioKbps = 128;
+      const videoKbps = Math.floor(((MAX_MB * 8e6) / (to - from) / 1000 - audioKbps) * 0.96);
+      const passlog = path.join(os.tmpdir(), "roundtable-trailer-pass");
+      const x264 = ["-c:v", "libx264", "-preset", "slow", "-b:v", `${videoKbps}k`, "-pix_fmt", "yuv420p", "-passlogfile", passlog];
+      await ffmpeg(["-y", "-i", master, ...x264, "-pass", "1", "-an", "-f", "mp4", os.platform() === "win32" ? "NUL" : "/dev/null"]).done;
+      await ffmpeg([
+        "-y", "-i", master, ...audio,
+        "-map", "0:v", ...(audio.length ? ["-map", "1:a", "-c:a", "aac", "-b:a", `${audioKbps}k`, "-shortest"] : []),
+        ...x264, "-pass", "2", "-movflags", "+faststart", OUT_MP4,
+      ]).done;
       console.log(`\n${OUT_MP4}  ${((await stat(OUT_MP4)).size / 1e6).toFixed(1)} MB`);
 
     }

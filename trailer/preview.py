@@ -4,7 +4,8 @@
     python trailer/preview.py
 
 It loops the busiest part of the trailer (the AIs working, the checks and the pull request)
-at 24 fps, and stays small (about 2.5 MB) so the README loads quickly.
+at 24 fps, and stays small (about 3.5 MB) so the README loads quickly. Lower quality leaves blocky trails
+where panels fade, so keep it at 75 or above.
 
 The WebP is written with Pillow because ffmpeg's animated WebP leaves blocky trails in Chrome.
 """
@@ -22,11 +23,11 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--mp4", default=str(ROOT / "docs" / "trailer.mp4"))
     ap.add_argument("--out", default=str(ROOT / "docs" / "trailer.webp"))
-    ap.add_argument("--from", dest="start", type=float, default=20.4)
-    ap.add_argument("--to", dest="end", type=float, default=33.4)
+    ap.add_argument("--from", dest="start", type=float, default=33.3)
+    ap.add_argument("--to", dest="end", type=float, default=46.3)
     ap.add_argument("--width", type=int, default=800)
     ap.add_argument("--fps", type=int, default=24)
-    ap.add_argument("--quality", type=int, default=50)
+    ap.add_argument("--quality", type=int, default=75)
     args = ap.parse_args()
 
     w = args.width

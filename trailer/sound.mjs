@@ -9,9 +9,9 @@ import { readFileSync } from "node:fs";
 import { mkdir, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { DURATION, locate, storyToTrailer, sceneSpan } from "./timeline.js";
 
 export const SR = 48000;
-const DURATION = 50;
 const TAU = Math.PI * 2;
 
 const clamp = (x, a, b) => Math.min(b, Math.max(a, x));
@@ -46,8 +46,8 @@ const CHORDS = [
 ];
 const chordAt = (t) => CHORDS[Math.floor(t / BAR) % CHORDS.length];
 
-/** How much of each layer plays at time t, 0..1. */
-const LAYERS = {
+/** How much of each layer plays at story time t (see timeline.js), 0..1. */
+const STORY_LAYERS = {
   pad: (t) => 0.55 + 0.45 * seg(t, 7.4, 9.5) - 0.2 * win(t, 18.5, 30, 1, 1) - 0.5 * win(t, 40.95, 42.0, 0.3, 0.4),
   padBright: (t) => seg(t, 7.6, 10) * (1 - 0.85 * win(t, 40.95, 42.0, 0.2, 0.6)),
   tick: (t) => win(t, 0.6, 7.3, 0.4, 0.3),
@@ -58,6 +58,20 @@ const LAYERS = {
   arp: (t) => Math.max(0.6 * win(t, 9.6, 18.0, 0.8, 0.4), win(t, 18.2, 40.7, 0.3, 0.3), win(t, 42.2, 43.2, 0.2, 0.2), 0.8 * win(t, 44.6, 49.0, 0.2, 1.2)),
   arpFast: (t) => Math.max(win(t, 20.7, 30.3, 0.2, 0.3), win(t, 38.3, 40.7, 0.2, 0.2)),
 };
+// While the story is stopped for an extra scene, the music keeps playing at the level of a
+// story moment that suits the scene: calm for setting up, the full groove for the rest.
+const SCENE_MUSIC = { setup: 11.0, modes: 20.0, results: 35.0 };
+/** The same layers, at trailer time T. */
+const LAYERS = Object.fromEntries(
+  Object.entries(STORY_LAYERS).map(([k, f]) => [
+    k,
+    (T) => {
+      const w = locate(T);
+      if (T >= DURATION - 3) return k.startsWith("pad") ? f(w.story) : 0; // the last held frame: just the pad
+      return f(w.scene ? SCENE_MUSIC[w.scene] : w.story);
+    },
+  ]),
+);
 
 /** One note of the soft lead pluck. */
 function pluck(out, t0, freq, gain, pan, decay = 0.28) {
@@ -107,7 +121,7 @@ function addMusic(out) {
     lpL += (l - lpL) * k;
     lpR += (r - lpR) * k;
     const breathe = 0.85 + 0.15 * Math.sin(TAU * 0.11 * t);
-    const g = 0.045 * clamp(LAYERS.pad(t), 0, 1) * breathe * seg(t, 0, 1.2) * (1 - smooth(seg(t, 48.2, 50)));
+    const g = 0.045 * clamp(LAYERS.pad(t), 0, 1) * breathe * seg(t, 0, 1.2) * (1 - smooth(seg(t, DURATION - 2.5, DURATION)));
     L[i] += lpL * g;
     R[i] += lpR * g;
   }
@@ -308,7 +322,12 @@ function boom(out, t0, gain) {
   }
 }
 
+// The effects below are written in story time; this moves each one to its trailer time.
+const RAW = { click, errorTone, pop, whoosh, riser, boom, chime };
+const STORY_FX = Object.fromEntries(Object.entries(RAW).map(([k, f]) => [k, (out, t0, ...rest) => f(out, storyToTrailer(t0), ...rest)]));
+
 function addEffects(out) {
+  const { click, errorTone, pop, whoosh, riser, boom, chime } = STORY_FX;
   // The problem: one AI at a time.
   click(out, 0.95, 0.12, -0.2, 1500);
   errorTone(out, 2.8, 0.09); // Claude Code hits its limit
@@ -358,6 +377,42 @@ function addEffects(out) {
   chime(out, 44.45, [69, 76, 81, 88, 93], 0.045, 1.8, 0.08);
   for (let i = 0; i < 6; i++) pop(out, 45.4 + i * 0.16, 0.06, 700 + i * 90);
   chime(out, 48.0, [57, 64, 69, 76], 0.03, 2.4, 0.15);
+  addSceneEffects(out);
+}
+
+/** Effects for the extra scenes, in trailer time (each list is relative to the scene's start). */
+function addSceneEffects(out) {
+  const { click, pop, whoosh, riser, boom, chime } = RAW;
+  const [setup] = sceneSpan("setup");
+  whoosh(out, setup + 0.35, 0.6, 0.09, 500, 2600, 0.4, 80);
+  pop(out, setup + 0.9, 0.07, 760);
+  pop(out, setup + 1.5, 0.07, 860);
+  [2.0, 2.9, 3.7].forEach((d) => click(out, setup + d, 0.11, 0.3, 1900));
+  [3.4, 3.58, 3.76].forEach((d, i) => pop(out, setup + d, 0.06, 700 + i * 140));
+  click(out, setup + 4.7, 0.15, 0.2, 1700);
+  chime(out, setup + 4.75, [72, 76, 79, 84], 0.04, 0.9, 0.06);
+
+  const [modes] = sceneSpan("modes");
+  whoosh(out, modes + 0.35, 0.6, 0.09, 500, 2600, 0.4, 81);
+  click(out, modes + 1.3, 0.13, 0.3, 1900);
+  chime(out, modes + 1.35, [79, 84], 0.035, 0.6, 0.07);
+  [2.0, 2.3, 2.6].forEach((d, i) => pop(out, modes + d, 0.07, 650 + i * 130));
+  pop(out, modes + 3.6, 0.06, 1050);
+
+  const [res] = sceneSpan("results");
+  whoosh(out, res + 0.35, 0.6, 0.09, 500, 2600, 0.4, 82);
+  [0.9, 1.18, 1.46, 1.74].forEach((d, i) => pop(out, res + d, 0.06, 650 + i * 110));
+  click(out, res + 3.9, 0.14, 0.3, 1800);
+  chime(out, res + 3.95, [76, 83], 0.035, 0.6, 0.07);
+  // the results: bars fill, then the stamp lands
+  whoosh(out, res + 6.35, 0.6, 0.09, 500, 2600, -0.4, 83);
+  riser(out, res + 7.1, 1.5, 0.07, true, 84);
+  boom(out, res + 9.0, 0.28);
+  chime(out, res + 9.02, [69, 76, 81, 88], 0.05, 1.3, 0.07);
+  [11.2, 11.5, 11.8].forEach((d, i) => pop(out, res + d, 0.07, 800 + i * 120));
+  // built-in rules
+  whoosh(out, res + 17.35, 0.6, 0.09, 500, 2600, 0.4, 85);
+  [17.9, 18.25, 18.6, 18.95].forEach((d, i) => pop(out, res + d, 0.06, 700 + i * 100));
 }
 
 // ---------------------------------------------------------------- narration
@@ -365,7 +420,7 @@ function addEffects(out) {
 // with each line's start and end in narration.json. The music ducks under every line.
 const VOICE_GAIN = 1.0;
 const MUSIC_GAIN = 0.8; // the music on its own, between lines
-const MUSIC_UNDER_VOICE = 0.22; // about 11 dB quieter while someone is speaking
+const MUSIC_UNDER_VOICE = 0.15; // about 14 dB quieter while someone is speaking
 
 export function loadNarration(dir) {
   const lines = JSON.parse(readFileSync(path.join(dir, "narration.json"), "utf8"));

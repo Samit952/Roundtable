@@ -16,7 +16,7 @@ Give Claude Code, Codex and Antigravity one project. Roundtable splits the work,
 </div>
 
 <p align="center"><a href="docs/trailer.mp4"><img src="docs/trailer.webp" alt="Roundtable trailer: three AIs build at the same time, the Chair checks their work, and each task lands as a pull request" width="900"></a></p>
-<p align="center"><a href="docs/trailer.mp4">Watch the full trailer with narration and sound (MP4, 50 seconds)</a></p>
+<p align="center"><a href="docs/trailer.mp4">Watch the full trailer with narration and sound (MP4, 90 seconds)</a></p>
 
 ---
 
