@@ -3,7 +3,13 @@
 // through `npm.cmd run preview` to watch it play in a browser.
 import * as THREE from "three";
 
-export const DURATION = 50;
+import { DURATION as TRAILER_LENGTH, STORY_END, locate } from "./timeline.js";
+
+// The story runs on its own 0 to 50 second clock (see timeline.js). clk is the trailer's real
+// clock, used for motion that should never stop: bobbing orbs, spinning rings, drifting dust.
+const DURATION = STORY_END;
+let clk = 0;
+let camShiftX = 0;
 const W = 1920;
 const H = 1080;
 
@@ -71,6 +77,7 @@ const P = {
   sparkles:
     '<path d="M9.937 15.5A2 2 0 0 0 8.5 14.063l-6.135-1.582a.5.5 0 0 1 0-.962L8.5 9.936A2 2 0 0 0 9.937 8.5l1.582-6.135a.5.5 0 0 1 .963 0L14.063 8.5A2 2 0 0 0 15.5 9.937l6.135 1.581a.5.5 0 0 1 0 .964L15.5 14.063a2 2 0 0 0-1.437 1.437l-1.582 6.135a.5.5 0 0 1-.963 0z"/>',
   play: '<path d="M6 3l14 9-14 9z"/>',
+  download: '<path d="M12 15V3"/><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><path d="m7 10 5 5 5-5"/>',
   folder: '<path d="M20 20a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.9a2 2 0 0 1-1.69-.9L9.6 3.9A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2Z"/>',
   issue: '<circle cx="12" cy="12" r="10"/><circle cx="12" cy="12" r="1"/>',
   spin: '<path d="M21 12a9 9 0 1 1-6.219-8.56"/>',
@@ -386,8 +393,9 @@ function placeCamera(t) {
   camPos.set(lerp(p0[0], p1[0], u), lerp(p0[1], p1[1], u), lerp(p0[2], p1[2], u));
   camLook.set(lerp(l0[0], l1[0], u), lerp(l0[1], l1[1], u), lerp(l0[2], l1[2], u));
   const drift = 1 - seg(t, 43, 45);
-  camPos.x += Math.sin(t * 0.37) * 0.28 * drift;
-  camPos.y += Math.sin(t * 0.23 + 1) * 0.12 * drift;
+  camPos.x += Math.sin(clk * 0.37) * 0.28 * drift + camShiftX;
+  camPos.y += Math.sin(clk * 0.23 + 1) * 0.12 * drift;
+  camLook.x += camShiftX;
   camera.position.copy(camPos);
   camera.up.set(0, 1, 0);
   camera.lookAt(camLook);
@@ -407,8 +415,8 @@ function seatWorld(i, t) {
   p.y = Math.sin(Math.PI * u) * 1.4;
   return p;
 }
-const orbWorld = (i, t) => seatWorld(i, t).add(V(0, 0.98 + Math.sin(t * 1.7 + i * 2.1) * 0.06, 0));
-const chairWorld = (t) => V(0, CHAIR_Y + Math.sin(t * 1.3) * 0.06, 0);
+const orbWorld = (i, t) => seatWorld(i, t).add(V(0, 0.98 + Math.sin(clk * 1.7 + i * 2.1) * 0.06, 0));
+const chairWorld = () => V(0, CHAIR_Y + Math.sin(clk * 1.3) * 0.06, 0);
 
 /** How busy each seat is, 0..1 (drives the spinning rings and the glow). */
 const working = [
@@ -442,23 +450,23 @@ function update3D(t) {
     const s = seatObjs[i];
     const p = seatWorld(i, t);
     s.g.position.copy(p);
-    const bob = Math.sin(t * 1.7 + i * 2.1) * 0.06;
+    const bob = Math.sin(clk * 1.7 + i * 2.1) * 0.06;
     s.orb.position.y = s.halo.position.y = s.ring.position.y = s.ring2.position.y = 0.98 + bob;
     const w = working[i](t);
     const lim = limited[i](t);
     const tint = s.base.clone().lerp(col(C.danger), lim);
-    const flicker = lim > 0 ? 0.75 + 0.25 * Math.sin(t * 22) : 1;
+    const flicker = lim > 0 ? 0.75 + 0.25 * Math.sin(clk * 22) : 1;
     s.orbMat.emissive.copy(tint);
     s.orbMat.color.copy(tint).multiplyScalar(0.3);
-    s.orbMat.emissiveIntensity = (0.55 + 0.45 * w + 0.2 * Math.sin(t * 5 + i) * w) * dim * flicker * (1 - lim * 0.25);
+    s.orbMat.emissiveIntensity = (0.55 + 0.45 * w + 0.2 * Math.sin(clk * 5 + i) * w) * dim * flicker * (1 - lim * 0.25);
     s.halo.material.color.copy(tint);
     s.halo.material.opacity = (0.55 + 0.45 * w) * dim * (1 - fin * 0.25);
-    const hs = 2.6 + w * 0.9 + Math.sin(t * 3 + i) * 0.12 * w;
+    const hs = 2.6 + w * 0.9 + Math.sin(clk * 3 + i) * 0.12 * w;
     s.halo.scale.set(hs, hs, 1);
     s.ringMat.color.copy(tint);
     s.ringMat.opacity = w * 0.95 * dim;
-    s.ring.rotation.set(Math.PI / 2 + Math.sin(t * 0.9 + i) * 0.4, t * 2.4 + i, 0);
-    s.ring2.rotation.set(Math.PI / 2 - 0.5, -t * 1.7 + i, Math.cos(t * 0.7) * 0.4);
+    s.ring.rotation.set(Math.PI / 2 + Math.sin(clk * 0.9 + i) * 0.4, clk * 2.4 + i, 0);
+    s.ring2.rotation.set(Math.PI / 2 - 0.5, -clk * 1.7 + i, Math.cos(clk * 0.7) * 0.4);
     s.stoolRing.material.color.copy(tint);
     s.light.color.copy(tint);
     s.light.intensity = (4 + 5 * w) * dim;
@@ -474,20 +482,20 @@ function update3D(t) {
   chair.position.copy(chairWorld(t));
   chair.scale.setScalar(cs);
   const thinking = Math.max(win(t, 13.9, 16.0, 0.3, 0.4), win(t, 24.4, 25.9, 0.3, 0.3), win(t, 27.7, 28.3, 0.2, 0.2));
-  gem.rotation.set(0.3, t * (0.8 + thinking * 4), 0.15);
-  gemWire.rotation.set(-0.2, -t * (0.5 + thinking * 2.5), 0.4);
+  gem.rotation.set(0.3, clk * (0.8 + thinking * 4), 0.15);
+  gemWire.rotation.set(-0.2, -clk * (0.5 + thinking * 2.5), 0.4);
   gemMat.emissiveIntensity = (0.6 + 0.6 * thinking) * dim;
   gemHalo.material.opacity = (0.55 + 0.45 * thinking) * dim;
   chairLight.intensity = (3 + 6 * thinking) * dim * chairIn;
   const checking = Math.max(win(t, 24.3, 25.9, 0.3, 0.3), win(t, 27.6, 28.3, 0.2, 0.2));
   checkRingMat.opacity = checking * 0.95;
-  checkRing.rotation.set(Math.PI / 2 + 0.3, t * 3.5, 0);
-  checkRing2.rotation.set(Math.PI / 2 - 0.4, -t * 2.6, 0.3);
+  checkRing.rotation.set(Math.PI / 2 + 0.3, clk * 3.5, 0);
+  checkRing2.rotation.set(Math.PI / 2 - 0.4, -clk * 2.6, 0.3);
 
   // hand-off beams: the plan goes out to all three; the check loop uses Codex's
   for (let i = 0; i < 3; i++) {
     const b = beams[i].mat.uniforms;
-    b.uTime.value = t;
+    b.uTime.value = clk;
     const d0 = 18.0 + i * 0.12;
     let from = ease(seg(t, d0 + 0.75, d0 + 1.35));
     let to = ease(seg(t, d0, d0 + 0.8));
@@ -521,7 +529,7 @@ function update3D(t) {
   for (let i = 0; i < 3; i++) {
     const b = branches[i];
     const u = b.mat.uniforms;
-    u.uTime.value = t;
+    u.uTime.value = clk;
     const to = ease(seg(t, grow[i][0], grow[i][1])) * (1 - ease(seg(t, 30.3 + i * 0.15, 31.1 + i * 0.15)));
     u.uTo.value = to;
     u.uFrom.value = 0;
@@ -553,9 +561,9 @@ function update3D(t) {
   // dust
   for (let i = 0; i < dust.n; i++) {
     const [x, y, z, ph] = dust.seed.subarray(i * 4, i * 4 + 4);
-    dust.pos[i * 3] = x + Math.sin(t * 0.2 + ph) * 0.6;
-    dust.pos[i * 3 + 1] = ((y + t * 0.12) % 6) + 0.2;
-    dust.pos[i * 3 + 2] = z + Math.cos(t * 0.17 + ph) * 0.6;
+    dust.pos[i * 3] = x + Math.sin(clk * 0.2 + ph) * 0.6;
+    dust.pos[i * 3 + 1] = ((y + clk * 0.12) % 6) + 0.2;
+    dust.pos[i * 3 + 2] = z + Math.cos(clk * 0.17 + ph) * 0.6;
   }
   dust.geo.attributes.position.needsUpdate = true;
   dust.pts.material.opacity = 0.4 * dim * (1 - fin * 0.6);
@@ -1023,9 +1031,9 @@ const cta = el(
 );
 const FEATS = [
   ["laptop", "Runs on your own PC", C.ink],
-  ["key", "Uses your AI logins", SEATS[CLAUDE].c],
-  ["shield", "Main branch never touched", C.good],
+  ["gauge", "Saves your usage", C.good],
   ["sparkles", "Learns who's best at what", SEATS[AGY].c],
+  ["crown", "Claude or Codex as Chair", SEATS[CLAUDE].c],
   ["bell", "Phone alerts with ntfy", C.attention],
   ["issue", "GitHub Issues become tasks", SEATS[CODEX].c],
 ];
@@ -1044,8 +1052,169 @@ function updateFinale(t) {
   place(byline, 1000, 862, win(t, 46.6, DURATION + 1, 0.5, 0.1));
 }
 
+// ================================================================= extra scenes
+// Shown on top of the table while the story is stopped (see timeline.js). They live in their
+// own layer, #ui2, so the story's layer can fade out under them.
+const ui2 = document.getElementById("ui2");
+function el2(cls, h = "") {
+  const d = document.createElement("div");
+  d.className = cls;
+  d.innerHTML = h;
+  ui2.appendChild(d);
+  return d;
+}
+const caption2 = (k, h, p) => el2("caption", `<div class="kicker">${k}</div><h2>${h}</h2><p>${p}</p>`);
+/** Fades a caption in and out over [a, b] of the scene's local time. */
+function showCaption(e, local, a, b) {
+  const o = win(local, a, b, 0.5, 0.4);
+  place(e, 96, 78 + (1 - o) * 18, o);
+}
+/** A panel that slides up into place on the right over [a, b]. */
+function showPanel(e, local, a, b, y = 300) {
+  const o = win(local, a, b, 0.55, 0.4);
+  place(e, 1010, y + (1 - o) * 26, o);
+}
+const appear = (local, a) => easeOut(seg(local, a, a + 0.35));
+const fadeRow = (local, a) => `opacity:${appear(local, a).toFixed(3)};transform:translateY(${((1 - appear(local, a)) * 10).toFixed(1)}px)`;
+const chipOf = (s) => `<span class="chip" style="--c:${SEATS[s].c}"><i></i>${SEATS[s].name}</span>`;
+
+// ---- setup: open a table and pick the Chair
+const setupCap = caption2("Set up", "Open a project. Pick your Chair.", "Claude Code or Codex plans and checks the work. Any AI you don't have is just skipped.");
+const setupPanel = el2("panel xp setup");
+function updateSetup(local, len) {
+  showCaption(setupCap, local, 0.2, len);
+  const chairPick = local > 2.0 ? (local > 2.9 && local < 3.7 ? CODEX : CLAUDE) : -1;
+  const opened = local > 4.7;
+  const seatRow = [CLAUDE, CODEX, AGY]
+    .map((s, i) => `<span class="seatpick" style="${fadeRow(local, 3.4 + i * 0.18)};--c:${SEATS[s].c}">${icon("check")}${SEATS[s].name}</span>`)
+    .join("");
+  const chairOpt = (s) =>
+    `<div class="opt ${chairPick === s ? "on" : ""}" style="--c:${SEATS[s].c}"><i></i><div><b>${SEATS[s].name}</b><small>${s === CLAUDE ? "plans, routes, checks" : "can be the Chair too"}</small></div>${chairPick === s ? icon("crown") : ""}</div>`;
+  html(
+    setupPanel,
+    `<div class="hd"><h3>${icon("folder")}Open a table</h3><small>runs on this PC</small></div>
+    <div class="bd">
+      <div class="fld" style="${fadeRow(local, 0.9)}"><span class="lb">Project</span><div class="in">${icon("folder")}<b>my-website</b><span class="muted mono">github.com/you/my-website</span></div></div>
+      <div class="fld" style="${fadeRow(local, 1.5)}"><span class="lb">Chair</span><div class="opts">${chairOpt(CLAUDE)}${chairOpt(CODEX)}</div></div>
+      <div class="fld" style="${fadeRow(local, 3.2)}"><span class="lb">Seats</span><div class="seats">${seatRow}</div></div>
+      <div class="ft" style="${fadeRow(local, 4.0)}"><span class="btn ${opened ? "done" : ""}">${opened ? `${icon("check")}Table open` : "Open the table"}</span><span>${opened ? "3 seats ready" : "no account, no sign-up"}</span></div>
+    </div>`,
+  );
+  showPanel(setupPanel, local, 0.4, len, 300);
+}
+
+// ---- modes: how much usage to spend
+const modesCap = caption2("Models and usage", "The cheapest model that should pass.", "Pick <b>Save usage</b>, <b>Balanced</b> or <b>Best quality</b>, or pin a model and effort for any AI.");
+const modesPanel = el2("panel xp modes");
+const ROUTES = [
+  [21, "Build the contact page", CLAUDE, "Sonnet 5.5", "medium"],
+  [22, "Fix the broken RSS feed", CODEX, "gpt-6-luna", "low"],
+  [23, "Write the contact page copy", AGY, "gemini-4-hydrogen", "low"],
+];
+function updateModes(local, len) {
+  showCaption(modesCap, local, 0.2, len);
+  const mode = local > 1.3 ? 0 : 1;
+  const seg3 = ["Save usage", "Balanced", "Best quality"].map((m, i) => `<span class="${mode === i ? "on" : ""}">${m}</span>`).join("");
+  const rows = ROUTES.map(
+    ([n, tt, s, model, eff], i) =>
+      `<div class="rt" style="${fadeRow(local, 2.0 + i * 0.3)}"><div class="t"><span>#${n}</span>${tt}</div><div class="r">${chipOf(s)}<span class="mono">${model}</span><span class="eff">${eff} effort</span></div></div>`,
+  ).join("");
+  html(
+    modesPanel,
+    `<div class="hd"><h3>${icon("gauge")}Models and usage</h3><small>per project</small></div>
+    <div class="seg3" style="${fadeRow(local, 0.8)}">${seg3}</div>
+    ${rows}
+    <div class="up" style="${fadeRow(local, 3.6)}">${icon("redo")}<span>A check fails? It tries <b>more effort</b> first, then a <b>stronger model</b>.</span></div>`,
+  );
+  showPanel(modesPanel, local, 0.4, len, 290);
+}
+
+// ---- results: learns, savings, safe by design (one long stop, three parts)
+const learnCap = caption2("Learns", "It learns what works.", "Every checked task is saved, and the next one is routed with it. Download it as data any time.");
+const learnPanel = el2("panel xp learn");
+const RUNS = [
+  ["Small fix", CODEX, "gpt-6-luna · low", "passed", "good"],
+  ["Page copy", AGY, "gemini-4-hydrogen · low", "passed", "good"],
+  ["New page", CLAUDE, "Sonnet 5.5 · medium", "sent back once", "warn"],
+  ["Tests", CODEX, "gpt-6-luna · medium", "passed", "good"],
+];
+function updateLearn(local) {
+  showCaption(learnCap, local, 0.2, 6);
+  const rows = RUNS.map(
+    ([k, s, m, r, c], i) =>
+      `<div class="rr" style="${fadeRow(local, 0.9 + i * 0.28)}"><span class="k">${k}</span>${chipOf(s)}<span class="mono m">${m}</span><span class="res ${c}">${c === "good" ? icon("check") : icon("redo")}${r}</span></div>`,
+  ).join("");
+  const dl = local > 3.9;
+  html(
+    learnPanel,
+    `<div class="hd"><h3>${icon("sparkles")}Routing data</h3><small>${142 + Math.floor(seg(local, 0.9, 2.2) * 4)} checked runs</small></div>
+    ${rows}
+    <div class="ft" style="${fadeRow(local, 3.2)}"><span class="btn ${dl ? "done" : ""}">${icon(dl ? "check" : "download")}${dl ? "Saved routing-data.csv" : "Download data"}</span><span>which AI, which model, pass or fail</span></div>`,
+  );
+  showPanel(learnPanel, local, 0.4, 6, 300);
+}
+
+const saveCap = caption2("Results", "At least 5x less of your Claude limit.", "Same six tasks: Claude Code alone, then the team with Claude as the Chair.");
+const savePanel = el2("panel xp save");
+function updateSave(local) {
+  showCaption(saveCap, local, 0.2, 11);
+  const fill = ease(seg(local, 1.1, 2.6));
+  const bar = (label, pts, max, c, sub) =>
+    `<div class="br"><div class="lb"><span>${label}</span><b>${(pts * fill).toFixed(pts < 2 ? 0 : 0)} ${Math.round(pts * fill) === 1 ? "point" : "points"}</b></div><div class="tr"><s style="width:${((pts / max) * 100 * fill).toFixed(2)}%;background:${c}"></s></div><small>${sub}</small></div>`;
+  const stamp = appear(local, 3.0);
+  const tiles = [
+    ["55 → 300+", "small tasks per Claude 5-hour limit", 5.2],
+    ["1.6x faster", "4 minutes down to 2.5", 5.5],
+    ["0 major bugs", "and 2 minor ones", 5.8],
+  ]
+    .map(([big, sm, a]) => `<div class="tile" style="${fadeRow(local, a)}"><b>${big}</b><small>${sm}</small></div>`)
+    .join("");
+  html(
+    savePanel,
+    `<div class="hd"><h3>${icon("gauge")}Claude's 5-hour limit used</h3><small>six small tasks</small></div>
+    <div class="bd">
+      ${bar("Claude Code alone", 15, 16, SEATS[CLAUDE].c, "Claude did all six tasks")}
+      ${bar("Roundtable team", 1, 16, C.good, "Codex did 3, Antigravity did 3, Claude planned and checked")}
+      <div class="stamp" style="opacity:${stamp.toFixed(3)};transform:scale(${(0.85 + 0.15 * backOut(seg(local, 3.0, 3.5))).toFixed(3)})">at least 5x less</div>
+      <div class="tiles">${tiles}</div>
+      <div class="note" style="${fadeRow(local, 6.6)}">A small test in December 2026: one run each way. Your numbers will differ.</div>
+    </div>`,
+  );
+  showPanel(savePanel, local, 0.4, 11, 260);
+}
+
+const safeCap = caption2("Safe by design", "It all runs on your computer.", "With the AI plans and logins you already have. Nothing is hosted.");
+const safePanel = el2("panel xp safe");
+const SAFE = [
+  ["laptop", "Runs on your own PC", "no account, no server, nothing to sign up for"],
+  ["key", "Your AI logins stay yours", "it only starts the official programs"],
+  ["branch", "Your main branch is never touched", "every AI works on its own branch, in its own copy"],
+  ["shield", "Secrets stay out of prompts", ".env files and keys are never sent to an AI"],
+];
+function updateSafe(local) {
+  showCaption(safeCap, local, 0.2, 6);
+  const rows = SAFE.map(
+    ([ic, b, sm], i) => `<div class="sf" style="${fadeRow(local, 0.9 + i * 0.35)}"><span class="ic">${icon(ic)}</span><div><b>${b}</b><small>${sm}</small></div></div>`,
+  ).join("");
+  html(safePanel, `<div class="hd"><h3>${icon("shield")}Built-in rules</h3><small>always on</small></div>${rows}`);
+  showPanel(safePanel, local, 0.4, 6, 320);
+}
+
+const EXTRA_PARTS = [setupCap, setupPanel, modesCap, modesPanel, learnCap, learnPanel, saveCap, savePanel, safeCap, safePanel];
+function updateExtras(where) {
+  for (const e of EXTRA_PARTS) place(e, 0, 0, 0);
+  const { scene, local, len } = where;
+  if (scene === "setup") updateSetup(local, len);
+  if (scene === "modes") updateModes(local, len);
+  if (scene === "results") {
+    if (local < 6) updateLearn(local);
+    else if (local < 17) updateSave(local - 6);
+    else updateSafe(local - 17);
+  }
+}
+
 // ================================================================= frame
-function renderAt(t) {
+function drawStory(t) {
   t = clamp(t, 0, DURATION);
   placeCamera(t);
   update3D(t);
@@ -1066,14 +1235,27 @@ function renderAt(t) {
   updateToasts(t);
   updateSleep(t);
   updateFinale(t);
-  for (const s of ui.querySelectorAll(".spin")) s.style.transform = `rotate(${(t * 400) % 360}deg)`;
-  // fade from and to black at the very ends
-  const black = Math.max(1 - seg(t, 0, 0.6), 0);
+  for (const s of document.querySelectorAll(".spin")) s.style.transform = `rotate(${(clk * 400) % 360}deg)`;
+}
+
+/** Draws trailer time T: the story, plus any extra scene on top of it. */
+function renderAt(T) {
+  T = clamp(T, 0, TRAILER_LENGTH);
+  clk = T;
+  const where = locate(T);
+  const on = where.scene ? win(where.local, 0, where.len, 0.55, 0.55) : 0;
+  camShiftX = where.shift ? where.shift * ease(Math.min(seg(where.local, 0, 1.1), 1 - seg(where.local, where.len - 1.1, where.len))) : 0;
+  drawStory(where.story);
+  // The story's own captions and panels step aside while an extra scene plays.
+  ui.style.opacity = String(1 - on);
+  updateExtras(where);
+  // fade in from black at the start, and out to black at the very end
+  const black = Math.max(1 - seg(T, 0, 0.6), seg(T, TRAILER_LENGTH - 0.8, TRAILER_LENGTH));
   document.getElementById("stage").style.filter = black > 0 ? `brightness(${1 - black})` : "";
 }
 
 // ================================================================= boot
-window.DURATION = DURATION;
+window.DURATION = TRAILER_LENGTH;
 window.renderAt = (t) =>
   new Promise((resolve) => {
     renderAt(t);
@@ -1099,7 +1281,7 @@ if (!new URLSearchParams(location.search).has("render")) {
   const clock = document.getElementById("clock");
   const play = document.getElementById("play");
   controls.hidden = false;
-  scrub.max = String(DURATION);
+  scrub.max = String(TRAILER_LENGTH);
   let playing = true;
   let t = Number(new URLSearchParams(location.search).get("t") || 0);
   let last = performance.now();
@@ -1113,11 +1295,11 @@ if (!new URLSearchParams(location.search).has("render")) {
   };
   window.addEventListener("keydown", (e) => {
     if (e.key === " ") play.onclick();
-    if (e.key === "ArrowRight") t = Math.min(DURATION, t + 1);
+    if (e.key === "ArrowRight") t = Math.min(TRAILER_LENGTH, t + 1);
     if (e.key === "ArrowLeft") t = Math.max(0, t - 1);
   });
   const loop = (now) => {
-    if (playing) t = (t + (now - last) / 1000) % DURATION;
+    if (playing) t = (t + (now - last) / 1000) % TRAILER_LENGTH;
     last = now;
     renderAt(t);
     scrub.value = String(t);
