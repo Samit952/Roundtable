@@ -67,7 +67,7 @@ function UsageForm({ saved }: { saved: UsageSettings }) {
       {SEAT_IDS.map((s) => (
         <div key={s} className="grid items-center gap-2 sm:grid-cols-[1fr_auto]">
           <label htmlFor={`levels-${s}`} className="text-ink-2">
-            {SEAT_INFO[s].name} <span className="text-xs text-ink-3">{s === "codex" ? "(only when you mark it out)" : "alert at, in %"}</span>
+            {SEAT_INFO[s].name} <span className="text-xs text-ink-3">alert at, in %</span>
           </label>
           <input id={`levels-${s}`} value={levels[s]} placeholder="75, 90" onChange={(e) => setLevels({ ...levels, [s]: e.target.value })} className={`${inputClass} sm:w-40`} aria-invalid={parsed[s] === null} />
         </div>

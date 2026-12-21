@@ -22,6 +22,7 @@ export const keys = {
   runEvents: (runId: number) => ["runEvents", runId] as const,
   runs: (taskId: number) => ["runs", taskId] as const,
   checks: (taskId: number) => ["checks", taskId] as const,
+  computer: ["computer"] as const,
   notes: (tableId: number) => ["notes", tableId] as const,
   chat: (tableId: number) => ["chat", tableId] as const,
 };

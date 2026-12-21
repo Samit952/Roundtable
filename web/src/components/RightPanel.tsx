@@ -82,6 +82,13 @@ function Alerts() {
 
 function Seats({ table, tasks, onSelect }: { table: TableInfo; tasks: TaskInfo[]; onSelect: (id: number) => void }) {
   const usage = useQuery({ queryKey: keys.usage, queryFn: api.usage });
+  // Which AIs are on this computer. While one is missing, look again when you come back to the window.
+  const computer = useQuery({
+    queryKey: keys.computer,
+    queryFn: api.checks,
+    staleTime: Infinity,
+    refetchOnWindowFocus: (q) => (q.state.data?.some((c) => c.status === "missing") ? "always" : false),
+  });
   // Seats that are on first, each group in A5 order.
   const seats = [...table.seats.filter((s) => s.enabled), ...table.seats.filter((s) => !s.enabled)];
   return (
@@ -94,6 +101,7 @@ function Seats({ table, tasks, onSelect }: { table: TableInfo; tasks: TaskInfo[]
               table={table}
               config={s}
               tasks={tasks}
+              missing={computer.data?.find((c) => c.id === s.seat)?.status === "missing"}
               runsToday={usage.data?.runsToday[s.seat]}
               reading={usage.data ? usage.data.seats[s.seat] : undefined}
               out={usage.data?.out[s.seat] ?? null}
@@ -112,6 +120,7 @@ function SeatCard({
   table,
   config: s,
   tasks,
+  missing,
   runsToday,
   reading,
   out,
@@ -122,6 +131,8 @@ function SeatCard({
   table: TableInfo;
   config: SeatConfig;
   tasks: TaskInfo[];
+  /** The AI isn't installed on this computer, so the Chair skips it. */
+  missing: boolean;
   runsToday: number | undefined;
   /** undefined while loading, null when the seat hasn't reported usage. */
   reading: SeatUsage | null | undefined;
@@ -143,7 +154,7 @@ function SeatCard({
   });
 
   return (
-    <div className={cx("rounded-md border border-line bg-surface p-3 transition-opacity", !s.enabled && "opacity-60")}>
+    <div className={cx("rounded-md border border-line bg-surface p-3 transition-opacity", (!s.enabled || missing) && "opacity-60")}>
       <div className="flex items-start gap-2.5">
         <span className="mt-1.5">
           <SeatDot seat={s.seat} size={9} />
@@ -158,7 +169,7 @@ function SeatCard({
             )}
           </div>
         </div>
-        {!isChair && (
+        {!isChair && !missing && (
           <button
             type="button"
             role="switch"
@@ -174,7 +185,7 @@ function SeatCard({
         )}
       </div>
 
-      {s.enabled && (
+      {s.enabled && !missing && (
         <div className="mt-3 space-y-2.5 pl-[19px]">
           <UsageMeters seat={s.seat} reading={reading} alertAt={alertAt} stopAt={stopAt} />
           <p className="tabular text-xs text-ink-3">{runsToday === undefined ? "Counting runs" : `${runsToday} ${runsToday === 1 ? "run" : "runs"} today`}</p>
@@ -186,7 +197,8 @@ function SeatCard({
           )}
         </div>
       )}
-      {!s.enabled && <p className="mt-2 pl-[19px] text-xs text-ink-3">Off. Turn it on to give it tasks.</p>}
+      {missing && <p className="mt-2 pl-[19px] text-xs text-ink-3">{isChair ? "Not installed on this computer. The Chair can't plan or check without it." : "Not installed on this computer, so the Chair skips it."}</p>}
+      {!s.enabled && !missing && <p className="mt-2 pl-[19px] text-xs text-ink-3">Off. Turn it on to give it tasks.</p>}
       {toggle.error && (
         <div className="mt-2 pl-[19px]">
           <InlineError>{errorText(toggle.error)}</InlineError>
