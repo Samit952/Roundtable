@@ -187,7 +187,7 @@ How many points each limit went up, shown as 5-hour / weekly:
 
 | AI | How to sign in once |
 |---|---|
-| Claude Code | install it, run `claude.cmd`, sign in |
+| Claude Code | install it, run `claude` (or `claude.cmd` if you installed it with npm), sign in |
 | Codex CLI | install it, run `codex.cmd login` |
 | Antigravity CLI | install it, run `agy.exe`, sign in |
 
