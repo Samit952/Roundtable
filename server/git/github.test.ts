@@ -27,7 +27,8 @@ describe("GitHub's checks on a commit", () => {
   });
 });
 
-describe("pushing a branch whose pull request is open already", () => {
+// Runs real git many times, which can pass 5 s on Windows when the whole suite is running.
+describe("pushing a branch whose pull request is open already", { timeout: 30_000 }, () => {
   it("says the pull request is unchanged when GitHub already had every commit, and only says 'new commits' when some were pushed", async () => {
     const root = mkdtempSync(path.join(os.tmpdir(), "rt-push-"));
     const run = (cwd: string, ...args: string[]) => execFileSync("git", args, { cwd, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] });
