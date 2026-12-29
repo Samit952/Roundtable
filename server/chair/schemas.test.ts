@@ -43,6 +43,23 @@ describe("reading the Chair's answer", () => {
   });
 });
 
+describe("side details of an answer", () => {
+  it("don't refuse it: null counts as left out, and a long note is cut", () => {
+    for (const extra of [{ feedback_for_seat: null }, { problems: null }, { minor: null }, { minor: ["x".repeat(900)] }, { minor: Array(30).fill("small") }]) {
+      const read = readCheckAnswer(JSON.stringify({ pass: true, ...extra }));
+      expect([Object.keys(extra), read.ok]).toEqual([Object.keys(extra), true]);
+      if (read.ok) expect(read.value).toMatchObject({ pass: true, problems: [], feedback_for_seat: "" });
+      if (read.ok) expect(read.value.minor.every((m) => m.length <= 500) && read.value.minor.length <= 20).toBe(true);
+    }
+    const task = { key: "t1", title: "T", seat: "claude", details: null, acceptance: null, depends_on: null, why_this_seat: "because ".repeat(60) };
+    const plan = readPlanAnswer(JSON.stringify({ summary: null, tasks: [task] }), ON);
+    expect(plan.ok && plan.value.tasks[0]).toMatchObject({ details: "", acceptance: [], depends_on: [] });
+    expect(readFillAnswer(JSON.stringify({ tasks: [{ ...task, id: 4 }] }), ON, [4]).ok).toBe(true);
+    // What the task says is never cut without a word.
+    expect(readPlanAnswer(JSON.stringify({ tasks: [{ ...task, details: "x".repeat(20_001) }] }), ON).ok).toBe(false);
+  });
+});
+
 describe("plan rules", () => {
   const problem = (raw: unknown, enabled = ON) => {
     const r = checkPlan(raw, enabled);

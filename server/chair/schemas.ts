@@ -2,6 +2,7 @@
 // plan the user edits, before anything is saved. Pure code, tested directly.
 import { z } from "zod";
 import { DIFFICULTIES, EFFORT_LEVELS, TASK_KINDS, isModelName } from "../../shared/models.js";
+import { clip } from "../seats/claude-stream.js";
 import { SEAT_IDS, SEAT_INFO, type FillPlan, type Plan, type SeatId } from "../../shared/types.js";
 
 export const MAX_PLAN_TASKS = 12;
@@ -9,6 +10,7 @@ export const MAX_PLAN_TASKS = 12;
 export const MAX_FILL_TASKS = 50;
 
 const text = (max: number, what: string) => z.string().trim().max(max, `Keep ${what} under ${max} characters`);
+const orNothing = (max: number, what: string) => text(max, what).nullish().transform((t) => t ?? "");
 const title = z.string().trim().min(1, "Every task needs a title").max(200, "Keep each title under 200 characters");
 /** What some models write in a list where nothing goes. */
 const NOTHING = /^(?:none|nothing|no problems?(?: found)?|n\/a)\.?$/i;
@@ -16,7 +18,8 @@ const seat = z.enum(SEAT_IDS, { error: `seat must be one of: ${SEAT_IDS.join(", 
 const acceptance = z
   .array(text(500, "each criterion"))
   .max(20, "Keep acceptance under 20 criteria")
-  .transform((list) => list.filter((c) => c.length > 0));
+  .nullish()
+  .transform((list) => (list ?? []).filter((c) => c.length > 0));
 
 // Routing words. A wrong kind or difficulty from the Chair doesn't fail the plan:
 // it's dropped and Roundtable guesses it from the task's words instead.
@@ -45,17 +48,17 @@ const routing = {
 const planTask = z.object({
   key: z.string().trim().min(1, "Every task needs a key").max(20, "Keep keys short, like t1"),
   title,
-  details: text(20_000, "details").default(""),
+  details: orNothing(20_000, "details"),
   seat,
-  why_this_seat: text(300, "why_this_seat").default(""),
-  acceptance: acceptance.default([]),
-  depends_on: z.array(z.string().trim()).max(MAX_PLAN_TASKS).default([]),
+  why_this_seat: orNothing(300, "why_this_seat"),
+  acceptance,
+  depends_on: z.array(z.string().trim()).max(MAX_PLAN_TASKS).nullish().transform((l) => l ?? []),
   ...routing,
 });
 
 export const planSchema = z
   .object({
-    summary: text(2000, "the summary").default(""),
+    summary: orNothing(2000, "the summary"),
     tasks: z.array(planTask).min(1, "A plan needs at least one task").max(MAX_PLAN_TASKS, `Keep a plan to ${MAX_PLAN_TASKS} tasks or fewer`),
   })
   .superRefine((plan, ctx) => {
@@ -83,10 +86,10 @@ export const planSchema = z
 const fillTask = z.object({
   id: z.coerce.number().int().positive(),
   title,
-  details: text(20_000, "details").default(""),
+  details: orNothing(20_000, "details"),
   seat,
-  why_this_seat: text(300, "why_this_seat").default(""),
-  acceptance: acceptance.default([]),
+  why_this_seat: orNothing(300, "why_this_seat"),
+  acceptance,
   ...routing,
 });
 
@@ -235,10 +238,21 @@ export function checkFill(raw: unknown, enabled: readonly SeatId[], taskIds: rea
   return off ? { ok: false, error: off } : { ok: true, value: parsed.data };
 }
 
+/** Words of the Chair's that nobody works from are cut when they are too long: no reason to ask it again. */
+function cutNotes(plan: unknown): unknown {
+  const cut = (o: unknown, key: string, max: number): unknown => {
+    const v = o && typeof o === "object" ? (o as Record<string, unknown>)[key] : null;
+    return typeof v === "string" ? { ...(o as object), [key]: clip(v.trim(), max) } : o;
+  };
+  const p = cut(plan, "summary", 2000);
+  const tasks = p && typeof p === "object" ? (p as { tasks?: unknown }).tasks : null;
+  return Array.isArray(tasks) ? { ...(p as object), tasks: tasks.map((t) => cut(t, "why_this_seat", 300)) } : p;
+}
+
 /** Reads a goal plan out of the Chair's answer text. */
 export function readPlanAnswer(answer: string, enabled: readonly SeatId[]): Checked<Plan> {
   const json = extractJson(answer);
-  return json.ok ? checkPlan(json.value, enabled) : json;
+  return json.ok ? checkPlan(cutNotes(json.value), enabled) : json;
 }
 
 /** Reads a fill plan out of the Chair's answer text. */
@@ -255,9 +269,9 @@ export type CheckVerdict = { pass: boolean; problems: string[]; feedback_for_sea
 
 export const checkSchema = z.object({
   pass: z.boolean({ error: "pass must be true or false" }),
-  problems: z.array(text(1000, "each problem")).max(20, "Keep problems under 20").default([]).transform((l) => l.filter((p) => p.length > 0 && !NOTHING.test(p))),
-  feedback_for_seat: text(8000, "feedback_for_seat").default(""),
-  minor: z.array(text(500, "each minor note")).max(20, "Keep minor under 20").default([]).transform((l) => l.filter((p) => p.length > 0)),
+  problems: z.array(text(1000, "each problem")).max(20, "Keep problems under 20").nullish().transform((l) => (l ?? []).filter((p) => p.length > 0 && !NOTHING.test(p))),
+  feedback_for_seat: orNothing(8000, "feedback_for_seat"),
+  minor: z.array(z.string()).nullish().transform((l) => (l ?? []).map((m) => clip(m.trim(), 500)).filter((m) => m.length > 0).slice(0, 20)),
 });
 
 /** Reads the Chair's verdict out of its answer text. A fail must say what to fix, and a pass can't follow a fail. */
