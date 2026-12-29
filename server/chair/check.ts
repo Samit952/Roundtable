@@ -19,6 +19,7 @@ import { abortMerge, commitsNotIn, containsCommit, fetchBase, fetchPrHead, files
 import { PUSHED_ANYWAY, holdFeedback, holdLine, secretsInMerge } from "../git/before-push.js";
 import { baseRef, branchDiff, ciState, mergeBaseIntoBranch, mergePr, openMerge, parsePrUrl, prDetails, publishBranch, realGh, removeWorktree, type GhRunner, type PrDetails, type CiState } from "../git/github.js";
 import { githubText } from "../git/github-text.js";
+import { commitHandEdits, handEdits } from "../git/hand-edits.js";
 import { fileList, keepLeftOut, leftOutFiles } from "../git/left-out.js";
 import { nestedFeedback, nestedRepos } from "../git/nested.js";
 import { mergeOwnBranch, wasPushed } from "../git/remote-branch.js";
@@ -342,6 +343,7 @@ export class CheckLoop {
       await this.runs.commitHeldBack(taskId);
       setCheckLater(this.db, taskId, null);
       const latest = listChecks(this.db, taskId)[0] ?? null;
+      const mine = await this.takeHandEdits(task, latest);
       const folder = taskWorktree(this.db, taskId).path;
       const commitSha = folder && existsSync(folder) ? await headSha(folder) : null;
       let checkId = latest?.id ?? null;
@@ -357,6 +359,8 @@ export class CheckLoop {
       outdateChecks(this.db, taskId, "chair");
       // Your verdict on the run, for learning which seat and model work (run_outcomes).
       if (runId !== null) recordOutcome(this.db, runId, "user_approved");
+      // Your Approve stands for the work with your own changes in it.
+      if (checkId !== null && mine) setCheckedCommit(this.db, checkId, mine);
       const check = checkId === null ? null : getCheck(this.db, checkId);
       await this.publish(task, table, runId, check, "needs_you", pushAnyway);
     };
@@ -372,6 +376,31 @@ export class CheckLoop {
     const after = getTask(this.db, taskId);
     if (!after) throw new RunError("No such task", 404);
     return after;
+  }
+
+  /**
+   * Commits what you changed in the task's folder since its last check, so the pull request
+   * has it, and names what stays uncommitted. Returns the new commit, or null when there was
+   * nothing of yours.
+   */
+  private async takeHandEdits(task: TaskInfo, latest: CheckInfo | null): Promise<string | null> {
+    const { path: folder, branch } = taskWorktree(this.db, task.id);
+    if (!folder || !branch || !existsSync(folder)) return null;
+    const run = task.runId ? getRun(this.db, task.runId) : null;
+    const edits = await handEdits(folder, Date.parse(latest?.createdAt ?? run?.endedAt ?? "") || 0);
+    if (edits && edits.others.length > 0) this.note(task, `Not committed, so not in the pull request: ${fileList(edits.others)}. They were in the task's folder already when the last check ran.`);
+    if (!edits || edits.yours.length === 0) return null;
+    const commit = await commitHandEdits(folder, edits.yours, `rt: ${task.title}`);
+    if (commit.committed) {
+      this.note(task, `Committed what you changed in the task's folder (${commit.sha}): ${fileList(edits.yours)}.`);
+      return headSha(folder);
+    }
+    if (commit.reason === "clean") return null;
+    if (commit.conflicts) {
+      this.note(task, `Left a merge open in the task's folder: ${commit.error}`);
+      return null;
+    }
+    throw new RunError(`Git refused to commit what you changed in the task's folder (${fileList(edits.yours)}). It said: ${redactSecrets(commit.error)}`, 409);
   }
 
   /**
