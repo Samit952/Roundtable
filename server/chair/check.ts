@@ -21,6 +21,7 @@ import { fileList, keepLeftOut, leftOutFiles } from "../git/left-out.js";
 import { nestedFeedback, nestedRepos } from "../git/nested.js";
 import { mergeOwnBranch, wasPushed } from "../git/remote-branch.js";
 import { headSha, uncommittedFiles } from "../git/worktrees.js";
+import { refreshGithubRepo } from "../git/address.js";
 import { RunError, type RunManager } from "../runs/manager.js";
 import type { Starter } from "../runs/starter.js";
 import { clip } from "../seats/claude-stream.js";
@@ -1127,6 +1128,10 @@ export class CheckLoop {
       moveTaskIf(this.db, task.id, from, "review");
       say("This task has no branch to push. It waits in Review: move it to Done when you've used the result.");
       return;
+    }
+    if (await refreshGithubRepo(this.db, table)) {
+      table = getTable(this.db, table.id) ?? table;
+      this.bus.publish({ type: "table", tableId: table.id });
     }
     const merged = await this.mergedPr(task, table);
     if (merged && !(await this.goOnAfterMerge(table, { ...task, state: from }, check, wt.path, merged, from))) return;

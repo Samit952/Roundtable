@@ -355,6 +355,7 @@ Yes. Put its address in the **ntfy server** box (for example `https://ntfy.examp
 Open them with the gear icon in the top bar.
 
 - **Models and usage:** choose *Save usage*, *Balanced* or *Best quality*, or pin a model and effort for any AI.
+- **Base branch:** the branch tasks start from and pull requests go into. Roundtable takes your GitHub default, and you can pick another.
 - **Usage:** alert levels and what happens when an AI runs out.
 - **Phone notifications:** see [Get notifications on your phone](#get-notifications-on-your-phone).
 - **GitHub Issues:** turn on sync. Add a `seat:claude`, `seat:codex` or `seat:agy` label to pick which AI takes the issue.

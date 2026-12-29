@@ -6,7 +6,7 @@ import path from "node:path";
 import { isLocalEnvFile, redactSecrets } from "../secrets.js";
 import { dropEmptyLinks, untrackedRepos } from "./nested.js";
 import { mergeOwnBranch, wasPushed } from "./remote-branch.js";
-import { GitError, git } from "./repo.js";
+import { GitError, git, remoteDefaultBranch } from "./repo.js";
 import { stashProblem } from "./stash.js";
 
 const FETCH_TIMEOUT = 2 * 60_000;
@@ -106,6 +106,16 @@ export type PrepareOptions = {
   existing?: { path: string | null; branch: string | null };
 };
 
+/** The base branch was on origin and isn't there anymore (renamed or deleted on GitHub). `now` is origin's default. */
+export class BaseBranchGone extends GitError {
+  constructor(
+    base: string,
+    readonly now: string | null,
+  ) {
+    super(`GitHub has no branch called "${base}" anymore${now ? ` (its default is "${now}")` : ""}. Pick the base branch in Table settings, then start again.`);
+  }
+}
+
 /** Fetches, then creates (or reuses) the task's worktree and rt/ branch. */
 export async function prepareWorktree(o: PrepareOptions): Promise<PreparedWorktree> {
   const notes: string[] = [];
@@ -116,6 +126,10 @@ export async function prepareWorktree(o: PrepareOptions): Promise<PreparedWorktr
   const remote = await git(["remote", "get-url", "origin"], { cwd: repo });
   if (remote.code === 0) {
     const f = await git(["fetch", "origin", o.baseBranch], { cwd: repo, timeoutMs: FETCH_TIMEOUT });
+    if (f.code !== 0 && (await refExists(repo, `refs/remotes/origin/${o.baseBranch}`))) {
+      const there = await git(["ls-remote", "--exit-code", "--heads", "origin", `refs/heads/${o.baseBranch}`], { cwd: repo });
+      if (there.code === 2) throw new BaseBranchGone(o.baseBranch, await remoteDefaultBranch(repo));
+    }
     notes.push(f.code === 0 ? `Fetched ${o.baseBranch} from origin.` : `Couldn't fetch from origin (${lastLine(f)}). Using what's here.`);
   }
   let startPoint: string;

@@ -89,12 +89,32 @@ function findByPath(db: Database, p: string): TableRow | undefined {
 }
 
 /**
+ * Saves the GitHub address a project has now. Tasks made before that get no issues
+ * there (issues_since), or every old one would be opened at once. True when it changed.
+ */
+export function setGithubRepo(db: Database, id: number, githubRepo: string): boolean {
+  return (
+    db.prepare("UPDATE tables SET github_repo = ?, issues_error = NULL, issues_since = strftime('%Y-%m-%dT%H:%M:%fZ', 'now') WHERE id = ? AND github_repo IS NOT ?").run(githubRepo, id, githubRepo)
+      .changes > 0
+  );
+}
+
+/** Follows GitHub's default branch, unless you picked the base branch yourself. True when it changed. */
+export function followDefaultBranch(db: Database, id: number, branch: string): boolean {
+  return db.prepare("UPDATE tables SET base_branch = ? WHERE id = ? AND base_picked = 0 AND base_branch <> ?").run(branch, id, branch).changes > 0;
+}
+
+/**
  * Saves a table and its five seats with the default roles from A5.
- * If the folder is already connected, returns that table instead.
+ * If the folder is already connected, returns that table, with what git says about it now.
  */
 export function createTable(db: Database, repo: RepoInfo, name: string): { table: TableInfo; created: boolean } {
   const existing = findByPath(db, repo.root);
-  if (existing) return { table: toInfo(db, existing), created: false };
+  if (existing) {
+    if (repo.githubRepo) setGithubRepo(db, existing.id, repo.githubRepo);
+    if (repo.baseFromRemote) followDefaultBranch(db, existing.id, repo.baseBranch);
+    return { table: getTable(db, existing.id) ?? toInfo(db, existing), created: false };
+  }
 
   const id = db.transaction(() => {
     const res = db

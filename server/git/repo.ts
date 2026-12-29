@@ -61,6 +61,12 @@ export async function remoteDefaultBranch(root: string): Promise<string | null> 
   return r.code === 0 ? (/^ref: refs\/heads\/(\S+)\tHEAD$/m.exec(r.stdout)?.[1] ?? null) : null;
 }
 
+/** The GitHub repo the folder's `origin` points at now, or null (none, or not on GitHub). */
+export async function currentGithubRepo(root: string): Promise<string | null> {
+  const r = await git(["-C", root, "remote", "get-url", "origin"]);
+  return r.code === 0 ? githubRepoFromRemote(r.stdout) : null;
+}
+
 /** The first of these branches that has commits here, on origin or locally. */
 async function firstBranch(root: string, names: string[]): Promise<string | null> {
   for (const where of ["refs/remotes/origin/", "refs/heads/"]) {

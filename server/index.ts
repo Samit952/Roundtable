@@ -13,6 +13,8 @@ import { UsageService } from "./usage/service.js";
 import { LimitService } from "./usage/limits.js";
 import { ClaudeBridge } from "./usage/claude-bridge.js";
 import { Notifier } from "./notify/notifier.js";
+import { listTables } from "./db/tables.js";
+import { refreshGithubRepo } from "./git/address.js";
 import { realGh } from "./git/github.js";
 import { IssueSync } from "./git/issues.js";
 import { cleanOldTitles } from "./git/clean-titles.js";
@@ -144,6 +146,9 @@ const server = serve({ fetch: app.fetch, hostname: HOST, port }, () => {
   }
   if (stuckChecks > 0) console.log(`${stuckChecks} task(s) were cut off while being checked. They wait in Needs you.`);
   notifier.start();
+  if (!demo) {
+    for (const table of listTables(db)) void refreshGithubRepo(db, table).then((changed) => changed && bus.publish({ type: "table", tableId: table.id }));
+  }
   wake.start();
   keepAwake.watch();
   issues?.watch();

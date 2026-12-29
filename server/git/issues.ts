@@ -24,7 +24,7 @@ const TRUSTED = new Set(["OWNER", "MEMBER", "COLLABORATOR"]);
 const MAX_NEW_PER_PASS = 10;
 
 type Json = Record<string, unknown>;
-type LinkRow = { number: number; task_id: number | null; closed: number };
+type LinkRow = { number: number; task_id: number | null; closed: number; url: string };
 
 export type IssueSyncOptions = {
   gh: GhRunner;
@@ -211,9 +211,11 @@ export class IssueSync {
 
   private async closeIssues(table: TableInfo): Promise<boolean> {
     const rows = this.db
-      .prepare("SELECT l.number, l.task_id, l.closed FROM issue_links l JOIN tasks t ON t.id = l.task_id WHERE l.table_id = ? AND l.closed = 0 AND t.state = 'done'")
+      .prepare("SELECT l.number, l.task_id, l.closed, l.url FROM issue_links l JOIN tasks t ON t.id = l.task_id WHERE l.table_id = ? AND l.closed = 0 AND t.state = 'done'")
       .all(table.id) as LinkRow[];
     for (const row of rows) {
+      // Opened when the project was at another address: this number is another issue here.
+      if (!row.url.toLowerCase().startsWith(`https://github.com/${table.githubRepo}/`.toLowerCase())) continue;
       const task = listTasks(this.db, table.id).find((t) => t.id === row.task_id);
       const text = task?.prUrl ? `Done in ${task.prUrl}` : "Done in Roundtable.";
       await this.ghBody(table, "POST", `repos/${table.githubRepo}/issues/${row.number}/comments`, { body: text });
