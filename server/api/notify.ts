@@ -2,7 +2,7 @@
 import { Hono } from "hono";
 import { z } from "zod";
 import { NOTIFY_EVENTS, type NotifySettings } from "../../shared/types.js";
-import { cleanServer, saveNotifySettings } from "../db/notify.js";
+import { cleanServer, saveNotifySettings, withoutTopic } from "../db/notify.js";
 import type { Database } from "better-sqlite3";
 import type { Notifier } from "../notify/notifier.js";
 
@@ -24,6 +24,8 @@ export function notifyApi({ db, notifier }: { db: Database; notifier: Notifier }
     let clean: string | undefined;
     if (server !== undefined) {
       const s = cleanServer(server);
+      const root = s ? null : withoutTopic(server);
+      if (root) return c.json({ error: `Leave out the topic: just ${root}` }, 400);
       if (!s) return c.json({ error: "The server needs a full address, like https://ntfy.sh" }, 400);
       clean = s;
     }

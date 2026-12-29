@@ -45,6 +45,8 @@ describe("notify routes", () => {
     const bad = await call<{ error: string }>("PUT", "/notify", { server: "ntfy.sh" });
     expect(bad.status).toBe(400);
     expect(bad.json.error).toMatch(/full address/);
+    const link = await call<{ error: string }>("PUT", "/notify", { server: "https://push.example.com/roundtable-abc" });
+    expect(link).toMatchObject({ status: 400, json: { error: "Leave out the topic: just https://push.example.com" } });
   });
 
   it("send a test, and say why it failed", async () => {

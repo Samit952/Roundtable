@@ -13,7 +13,7 @@ export function newTopic(): string {
   return "roundtable-" + randomBytes(18).toString("base64url");
 }
 
-/** "https://ntfy.example.com/" → "https://ntfy.example.com"; null when it isn't an http(s) address. */
+/** "https://ntfy.example.com/" → "https://ntfy.example.com"; null when it isn't an http(s) address, or has a path: ntfy lives at the root, and a path is a topic. */
 export function cleanServer(raw: string): string | null {
   let url: URL;
   try {
@@ -22,8 +22,18 @@ export function cleanServer(raw: string): string | null {
     return null;
   }
   if (url.protocol !== "https:" && url.protocol !== "http:") return null;
-  if (url.username || url.password || url.search || url.hash) return null;
-  return (url.origin + url.pathname).replace(/\/+$/, "");
+  if (url.username || url.password || url.search || url.hash || url.pathname !== "/") return null;
+  return url.origin;
+}
+
+/** "https://ntfy.sh/my-topic" → "https://ntfy.sh": what to write instead, or null when that isn't what is wrong. */
+export function withoutTopic(raw: string): string | null {
+  try {
+    const { origin, pathname } = new URL(raw.trim());
+    return pathname === "/" ? null : cleanServer(origin);
+  } catch {
+    return null;
+  }
 }
 
 const defaults = (): Stored => ({
@@ -43,7 +53,7 @@ function read(db: Database): Stored | null {
     const d = defaults();
     return {
       on: v.on === true,
-      server: (typeof v.server === "string" && cleanServer(v.server)) || d.server,
+      server: (typeof v.server === "string" && (cleanServer(v.server) ?? withoutTopic(v.server))) || d.server,
       topic: typeof v.topic === "string" && /^[A-Za-z0-9_-]{1,64}$/.test(v.topic) ? v.topic : d.topic,
       events: Object.fromEntries(NOTIFY_EVENTS.map((e) => [e, v.events?.[e] !== false])) as Record<NotifyEvent, boolean>,
       lastError: typeof v.lastError === "string" ? v.lastError : null,
