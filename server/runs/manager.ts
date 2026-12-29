@@ -231,7 +231,6 @@ export class RunManager {
   private readonly tableLocks = new Map<number, Promise<unknown>>();
   private readonly publishTimers = new Map<number, NodeJS.Timeout>();
   private readonly drivers: Record<StartableSeat, SeatDriver>;
-  private readonly found = new Map<SeatId, { at: number; ok: boolean }>();
 
   constructor(
     private readonly db: Database,
@@ -304,23 +303,6 @@ export class RunManager {
       return "checking";
     }
     return moveTaskIf(this.db, taskId, "working", "needs_you") ? "needs_you" : null;
-  }
-
-  /**
-   * Whether this seat's program can be found on this computer (cached for a
-   * minute). The router only sends work to seats that can run it.
-   */
-  installed(seat: SeatId): boolean {
-    const hit = this.found.get(seat);
-    if (hit && Date.now() - hit.at < 60_000) return hit.ok;
-    let ok: boolean;
-    try {
-      ok = this.drivers[seat as StartableSeat]?.find() != null;
-    } catch {
-      ok = false;
-    }
-    this.found.set(seat, { at: Date.now(), ok });
-    return ok;
   }
 
   /** Gives the router each seat's live usage, so it picks lighter models on a seat that is filling up. */

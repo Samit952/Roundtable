@@ -28,6 +28,7 @@ import type { EventBus } from "../events.js";
 import { clip } from "../seats/claude-stream.js";
 import { findClaude } from "../seats/claude.js";
 import { findCodex } from "../seats/codex.js";
+import { assignableSeats } from "../../shared/usable.js";
 import { CHAIR_SEAT_IDS } from "../../shared/models.js";
 import { seatPassRates } from "../db/outcomes.js";
 import { classifyTask } from "../routing/classify.js";
@@ -54,8 +55,6 @@ export type ChairOptions = {
   timeoutMs?: number;
   /** Live usage, so the Chair picks seats with room left (A8). Without it the Chair sees runs today only. */
   usage?: UsageService;
-  /** Whether a seat's program is on this computer. The router skips seats that aren't (all count as there when not given). */
-  installed?: (seat: SeatId) => boolean;
 };
 
 const NOW = "strftime('%Y-%m-%dT%H:%M:%fZ', 'now')";
@@ -68,17 +67,6 @@ function list(ids: number[]): string {
 
 function enabledSeats(table: TableInfo): SeatId[] {
   return table.seats.filter((s) => s.enabled).map((s) => s.seat);
-}
-
-/**
- * The seats the Chair may give work to (A8 "assigning by usage", enforced in code):
- * turned on, and not at the stop threshold. If every seat is that full, all the
- * turned-on ones stay allowed, so a plan can still be made and waits for you.
- */
-export function assignableSeats(table: TableInfo, full: readonly SeatId[]): SeatId[] {
-  const on = enabledSeats(table);
-  const room = on.filter((s) => !full.includes(s));
-  return room.length > 0 ? room : on;
 }
 
 export class Chair {
@@ -133,7 +121,7 @@ export class Chair {
       plan,
       table,
       (retry) => fillPrompt(this.context(table), waiting, retry),
-      (answer) => readFillAnswer(answer, this.assignable(table), ids),
+      (answer) => readFillAnswer(answer, [...new Set([...this.assignable(table), ...picked.values()])], ids),
       (value) => this.routeFill(table, value, picked),
     );
     this.chatChanged(tableId);
@@ -289,9 +277,7 @@ export class Chair {
   }
 
   private routeContext(table: TableInfo) {
-    const seats = this.assignable(table);
-    const here = this.opts.installed ? seats.filter((s) => this.opts.installed?.(s)) : seats;
-    return routeContext(this.db, table, { seats: here.length > 0 ? here : seats, usage: this.opts.usage?.snapshot().seats ?? null });
+    return routeContext(this.db, table, { seats: this.assignable(table), usage: this.opts.usage?.snapshot().seats ?? null });
   }
 
   private context(table: TableInfo): ChairContext {
@@ -304,12 +290,14 @@ export class Chair {
       usage: usage?.seats ?? null,
       stopAt: usage?.stopAt ?? 90,
       out: usage?.out ?? {},
+      ...(usage ? { setup: usage.setup } : {}),
       track: seatPassRates(this.db),
     };
   }
 
+  /** The seats the Chair may give work to (A8 "assigning by usage", enforced in code). */
   private assignable(table: TableInfo): SeatId[] {
-    return assignableSeats(table, this.opts.usage?.full() ?? []);
+    return assignableSeats(table, this.opts.usage?.snapshot());
   }
 
   /**

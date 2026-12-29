@@ -1,6 +1,5 @@
 import { describe, expect, it } from "vitest";
 import type { SeatId, TableInfo, TaskInfo } from "../../shared/types.js";
-import { assignableSeats } from "./chair.js";
 import { readyToStart } from "./dispatcher.js";
 import { fillPrompt, planPrompt, type ChairContext } from "./prompts.js";
 import { checkFill, checkPlan, extractJson, findLoop, readPlanAnswer } from "./schemas.js";
@@ -215,14 +214,5 @@ describe("which queued tasks start", () => {
   it("skips tasks that aren't in To do or whose seat is off", () => {
     expect(ids(readyToStart([taskInfo(1, { state: "failed" }), taskInfo(2, { seat: null })], on))).toEqual([]);
     expect(ids(readyToStart([taskInfo(1)], ["agy"]))).toEqual([]);
-  });
-});
-
-describe("seats the Chair may pick", () => {
-  const t = { seats: [{ seat: "claude", role: "", enabled: true, model: "auto", effort: "auto" }, { seat: "agy", role: "", enabled: true, model: "auto", effort: "auto" }, { seat: "codex", role: "", enabled: false, model: "auto", effort: "auto" }] } as TableInfo;
-  it("leaves out seats that are off or full, unless every seat is full", () => {
-    expect(assignableSeats(t, [])).toEqual(["claude", "agy"]);
-    expect(assignableSeats(t, ["claude"])).toEqual(["agy"]);
-    expect(assignableSeats(t, ["claude", "agy"])).toEqual(["claude", "agy"]);
   });
 });

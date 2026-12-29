@@ -2,7 +2,7 @@
 // standard input, never on the command line (A15). Pure code, tested directly.
 import { SEAT_INFO, STATE_LABELS, seatLabel, type AnySeatId, type SeatId, type SeatOut, type SeatUsage, type TableInfo, type TaskInfo, type UsageWindow } from "../../shared/types.js";
 import { DIFFICULTIES, TASK_KINDS } from "../../shared/models.js";
-import { highestUse } from "../usage/readings.js";
+import { assignableSeats, seatProblem, type SeatView } from "../../shared/usable.js";
 import type { EarlierAsk, UserNote } from "../runs/notes.js";
 import { roundAtStart, type NoteLine } from "../runs/task-files.js";
 import { redactSecrets } from "../secrets.js";
@@ -24,6 +24,8 @@ export type ChairContext = {
   stopAt: number;
   /** Seats out of usage right now (A10); missing = none. */
   out?: Partial<Record<SeatId, SeatOut | null>>;
+  /** Which seats are installed and signed in; missing = not known. */
+  setup?: SeatView["setup"];
   /** How each seat's checked runs went at this computer (run_outcomes); missing = none yet. */
   track?: Partial<Record<SeatId, { runs: number; passed: number } | null>>;
 };
@@ -43,15 +45,33 @@ function usageText(u: SeatUsage | null | undefined): string {
 
 function seatsSection(ctx: ChairContext): string[] {
   const { table } = ctx;
+  const none = { claude: null, agy: null, codex: null };
+  const unknown = { status: "unknown" } as const;
+  const view: SeatView = { seats: ctx.usage ?? none, out: { ...none, ...ctx.out }, stopAt: ctx.stopAt, setup: ctx.setup ?? { claude: unknown, agy: unknown, codex: unknown } };
+  const open = assignableSeats(table, view);
+  const refused = table.seats.some((s) => s.enabled && !open.includes(s.seat));
   const lines = ["# Seats you can assign", "Every seat works on its own in its own copy of the repo: it edits files, runs commands, and Roundtable commits and opens the pull request."];
   for (const s of table.seats.filter((x) => x.enabled)) {
     const info = SEAT_INFO[s.seat];
     const out = ctx.out?.[s.seat];
-    const full = out
-      ? ` FULL (out of usage${out.until ? ` until ${out.until}` : ""}): never assign it.`
-      : (highestUse(ctx.usage?.[s.seat] ?? null) ?? 0) >= ctx.stopAt
-        ? ` FULL (at or above ${ctx.stopAt}%): never assign it.`
-        : "";
+    const why = seatProblem(s.seat, table, view)?.why;
+    const until = out?.until ? ` until ${out.until}` : "";
+    // Roundtable refuses only what isn't in `open`: when no seat has room, a nearly full one may still get work.
+    const full = open.includes(s.seat)
+      ? why === "full"
+        ? " Nearly full, but no other seat has room, so you may assign it."
+        : why === "out"
+          ? ` Out of usage${until}, but so is every other seat, so you may assign it. Its tasks wait until then.`
+          : ""
+      : why === "missing"
+        ? " NOT INSTALLED: never assign it."
+        : why === "signed-out"
+          ? " NOT SIGNED IN: never assign it."
+          : why === "out"
+            ? ` FULL (out of usage${until}): never assign it.`
+            : why === "full"
+              ? ` FULL (at or above ${ctx.stopAt}%): never assign it.`
+              : "";
     const t = ctx.track?.[s.seat];
     const track = t && t.runs > 0 ? ` Checked runs here: ${t.passed} of ${t.runs} passed.` : "";
     lines.push(
@@ -67,7 +87,7 @@ function seatsSection(ctx: ChairContext): string[] {
     `- kind: one of ${TASK_KINDS.map((k) => `"${k}"`).join(", ")}.`,
     "- difficulty: \"easy\" = small and well scoped (one or two files, a clear fix, a test, a script, docs). \"medium\" = an ordinary feature or fix across a few files. \"hard\" = many files, tricky logic, concurrency, security, data migrations, or a design decision.",
     "- seat: the seat whose role and strengths fit best. Roundtable uses it only to break a near tie. No seat is better by default, including the one you run on: don't favor any.",
-    `- Never pick a seat marked FULL. Roundtable refuses those (stop threshold ${ctx.stopAt}%).`,
+    ...(refused ? [`- Never pick a seat marked "never assign it". Roundtable refuses those (it stops giving work at ${ctx.stopAt}% used).`] : []),
     "Say in why_this_seat, in a few words, why this seat fits.",
   );
   return lines;

@@ -11,7 +11,7 @@ import type { EventBus } from "../events.js";
 import { runProgram, which } from "../system/which.js";
 import { seatOut, sinceBack } from "./limit-rules.js";
 import { codexSessionsDir, findCodexRollout, readCodexTokenLines } from "./codex-sessions.js";
-import { agyUsage, claudeStatusUsage, claudeUsage, codexUsage, highestUse } from "./readings.js";
+import { agyUsage, claudeStatusUsage, claudeUsage, codexUsage } from "./readings.js";
 
 /** Assign nothing new to a seat at or above this % (A10 default; Settings can change it). */
 export const STOP_AT = DEFAULT_STOP_AT;
@@ -180,15 +180,6 @@ export class UsageService {
   /** Looks again whether a seat is installed and signed in (you may have just fixed that). */
   async lookAgain(seat: SeatId): Promise<void> {
     await this.setup?.look([seat]);
-  }
-
-  /**
-   * Seats the Chair gives nothing new (A8 "assigning by usage"): out of usage,
-   * or at or above "stop assigning at".
-   */
-  full(now: Date = new Date()): SeatId[] {
-    const s = this.snapshot(now);
-    return SEAT_IDS.filter((id) => s.out[id] !== null || (highestUse(s.seats[id]) ?? 0) >= s.stopAt);
   }
 }
 

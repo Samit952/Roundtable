@@ -1,0 +1,101 @@
+// Which AIs a plan may use, and what the Chair is told about them. A scripted Chair, no programs.
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import type { Database } from "better-sqlite3";
+import type { CheckStatus, Plan, SeatId, SeatUsage } from "../../shared/types.js";
+import { openDb } from "../db/index.js";
+import { getPlan } from "../db/plans.js";
+import { createTable, getTable, updateTable } from "../db/tables.js";
+import { EventBus } from "../events.js";
+import { SetupWatch } from "../seats/setup.js";
+import { LimitService } from "../usage/limits.js";
+import { UsageService } from "../usage/service.js";
+import { Chair } from "./chair.js";
+
+let db: Database;
+let dir: string;
+let usage: UsageService;
+let limits: LimitService;
+let setup: SetupWatch;
+let chair: Chair;
+let tableId: number;
+let asked: string[];
+/** What the Chair answers for one task. */
+let answer: Record<string, unknown>;
+
+beforeEach(() => {
+  db = openDb(":memory:");
+  dir = mkdtempSync(path.join(tmpdir(), "rt plan "));
+  const bus = new EventBus();
+  setup = new SetupWatch(() => Promise.reject(new Error("no looking in tests")));
+  usage = new UsageService(db, bus, { readAgy: async () => null, codexSessionsDir: null, setup });
+  limits = new LimitService(db, bus, usage, { intervalMs: 0 });
+  asked = [];
+  answer = {};
+  chair = new Chair(db, bus, {
+    dataDir: dir,
+    usage,
+    call: ({ input }) => {
+      asked.push(input);
+      const task = { key: "t1", title: "Fix the footer", details: "Fix it", kind: "feature", difficulty: "medium", seat: "claude", why_this_seat: "Fits", acceptance: ["Works"], depends_on: [], ...answer };
+      return Promise.resolve({ ok: true as const, text: JSON.stringify({ summary: "One task.", tasks: [task] }) });
+    },
+  });
+  tableId = createTable(db, { root: "C:/Code/Site", githubRepo: null, baseBranch: "main" }, "Site").table.id;
+});
+afterEach(() => {
+  db.close();
+  rmSync(dir, { recursive: true, force: true });
+});
+
+const only = (...seats: SeatId[]) => updateTable(db, tableId, { seats: (getTable(db, tableId)?.seats ?? []).map((s) => ({ seat: s.seat, role: s.role, enabled: seats.includes(s.seat) })) });
+const inHours = (h: number) => new Date(Date.now() + h * 3_600_000).toISOString();
+const reads = (seat: "claude" | "codex", pct: number) => {
+  const reading: SeatUsage = { fiveHour: null, weekly: { pct, resetsAt: inHours(48), reset: false }, readAt: new Date().toISOString(), source: "test" };
+  vi.spyOn(usage, seat).mockReturnValue(reading);
+};
+const found = (id: SeatId, status: CheckStatus) => setup.note([{ id, label: id, optional: false, status, detail: "" }]);
+/** The Chair's line about one seat. */
+const said = (seat: SeatId) => asked[0]?.split("\n").find((l) => l.startsWith(`- "${seat}"`)) ?? "";
+
+async function plan(): Promise<Plan["tasks"][number] | undefined> {
+  const { plan } = chair.ask(tableId, "Fix the footer");
+  await chair.whenDone(plan?.id ?? 0);
+  const done = getPlan(db, plan?.id ?? 0);
+  if (done?.status !== "ready") throw new Error(done?.error ?? "no plan");
+  return done.kind === "goal" ? done.draft?.tasks[0] : undefined;
+}
+
+describe("the AIs a plan may use", () => {
+  it("takes a nearly full AI before one that is out for days", async () => {
+    only("claude", "codex");
+    limits.setOut("claude", inHours(96));
+    reads("codex", 91);
+    answer = { seat: "codex" };
+    expect((await plan())?.seat).toBe("codex");
+    expect(asked).toHaveLength(1);
+    expect(said("claude")).toMatch(/FULL \(out of usage until .*\): never assign it\./);
+    expect(said("codex")).toMatch(/Nearly full, but no other seat has room, so you may assign it\.$/);
+  });
+
+  it("tells the Chair that the only AI may still get work when it is nearly full", async () => {
+    only("claude");
+    reads("claude", 95);
+    expect((await plan())?.seat).toBe("claude");
+    expect(asked).toHaveLength(1);
+    expect(asked[0]).not.toContain("FULL");
+    expect(said("claude")).toContain("Nearly full, but no other seat has room, so you may assign it.");
+  });
+
+  it("leaves out an AI that isn't installed or signed in, and says so to the Chair", async () => {
+    found("claude", "signed-out");
+    found("agy", "missing");
+    found("codex", "ok");
+    answer = { seat: "codex" };
+    expect((await plan())?.seat).toBe("codex");
+    expect(said("claude")).toMatch(/NOT SIGNED IN: never assign it\.$/);
+    expect(said("agy")).toMatch(/NOT INSTALLED: never assign it\.$/);
+  });
+});

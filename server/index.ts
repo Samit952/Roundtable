@@ -28,7 +28,6 @@ import { KeepAwake } from "./system/keep-awake.js";
 import { catchStrayErrors } from "./system/stray-errors.js";
 import { lockDataDir, portFree } from "./system/data-lock.js";
 import { DEMO_PORT, demoAgyUsage, demoChairCall, demoCheck, demoChecks, demoDir, demoSeat, isDemo, resetDemo, seedDemo } from "./demo/demo.js";
-import type { SeatId } from "../shared/types.js";
 
 // Environment:
 //   ROUNDTABLE_PORT      port to listen on (default 4545)
@@ -136,8 +135,7 @@ limits.onAlert((alert) => notifier.alert(alert));
 const issues = demo ? undefined : new IssueSync(db, bus, { gh: realGh(), dataDir: dir });
 checks.attach(starter);
 checks.watch();
-const installed = (seat: SeatId) => runs.installed(seat);
-const chair = new Chair(db, bus, demo ? { dataDir: dir, usage, installed, call: demoChairCall } : { dataDir: dir, usage, installed });
+const chair = new Chair(db, bus, demo ? { dataDir: dir, usage, call: demoChairCall } : { dataDir: dir, usage });
 chair.recover();
 // Starts queued tasks (approved plans, "@seat ...") once they are ready.
 const dispatcher = new Dispatcher(db, starter, bus);

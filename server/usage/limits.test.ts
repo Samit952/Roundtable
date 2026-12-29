@@ -1,9 +1,10 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Database } from "better-sqlite3";
 import type { CheckStatus, SeatId, ServerEvent, UsageAlert } from "../../shared/types.js";
+import { assignableSeats } from "../../shared/usable.js";
 import { openDb } from "../db/index.js";
 import { getRun } from "../db/runs.js";
-import { createTable, updateTable } from "../db/tables.js";
+import { createTable, getTable, updateTable } from "../db/tables.js";
 import { createTask, getTask, updateTask } from "../db/tasks.js";
 import { EventBus } from "../events.js";
 import { makeStarter } from "../runs/starter.js";
@@ -52,6 +53,9 @@ function claudeReports(five: number, resetsAt: string) {
   const info = { unifiedWindows: { five_hour: { utilization: five / 100, resetsAt: Math.floor(new Date(resetsAt).getTime() / 1000) } } };
   db.prepare("INSERT INTO run_events (run_id, kind, data, ts) VALUES (?, 'rate_limit', ?, ?)").run(run, JSON.stringify({ info }), NOW.toISOString());
 }
+
+/** The seats that get new work. */
+const free = (now = NOW) => assignableSeats(getTable(db, tableId) ?? { seats: [] }, usage.snapshot(now));
 
 describe("the limit gate before a start", () => {
   it("lets a task start when its seat has usage", () => {
@@ -321,7 +325,7 @@ describe("It's back while the meter says 100%", () => {
     const soon = new Date(later(0.1));
     expect(limits.setOut("claude", null, undefined, true, soon)).toBeNull();
     expect(getTask(db, t.id)).toMatchObject({ state: "todo", queued: true });
-    expect(usage.full(soon)).toEqual([]);
+    expect(free(soon)).toEqual(["claude", "agy", "codex"]);
 
     db.prepare("UPDATE run_events SET ts = ?").run(later(0.2));
     expect(limits.out("claude", new Date(later(0.3)))).toMatchObject({ until: later(140) });
@@ -382,13 +386,13 @@ describe("alerts", () => {
 });
 
 describe("usage settings", () => {
-  it("stop assigning at feeds the snapshot and the Chair's full seats", () => {
+  it("stop assigning at feeds the snapshot and the seats that get new work", () => {
     claudeReports(60, later(2));
-    expect(usage.full(NOW)).toEqual([]);
+    expect(free()).toEqual(["claude", "agy", "codex"]);
     limits.saveSettings({ stopAt: 50 });
     expect(usage.snapshot(NOW).stopAt).toBe(50);
-    expect(usage.full(NOW)).toEqual(["claude"]);
+    expect(free()).toEqual(["agy", "codex"]);
     limits.setOut("codex", later(1), "x", true, NOW);
-    expect(usage.full(NOW)).toEqual(["claude", "codex"]);
+    expect(free()).toEqual(["agy"]);
   });
 });
