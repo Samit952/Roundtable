@@ -3,7 +3,7 @@ import { claudeArgs } from "../seats/claude.js";
 import { agySettings } from "../seats/agy.js";
 import { createCheck, getCheck, setVerdict } from "./checks.js";
 import { openDb } from "./index.js";
-import { addRunError, addRunEvent, createRun, endRun, getRun, listRunEvents, setCommitError } from "./runs.js";
+import { addRunError, addRunEvent, createRun, endRun, getRun, listRunEvents, setCommitError, setRunSession, setRunStats } from "./runs.js";
 import { createTable } from "./tables.js";
 import { createTask } from "./tasks.js";
 
@@ -37,5 +37,25 @@ describe("what is saved about a run", () => {
     expect(claudeArgs({ checkCommand: "npm run check" })).toContain("Bash(npm run check)");
     expect(JSON.stringify(claudeArgs({ checkCommand: command }))).not.toContain(KEY);
     expect(agySettings(command)).not.toContain(KEY);
+  });
+});
+
+describe("what a run cost", () => {
+  it("leaves out the earlier runs of its session, also ones saved by an older version", () => {
+    const db = openDb(":memory:");
+    const table = createTable(db, { root: "C:/Code/Site", githubRepo: null, baseBranch: "main" }, "Site").table;
+    const task = createTask(db, { tableId: table.id, title: "T", details: "", seat: "claude", acceptance: [], dependsOn: [] });
+    const run = (session: string, total: number | null) => {
+      const { id } = createRun(db, { taskId: task.id, seat: "claude", round: 1 });
+      setRunSession(db, id, session);
+      setRunStats(db, id, { usage: { input: 1, output: 1, cached: null, reasoning: null, costUsd: total } });
+      return getRun(db, id)?.tokens?.costUsd;
+    };
+    expect([run("s1", 0.1), run("s1", 0.2), run("s1", null), run("s1", 0.3), run("s2", 0.05), run("s1", 0.45)]).toEqual([0.1, 0.1, null, 0.1, 0.05, 0.15]);
+
+    // Before, the session's total was saved as the run's cost.
+    db.prepare("UPDATE runs SET usage = ? WHERE id = (SELECT MAX(id) FROM runs)").run(JSON.stringify({ input: 1, output: 1, cached: null, reasoning: null, costUsd: 0.45 }));
+    expect(run("s1", 0.5)).toBe(0.05);
+    db.close();
   });
 });

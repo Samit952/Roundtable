@@ -147,6 +147,22 @@ export function setRunChanges(db: Database, id: number, c: { headSha: string | n
   db.prepare("UPDATE runs SET head_sha = ?, files = ? WHERE id = ?").run(c.headSha, JSON.stringify(c.files), id);
 }
 
+/**
+ * Claude Code reports what a resumed session cost since it began, so what its earlier
+ * runs cost is taken off. The session's own total is kept beside it for the next run.
+ */
+function ownCost(db: Database, id: number, usage: TokenUsage): TokenUsage & { sessionCostUsd?: number } {
+  const total = usage.costUsd;
+  if (total === null) return usage;
+  const row = db
+    .prepare("SELECT usage FROM runs WHERE id < ? AND session_id = (SELECT session_id FROM runs WHERE id = ?) AND json_extract(usage, '$.costUsd') IS NOT NULL ORDER BY id DESC LIMIT 1")
+    .get(id, id) as { usage: string } | undefined;
+  const last = row ? (JSON.parse(row.usage) as { costUsd: number; sessionCostUsd?: number }) : null;
+  // Runs saved before the total was kept hold the total as their cost.
+  const before = last ? (last.sessionCostUsd ?? last.costUsd) : 0;
+  return { ...usage, costUsd: total >= before ? Number((total - before).toFixed(6)) : total, sessionCostUsd: total };
+}
+
 /** What the run used and did, as its seat reported it, saved once it has ended. */
 export function setRunStats(
   db: Database,
@@ -154,7 +170,7 @@ export function setRunStats(
   s: { usage?: TokenUsage | null; turns?: number | null; durationMs?: number | null; linesAdded?: number | null; linesRemoved?: number | null },
 ): void {
   db.prepare("UPDATE runs SET usage = COALESCE(?, usage), turns = COALESCE(?, turns), duration_ms = COALESCE(?, duration_ms), lines_added = COALESCE(?, lines_added), lines_removed = COALESCE(?, lines_removed) WHERE id = ?").run(
-    s.usage ? JSON.stringify(s.usage) : null,
+    s.usage ? JSON.stringify(ownCost(db, id, s.usage)) : null,
     s.turns ?? null,
     s.durationMs ?? null,
     s.linesAdded ?? null,

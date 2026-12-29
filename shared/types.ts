@@ -494,7 +494,7 @@ export type TokenUsage = {
   cached: number | null;
   /** Thinking or reasoning tokens, when counted apart from output. */
   reasoning: number | null;
-  /** What the run would cost at API prices, when the seat says (Claude Code does). */
+  /** What this run would cost at API prices, when the seat says (Claude Code does). */
   costUsd: number | null;
 };
 
