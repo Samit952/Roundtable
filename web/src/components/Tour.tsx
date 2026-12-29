@@ -29,7 +29,7 @@ export const TOUR: TourStop[] = [
   {
     target: "seats",
     title: "Seats and usage",
-    body: "Each AI has a seat and a role. The bars show how much of each plan's usage is left, and the notes are what the seats tell each other.",
+    body: "Each AI has a seat and a role. The bars show how much of each plan's usage is used up, and the notes are what the seats tell each other.",
   },
   {
     target: "settings",
