@@ -20,4 +20,10 @@ describe("queuedText", () => {
     expect(queuedText([4], tasks, true, "Claude Code")).toBe("It starts by itself once that one is done and Claude Code is free.");
     expect(queuedText([3, 4], tasks, false, "Claude Code")).toBe("#3 stopped before it was finished. Start that one again, or this task doesn't go on.");
   });
+
+  it("says that a task waiting for files goes on by itself", () => {
+    const tasks = [{ id: 4, state: "working" as const }];
+    expect(queuedText([4], tasks, false, "Claude Code")).toBe("It can start once that one is done.");
+    expect(queuedText([4], tasks, false, "Claude Code", true)).toBe("It set files aside that another task is changing. It goes on by itself once that one is done.");
+  });
 });

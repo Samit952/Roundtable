@@ -1,7 +1,7 @@
 // The notes a seat gets about its own work: the Chair's verdicts, your feedback, a
 // conflict to fix, files it waited for. Each reaches the seat once, oldest first, and
 // your words win. Pure, tested directly; the rows come from db/checks.ts.
-import type { CheckInfo } from "../../shared/types.js";
+import type { CheckInfo, CheckKind } from "../../shared/types.js";
 import { HOLD_FEEDBACK, MARKERS_FEEDBACK } from "../git/before-push.js";
 import { NESTED_FEEDBACK } from "../git/nested.js";
 import { redactSecrets } from "../secrets.js";
@@ -11,7 +11,7 @@ import { CONFLICT_FEEDBACK } from "./conflicts.js";
 export const WAIT_FEEDBACK = "You set some files aside because another task was changing them.";
 
 /** A check that may hold a note, and what became of it. */
-export type NoteRow = CheckInfo & {
+export type NoteRow = Omit<CheckInfo, "kind" | "sent"> & {
   /** A finished run had it in its TASK.md. */
   told: boolean;
   /** ... but it was another AI's run, so a session this AI goes on with doesn't know it. */
@@ -20,9 +20,7 @@ export type NoteRow = CheckInfo & {
   outdated: boolean;
 };
 
-export type NoteKind = "user" | "chair" | "conflict" | "wait" | "nested";
-
-export function noteKind(c: Pick<CheckInfo, "source" | "feedback">): NoteKind {
+export function noteKind(c: Pick<CheckInfo, "source" | "feedback">): CheckKind {
   if (c.source === "user") return "user";
   if (c.feedback?.startsWith(CONFLICT_FEEDBACK)) return "conflict";
   if (c.feedback?.startsWith(NESTED_FEEDBACK)) return "nested";
@@ -117,7 +115,7 @@ function noteText(c: NoteRow, keepConflict: boolean): string {
   return parts.filter(Boolean).join("\n\n");
 }
 
-const TITLES: Record<NoteKind, string> = {
+const TITLES: Record<CheckKind, string> = {
   user: "From the user",
   chair: "From the Chair's check",
   conflict: "A merge conflict to fix",

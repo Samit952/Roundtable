@@ -10,6 +10,7 @@ import { api } from "../api.ts";
 import { useChat, useFill } from "../chairMutations.ts";
 import { feedbackKey, getDraft, sendDraft, useTextDraft } from "../lib/drafts.ts";
 import { finishedText, onBranch, reviewText, doneText } from "../lib/finished.ts";
+import { callTitle, youCheck } from "../lib/calls.ts";
 import { useUsage } from "../lib/hooks.ts";
 import { cx, errorText, tooLong } from "../lib/meta.ts";
 import { heldBack, seatChoices, suggestedSeat } from "../lib/seats.ts";
@@ -169,20 +170,12 @@ function ApprovalCard({ table, task: t }: { table: TableInfo; task: TaskInfo }) 
   const stop = useMutation({ mutationFn: () => api.stopTask(t.id), onSettled: refresh });
   const busy = approve.isPending || sending || commit.isPending;
   const seatName = t.seat ? SEAT_INFO[t.seat].name : "the seat";
-  const mine = (t.checker ?? table.checker) === "me";
+  const mine = youCheck(t, table);
   const hold = t.pushHold;
   // The check couldn't be made: with the cause fixed, the same work can be checked again.
   const unchecked = !refused && !hold && last?.pass === null && !!last.error;
   const held = hold ? HELD[holdKind(hold.items)] : null;
-  const title = refused
-    ? "Git refused to commit the work."
-    : held
-      ? held.title
-      : last?.error
-        ? last.commandPassed === false ? `Round ${last.round} couldn't be tested. Your call.` : `The Chair couldn't check round ${last.round}. Your call.`
-        : mine
-          ? `Round ${t.round} is ready for you to check.`
-          : `Round ${t.round} of ${table.maxRounds} is done. The Chair wants your call.`;
+  const title = refused ? "Git refused to commit the work." : held ? held.title : callTitle(t, table, checks.data);
 
   return (
     <Card tone="attention" title={title}>
@@ -190,7 +183,7 @@ function ApprovalCard({ table, task: t }: { table: TableInfo; task: TaskInfo }) 
         <CommitRefused run={refused} />
       ) : (
         <p className="mt-1 text-sm text-ink-2">
-          {held ? held.text : mine ? "The Checker for this task is you." : t.round >= table.maxRounds ? "That was the last round, so nothing runs until you choose." : "Nothing runs until you choose."}
+          {held ? held.text : mine ? "The Checker for this task is you." : last?.pass === false && t.round >= table.maxRounds ? "That was the last round, so nothing runs until you choose." : "Nothing runs until you choose."}
         </p>
       )}
       {!refused && last && (last.command || last.problems.length > 0 || last.feedback || last.error) && (
@@ -407,9 +400,10 @@ function FailedCard({ table, task: t }: { table: TableInfo; task: TaskInfo }) {
 }
 
 /** What a task waits for before it can start, and what you have to do about it. */
-export function queuedText(openDeps: number[], tasks: Pick<TaskInfo, "id" | "state">[], queued: boolean, seatName: string): string {
+export function queuedText(openDeps: number[], tasks: Pick<TaskInfo, "id" | "state">[], queued: boolean, seatName: string, forFiles = false): string {
   const failed = openDeps.filter((d) => tasks.find((t) => t.id === d)?.state === "failed").map((d) => `#${d}`);
   if (failed.length > 0) return `${failed.join(" and ")} stopped before it was finished. Start ${failed.length > 1 ? "those" : "that one"} again, or this task doesn't go on.`;
+  if (forFiles) return `It set files aside that ${openDeps.length > 1 ? "other tasks are" : "another task is"} changing. It goes on by itself once ${openDeps.length > 1 ? "those are" : "that one is"} done.`;
   return queued
     ? `It starts by itself once ${openDeps.length > 1 ? "those are" : "that one is"} done and ${seatName} is free.`
     : `It can start once ${openDeps.length > 1 ? "those are" : "that one is"} done.`;
@@ -419,6 +413,7 @@ function TodoCard({ table, task: t, tasks }: { table: TableInfo; task: TaskInfo;
   const chat = useChat(table.id);
   const fill = useFill(table.id);
   const held = heldBack(t, table, useUsage());
+  const forFiles = useTaskChecks(t.id, t.runId !== null).data?.[0]?.kind === "wait";
   const openDeps = t.dependsOn.filter((d) => tasks.find((x) => x.id === d)?.state !== "done");
   const seatName = t.seat ? SEAT_INFO[t.seat].name : "its seat";
 
@@ -455,7 +450,7 @@ function TodoCard({ table, task: t, tasks }: { table: TableInfo; task: TaskInfo;
   if (openDeps.length)
     return (
       <Card tone="neutral" title={`Queued behind ${openDeps.map((d) => `#${d}`).join(", ")}`}>
-        <p className="mt-1 text-sm text-ink-2">{[queuedText(openDeps, tasks, t.queued, seatName), held?.text].filter(Boolean).join(" ")}</p>
+        <p className="mt-1 text-sm text-ink-2">{[queuedText(openDeps, tasks, t.queued, seatName, forFiles), held?.text].filter(Boolean).join(" ")}</p>
       </Card>
     );
   if (t.queued && t.seat)

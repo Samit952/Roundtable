@@ -20,6 +20,7 @@ type CheckRow = {
   error: string | null;
   commit_sha: string | null;
   unseen: string | null;
+  told_run_id: number | null;
   created_at: string;
 };
 
@@ -54,6 +55,8 @@ function toCheck(r: CheckRow): CheckInfo {
     error: r.error,
     commitSha: r.commit_sha ?? null,
     unseen: r.unseen ? parseList(r.unseen) : [],
+    kind: noteKind({ source: r.source === "user" ? "user" : "check", feedback: r.feedback }),
+    sent: r.told_run_id !== null,
     createdAt: r.created_at,
   };
 }

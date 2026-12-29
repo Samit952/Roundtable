@@ -597,8 +597,8 @@ export class CheckLoop {
       waiting++;
       if (runId === null || !task) continue;
       // The card offers Check again for a check that says why it wasn't made.
-      if (latest?.runId !== runId) setVerdict(this.db, createCheck(this.db, { taskId: id, runId, round: Math.max(1, task.round), checker: "chair" }).id, { pass: null, error: why });
-      addRunEvent(this.db, runId, { kind: "error", text: "Roundtable stopped while checking this. Look it over: Approve, check it again, send feedback, or start it again." });
+      this.notChecked(id, runId, why);
+      addRunEvent(this.db, runId, { kind: "error", text: "Roundtable stopped while checking this. Look it over: Approve, check it again, or send feedback." });
     }
     return waiting;
   }
@@ -1470,7 +1470,9 @@ export class CheckLoop {
       .catch((err: unknown) => {
         const text = savingProblem(err) ?? `The check broke: ${err instanceof Error ? err.message : String(err)}`;
         this.log(taskId, runId, { kind: "error", text });
-        this.saver.save(() => moveTaskIf(this.db, taskId, "checking", "needs_you"));
+        this.saver.save(() => {
+          if (moveTaskIf(this.db, taskId, "checking", "needs_you")) this.notChecked(taskId, runId, text);
+        });
       })
       .finally(async () => {
         await this.saver.idle();
@@ -1479,6 +1481,13 @@ export class CheckLoop {
         if (task) this.tasksChanged(task.tableId);
       });
     this.active.set(taskId, { done, abort, kind: "check" });
+  }
+
+  /** Says on the run's check why it has no verdict: the card then offers Check again. */
+  private notChecked(taskId: number, runId: number, why: string): void {
+    const latest = listChecks(this.db, taskId)[0];
+    const id = latest?.runId === runId && latest.source === "check" ? latest.id : createCheck(this.db, { taskId, runId, round: Math.max(1, getTask(this.db, taskId)?.round ?? 1), checker: "chair" }).id;
+    if (id !== latest?.id || (latest.pass === null && !latest.error)) setVerdict(this.db, id, { pass: null, error: why });
   }
 
   private async check(taskId: number, runId: number, signal: AbortSignal): Promise<void> {

@@ -45,6 +45,27 @@ describe("a check cut off by a restart", () => {
     expect(second.recover()).toBe(1);
     expect(second.resumeChecks()).toBe(0);
     expect(w.get(id).state).toBe("needs_you");
+    // The card has a button for each way on that the log names.
+    expect(w.log(id)).toContain("Look it over: Approve, check it again, or send feedback.");
+    await second.commitAndCheck(id);
+    await second.whenDone(id);
+    expect(w.get(id).state).toBe("review");
+  });
+
+  it("can be made again when it broke", async () => {
+    w = world();
+    let broken = true;
+    const loop = new CheckLoop(w.db, w.bus, w.runs, { dataDir: w.dataDir, call: (r) => (broken ? Promise.reject(new Error("no room left")) : w.call(r)), gh: null });
+    loop.attach(w.starter);
+    const id = w.task("Broke").id;
+    await w.run(id, 'put("a.txt", "a");');
+    await loop.whenDone(id);
+    expect(w.get(id).state).toBe("needs_you");
+    expect(listChecks(w.db, id)[0]).toMatchObject({ runId: w.get(id).runId, pass: null, error: "The check broke: no room left" });
+    broken = false;
+    await loop.commitAndCheck(id);
+    await loop.whenDone(id);
+    expect(w.get(id).state).toBe("review");
   });
 
   it("asks the Chair nothing when the work had passed, and leaves a check you stopped", async () => {

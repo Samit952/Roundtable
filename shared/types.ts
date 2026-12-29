@@ -432,8 +432,14 @@ export type CheckInfo = {
   commitSha: string | null;
   /** Files whose changes were too long for the Chair to see in full. */
   unseen: string[];
+  kind: CheckKind;
+  /** A run was given its feedback. */
+  sent: boolean;
   createdAt: string;
 };
+
+/** What a check's row holds: your feedback, the Chair's verdict, a conflict to fix, files it waits for, or a folder with its own .git. */
+export type CheckKind = "user" | "chair" | "conflict" | "wait" | "nested";
 
 export type TaskChecksResponse = { checks: CheckInfo[] };
 export type FeedbackRequest = { text: string };

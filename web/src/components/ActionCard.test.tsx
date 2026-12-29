@@ -10,7 +10,7 @@ const table = { id: 1, checker: "chair", maxRounds: 3, chairSeat: "claude", base
 const task = { id: 4, tableId: 1, title: "T", seat: "claude", state: "needs_you", round: 1, runId: 1, checker: null, prUrl: null, pushHold: null, dependsOn: [] } as unknown as TaskInfo;
 const client = (t: TaskInfo, check?: Partial<CheckInfo>) => {
   const qc = new QueryClient();
-  if (check) qc.setQueryData(keys.checks(t.id), [{ id: 1, source: "check", round: 1, command: null, commandPassed: null, commandOutput: null, pass: null, problems: [], feedback: null, error: null, ...check }]);
+  if (check) qc.setQueryData(keys.checks(t.id), [{ id: 1, runId: t.runId, source: "check", kind: "chair", round: 1, command: null, commandPassed: null, commandOutput: null, pass: null, problems: [], feedback: null, error: null, ...check }]);
   qc.setQueryData(keys.suggestedCheck(1), "npm.cmd test");
   return qc;
 };
@@ -24,6 +24,14 @@ const card = (t: TaskInfo, at: TableInfo = table, check?: Partial<CheckInfo>) =>
 describe("the card of a task in Needs you", () => {
   it("offers Approve", () => {
     expect(card(task)).toContain("Approve and open the PR");
+  });
+
+  it("says that the Chair wants your call only when it judged the work", () => {
+    expect(card(task, table, { pass: false, problems: ["The logo is missing"] })).toContain("Round 1 of 3 is done. The Chair wants your call.");
+    const cutOff = card(task, table, { error: "Roundtable stopped while checking this." });
+    expect(cutOff).toContain("The Chair couldn&#x27;t check round 1. Your call.");
+    expect(cutOff).toContain("Check again");
+    expect(card(task, table, { runId: 0 })).toContain("Round 1 wasn&#x27;t checked. Your call.");
   });
 
   it("promises no pull request in a project that isn't on GitHub", () => {
@@ -49,6 +57,15 @@ describe("the card of a task in Review without a pull request", () => {
     expect(html).toContain("Merge it into main, then mark the task done");
     expect(html).toContain("git merge rt/4-footer");
     expect(html).toContain("It&#x27;s merged, mark it done");
+  });
+});
+
+describe("the card of a task in To do", () => {
+  const waiting = { ...task, state: "todo", queued: false, dependsOn: [3] } as TaskInfo;
+
+  it("says that a task waiting for another one's files goes on by itself", () => {
+    expect(card(waiting)).toContain("It can start once that one is done.");
+    expect(card(waiting, table, { pass: false, kind: "wait" })).toContain("It goes on by itself once that one is done.");
   });
 });
 

@@ -29,11 +29,7 @@ export function queuedText(task: Pick<TaskInfo, "queued" | "state" | "seat" | "d
   return `Starts as soon as ${SEAT_INFO[task.seat].name} is free.`;
 }
 
-/** "round 2 of 3", once a run has started. Past the limit (rounds you asked for), just "round 4". */
-export function roundText(round: number, maxRounds: number): string | null {
-  if (round <= 0) return null;
-  return round <= maxRounds ? `round ${round} of ${maxRounds}` : `round ${round}`;
-}
+export { roundText } from "../lib/calls.ts";
 
 export function formatTime(iso: string): string {
   const d = new Date(iso);
