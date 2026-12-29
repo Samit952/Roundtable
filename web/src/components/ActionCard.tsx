@@ -8,7 +8,7 @@ import { SEAT_INFO, holdKind, type PushHold, type PushHoldItem, type RunInfo, ty
 import { highestUse, seatProblem } from "../../../shared/usable.ts";
 import { api } from "../api.ts";
 import { useChat, useFill } from "../chairMutations.ts";
-import { finishedText } from "../lib/finished.ts";
+import { finishedText, onBranch } from "../lib/finished.ts";
 import { useUsage } from "../lib/hooks.ts";
 import { cx, errorText, prNumber } from "../lib/meta.ts";
 import { heldBack, seatChoices, suggestedSeat } from "../lib/seats.ts";
@@ -16,6 +16,7 @@ import { navigate, planUrl } from "../router.ts";
 import { useStartTask, useUpdateTask } from "../taskMutations.ts";
 import { keys } from "../useTableEvents.ts";
 import { useTaskChecks } from "./Checks.tsx";
+import { NoTests } from "./NoTests.tsx";
 import { useTaskRuns } from "./RunHistory.tsx";
 import { Button, InlineError, LinkButton, SeatDot } from "./ui.tsx";
 
@@ -125,17 +126,20 @@ function ApprovalCard({ table, task: t }: { table: TableInfo; task: TaskInfo }) 
   const commit = useMutation({ mutationFn: () => api.commitTask(t.id), onSettled: refresh });
   const approve = useMutation({ mutationFn: (pushAnyway?: string) => api.approveTask(t.id, pushAnyway), onSuccess: refresh });
   const feedback = useMutation({ mutationFn: () => api.sendFeedback(t.id, text.trim()), onSuccess: () => (setText(""), refresh()) });
+  const stop = useMutation({ mutationFn: () => api.stopTask(t.id), onSettled: refresh });
   const busy = approve.isPending || feedback.isPending || commit.isPending;
   const seatName = t.seat ? SEAT_INFO[t.seat].name : "the seat";
   const mine = (t.checker ?? table.checker) === "me";
   const hold = t.pushHold;
+  // The check couldn't be made: with the cause fixed, the same work can be checked again.
+  const unchecked = !refused && !hold && last?.pass === null && !!last.error;
   const held = hold ? HELD[holdKind(hold.items)] : null;
   const title = refused
     ? "Git refused to commit the work."
     : held
       ? held.title
       : last?.error
-        ? `The Chair couldn't check round ${last.round}. Your call.`
+        ? last.commandPassed === false ? `Round ${last.round} couldn't be tested. Your call.` : `The Chair couldn't check round ${last.round}. Your call.`
         : mine
           ? `Round ${t.round} is ready for you to check.`
           : `Round ${t.round} of ${table.maxRounds} is done. The Chair wants your call.`;
@@ -158,6 +162,12 @@ function ApprovalCard({ table, task: t }: { table: TableInfo; task: TaskInfo }) 
                 <span className="font-medium text-ink">Check command:</span> <code className="font-mono text-xs">{last.command}</code> {last.commandPassed ? "passed" : "failed"}
               </span>
             </div>
+          )}
+          {last.commandPassed === false && last.commandOutput && (
+            <details>
+              <summary className="cursor-pointer text-xs text-ink-3 hover:text-ink-2">What it said</summary>
+              <pre className="scroll-quiet mt-1 max-h-56 overflow-auto rounded-md border border-line bg-sunken p-2 font-mono text-xs whitespace-pre-wrap text-ink-2">{last.commandOutput}</pre>
+            </details>
           )}
           {last.error && <p className="text-danger">{last.error}</p>}
           {(last.problems.length > 0 || last.feedback) && (
@@ -187,6 +197,11 @@ function ApprovalCard({ table, task: t }: { table: TableInfo; task: TaskInfo }) 
             {commit.isPending ? "Committing" : "Commit and check"}
           </Button>
         )}
+        {unchecked && (
+          <Button icon={<ScanSearch size={16} />} disabled={busy} aria-busy={commit.isPending ? "true" : undefined} onClick={() => commit.mutate()}>
+            {commit.isPending ? "Getting ready" : "Check again"}
+          </Button>
+        )}
         {hold ? (
           <Button variant="danger" disabled={busy} aria-busy={approve.isPending ? "true" : undefined} onClick={() => approve.mutate(hold.key)}>
             {approve.isPending ? "Opening the pull request" : "Push it anyway"}
@@ -196,9 +211,15 @@ function ApprovalCard({ table, task: t }: { table: TableInfo; task: TaskInfo }) 
             {table.githubRepo === null ? (approve.isPending ? "Approving" : "Approve") : approve.isPending ? "Opening the pull request" : "Approve and open the PR"}
           </Button>
         )}
-        <span className="text-sm text-ink-3">or send feedback for round {t.round + 1}</span>
+        {busy ? (
+          <Button variant="danger" disabled={stop.isPending} onClick={() => stop.mutate()}>
+            {stop.isPending ? "Stopping" : "Stop"}
+          </Button>
+        ) : (
+          <span className="text-sm text-ink-3">or send feedback for round {t.round + 1}</span>
+        )}
       </div>
-      {(commit.error ?? approve.error) && <div className="mt-2"><InlineError>{errorText(commit.error ?? approve.error)}</InlineError></div>}
+      {(stop.error ?? commit.error ?? approve.error) && <div className="mt-2"><InlineError>{errorText(stop.error ?? commit.error ?? approve.error)}</InlineError></div>}
       <form
         className="mt-2 flex flex-col gap-2 sm:flex-row"
         onSubmit={(e) => {
@@ -253,6 +274,7 @@ function ReviewCard({ table, task: t }: { table: TableInfo; task: TaskInfo }) {
     return (
       <Card tone="good" icon={<Check size={18} className="text-good" />} title={f.title}>
         <p className="mt-1 text-sm text-ink-2 [overflow-wrap:anywhere]">{f.text}</p>
+        {onBranch(t) && <NoTests check={passed} table={table} />}
         {f.command && (
           <p className="mt-2 text-sm text-ink-2">
             In {table.path}, on {table.baseBranch}: <code className="rounded-sm bg-raised px-1.5 py-0.5 font-mono text-xs break-all text-ink select-all">{f.command}</code>
@@ -285,6 +307,7 @@ function ReviewCard({ table, task: t }: { table: TableInfo; task: TaskInfo }) {
           ? "Auto-merge is on: Roundtable merges it once GitHub's checks pass and it merges cleanly. You can merge it yourself first."
           : "Auto-merge is off, so this one is yours. It moves to Done as soon as GitHub shows it merged."}
       </p>
+      <NoTests check={passed} table={table} />
       <div className="mt-3 flex flex-wrap gap-2">
         <LinkButton variant="primary" href={t.prUrl} target="_blank" rel="noopener noreferrer">
           Merge on GitHub

@@ -7,6 +7,7 @@ import { cx, errorText } from "../lib/meta.ts";
 import { useCreateTask } from "../taskMutations.ts";
 import { keys } from "../useTableEvents.ts";
 import { TaskForm } from "./TaskForm.tsx";
+import { useSuggestedCheck } from "./NoTests.tsx";
 import { NotifySettingsSection } from "./NotifySettings.tsx";
 import { PowerSettingsSection } from "./PowerSettings.tsx";
 import { RoutingSettingsSection } from "./RoutingSettings.tsx";
@@ -96,6 +97,7 @@ function SettingsBody({ table }: { table: TableInfo }) {
       void qc.invalidateQueries({ queryKey: keys.tables });
     },
   });
+  const { data: suggested } = useSuggestedCheck(table);
   const seg = (active: boolean) => cx("h-9 flex-1 rounded px-3 text-sm font-medium transition-colors", active ? "bg-raised text-ink shadow-[var(--shadow)]" : "text-ink-3 hover:text-ink-2");
 
   return (
@@ -170,14 +172,39 @@ function SettingsBody({ table }: { table: TableInfo }) {
         onSave={(v) => v && save.mutate({ baseBranch: v })}
       />
       <TextRow
+        key={table.checkCommand ?? ""}
         id="check-command"
         label="Check command"
         hint="Your tests, run in the task's folder after every run. Costs no AI usage. On Windows it runs in cmd: join commands with &&."
         value={table.checkCommand ?? ""}
-        placeholder="npm.cmd run check"
+        placeholder="For example npm.cmd run check"
         saving={save.isPending}
         onSave={(v) => save.mutate({ checkCommand: v || null })}
       />
+      {!table.checkCommand && (
+        <div className="-mt-2 flex flex-wrap items-center gap-2 text-xs text-attention">
+          <span>None set, so no tests run.</span>
+          {suggested && (
+            <Button size="sm" disabled={save.isPending} onClick={() => save.mutate({ checkCommand: suggested })}>
+              Use {suggested}
+            </Button>
+          )}
+        </div>
+      )}
+      {table.checkCommand && (
+        <Row label="Install packages first" hint={table.installFirst ? "Before the check command, when they are missing or changed" : "The check command has to do it when the project needs packages"}>
+          <Segmented
+            label="Install packages first"
+            value={table.installFirst ? "on" : "off"}
+            options={[
+              ["off", "Off"],
+              ["on", "On"],
+            ]}
+            seg={seg}
+            onChange={(v) => save.mutate({ installFirst: v === "on" })}
+          />
+        </Row>
+      )}
       {save.error && <InlineError>{errorText(save.error)}</InlineError>}
       <RoutingSettingsSection table={table} seg={seg} />
       <UsageSettingsSection />

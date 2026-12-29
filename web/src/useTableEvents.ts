@@ -10,6 +10,7 @@ export type LiveStatus = "connecting" | "live" | "reconnecting";
 export const keys = {
   tables: ["tables"] as const,
   table: (id: number) => ["table", id] as const,
+  suggestedCheck: (tableId: number) => ["suggestedCheck", tableId] as const,
   tasks: (tableId: number) => ["tasks", tableId] as const,
   usage: ["usage"] as const,
   alerts: ["alerts"] as const,

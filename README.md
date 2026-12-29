@@ -38,7 +38,7 @@ Roundtable puts all of them at **one table**. You type what you want in plain wo
 1. A manager AI called **the Chair** turns it into small tasks.
 2. Each task goes to the AI that fits it best **and** still has usage left.
 3. The AIs work **at the same time**, each in its own copy of your project, so they never step on each other.
-4. When one finishes, the Chair **checks the work** (and runs your tests). If it's not right, it goes back with notes.
+4. When one finishes, Roundtable runs your tests (once you name them, see [Quick start](#quick-start)) and the Chair **checks the work**. If it's not right, it goes back with notes.
 5. Good work shows up as a **pull request**. You merge it, even from the GitHub app on your phone.
 
 It all runs on your own computer, with the AI logins you already have. Nothing is hosted, and there's no account to make.
@@ -68,7 +68,7 @@ A few words you'll see everywhere:
 | **Seat** | One AI at the table, with a job. Example: Claude Code, job "website code". |
 | **Chair** | The AI that plans and reviews. You pick which one. |
 | **Task** | One small piece of work for one seat. |
-| **Check** | The Chair's review of a finished task, plus your project's own test command. |
+| **Check** | The Chair's review of a finished task, plus your project's own test command, set as **Check command** in Table settings. |
 | **Notes** | Shared notes every AI reads before it starts and adds to when it's done, so they know what the others did. |
 
 ---
@@ -203,6 +203,8 @@ npm.cmd start
 ```
 
 Your browser opens on Roundtable. Pick a project folder (or paste a GitHub link), choose your Chair, and press **Open the table**. Type your first request in the chat bar, approve the plan, and watch it go.
+
+**Turn on your tests:** open the gear at the top right (Table settings) and fill in **Check command**, like `npm.cmd test`. It runs after every task and costs no AI usage. If your project has a test script, the box offers it. Until you set one, no tests run and only the Chair looks at the work. On Windows the command runs in `cmd`, so join two commands with `&&`. A file that git ignores (like `.env`) isn't in the AIs' copies: if your tests need one, start the command with a copy, like `copy "C:\code\site\.env" .env && npm.cmd test`.
 
 > **Why `npm.cmd` and not `npm`?** PowerShell blocks the `npm` script on a lot of Windows machines. `npm.cmd` always works.
 

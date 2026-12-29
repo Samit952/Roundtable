@@ -1,14 +1,21 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
-import type { TableInfo, TaskInfo } from "../../../shared/types.ts";
+import type { CheckInfo, TableInfo, TaskInfo } from "../../../shared/types.ts";
+import { keys } from "../useTableEvents.ts";
 import { ActionCard } from "./ActionCard.tsx";
 
 const table = { id: 1, checker: "chair", maxRounds: 3, chairSeat: "claude", baseBranch: "main", seats: [] } as unknown as TableInfo;
 const task = { id: 4, tableId: 1, title: "T", seat: "claude", state: "needs_you", round: 1, runId: 1, checker: null, prUrl: null, pushHold: null, dependsOn: [] } as unknown as TaskInfo;
-const card = (t: TaskInfo, at: TableInfo = table) =>
+const client = (t: TaskInfo, check?: Partial<CheckInfo>) => {
+  const qc = new QueryClient();
+  if (check) qc.setQueryData(keys.checks(t.id), [{ id: 1, source: "check", round: 1, command: null, commandPassed: null, commandOutput: null, pass: null, problems: [], feedback: null, error: null, ...check }]);
+  qc.setQueryData(keys.suggestedCheck(1), "npm.cmd test");
+  return qc;
+};
+const card = (t: TaskInfo, at: TableInfo = table, check?: Partial<CheckInfo>) =>
   renderToStaticMarkup(
-    <QueryClientProvider client={new QueryClient()}>
+    <QueryClientProvider client={client(t, check)}>
       <ActionCard table={at} task={t} tasks={[t]} />
     </QueryClientProvider>,
   );
@@ -63,5 +70,27 @@ describe("the card of a one-line task", () => {
     const html = oneLine("missing");
     expect(html).toContain("Start with Codex CLI");
     expect(html).not.toContain("Claude Code");
+  });
+});
+
+describe("a card about tests", () => {
+  const review = { ...task, state: "review", prUrl: "https://github.com/me/demo/pull/5" } as TaskInfo;
+
+  it("says when finished work was never tested, and offers the project's own test script", () => {
+    const html = card(review, { ...table, checkCommand: null }, { pass: true });
+    expect(html).toContain("No tests were run: this table has no check command.");
+    expect(html).toContain("Run npm.cmd test after every task");
+    const later = card(review, { ...table, checkCommand: "npm.cmd test" }, { pass: true });
+    expect(later).toContain("No tests were run on this work");
+    expect(later).not.toContain("after every task");
+    expect(card(review, { ...table, checkCommand: "npm.cmd test" }, { pass: true, command: "npm.cmd test", commandPassed: true })).not.toContain("No tests were run");
+  });
+
+  it("lets you check the same work again when the check couldn't be made", () => {
+    const html = card(task, table, { command: "npm ci", commandPassed: false, commandOutput: "ENOTFOUND", error: "Installing the project's packages failed" });
+    expect(html).toContain("Round 1 couldn&#x27;t be tested. Your call.");
+    expect(html).toContain("ENOTFOUND");
+    expect(html).toContain("Check again");
+    expect(card(task, table, { command: "npm test", commandPassed: false, pass: false })).not.toContain("Check again");
   });
 });
