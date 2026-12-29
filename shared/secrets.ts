@@ -92,7 +92,7 @@ const ABOUT_A_SECRET =
 
 /** Words that stand where a value would: types, keywords, and the secret words themselves. */
 const PLAIN_WORD =
-  /^(?:string|str|text|varchar|char|number|int|integer|float|boolean|bool|bytes?|buffer|any|unknown|object|array|list|dict|never|void|null|nil|none|undefined|true|false|yes|no|on|off|required|optional|missing|invalid|valid|expired|empty|unset|hidden|redacted|changeme|example|placeholder|bearer|basic|password|passwd|pass|secret|token|(?:api|access|private)[ _-]?key|credentials?|env|default|this|self|await|async|new|return|function|const|let|var)$/i;
+  /^(?:string|str|text|varchar|char|number|int|integer|float|boolean|bool|bytes?|buffer|any|unknown|object|array|list|dict|never|void|null|nil|none|undefined|true|false|yes|no|on|off|required|optional|missing|invalid|valid|expired|empty|unset|hidden|redacted|changeme|example|placeholder|bearer|basic|password|passwd|pass|secret|token|(?:api|access|private)[ _-]?key|credentials?|env|default|flags?|options?|arguments?|args?|param(?:eter)?s?|values?|support|this|self|await|async|new|return|function|const|let|var)$/i;
 
 /** True when a value only points at a secret kept elsewhere: ${KEY}, $KEY, %KEY%, <your key>, process.env.KEY. */
 function isReference(v: string): boolean {
@@ -125,7 +125,7 @@ function looksRandom(v: string, min: number): boolean {
 }
 
 function isSecretValue(name: string, value: string, how: "quoted" | "env" | "flag" | "bare" | "own line"): boolean {
-  const v = value.trim();
+  const v = how === "flag" ? value.replace(/[.,;:)]+$/, "") : value.trim();
   if (v === HIDDEN || PLAIN_WORD.test(v) || isReference(v)) return false;
   if (/^0x[0-9a-f]{1,8}$/i.test(v) || /^!+[\w$.]+$/.test(v)) return false;
   // `${start}.${end}`: nothing but parts put together elsewhere.
@@ -185,6 +185,8 @@ function hideNamedValues(text: string): string {
     const quote = /^(?:[bfru]{0,2})(\\{0,3}["'`])/.exec(text.slice(at, at + 8));
     if (quote?.[1]) {
       const from = at + quote[0].length;
+      // `PASSWORD=` in the middle of a sentence: this quote closes the one before the name.
+      if (!m[2] && text[m.index - 1] === quote[1] && /^(?:$|[\s.,;:!?)\]}])/.test(text.slice(from, from + 1))) continue;
       const close = closingQuote(text, from, quote[1]);
       // The quote ends a sentence like "The token: " + value, or the value is one of a list of types.
       if (close < 0 && /^\s*(?:$|[+,;)\]}])/.test(text.slice(from, from + 20))) continue;
@@ -222,6 +224,13 @@ const KEY_LINE = /(?:\s|\\[nr]|["'`,>|]|[+-](?=[\sA-Za-z0-9]))*(?:(?:Proc-Type|D
 const KEY_TEXT = /^(?:[A-Za-z0-9+/=\s"'`,.:>|-]|\\[nr])*$/;
 const KEY_LINE_ABOVE = /^[\s"'`,>|+-]*[A-Za-z0-9+/=]{16,}(?:\\[nr]|["'`,\s])*$/;
 
+/** Where the line that holds this place starts, or null when that is more than 400 characters back. */
+function lineStart(text: string, at: number): number | null {
+  const from = Math.max(0, at - 401);
+  const start = text.slice(from, at).lastIndexOf("\n") + 1;
+  return start > 0 ? from + start : from === 0 ? 0 : null;
+}
+
 /** Hides private keys, also when the start or the end was cut off. Code between two markers stays. */
 function hidePrivateKeys(text: string): string {
   if (!text.includes("PRIVATE KEY")) return text;
@@ -244,9 +253,10 @@ function hidePrivateKeys(text: string): string {
     } else {
       // Only the end is left: the key text right before it goes too, on this line (\n written out) and above it.
       while (from > copied && e.from - from < 40_000 && /[A-Za-z0-9+/=\\]/.test(text[from - 1] ?? "")) from--;
-      for (let line = text.lastIndexOf("\n", from - 1) + 1; line > copied; ) {
-        const above = Math.max(copied, text.lastIndexOf("\n", line - 2) + 1);
-        if (line - above > 400 || !KEY_LINE_ABOVE.test(text.slice(above, line))) break;
+      for (let line = lineStart(text, from); line !== null && line > copied; ) {
+        const start = lineStart(text, line - 1);
+        const above = start === null ? null : Math.max(copied, start);
+        if (above === null || !KEY_LINE_ABOVE.test(text.slice(above, line))) break;
         from = line = above;
       }
       if (from === e.from) continue;

@@ -121,6 +121,9 @@ describe("redactSecrets", () => {
       "const pass = !errors || errors.length === 0;",
       "const { previousToken: previousToken2 } = tokensAt(4);",
       "const partialToken = `${header}.${payload}`;",
+      "Fix `PASSWORD=` being empty",
+      'The line "token: " stands alone in the log',
+      "Update docs for the --token flag, or pass --password value",
       "design tokens live in web/src/tokens.css",
     ].join("\n");
     expect(redactSecrets(code)).toBe(code);
@@ -128,7 +131,7 @@ describe("redactSecrets", () => {
 
   it("stays fast on huge odd lines", () => {
     const n = 300_000;
-    const odd = ["token_", "a", "sk-", "eyJ-", "eyJabc", "x: ", 'password="', "https://a", "-----BEGIN PRIVATE KEY-----", `${END}\n`, "+", " ", "\\", "<a>", "--token ", "Bearer a", "A1", "key: \n", "/", "=", HEX].map((s) => s.repeat(Math.ceil(n / s.length)));
+    const odd = ["token_", "a", "sk-", "eyJ-", "eyJabc", "x: ", 'password="', "https://a", "-----BEGIN PRIVATE KEY-----", `${END}\n`, END, "+", " ", "\\", "<a>", "--token ", "Bearer a", "A1", "key: \n", "/", "=", HEX].map((s) => s.repeat(Math.ceil(n / s.length)));
     for (const text of odd) {
       const from = performance.now();
       redactSecrets(text);
