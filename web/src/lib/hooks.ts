@@ -1,5 +1,5 @@
 import { useQuery } from "@tanstack/react-query";
-import { useEffect, useState } from "react";
+import { useEffect, useLayoutEffect, useState, type RefObject } from "react";
 import { api } from "../api.ts";
 import { keys } from "../useTableEvents.ts";
 
@@ -16,6 +16,21 @@ export function useMediaQuery(query: string): boolean {
 }
 
 export const useReducedMotion = () => useMediaQuery("(prefers-reduced-motion: reduce)");
+
+/** How wide an element is now. A hidden one keeps the width it had. Null until it's on the page. */
+export function useWidth(ref: RefObject<HTMLElement | null>): number | null {
+  const [width, setWidth] = useState<number | null>(null);
+  useLayoutEffect(() => {
+    const el = ref.current;
+    if (!el) return;
+    const look = () => el.clientWidth > 0 && setWidth(el.clientWidth);
+    look();
+    const watch = new ResizeObserver(look);
+    watch.observe(el);
+    return () => watch.disconnect();
+  }, [ref]);
+  return width;
+}
 
 /** True when focus is in a field, so single-key shortcuts don't fire while typing. */
 export function isTyping(e: KeyboardEvent): boolean {

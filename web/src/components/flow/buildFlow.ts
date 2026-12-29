@@ -1,12 +1,13 @@
 // Turns one task (or a Chair plan) into nodes and edges for React Flow
 // from the real task, its checks and its last run.
-// Layout is fixed and simple on purpose: left to right on desktop, top to bottom on a phone.
+// Where the steps go is in steps.ts.
 import type { CSSProperties } from "react";
 import { MarkerType, Position, type Edge, type Node } from "@xyflow/react";
 import { SEAT_INFO, STATE_LABELS, type CheckInfo, type PlanTask, type RunInfo, type TaskInfo, type TaskState } from "../../../../shared/types.ts";
 import { roundText, stoppedText } from "../../lib/calls.ts";
 import { PR_WORDS, approvedBy, mergesItself, onBranch, prIsOpen, prLine } from "../../lib/finished.ts";
 import { prNumber, seatColor } from "../../lib/meta.ts";
+import { placeSteps, type Sides } from "./steps.ts";
 
 export type StepStatus = "done" | "active" | "needs" | "blocked" | "upcoming" | "failed" | "draft";
 export type StepKind = "dep" | "chair" | "run" | "check" | "you" | "pr" | "merge" | "goal" | "plan-task";
@@ -23,15 +24,14 @@ type StepFields = {
   taskId?: number;
 };
 
-export type StepData = StepFields & { vertical: boolean; [key: string]: unknown };
+export type StepData = StepFields & { sides: Sides; [key: string]: unknown };
 export type StepNode = Node<StepData, "step">;
 
 const GAP_X = 250;
 const GAP_Y = 150;
 
-function place(i: number, vertical: boolean) {
-  return vertical ? { x: 0, y: i * GAP_Y } : { x: i * GAP_X, y: 0 };
-}
+const sidesOf = (vertical: boolean): Sides =>
+  vertical ? { in: Position.Top, out: Position.Bottom, loop: Position.Right } : { in: Position.Left, out: Position.Right, loop: Position.Bottom };
 
 const labelStyle = { fill: "var(--ink-2)", fontSize: 12 };
 const labelBgStyle = { fill: "var(--bg)" };
@@ -51,11 +51,13 @@ export type TaskFlowInput = {
   /** The project is on GitHub, so work ends in a pull request. */
   github: boolean;
   vertical: boolean;
+  /** How many boxes fit side by side (columnsFor). Left out: all of them. */
+  columns?: number | undefined;
   /** Why it stays queued, when its AI can't start it (heldBack). */
   held?: { short: string } | null;
 };
 
-export function buildTaskFlow({ task: t, all, maxRounds, checks, lastRun, checkCommand, mine, autoMerge, github, vertical, held }: TaskFlowInput) {
+export function buildTaskFlow({ task: t, all, maxRounds, checks, lastRun, checkCommand, mine, autoMerge, github, vertical, columns, held }: TaskFlowInput) {
   const color = seatColor(t.seat);
   const nodes: StepNode[] = [];
   const edges: Edge[] = [];
@@ -66,9 +68,14 @@ export function buildTaskFlow({ task: t, all, maxRounds, checks, lastRun, checkC
   // A finished run in a failed task: it was the check that you stopped.
   const checkStopped = s === "failed" && lastRun?.status === "finished";
 
-  let i = 0;
+  // What it waits for comes first ("19 waits for 16").
+  const deps = t.dependsOn.map((d) => all.find((x) => x.id === d)).filter((d): d is TaskInfo => d !== undefined);
+  const count = s === "needs_you" ? 6 : 5;
+  const spots = placeSteps(deps.length, count, columns ?? count + 1, vertical, 1, 2);
+  const free = [...spots.waits, ...spots.steps];
   const add = (id: string, data: StepFields) => {
-    nodes.push({ id, type: "step", position: place(i++, vertical), data: { ...data, vertical }, draggable: false });
+    const { x, y, ...sides } = free[nodes.length]!;
+    nodes.push({ id, type: "step", position: { x, y }, data: { ...data, sides }, draggable: false });
   };
   const link = (a: string, b: string, state: "done" | "active" | "idle", label?: string) => {
     edges.push({
@@ -84,8 +91,6 @@ export function buildTaskFlow({ task: t, all, maxRounds, checks, lastRun, checkC
     });
   };
 
-  // What it waits for comes first ("19 waits for 16").
-  const deps = t.dependsOn.map((d) => all.find((x) => x.id === d)).filter((d): d is TaskInfo => d !== undefined);
   deps.forEach((d) => {
     add(`dep-${d.id}`, {
       kind: "dep",
@@ -174,14 +179,15 @@ export function buildTaskFlow({ task: t, all, maxRounds, checks, lastRun, checkC
   // The loop back: every round after the first one started with feedback.
   const rounds = t.round - 1;
   if (rounds > 0) {
+    const turned = !vertical && spots.steps[1]!.y !== spots.steps[2]!.y;
     edges.push({
       id: "loop",
       source: "check",
       target: "run",
       sourceHandle: "loop-out",
       targetHandle: "loop-in",
-      type: "smoothstep",
-      pathOptions: { offset: 36, borderRadius: 14 },
+      type: turned ? "straight" : "smoothstep",
+      pathOptions: { offset: spots.rows > 1 ? 24 : 36, borderRadius: 14 },
       label: `feedback, ${rounds} round${rounds === 1 ? "" : "s"}`,
       className: "rt-edge-loop rt-edge-done",
       markerEnd: { type: MarkerType.ArrowClosed, width: 14, height: 14, color: "var(--ink-3)" },
@@ -238,13 +244,14 @@ export function buildTaskFlow({ task: t, all, maxRounds, checks, lastRun, checkC
   });
   link("pr", "merge", s === "done" ? "done" : s === "review" ? "active" : "idle");
 
-  return { nodes, edges };
+  return { nodes, edges, spots };
 }
 
 /** A plan waiting for approval: the goal, then each planned task, dashed until approved. */
 export function buildPlanFlow(goal: string, tasks: PlanTask[], planning: boolean, vertical: boolean) {
   const nodes: StepNode[] = [];
   const edges: Edge[] = [];
+  const sides = sidesOf(vertical);
   const depth = new Map<string, number>();
   const depthOf = (key: string, seen = new Set<string>()): number => {
     const known = depth.get(key);
@@ -262,7 +269,7 @@ export function buildPlanFlow(goal: string, tasks: PlanTask[], planning: boolean
     type: "step",
     position: { x: 0, y: 0 },
     draggable: false,
-    data: { kind: "goal", title: "Goal", subtitle: goal, status: planning ? "active" : "done", badge: planning ? "Planning" : "From you", color: "var(--seat-chair)", vertical },
+    data: { kind: "goal", title: "Goal", subtitle: goal, status: planning ? "active" : "done", badge: planning ? "Planning" : "From you", color: "var(--seat-chair)", sides },
   });
   tasks.forEach((pt) => {
     const d = depthOf(pt.key);
@@ -273,7 +280,7 @@ export function buildPlanFlow(goal: string, tasks: PlanTask[], planning: boolean
       type: "step",
       draggable: false,
       position: vertical ? { x: (d - 1) * 40, y: nodes.length * GAP_Y } : { x: d * GAP_X + 30, y: row * 130 },
-      data: { kind: "plan-task", title: pt.title, subtitle: pt.why_this_seat, status: "draft", badge: SEAT_INFO[pt.seat].name, color: seatColor(pt.seat), vertical },
+      data: { kind: "plan-task", title: pt.title, subtitle: pt.why_this_seat, status: "draft", badge: SEAT_INFO[pt.seat].name, color: seatColor(pt.seat), sides },
     });
     const froms = pt.depends_on.length ? pt.depends_on.map((k) => `plan:${k}`) : ["goal"];
     for (const from of froms) {
@@ -291,6 +298,3 @@ export function buildPlanFlow(goal: string, tasks: PlanTask[], planning: boolean
   });
   return { nodes, edges };
 }
-
-export const handlePositions = (vertical: boolean) =>
-  vertical ? { in: Position.Top, out: Position.Bottom, loop: Position.Right } : { in: Position.Left, out: Position.Right, loop: Position.Bottom };

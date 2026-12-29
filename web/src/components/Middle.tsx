@@ -1,13 +1,13 @@
 // The middle column (A6): the picked task's header,
 // the card that asks for your call, its workflow and its live log. With no task picked,
 // the whole table's graph and every plan waiting for you. The chat bar sits under it all.
-import { useMemo, useState, type RefObject } from "react";
+import { useMemo, useRef, useState, type RefObject } from "react";
 import { ChevronDown, LayoutGrid, PanelRightOpen, Square, X } from "lucide-react";
 import { type Plan, type PlanInfo, type TableInfo, type TaskInfo } from "../../../shared/types.ts";
 import { useApprovePlan, useCancelPlan } from "../chairMutations.ts";
 import { editKey, feedbackKey, planKey, setDraft, useDraft, useDraftValues, useTextDraft } from "../lib/drafts.ts";
 import { youCheck } from "../lib/calls.ts";
-import { useReducedMotion, useUsage } from "../lib/hooks.ts";
+import { useReducedMotion, useUsage, useWidth } from "../lib/hooks.ts";
 import { cx, errorText } from "../lib/meta.ts";
 import { graphPreview, openPlansText, previewPlanId } from "../lib/plans.ts";
 import { heldBack } from "../lib/seats.ts";
@@ -20,6 +20,7 @@ import { ChatBar } from "./ChatBar.tsx";
 import { useTaskChecks } from "./Checks.tsx";
 import { buildPlanFlow, buildTaskFlow, type StepData } from "./flow/buildFlow.ts";
 import { StepFlow } from "./flow/StepFlow.tsx";
+import { columnsFor, mapHeight } from "./flow/steps.ts";
 import { useTaskRuns } from "./RunHistory.tsx";
 import { countLines, RunLog, useRunLog } from "./RunLog.tsx";
 import { editedPlan, type EditTask } from "./PlanReview.tsx";
@@ -81,7 +82,10 @@ function TaskView({
   const checks = useTaskChecks(t.id, t.runId !== null);
   const runs = useTaskRuns(t.id, t.runId !== null);
   const usage = useUsage();
-  const flow = buildTaskFlow({ task: t, all: tasks, maxRounds: table.maxRounds, checks: checks.data ?? [], lastRun: runs.data?.[0], checkCommand: table.checkCommand, mine: youCheck(t, table), autoMerge: table.autoMerge, github: table.githubRepo !== null, vertical, held: heldBack(t, table, usage) });
+  const frame = useRef<HTMLDivElement>(null);
+  const width = useWidth(frame);
+  const columns = !vertical && width !== null ? columnsFor(width, t.dependsOn.length, t.state === "needs_you" ? 6 : 5) : undefined;
+  const flow = buildTaskFlow({ task: t, all: tasks, columns, maxRounds: table.maxRounds, checks: checks.data ?? [], lastRun: runs.data?.[0], checkCommand: table.checkCommand, mine: youCheck(t, table), autoMerge: table.autoMerge, github: table.githubRepo !== null, vertical, held: heldBack(t, table, usage) });
   const openStep = (data: StepData) => {
     if (data.kind === "dep" && data.taskId !== undefined) return onSelect(data.taskId);
     onOpenDrawer(data.kind === "run" ? "log" : data.kind === "check" || data.kind === "you" ? "checks" : data.kind === "pr" || data.kind === "merge" ? "changes" : "overview");
@@ -92,11 +96,15 @@ function TaskView({
       <UnsavedEdit task={t} tasks={tasks} onOpen={() => onOpenDrawer("overview")} />
       {t.state === "checking" ? <CheckingNote table={table} task={t} /> : <ActionCard key={`${t.id}-${t.state}`} table={table} task={t} tasks={tasks} />}
       {t.state !== "needs_you" && t.state !== "review" && <UnsentFeedback task={t} />}
-      <div className={cx("relative overflow-hidden rounded-lg border border-line bg-surface", vertical ? "h-[560px] shrink-0" : "min-h-[300px] flex-1")}>
+      <div
+        ref={frame}
+        className={cx("relative overflow-hidden rounded-lg border border-line bg-surface", vertical ? "h-[560px] shrink-0" : "min-h-[300px] flex-1")}
+        style={vertical || width === null ? undefined : { minHeight: mapHeight(flow.spots, width) }}
+      >
         <StepFlow
           nodes={flow.nodes}
           edges={flow.edges}
-          shapeKey={`t${t.id}-${t.state}-${t.dependsOn.length}-${flow.edges.some((e) => e.id === "loop")}`}
+          shapeKey={`t${t.id}-${t.state}-${t.dependsOn.length}-${flow.edges.some((e) => e.id === "loop")}-${columns ?? ""}`}
           vertical={vertical}
           reducedMotion={reduced}
           label={`Workflow of task ${t.id}`}

@@ -2,7 +2,7 @@ import { createContext, memo, useContext } from "react";
 import { Handle, type NodeProps } from "@xyflow/react";
 import { Bot, Check, Crown, GitMerge, GitPullRequest, Hand, Hourglass, Link2, ScanSearch, Target, X } from "lucide-react";
 import { cx } from "../../lib/meta.ts";
-import { handlePositions, type StepData, type StepNode as StepNodeType } from "./buildFlow.ts";
+import { type StepData, type StepNode as StepNodeType } from "./buildFlow.ts";
 
 /** Clicking a step opens the drawer (or the task it waits for); the graph provides the handler. */
 export const StepOpenContext = createContext<(data: StepData) => void>(() => {});
@@ -11,7 +11,8 @@ const icons = { dep: Link2, chair: Crown, run: Bot, check: ScanSearch, you: Hand
 
 export const StepNode = memo(function StepNode({ data }: NodeProps<StepNodeType>) {
   const open = useContext(StepOpenContext);
-  const pos = handlePositions(data.vertical);
+  const pos = data.sides;
+  const along = pos.loopAt === undefined ? undefined : { left: `${pos.loopAt}%` };
   const Icon = data.status === "blocked" && data.kind === "run" ? Hourglass : icons[data.kind];
   const color = data.color ?? "var(--ink-3)";
   const st = data.status;
@@ -20,8 +21,8 @@ export const StepNode = memo(function StepNode({ data }: NodeProps<StepNodeType>
     <div className="relative">
       <Handle type="target" position={pos.in} isConnectable={false} />
       <Handle type="source" position={pos.out} isConnectable={false} />
-      {data.loop === "source" && <Handle id="loop-out" type="source" position={pos.loop} isConnectable={false} />}
-      {data.loop === "target" && <Handle id="loop-in" type="target" position={pos.loop} isConnectable={false} />}
+      {data.loop === "source" && <Handle id="loop-out" type="source" position={pos.loop} style={along} isConnectable={false} />}
+      {data.loop === "target" && <Handle id="loop-in" type="target" position={pos.loop} style={along} isConnectable={false} />}
 
       <button
         type="button"
