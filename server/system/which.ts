@@ -1,7 +1,8 @@
 // Windows-safe binary lookup and spawning (A15 "Windows gotchas").
 //
-// - Find binaries with `where.exe`, prefer .exe then .cmd/.bat, never .ps1 or
-//   the extensionless npm shim (PowerShell may block .ps1; the shim is for sh).
+// - Find binaries with `where.exe`: the first folder on the PATH that has one, as in a
+//   terminal, and in it .exe before .cmd/.bat, never .ps1 or the extensionless npm shim
+//   (PowerShell may block .ps1; the shim is for sh).
 // - Spawn .exe directly with an args array (no shell).
 // - Spawn .cmd/.bat through `cmd.exe /d /s /c "<line>"` with every argument
 //   quoted and cmd's special characters escaped.
@@ -121,19 +122,21 @@ export function freshEnv(extra: NodeJS.ProcessEnv = {}): NodeJS.ProcessEnv {
 const EXT_RANK: Record<string, number> = { ".exe": 0, ".cmd": 1, ".bat": 2 };
 
 /**
- * Picks the best match from `where.exe` output: the first .exe, else the first
- * .cmd, else .bat. .ps1 and extensionless shims are never picked.
+ * Picks the match a terminal would run from `where.exe` output (in PATH order): the first
+ * folder with an .exe, .cmd or .bat, in that order within the folder. .ps1 and
+ * extensionless shims are never picked.
  */
 export function pickWhereResult(output: string): string | null {
   const lines = output
     .split(/\r?\n/)
     .map((l) => l.trim())
     .filter((l) => l && !l.startsWith("INFO:"));
+  const folder = (file: string) => path.win32.dirname(file).toLowerCase();
   let best: { file: string; rank: number } | null = null;
   for (const file of lines) {
     const rank = EXT_RANK[path.extname(file).toLowerCase()];
     if (rank === undefined) continue;
-    if (!best || rank < best.rank) best = { file, rank };
+    if (!best || (rank < best.rank && folder(file) === folder(best.file))) best = { file, rank };
   }
   return best?.file ?? null;
 }

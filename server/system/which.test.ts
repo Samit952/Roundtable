@@ -10,14 +10,18 @@ import { buildCmdLine, expandWinVars, freshEnv, mergePathLists, outsideEnv, pars
 const isWin = process.platform === "win32";
 
 describe("pickWhereResult", () => {
-  it("prefers .exe over .cmd and skips .ps1 and extensionless shims", () => {
+  it("takes the first folder on the PATH that has one, like a terminal", () => {
     const out = [
-      "C:\\Users\\me\\AppData\\Roaming\\npm\\agy",
-      "C:\\Users\\me\\AppData\\Roaming\\npm\\agy.ps1",
-      "C:\\Users\\me\\AppData\\Roaming\\npm\\agy.cmd",
-      "C:\\Program Files\\Agy\\agy.exe",
+      "C:\\Users\\me\\AppData\\Roaming\\npm\\claude",
+      "C:\\Users\\me\\AppData\\Roaming\\npm\\claude.ps1",
+      "C:\\Users\\me\\AppData\\Roaming\\npm\\claude.cmd",
+      "C:\\Users\\me\\AppData\\Local\\Microsoft\\WindowsApps\\Claude.exe",
     ].join("\r\n");
-    expect(pickWhereResult(out)).toBe("C:\\Program Files\\Agy\\agy.exe");
+    expect(pickWhereResult(out)).toBe("C:\\Users\\me\\AppData\\Roaming\\npm\\claude.cmd");
+  });
+
+  it("prefers .exe over .cmd in one folder and skips .ps1 and extensionless shims", () => {
+    expect(pickWhereResult(["C:\\old\\agy.ps1", "C:\\Agy\\agy", "C:\\Agy\\agy.cmd", "C:\\agy\\agy.exe", "C:\\new\\agy.exe"].join("\r\n"))).toBe("C:\\agy\\agy.exe");
   });
 
   it("takes the .cmd when there is no .exe", () => {

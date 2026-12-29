@@ -305,7 +305,7 @@ Design notes: limits and alert levels are per seat for the whole app (`seat_limi
 - Tests: Vitest. Lint: ESLint. One `npm run check` = typecheck + lint + test.
 
 **Windows gotchas to handle from the start**
-- `claude`, `agy`, `npm`, `gh` are often `.cmd` or `.ps1` shims. PowerShell may refuse `.ps1` (that's the "running scripts is disabled" error). Find the real path with `where.exe <name>`, prefer the `.exe` or `.cmd`, and spawn `.cmd` files through `cmd.exe /d /s /c` (Node refuses to spawn `.cmd` directly without a shell since 2024).
+- `claude`, `agy`, `npm`, `gh` are often `.cmd` or `.ps1` shims. PowerShell may refuse `.ps1` (that's the "running scripts is disabled" error). Find the real path with `where.exe <name>`: the first folder on the PATH that has an `.exe` or `.cmd`, as in a terminal (in one folder the `.exe` first), and spawn `.cmd` files through `cmd.exe /d /s /c` (Node refuses to spawn `.cmd` directly without a shell since 2024).
 - **Never put the task text on the command line.** Windows command lines have length and quoting limits. The prompt is always the same short line: `Read .roundtable/TASK.md and .roundtable/CONTEXT.md, then do the task.` The real content lives in those files. The Chair, which has no tools and so can't read a file, gets its whole request on stdin instead; its command line is fixed flags only (no `--json-schema` or `--system-prompt` text, which a `.cmd` shim couldn't pass).
 - Paths with spaces (`OneDrive\Desktop\My Projects\...`): always quote, and test with such a path.
 - Kill a run's whole process tree with `taskkill /pid <pid> /T /F`.
@@ -380,7 +380,7 @@ In a **normal** PowerShell window (not "Run as administrator"):
 1. Node.js 22 LTS or newer: `node -v`. If it's missing or older, install the LTS from nodejs.org.
 2. Git: `git --version` (you have it).
 3. GitHub CLI: `winget install GitHub.cli`, then close and reopen PowerShell, then `gh auth login` (GitHub.com, HTTPS, log in with browser).
-4. Claude Code: `claude --version` (you have it). If PowerShell says "running scripts is disabled", use `claude.cmd`. The native installer puts `claude.exe` in `~\.local\bin` and has no `claude.cmd` (seen 2026-12-14). It doesn't add that folder to the PATH, so Roundtable also looks there, and in `%LOCALAPPDATA%\agy\bin` for `agy.exe` (`server/seats/usual.ts`); `where.exe` finds the .exe first, so Roundtable works with either. The same goes for `npm.cmd`, `gh` and `agy`.
+4. Claude Code: `claude --version` (you have it). If PowerShell says "running scripts is disabled", use `claude.cmd`. The native installer puts `claude.exe` in `~\.local\bin` and has no `claude.cmd` (seen 2026-12-14). It doesn't add that folder to the PATH, so Roundtable also looks there, and in `%LOCALAPPDATA%\agy\bin` for `agy.exe` (`server/seats/usual.ts`); Roundtable takes the first folder on the PATH that has an .exe or .cmd, as the terminal does, so it works with either. The same goes for `npm.cmd`, `gh` and `agy`.
 5. Antigravity CLI: install it from antigravity.google/docs/cli (the docs give the Windows command), then run `agy` once and sign in with your Google account (the one with Google AI Pro). Then `agy models` should list models.
 6. You don't need Gemini CLI. Google moved Google AI Pro to the Antigravity CLI. To remove it: `npm.cmd uninstall -g @google/gemini-cli`.
 7. ntfy on your phone (App Store / Play Store). We'll subscribe to the topic in Step 11.
