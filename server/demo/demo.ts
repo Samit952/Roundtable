@@ -8,6 +8,7 @@ import path from "node:path";
 import type { Database } from "better-sqlite3";
 import { CHECK_IDS, SEAT_INFO, type CheckId, type CheckItem, type SeatId } from "../../shared/types.js";
 import type { ChairCall } from "../chair/runner.js";
+import { setSavedOut } from "../db/limits.js";
 import { addMessage } from "../db/plans.js";
 import { addNote, addRunEvent, createRun, endRun, setRunSession } from "../db/runs.js";
 import { createTable, updateTable } from "../db/tables.js";
@@ -84,7 +85,10 @@ const ROLES: Record<SeatId, string> = {
   codex: "Tests, fixes and small features",
 };
 
-type SeedTask = { title: string; seat: SeatId; state: "done" | "review" | "needs_you" | "failed" | "todo"; note?: string; deps?: number[]; queued?: boolean; acceptance?: string[] };
+/** How long Codex CLI is out of usage in a fresh demo. */
+const CODEX_BACK_MS = 20 * 60_000;
+
+type SeedTask = { title: string; seat: SeatId; state: "done" | "review" | "needs_you" | "failed" | "waiting_for_limit" | "todo"; note?: string; deps?: number[]; queued?: boolean; acceptance?: string[] };
 
 /** The demo's tasks, oldest first. Queued ones start by themselves when the server is up. */
 const TASKS: SeedTask[] = [
@@ -95,7 +99,7 @@ const TASKS: SeedTask[] = [
   { title: "Move the site to the new color tokens", seat: "agy", state: "failed" },
   { title: "Speed up homepage image loading", seat: "claude", state: "todo", queued: true, acceptance: ["Images below the fold load lazily", "The hero image has a fixed size"] },
   { title: "Write the weekly AI news summary page", seat: "agy", state: "todo", queued: true, acceptance: ["A page at /weekly", "Five headlines with a line each"] },
-  { title: "Add an Instagram link to the footer", seat: "codex", state: "todo", queued: true, acceptance: ["The footer shows an Instagram link", "It opens in a new tab"] },
+  { title: "Add an Instagram link to the footer", seat: "codex", state: "waiting_for_limit", queued: true, acceptance: ["The footer shows an Instagram link", "It opens in a new tab"] },
   { title: "Add a dark mode toggle", seat: "claude", state: "todo", deps: [6], acceptance: ["A toggle in the header", "The choice is remembered"] },
 ];
 
@@ -122,7 +126,7 @@ export function seedDemo(db: Database, repo: string, now: Date = new Date()): nu
     });
     ids.push(task.id);
     db.prepare("UPDATE tasks SET state = ?, queued = ?, why_this_seat = ? WHERE id = ?").run(t.state, t.queued ? 1 : 0, `${SEAT_INFO[t.seat].name}: ${ROLES[t.seat].toLowerCase()}`, task.id);
-    if (t.state === "todo") continue;
+    if (t.state === "todo" || t.state === "waiting_for_limit") continue;
 
     // A past run, so the drawer has a log and runs today has a count.
     const run = createRun(db, { taskId: task.id, seat: t.seat, round: 1 });
@@ -139,9 +143,11 @@ export function seedDemo(db: Database, repo: string, now: Date = new Date()): nu
     endRun(db, run.id, { status: "finished", exitCode: 0, summary: `Done: ${t.title}.` });
     if (t.note) addNote(db, { tableId, taskId: task.id, runId: run.id, seat: t.seat, text: t.note });
   }
+  // Codex CLI comes back after a while, and its waiting task then starts by itself.
+  setSavedOut(db, "codex", { until: new Date(now.getTime() + CODEX_BACK_MS).toISOString(), reason: "A run hit its limit", manual: false });
   addNote(db, { tableId, taskId: null, seat: null, text: "Keep pages light: no new fonts or big libraries without asking." });
   addMessage(db, { tableId, role: "user", text: "Make the homepage faster, add a weekly summary page and an Instagram link." });
-  addMessage(db, { tableId, role: "chair", text: "Three tasks, one per seat, so they run side by side. Claude Code takes the images, the Antigravity CLI writes the summary page and the Codex CLI adds the link." });
+  addMessage(db, { tableId, role: "chair", text: "Three tasks, one per seat, so they run side by side. Claude Code takes the images, the Antigravity CLI writes the summary page and the Codex CLI adds the link once it has usage again." });
   return tableId;
 }
 
@@ -203,14 +209,16 @@ export const demoChairCall: ChairCall = async ({ input, signal }) => {
   }
   const goal = /# The goal\n([\s\S]*?)\n\n#/.exec(input)?.[1]?.trim() || "the goal";
   const main = titleFrom(goal);
+  // An AI that is out of usage gets no work, as with a real Chair.
+  const free = (seat: SeatId): SeatId => (new RegExp(`^- "${seat}".*never assign it`, "m").test(input) ? "claude" : seat);
   return {
     ok: true,
     text: JSON.stringify({
       summary: `Three steps: the change itself, tests for it, and a short post about it. (The demo Chair plans every goal this way.)`,
       tasks: [
         { key: "t1", title: main, details: goal, seat: "claude", why_this_seat: "Website code", acceptance: ["It works on the page", "Nothing else breaks"], depends_on: [] },
-        { key: "t2", title: `Add tests for: ${main}`, details: `Tests that cover: ${goal}`, seat: "codex", why_this_seat: "Tests and small fixes", acceptance: ["The tests pass"], depends_on: ["t1"] },
-        { key: "t3", title: "Write a short post about the change", details: `A short post for the site's news page about: ${goal}`, seat: "agy", why_this_seat: "Writing", acceptance: ["Under 150 words"], depends_on: ["t1"] },
+        { key: "t2", title: `Add tests for: ${main}`, details: `Tests that cover: ${goal}`, seat: free("codex"), why_this_seat: "Tests and small fixes", acceptance: ["The tests pass"], depends_on: ["t1"] },
+        { key: "t3", title: "Write a short post about the change", details: `A short post for the site's news page about: ${goal}`, seat: free("agy"), why_this_seat: "Writing", acceptance: ["Under 150 words"], depends_on: ["t1"] },
       ],
     }),
   };

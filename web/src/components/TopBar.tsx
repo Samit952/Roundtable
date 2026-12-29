@@ -2,7 +2,7 @@
 // open pull requests, live status, shortcuts, theme and settings.
 import { useEffect, useRef, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { ChevronDown, GitBranch, Keyboard, Settings2 } from "lucide-react";
+import { ChevronDown, GitBranch, Keyboard, Settings } from "lucide-react";
 import { api } from "../api.ts";
 import type { TableInfo, TaskInfo } from "../../../shared/types.ts";
 import { prIsOpen } from "../lib/finished.ts";
@@ -131,7 +131,7 @@ export function TopBar({ table, tables, tasks, live, onSettings, onHelp }: Props
         </span>
         <ThemeButton />
         <IconButton label="Table settings" onClick={onSettings} disabled={!table} data-tour="settings">
-          <Settings2 size={18} />
+          <Settings size={18} />
         </IconButton>
       </div>
     </header>
