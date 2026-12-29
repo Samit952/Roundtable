@@ -46,7 +46,9 @@ const THEIR_WORDS = [
   /\n/,
   /\s(?:It|Git|GitHub) said:/,
   /\sLast (?:output|problem):/,
-  /(?<=reported an error[^:]{0,80}|stopped without an answer[^:]{0,80}|refuses to commit the work|Couldn't (?:push|commit) [^:]{0,120}|\bgit [\w-]+ failed): /,
+  /(?<=reported an error[^:]{0,80}|stopped without an answer[^:]{0,80}|refuses to commit the work|Couldn't commit [^:]{0,120}|\bgit [\w-]+ failed): /,
+  // Git's own reasons for a push that failed go along; anything else can come from a hook.
+  /(?<=Couldn't push [^:]{0,120}): (?!\S+ does not appear to be|(?:fatal: |remote: |ERROR: )*(?:unable to access|could not (?:read|resolve)|permission|repository not found|authentication failed|support for password|the requested URL|host key|connection|'[^'\n]*' does not appear|couldn't read|commits were|git can|git couldn|GitHub has))/i,
   /(?<=refused to commit what it left),/,
   /(?<=\.) - /,
 ];
