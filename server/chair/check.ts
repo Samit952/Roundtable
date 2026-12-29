@@ -1010,18 +1010,22 @@ export class CheckLoop {
     const say = (text: string) => {
       if (this.autoMergeSaid.first(task.id, text)) this.note(task, text);
     };
-    /** Said once, and the others at this table don't wait for this one any longer. */
-    const leave = (text: string) => {
+    /**
+     * Said once, and the others at this table don't wait for this one any longer. The phone was
+     * told that Roundtable merges it, so it hears of this too, unless it knew (`known`).
+     */
+    const leave = (text: string, known = false) => {
       this.endTurn(table.id, task.id);
+      if (!known && this.autoMergeSaid.get(task.id) !== text && !this.inLog(task, text)) this.bus.publish({ type: "waits", tableId: table.id, taskId: task.id, text });
       say(text);
       return false;
     };
     if (uncommittedRun(this.db, task.id)) return leave("Auto-merge is on, but git refused to commit this task's last changes, so the pull request lacks them. It waits for you.");
     const latest = listChecks(this.db, task.id)[0] ?? null;
-    if (!latest || latest.pass !== true) return leave("Auto-merge is on, but this task's last check didn't pass, so it waits for you to merge.");
+    if (!latest || latest.pass !== true) return leave("Auto-merge is on, but this task's last check didn't pass, so it waits for you to merge.", true);
     if (this.stopped.get(task.id) === latest.id || this.mergeRefused(task.id, pr.headSha)) return false;
     const unseen = latest.checker === "chair" ? unseenCode(latest.unseen) : [];
-    if (unseen.length > 0) return leave(`Auto-merge is on, but the changes were too long to show the Chair all of ${fileList(unseen)}. It waits for you: look at those files, then merge it yourself.`);
+    if (unseen.length > 0) return leave(`Auto-merge is on, but the changes were too long to show the Chair all of ${fileList(unseen)}. It waits for you: look at those files, then merge it yourself.`, true);
     const repo = parsePrUrl(task.prUrl ?? "")?.repo;
     const head = pr.headSha;
     if (!repo || !head) return false;
@@ -1092,9 +1096,7 @@ export class CheckLoop {
         if (!folder || !wt.branch) return void leave(`Auto-merge is on, but ${table.baseBranch} moved on since the check, and this task has no folder left to test the two together in. It waits for you.`);
         const times = this.updates.get(latest.id) ?? 0;
         if (times >= MAX_BASE_UPDATES) {
-          const text = `Auto-merge: ${table.baseBranch} keeps moving. Roundtable brought it into this pull request ${times} times and it moved on each time, so it waits for you to merge.`;
-          if (this.autoMergeSaid.get(task.id) !== text) this.bus.publish({ type: "waits", tableId: table.id, taskId: task.id, text });
-          return void leave(text);
+          return void leave(`Auto-merge: ${table.baseBranch} keeps moving. Roundtable brought it into this pull request ${times} times and it moved on each time, so it waits for you to merge.`);
         }
         this.turns.set(table.id, { taskId: task.id, at: Date.now() });
         const taken = await this.takeInBase(table, task, latest, { path: folder, branch: wt.branch }, signal, goOn, () => getTable(this.db, table.id)?.autoMerge === true);
@@ -1840,7 +1842,9 @@ export class CheckLoop {
       opened: (url) => setPr(this.db, task.id, url, "open"),
       ...(busy ? { signal: busy.abort.signal, tooLate: () => void (busy.tooLate = true) } : {}),
     });
-    for (const m of result.messages) say(m);
+    // Why it failed and what to do about it are one line: the phone shows only the last one.
+    const why = result.outcome === "failed" ? result.messages.at(-1) : undefined;
+    for (const m of why === undefined ? result.messages : result.messages.slice(0, -1)) say(m);
     if (result.outcome === "stopped") {
       stopped();
       return null;
@@ -1858,7 +1862,7 @@ export class CheckLoop {
     }
     if (result.outcome === "failed") {
       if (from === "checking") moveTaskIf(this.db, task.id, "checking", "needs_you");
-      say(result.feedbackFirst ? "It waits in Needs you for your feedback." : "It waits in Needs you. Fix the problem above, then press Approve to push again.");
+      say(`${why ? `${why} ` : ""}${result.feedbackFirst ? "It waits in Needs you for your feedback." : "It waits in Needs you. Fix that, then press Approve to push again."}`);
       return result.messages.join("\n");
     }
     setPushHold(this.db, task.id, result.hold ?? null);
@@ -1953,6 +1957,11 @@ export class CheckLoop {
   /** A line in the task's latest run log. */
   private note(task: TaskInfo, text: string): void {
     if (task.runId) this.log(task.id, task.runId, { kind: "status", text });
+  }
+
+  /** Does the task's latest run log say this already, maybe from before a restart? */
+  private inLog(task: TaskInfo, text: string): boolean {
+    return this.db.prepare("SELECT 1 FROM run_events WHERE run_id = ? AND kind = 'status' AND json_extract(data, '$.text') = ? LIMIT 1").get(task.runId, text) !== undefined;
   }
 
   private log(taskId: number, runId: number, event: RunEventData): void {

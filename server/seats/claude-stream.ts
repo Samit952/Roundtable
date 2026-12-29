@@ -12,6 +12,7 @@
 // a new Claude Code version can't break a run.
 //
 // No process code here: this is pure and tested with recorded output.
+import { clip } from "../../shared/text.js";
 import type { RunEventData, TokenUsage } from "../../shared/types.js";
 import { SecretLines, hideSecretOutput, isSecretFile, mentionsSecretFile, redactSecrets } from "../secrets.js";
 
@@ -104,9 +105,7 @@ function num(v: unknown): number | null {
   return typeof v === "number" && Number.isFinite(v) ? v : null;
 }
 
-export function clip(text: string, max: number): string {
-  return text.length > max ? `${text.slice(0, max - 1).trimEnd()}…` : text;
-}
+export { clip };
 
 /** A seat's whole reply, cut in the middle: what others need from it (the team's note, the files it waits for) comes last. */
 export function clipReply(text: string, max = MAX_TEXT_CHARS): string {

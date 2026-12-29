@@ -1,5 +1,7 @@
 // Sends one push through ntfy (A11): a JSON POST to the server's root URL,
 // which takes any text in the title (headers would mangle non-ASCII).
+import { cutTo } from "../../shared/text.js";
+
 export type Push = {
   title: string;
   message: string;
@@ -15,7 +17,7 @@ export type FetchFn = (url: string, init: RequestInit) => Promise<Response>;
 
 /** Throws with a short reason when the server doesn't take the push. */
 export async function sendNtfy(fetchFn: FetchFn, server: string, topic: string, push: Push): Promise<void> {
-  const body: Record<string, unknown> = { topic, title: push.title.slice(0, 200), message: push.message.slice(0, 3000) };
+  const body: Record<string, unknown> = { topic, title: cutTo(push.title, 200), message: cutTo(push.message, 3000) };
   if (push.click && /^https:\/\//.test(push.click)) body.click = push.click;
   if (push.tags?.length) body.tags = push.tags;
   if (push.priority) body.priority = push.priority;

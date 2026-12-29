@@ -2,6 +2,7 @@
 // "What do you want done?" becomes a goal for the Chair, or with "@seat ..." a
 // quick task for one seat. titleFrom also names one-line tasks from New task.
 import { redactSecrets } from "./secrets.js";
+import { cutTo } from "./text.js";
 import type { SeatId } from "./types.js";
 
 export const TITLE_WORDS = 8;
@@ -12,7 +13,7 @@ export function titleFrom(text: string): string {
   const words = redactSecrets(text).trim().split(/\s+/).filter(Boolean);
   let title = words.slice(0, TITLE_WORDS).join(" ");
   const cut = words.length > TITLE_WORDS;
-  if (title.length > TITLE_MAX - 1) title = title.slice(0, TITLE_MAX - 1).trimEnd();
+  if (title.length > TITLE_MAX - 1) title = cutTo(title, TITLE_MAX - 1).trimEnd();
   // Only a plain word gets a capital: useCart, index.html and my_file are names.
   if (/^[a-z]+(?:['\u2019-][a-z]+)*(?![\w./\\(@:-]*[A-Z\d_./\\(@])/.test(title)) title = title.charAt(0).toUpperCase() + title.slice(1);
   return cut || title.length < words.join(" ").length ? `${title.replace(/[\s,;:.]+$/, "")}…` : title;

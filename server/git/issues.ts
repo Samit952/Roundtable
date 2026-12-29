@@ -8,6 +8,7 @@ import { mkdirSync, rmSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import type { Database } from "better-sqlite3";
 import { SEAT_IDS, type SeatId, type TableInfo, type TaskInfo } from "../../shared/types.js";
+import { cutTo } from "../../shared/text.js";
 import { getTable, listTables } from "../db/tables.js";
 import { createTask, getTask, listTasks, updateTask } from "../db/tasks.js";
 import type { EventBus } from "../events.js";
@@ -292,7 +293,7 @@ export class IssueSync {
       }
       const labels = [ROUNDTABLE_LABEL, ...(task.seat ? [`seat:${task.seat}`] : [])];
       try {
-        const got = (await this.ghBody(table, "POST", `repos/${table.githubRepo}/issues`, { title: githubText(task.title.slice(0, 250)), body: issueBody(task), labels })) as Json | null;
+        const got = (await this.ghBody(table, "POST", `repos/${table.githubRepo}/issues`, { title: githubText(cutTo(task.title, 250)), body: issueBody(task), labels })) as Json | null;
         const number = typeof got?.number === "number" ? got.number : null;
         const url = typeof got?.html_url === "string" ? got.html_url : null;
         if (number === null || !url) throw new Error("GitHub didn't say which issue it opened");
@@ -378,7 +379,7 @@ export class IssueSync {
         skipped(`Issue #${number} couldn't be marked as taken`, err);
         continue;
       }
-      const title = redactSecrets(String(item.title ?? "")).trim().slice(0, 200) || `Issue #${number}`;
+      const title = cutTo(redactSecrets(String(item.title ?? "")).trim(), 200) || `Issue #${number}`;
       const text = redactSecrets(body.trim());
       const cut = text.length > MAX_BODY ? "\n\n[The issue goes on. A task can't hold more, so read the rest on GitHub.]" : "";
       const details = `${text.slice(0, MAX_BODY)}${cut}\n\nFrom GitHub issue #${number}.`.trim();

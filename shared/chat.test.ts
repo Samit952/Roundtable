@@ -3,6 +3,7 @@ import { parseChat, quickDraft, titleFrom } from "./chat.js";
 
 describe("one-line tasks", () => {
   it("keeps a short request as the title", () => {
+    expect(titleFrom(`${"a".repeat(198)}\u{1F680}`)).toBe(`A${"a".repeat(197)}…`);
     expect(titleFrom("  Add an Instagram link  ")).toBe("Add an Instagram link");
   });
 

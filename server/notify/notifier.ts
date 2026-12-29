@@ -3,7 +3,10 @@
 // Pushes go out one at a time and never block the work: a failure is only
 // remembered so Settings can show it.
 import type { Database } from "better-sqlite3";
+import { isGenerated } from "../../shared/generated.js";
+import { clip } from "../../shared/text.js";
 import { SEAT_INFO, type NotifyEvent, type NotifySettings, type TaskInfo, type TaskState, type UsageAlert } from "../../shared/types.js";
+import { listChecks } from "../db/checks.js";
 import { getNotifySettings, saveNotifySettings } from "../db/notify.js";
 import { getPlan } from "../db/plans.js";
 import { getTable, listTables } from "../db/tables.js";
@@ -22,14 +25,14 @@ export type NotifierOptions = {
   picksUp?: (taskId: number) => boolean;
 };
 
-const clip = (s: string, n: number) => (s.length > n ? s.slice(0, n - 1).trimEnd() + "…" : s);
-
 /** What a task push needs to know besides the task: each piece is read from the database. */
 export type PushFacts = {
   /** The PR was announced before (a later round or a conflict fix updated it). */
   prSeenBefore?: boolean;
   /** How the work got through: the Chair's check passed, or you approved it. */
   approvedBy?: "chair" | "you" | null;
+  /** Auto-merge is on and takes it from here: nothing in the check leaves the pull request to you. */
+  mergesItself?: boolean;
   /** The task's latest run ended without finishing (a conflict fix that left markers). */
   runFailed?: boolean;
   /** You pressed Stop. */
@@ -73,15 +76,16 @@ export function taskPush(task: TaskInfo, tableName: string, state: TaskState, fa
           push: { title: `Ready to look over: ${title}`, message: `${tableName}: ${seat}'s work ${passed}. ${task.result === "nothing" ? "There's no pull request for it, so look it over in Roundtable." : "It has no pull request: Roundtable says which branch to merge."}`, tags: ["white_check_mark"] },
         };
       }
+      const auto = "Auto-merge is on: Roundtable merges it once GitHub's checks pass.";
       if (facts.prSeenBefore) {
         return {
           event: "pr_ready",
-          push: { title: `Pull request updated: ${title}`, message: `${tableName}: ${seat}'s new work ${passed} and is on the pull request now. Tap to open it on GitHub.`, click: task.prUrl, tags: ["arrows_counterclockwise"] },
+          push: { title: `Pull request updated: ${title}`, message: `${tableName}: ${seat}'s new work ${passed} and is on the pull request now. ${facts.mergesItself ? auto : "Tap to open it on GitHub."}`, click: task.prUrl, tags: ["arrows_counterclockwise"] },
         };
       }
       return {
         event: "pr_ready",
-        push: { title: `Ready to merge: ${title}`, message: `${tableName}: ${seat}'s work ${passed}. Tap to open the pull request on GitHub and merge it.`, click: task.prUrl, tags: ["white_check_mark"] },
+        push: { title: `${facts.mergesItself ? "Ready" : "Ready to merge"}: ${title}`, message: `${tableName}: ${seat}'s work ${passed}. ${facts.mergesItself ? auto : "Tap to open the pull request on GitHub and merge it."}`, click: task.prUrl, tags: ["white_check_mark"] },
       };
     }
     case "needs_you":
@@ -128,8 +132,8 @@ export class Notifier {
   private readonly fetchFn: FetchFn;
   private readonly log: (line: string) => void;
   private readonly picksUp: (taskId: number) => boolean;
-  /** Last seen state of every task, per table. */
-  private readonly seen = new Map<number, Map<number, TaskState>>();
+  /** Last seen state and plan of every task, per table. */
+  private readonly seen = new Map<number, Map<number, Pick<TaskInfo, "state" | "planId">>>();
   /** Pull requests a push already announced (or that were open before Roundtable started). */
   private readonly prsSeen = new Set<string>();
   private readonly tablesSeen = new Set<number>();
@@ -197,7 +201,7 @@ export class Notifier {
 
   private snapshot(tableId: number): TaskInfo[] {
     const tasks = listTasks(this.db, tableId);
-    this.seen.set(tableId, new Map(tasks.map((t) => [t.id, t.state])));
+    this.seen.set(tableId, new Map(tasks.map((t) => [t.id, { state: t.state, planId: t.planId }])));
     if (!this.tablesSeen.has(tableId)) {
       // First look at this table: pull requests already open count as announced.
       for (const t of tasks) if (t.prUrl) this.prsSeen.add(t.prUrl);
@@ -213,18 +217,21 @@ export class Notifier {
     const table = getTable(this.db, tableId);
     const name = table?.name ?? "Roundtable";
     for (const task of tasks) {
-      const was = before.get(task.id) ?? "todo";
+      const was = before.get(task.id)?.state ?? "todo";
       if (was === task.state) continue;
       if (task.state === "failed" && this.picksUp(task.id)) {
         // Looked at again when it has started, or hasn't.
-        this.seen.get(tableId)?.set(task.id, was);
+        this.seen.get(tableId)?.set(task.id, { state: was, planId: task.planId });
         continue;
       }
-      const push = taskPush(task, name, task.state, this.facts(task, was));
+      const push = taskPush(task, name, task.state, this.facts(task, was, table?.autoMerge === true));
       if (push) this.send(push.event, push.push);
       if (task.state === "review" && task.prUrl && push) this.prsSeen.add(task.prUrl);
       if (task.state === "done" && task.planId !== null) this.checkPlan(task.planId, tasks, name);
     }
+    // Deleting a plan's last open task finishes the plan too.
+    const there = new Set(tasks.map((t) => t.id));
+    for (const [id, t] of before) if (!there.has(id) && t.planId !== null && t.state !== "done") this.checkPlan(t.planId, tasks, name);
   }
 
   /** One push for all tasks that a restart left waiting for you. */
@@ -233,7 +240,7 @@ export class Notifier {
     const waiting = taskIds.flatMap((id) => {
       const task = getTask(this.db, id);
       if (!task || (task.state !== "failed" && task.state !== "needs_you")) return [];
-      const push = taskPush(task, getTable(this.db, task.tableId)?.name ?? "Roundtable", task.state, this.facts(task, "working"));
+      const push = taskPush(task, getTable(this.db, task.tableId)?.name ?? "Roundtable", task.state, this.facts(task, "working", false));
       return push && events[push.event] ? [{ task, ...push }] : [];
     });
     const [first] = waiting;
@@ -249,11 +256,12 @@ export class Notifier {
   }
 
   /** What the push for this task's move needs from its latest run and check. */
-  private facts(task: TaskInfo, was: TaskState): PushFacts {
+  private facts(task: TaskInfo, was: TaskState, autoMerge: boolean): PushFacts {
     const run = task.runId ? (this.db.prepare("SELECT status, stopping FROM runs WHERE id = ?").get(task.runId) as { status: string; stopping: number } | undefined) : undefined;
-    const check = this.db.prepare("SELECT checker, pass FROM checks WHERE task_id = ? ORDER BY id DESC LIMIT 1").get(task.id) as { checker: string; pass: number | null } | undefined;
+    const check = listChecks(this.db, task.id)[0];
     // Approve in Needs you is you, whatever the last check said; otherwise the check that passed.
-    const approvedBy = was === "needs_you" ? "you" : check?.pass === 1 ? (check.checker === "chair" ? "chair" : "you") : null;
+    const approvedBy = was === "needs_you" ? "you" : check?.pass === true ? (check.checker === "chair" ? "chair" : "you") : null;
+    const mergesItself = autoMerge && check?.pass === true && !(check.checker === "chair" && check.unseen.some((f) => !isGenerated(f)));
     const kinds = task.state === "failed" ? ["error"] : ["error", "status"];
     const last = task.runId
       ? (this.db
@@ -266,7 +274,7 @@ export class Notifier {
     } catch {
       why = null;
     }
-    return { prSeenBefore: task.prUrl ? this.prsSeen.has(task.prUrl) : false, approvedBy, runFailed: was === "working" && run?.status === "failed", stopped: run?.status === "stopped" || run?.stopping === 1, why };
+    return { prSeenBefore: task.prUrl ? this.prsSeen.has(task.prUrl) : false, approvedBy, mergesItself, runFailed: was === "working" && run?.status === "failed", stopped: run?.status === "stopped" || run?.stopping === 1, why };
   }
 
   private waits(taskId: number, text: string): void {
@@ -282,7 +290,10 @@ export class Notifier {
     const ofPlan = tasks.filter((t) => t.planId === planId);
     if (ofPlan.length === 0 || ofPlan.some((t) => t.state !== "done")) return;
     this.plansDone.add(planId);
-    const goal = redactSecrets(getPlan(this.db, planId)?.goal ?? "");
+    const plan = getPlan(this.db, planId);
+    // "Fill in #1" was Roundtable's own question to the Chair, not a plan of yours.
+    if (plan?.kind === "fill") return;
+    const goal = redactSecrets(plan?.goal ?? "");
     this.send("plan_done", {
       title: `All done: ${clip(goal || "your plan", 80)}`,
       message: `${tableName}: all ${ofPlan.length} task${ofPlan.length === 1 ? "" : "s"} from this plan are done.`,

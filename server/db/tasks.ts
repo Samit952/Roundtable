@@ -7,6 +7,7 @@ import { AUTOMATIC_SEATS_SQL } from "./runs.js";
 import { PR_STATES, SEAT_IDS, TASK_STATES, type Checker, type LimitRule, type PushHold, type SeatId, type TaskInfo, type TaskResult, type TaskState } from "../../shared/types.js";
 import { asLimitRule } from "./tables.js";
 import { redactSecrets } from "../secrets.js";
+import { cutTo } from "../../shared/text.js";
 import { isDifficulty, isEffort, isTaskKind, type Difficulty, type Effort, type TaskKind } from "../../shared/models.js";
 
 type TaskRow = {
@@ -175,7 +176,7 @@ export type NewTask = {
 /** A title goes into issues, pull requests, commits, branch names and phone pushes, so it never holds a key (A14 rule 6). */
 export function cleanTitle(title: string): string {
   const clean = redactSecrets(title);
-  return clean === title ? title : clean.slice(0, 200);
+  return clean === title ? title : cutTo(clean, 200);
 }
 
 /** The next task number. Never one that was used before, also when that task is deleted. */
