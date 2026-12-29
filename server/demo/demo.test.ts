@@ -6,6 +6,7 @@ import path from "node:path";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { SEAT_IDS, type SeatId } from "../../shared/types.js";
 import { readCheckAnswer, readFillAnswer, readPlanAnswer } from "../chair/schemas.js";
+import { listChecks } from "../db/checks.js";
 import { openDb } from "../db/index.js";
 import { getRun, listRunEvents, listRuns } from "../db/runs.js";
 import { getTable } from "../db/tables.js";
@@ -64,6 +65,18 @@ describe("demo mode", () => {
     limits.release(new Date(Date.now() + 3_600_000));
     expect(waiting()).toBe(0);
     expect(tasks.at(-1)?.dependsOn).toHaveLength(1);
+    // Each task has the rounds its state takes, with a check for each run that finished.
+    const seen = tasks.map((t) => [t.state, t.round, listRuns(db, t.id).length, listChecks(db, t.id).map((c) => c.pass)]);
+    expect(seen.filter(([state]) => state !== "todo" && state !== "waiting_for_limit")).toEqual([
+      ["done", 1, 1, [true]],
+      ["done", 1, 1, [true]],
+      ["review", 1, 1, [true]],
+      ["needs_you", 3, 3, [false, false, false]],
+      ["failed", 1, 1, []],
+    ]);
+    const calls = listChecks(db, tasks.find((t) => t.state === "needs_you")?.id ?? 0);
+    expect(calls.map((c) => c.sent)).toEqual([false, true, true]);
+    expect(calls[0]?.problems).toHaveLength(1);
     db.close();
   });
 
