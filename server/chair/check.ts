@@ -1224,7 +1224,7 @@ export class CheckLoop {
       this.conflictSaid.set(task.id, text);
       this.note(task, text);
     };
-    const what = state === "dirty" ? `the pull request conflicts with ${table.baseBranch}` : `GitHub wants the pull request updated with ${table.baseBranch} first`;
+    const what = state === "dirty" ? `the pull request conflicts with ${table.baseBranch}` : `the pull request has to be updated with ${table.baseBranch} first`;
     const wt = taskWorktree(this.db, task.id);
     const { path: folder, branch } = wt;
     if (!folder || !branch) return say(`GitHub says ${what}, and this task has no worktree left to fix it in. Fix it on GitHub, or send feedback.`);

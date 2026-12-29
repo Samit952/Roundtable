@@ -327,4 +327,5 @@ describe("auto-merge in a repo with its own rules", () => {
     expect(told).toEqual([expect.stringMatching(/waits for you to merge\. GitHub didn't merge it: gh: Merges must go through the merge queue/)]);
     expect(w.get(id)).toMatchObject({ state: "review", prState: "blocked" });
   });
+    expect(w.log(id)).toMatch(/GitHub said the pull request has to be updated with main first\./);
 });
