@@ -458,8 +458,8 @@ export class RunManager {
 
   /**
    * The model and effort for a run (A8 "routing"): the task's pin, the seat's
-   * setting, or the router's pick. A pickup after an interruption, or a round you
-   * start with feedback, keeps what the last run used, unless you set another one on the
+   * setting, or the router's pick. A pickup after an interruption, a round you
+   * start with feedback, or a conflict fix keeps what the last run used, unless you set another one on the
    * task since; a round after a failed check goes one step up. Never throws: on any problem the run uses the CLI's own defaults.
    */
   private pickModel(task: TaskInfo, seat: SeatId, opts: StartOptions, cutOff = false): RunPick {
@@ -474,7 +474,8 @@ export class RunManager {
       const kept = previous && !newModel ? { ...previous, effort: task.effort ?? previous.effort } : null;
       const since = newEffort ? " The effort is the one you set on the task." : "";
       if ((opts.interrupted || cutOff) && kept) return { ...kept, why: `The same model ${newEffort ? "" : "and effort "}as the run that was cut off.${since}` };
-      if (opts.keep && kept) return { ...kept, why: `The same model ${newEffort ? "" : "and effort "}as the last run, with your feedback.${since}` };
+      // Another round in the same session (your feedback, a conflict): never a step down from the last one.
+      if ((opts.keep || (opts.resume && !opts.escalate)) && kept) return { ...kept, why: `The same model ${newEffort ? "" : "and effort "}as the last run${opts.keep ? ", with your feedback" : ""}.${since}` };
       const table = getTable(this.db, task.tableId);
       if (!table) return { model: null, effort: null, why: "The CLI's own defaults." };
       const guess = classifyTask(task);

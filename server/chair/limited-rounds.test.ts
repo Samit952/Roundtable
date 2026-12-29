@@ -18,6 +18,7 @@ const inHours = (h: number) => new Date(Date.now() + h * 3_600_000).toISOString(
 const WORK = 'put("work-" + Date.now() + ".txt", "x"); put("resumed.txt", process.argv.includes("--resume") ? "yes" : "no");';
 const taskFile = (id: number) => readFileSync(path.join(w.folder(id), ".roundtable", "TASK.md"), "utf8");
 const resumed = (id: number) => readFileSync(path.join(w.folder(id), "resumed.txt"), "utf8");
+const LIMITED = 'console.log(JSON.stringify({ type: "result", subtype: "error", is_error: true, result: "You\'ve hit your session limit", session_id: "s1" })); process.exit(1);';
 const FAIL = { pass: false, problems: ["The title is wrong"], feedback_for_seat: "Fix the title." };
 const PASS = { pass: true, problems: [], feedback_for_seat: "" };
 
@@ -59,6 +60,28 @@ describe("the next round of an AI that is out of usage", () => {
     expect(taskFile(t.id)).toContain("Make it blue");
     expect(resumed(t.id)).toBe("yes");
     expect(listRuns(w.db, t.id)[0]?.routeWhy).toBe("The same model and effort as the last run, with your feedback.");
+  });
+
+  it("a raised round keeps its effort after a limit, and so does the conflict fix after it", async () => {
+    w = world({ files: { "app.txt": "one\n" } });
+    w.answers.splice(0, 1, FAIL, FAIL, PASS, PASS);
+    w.runs.setLimitHook((taskId, s, text) => w.limits.runFailed(taskId, s, text));
+    const t = w.task("Footer");
+    w.seat(`put("app.txt", "two\\n"); if (process.argv.includes("--resume")) { ${LIMITED} }`);
+    w.starter.start(t.id);
+    expect(await w.settle(t.id)).toMatchObject({ state: "waiting_for_limit", round: 2 });
+    w.limits.setOut("claude", null);
+    expect(await w.run(t.id, `put("app.txt", "again" + Date.now());`)).toMatchObject({ state: "review", round: 3 });
+
+    writeFileSync(path.join(w.repo, "app.txt"), "three\n");
+    git(w.repo, "commit", "-qam", "three");
+    git(w.repo, "push", "-q", "origin", "main");
+    w.github.mergeable = "dirty";
+    w.seat(`put("app.txt", "both\\n");`);
+    await w.checks.tick();
+    expect(await w.settle(t.id)).toMatchObject({ state: "review", round: 4 });
+    const picks = listRuns(w.db, t.id).reverse().map((r) => `${r.model} ${r.effort}`);
+    expect(picks).toEqual(["sonnet low", "sonnet medium", "sonnet medium", "sonnet high", "sonnet high"]);
   });
 
   it("keeps a conflict to fix, with the merge open in the task's folder", async () => {
