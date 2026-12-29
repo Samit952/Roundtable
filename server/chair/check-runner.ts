@@ -174,10 +174,10 @@ export class CheckRunner {
     if (missing.length > 0) {
       const example = missing.find((f) => !f.endsWith("/")) ?? null;
       lines.push(`Your folder has files that git ignores, so the AIs' copies don't have them: ${fileList(missing)}. The check may need one of them.`);
-      if (example) lines.push(`If so, let the check command copy it in first: ${copyLine(path.join(table.path, example), example)} && ${table.checkCommand}`);
+      if (example) lines.push(`If so, let the check command copy it in first:\n\n${copyLine(path.join(table.path, example), example)} && ${table.checkCommand}\n\n`);
       lines.push("Otherwise, fix");
     } else lines.push("Fix");
-    return `${lines.join(" ")} the check on ${table.baseBranch}, then check again. If fixing it is what this task is for, send feedback and the rounds go on. You can also approve the work as it is.`;
+    return `${lines.join(" ").replace(/\n\n /g, "\n\n")} the check on ${table.baseBranch}, then check again. If fixing it is what this task is for, send feedback and the rounds go on. You can also approve the work as it is.`;
   }
 
   /** Runs the command on `sha` in a folder made for it. Null = it couldn't be tried. */

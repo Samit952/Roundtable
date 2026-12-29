@@ -81,7 +81,7 @@ export function CheckHistory({ table, task }: { table: TableInfo; task: TaskInfo
               </ul>
             )}
             {c.feedback && <p className="mt-1.5 whitespace-pre-wrap text-ink-3">{c.source === "user" ? c.feedback : `Feedback sent: ${c.feedback}`}</p>}
-            {c.error && <p className="mt-1.5 text-danger">{c.error}</p>}
+            {c.error && <p className="mt-1.5 whitespace-pre-wrap text-danger [overflow-wrap:anywhere]">{c.error}</p>}
             {c.commandOutput && (
               <details className="mt-1.5">
                 <summary className="cursor-pointer text-xs text-ink-3 hover:text-ink-2">Command output</summary>

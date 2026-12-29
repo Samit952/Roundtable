@@ -169,7 +169,7 @@ function ApprovalCard({ table, task: t }: { table: TableInfo; task: TaskInfo }) 
               <pre className="scroll-quiet mt-1 max-h-56 overflow-auto rounded-md border border-line bg-sunken p-2 font-mono text-xs whitespace-pre-wrap text-ink-2">{last.commandOutput}</pre>
             </details>
           )}
-          {last.error && <p className="text-danger">{last.error}</p>}
+          {last.error && <p className="whitespace-pre-wrap text-danger [overflow-wrap:anywhere]">{last.error}</p>}
           {(last.problems.length > 0 || last.feedback) && (
             <>
               <div className="flex items-center gap-2">
@@ -198,7 +198,7 @@ function ApprovalCard({ table, task: t }: { table: TableInfo; task: TaskInfo }) 
           </Button>
         )}
         {unchecked && (
-          <Button icon={<ScanSearch size={16} />} disabled={busy} aria-busy={commit.isPending ? "true" : undefined} onClick={() => commit.mutate()}>
+          <Button variant="primary" icon={<ScanSearch size={16} />} disabled={busy} aria-busy={commit.isPending ? "true" : undefined} onClick={() => commit.mutate()}>
             {commit.isPending ? "Getting ready" : "Check again"}
           </Button>
         )}
@@ -207,7 +207,7 @@ function ApprovalCard({ table, task: t }: { table: TableInfo; task: TaskInfo }) 
             {approve.isPending ? "Opening the pull request" : "Push it anyway"}
           </Button>
         ) : (
-          <Button variant={refused ? "secondary" : "primary"} icon={refused ? undefined : <Check size={16} />} disabled={busy} aria-busy={approve.isPending ? "true" : undefined} onClick={() => approve.mutate(undefined)}>
+          <Button variant={refused || unchecked ? "secondary" : "primary"} icon={refused || unchecked ? undefined : <Check size={16} />} disabled={busy} aria-busy={approve.isPending ? "true" : undefined} onClick={() => approve.mutate(undefined)}>
             {table.githubRepo === null ? (approve.isPending ? "Approving" : "Approve") : approve.isPending ? "Opening the pull request" : "Approve and open the PR"}
           </Button>
         )}
