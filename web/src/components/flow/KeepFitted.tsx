@@ -21,30 +21,35 @@ const same = (a: Viewport, b: Viewport) => Math.abs(a.x - b.x) < 1 && Math.abs(a
 export function KeepFitted({ shape, options }: { shape: string; options: FitViewOptions }) {
   const { fitView, getViewport } = useReactFlow();
   const frame = useRef<HTMLDivElement>(null);
+  const refit = useRef<() => void>(() => undefined);
+  // Kept when the boxes change: the frame can change at the same moment, and the map library hears of it only after the fit.
+  const was = useRef<Size | null>(null);
 
   useEffect(() => {
     const el = frame.current;
     if (!el) return;
-    let was: Size | null = null;
     let fitted: Viewport | null = null;
     let next = 0;
-    const fit = () => {
+    refit.current = () => {
       cancelAnimationFrame(next);
       fitted = null;
       next = requestAnimationFrame(() => void Promise.resolve(fitView(options)).then(() => (fitted = getViewport())));
     };
     const watch = new ResizeObserver(() => {
       const now = { width: el.clientWidth, height: el.clientHeight };
-      if (needsFit(was, now, fitted === null || same(fitted, getViewport()))) fit();
-      was = now;
+      if (needsFit(was.current, now, fitted === null || same(fitted, getViewport()))) refit.current();
+      was.current = now;
     });
     watch.observe(el);
-    if (el.clientWidth > 0) fit();
     return () => {
       watch.disconnect();
       cancelAnimationFrame(next);
     };
-  }, [shape, options, fitView, getViewport]);
+  }, [options, fitView, getViewport]);
+
+  useEffect(() => {
+    if (frame.current && frame.current.clientWidth > 0) refit.current();
+  }, [shape, options]);
 
   return <div ref={frame} className="pointer-events-none invisible absolute inset-0" aria-hidden="true" />;
 }
