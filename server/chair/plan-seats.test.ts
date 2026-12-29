@@ -201,3 +201,29 @@ describe("filling in a one-line task", () => {
     expect((await fill(oneLine({ model: "gpt-6.3-astra" }))).task).toMatchObject({ seat: "codex", model: "gpt-6.3-astra" });
   });
 });
+
+describe("plans that wait for you", () => {
+  it("are known to the Chair when you ask for more", async () => {
+    only("claude");
+    answer = { title: "Build the login page" };
+    await plan();
+    const { plan: more } = chair.ask(tableId, "add a logout button to it");
+    await chair.whenDone(more?.id ?? 0);
+    expect(asked[0]).not.toContain("# Plans that wait");
+    const section = asked[1]?.split("# Plans that wait for the user's approval")[1]?.split("\n#")[0];
+    expect(section).toContain('- "Fix the footer":\n  - Build the login page (Claude Code)');
+    expect(section).not.toContain("logout");
+    chair.cancel(1);
+    await plan();
+    expect(asked[2]?.split("# Plans that wait")[1]).not.toContain("Fix the footer\":\n");
+  });
+
+  it("shows a filled in task as it will be", async () => {
+    const id = createTask(db, { tableId, title: "footer blue", details: "", seat: "claude", acceptance: [], dependsOn: [], chairFills: true }).id;
+    answer = { id, title: "Recolour the site footer" };
+    await chair.whenDone(chair.fill(tableId).plan.id);
+    answer = {};
+    await plan();
+    expect(asked[1]).toContain(`- #${id} [To do, Claude Code] footer blue. The new details wait for approval: Recolour the site footer`);
+  });
+});

@@ -1,6 +1,6 @@
 // What the Chair is told (A8). The whole request goes to the Chair's CLI on
 // standard input, never on the command line (A15). Pure code, tested directly.
-import { SEAT_INFO, STATE_LABELS, seatLabel, type AnySeatId, type SeatId, type SeatOut, type SeatUsage, type TableInfo, type TaskInfo, type UsageWindow } from "../../shared/types.js";
+import { SEAT_INFO, STATE_LABELS, seatLabel, type AnySeatId, type PlanInfo, type SeatId, type SeatOut, type SeatUsage, type TableInfo, type TaskInfo, type UsageWindow } from "../../shared/types.js";
 import { DIFFICULTIES, TASK_KINDS } from "../../shared/models.js";
 import { assignableSeats, seatProblem, type SeatView } from "../../shared/usable.js";
 import type { EarlierAsk, UserNote } from "../runs/notes.js";
@@ -15,6 +15,8 @@ export type ChairContext = {
   table: TableInfo;
   /** Open tasks at the table (not Done), so the Chair doesn't plan them twice. */
   tasks: TaskInfo[];
+  /** The other plans being made or waiting for the user; missing = none. */
+  plans?: PlanInfo[];
   notes: NoteLine[];
   /** Runs started today per seat (A10). */
   runsToday: Record<SeatId, number>;
@@ -115,9 +117,25 @@ function tasksSection(ctx: ChairContext, skip: readonly number[] = []): string[]
   if (open.length === 0) lines.push("- None.");
   // Named so that they aren't planned twice; the newest when there are very many.
   if (open.length > MAX_OPEN) lines.push(`- ${open.length - MAX_OPEN} older ones that aren't listed here.`);
+  const filled = new Map((ctx.plans ?? []).flatMap((p) => (p.kind === "fill" ? (p.draft?.tasks ?? []).map((t) => [t.id, t.title] as const) : [])));
   for (const t of open.slice(-MAX_OPEN)) {
     const who = t.seat ? SEAT_INFO[t.seat].name : "no seat yet";
-    lines.push(`- #${t.id} [${STATE_LABELS[t.state]}, ${who}] ${clip(t.title, 160)}`);
+    const next = filled.get(t.id);
+    lines.push(`- #${t.id} [${STATE_LABELS[t.state]}, ${who}] ${clip(t.title, 160)}${next ? `. The new details wait for approval: ${clip(next, 160)}` : ""}`);
+  }
+  return [...lines, ...plansSection(ctx)];
+}
+
+const MAX_WAITING = 20;
+
+/** Plans the user asked for and hasn't approved yet: no tasks so far, but no news either. */
+function plansSection(ctx: ChairContext): string[] {
+  const goals = (ctx.plans ?? []).filter((p) => p.kind === "goal").slice(-MAX_WAITING);
+  if (goals.length === 0) return [];
+  const lines = ["", "# Plans that wait for the user's approval", "These tasks are planned already, so don't plan them again. The user may mean one of them (\"it\"): then plan only what is new, and say in the details what it builds on."];
+  for (const p of goals) {
+    lines.push(`- "${clip(p.goal.replace(/\s+/g, " "), 300)}":${p.draft ? "" : " being planned right now"}`);
+    if (p.kind === "goal") for (const t of p.draft?.tasks ?? []) lines.push(`  - ${clip(t.title, 160)} (${SEAT_INFO[t.seat].name})`);
   }
   return lines;
 }

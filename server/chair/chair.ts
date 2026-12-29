@@ -17,7 +17,7 @@ import {
   type TableInfo,
   type TaskInfo,
 } from "../../shared/types.js";
-import { addMessage, createPlan, getPlan, movePlan, planningPlans, tasksInOpenFills } from "../db/plans.js";
+import { addMessage, createPlan, getPlan, movePlan, planningPlans, plansFor, tasksInOpenFills } from "../db/plans.js";
 import { latestNotes } from "../db/runs.js";
 import { getTable } from "../db/tables.js";
 import { cleanTitle, createTask, getTask, listTasks } from "../db/tasks.js";
@@ -124,7 +124,7 @@ export class Chair {
     this.work(
       plan,
       table,
-      (retry) => fillPrompt(this.context(table), waiting, retry),
+      (retry) => fillPrompt(this.context(table, plan.id), waiting, retry),
       (answer) => readFillAnswer(answer, [...new Set([...this.assignable(table), ...picked])], ids),
       (value) => this.routeFill(table, value),
     );
@@ -239,7 +239,7 @@ export class Chair {
     this.work(
       plan,
       table,
-      (retry) => planPrompt(this.context(table), goal, retry),
+      (retry) => planPrompt(this.context(table, plan.id), goal, retry),
       (answer) => readPlanAnswer(answer, this.assignable(table)),
       (value) => this.routeGoal(table, value),
     );
@@ -314,11 +314,12 @@ export class Chair {
     return routeContext(this.db, table, { seats: this.assignable(table), usage: this.opts.usage?.snapshot().seats ?? null });
   }
 
-  private context(table: TableInfo): ChairContext {
+  private context(table: TableInfo, planId: number): ChairContext {
     const usage = this.opts.usage?.snapshot();
     return {
       table,
       tasks: listTasks(this.db, table.id),
+      plans: plansFor(this.db, table.id, []).filter((p) => p.id !== planId),
       notes: latestNotes(this.db, table.id),
       runsToday: usage?.runsToday ?? runsToday(this.db),
       usage: usage?.seats ?? null,
