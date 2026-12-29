@@ -372,10 +372,13 @@ export class IssueSync {
         strangers++;
         continue;
       }
-      if (labelNames(item.labels).some((n) => n.toLowerCase() === TAKEN_LABEL) || this.knownElsewhere(table.id, url)) continue;
+      const marked = labelNames(item.labels).some((n) => n.toLowerCase() === TAKEN_LABEL);
+      if ((marked && !this.marking().includes(url)) || this.knownElsewhere(table.id, url)) continue;
       try {
-        await this.ghBody(table, "POST", `repos/${table.githubRepo}/issues/${number}/labels`, { labels: [TAKEN_LABEL] });
+        this.setMarking(url, true);
+        if (!marked) await this.ghBody(table, "POST", `repos/${table.githubRepo}/issues/${number}/labels`, { labels: [TAKEN_LABEL] });
       } catch (err) {
+        if (err instanceof GhError && err.onlyThisOne) this.setMarking(url, false);
         skipped(`Issue #${number} couldn't be marked as taken`, err);
         continue;
       }
@@ -388,6 +391,7 @@ export class IssueSync {
         // With a seat label it starts by itself, like an "@seat" quick task.
         if (enabled) updateTask(this.db, task.id, { queued: true });
         this.link(table.id, task.id, number, url, { imported: true, seat });
+        this.setMarking(url, false);
       })();
       changed = true;
     }
@@ -396,6 +400,17 @@ export class IssueSync {
       this.bus.publish({ type: "table", tableId: table.id });
     }
     return changed;
+  }
+
+  /** Issues this Roundtable began to mark as taken: when GitHub's answer never comes, the mark is still its own. */
+  private marking(): string[] {
+    const row = this.db.prepare("SELECT value FROM settings WHERE key = 'issues.marking'").get() as { value: string } | undefined;
+    return row ? (JSON.parse(row.value) as string[]) : [];
+  }
+
+  private setMarking(url: string, on: boolean): void {
+    const urls = [...this.marking().filter((u) => u !== url), ...(on ? [url] : [])];
+    this.db.prepare("INSERT INTO settings (key, value) VALUES ('issues.marking', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value").run(JSON.stringify(urls));
   }
 
   /** Another table here (a second copy of the same project) has this issue already. */

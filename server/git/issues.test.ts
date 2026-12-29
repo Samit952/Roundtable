@@ -314,6 +314,26 @@ describe("an issue two Roundtables can see", () => {
   });
 });
 
+describe("an issue GitHub marked although its answer never came", () => {
+  const labeled = { number: 9, html_url: "https://github.com/o/r/issues/9", title: "From my phone", body: "", labels: [{ name: "roundtable" }], author_association: "OWNER" };
+
+  it("still becomes a task, also after a restart, and one that another Roundtable marked doesn't", async () => {
+    openIssues = [labeled];
+    refuse = [[/issues\/9\/labels/, "Post https://api.github.com: read: connection timed out"]];
+    await sync.sync(tableId);
+    expect(getTable(db, tableId)?.issuesError).toContain("timed out");
+    expect(listTasks(db, tableId)).toEqual([]);
+
+    const taken = { ...labeled, labels: [{ name: "roundtable" }, { name: "roundtable:taken" }] };
+    openIssues = [taken, { ...taken, number: 10, html_url: "https://github.com/o/r/issues/10", title: "Theirs" }];
+    refuse = [];
+    const again = new IssueSync(db, bus, { gh: fakeGh, dataDir: dir, intervalMs: 0, log: () => undefined });
+    await again.sync(tableId);
+    await again.sync(tableId);
+    expect(listTasks(db, tableId).map((t) => t.title)).toEqual(["From my phone"]);
+  });
+});
+
 describe("an issue that is there already", () => {
   const made = () => calls.filter((c) => c.args.includes("POST") && c.args.includes("repos/o/r/issues"));
 
