@@ -388,17 +388,31 @@ describe("auto-merge merges only the commit that was checked", () => {
     expect(said[0]).toMatch(/weren't checked here/);
   });
 
-  it("leaves one from before Roundtable looked for secrets to you when it holds one", async () => {
+  it("leaves one that holds a secret to you, until it is out of the files", async () => {
     const w = await world({ seat: OWN_FILE, table: { autoMerge: true, checkCommand: "node -v" } });
     const id = w.add("One");
     await w.work(id);
     w.gh.push(w.get(id).branch ?? "", { ".env": "A=1\n" });
     git(w.folder(id), "pull", "-q", "origin", w.get(id).branch ?? "");
+    // As an older version left it: pushed with no look for secrets, the check with no commit.
     w.db.prepare("UPDATE checks SET commit_sha = NULL").run();
-    for (let i = 0; i < 3; i++) await w.look([id]);
-    expect(w.get(id).state).toBe("review");
-    expect(w.mainFiles()).not.toContain(".env");
+    const held = async () => {
+      for (let i = 0; i < 3; i++) await w.look([id]);
+      expect(w.get(id).state).toBe("review");
+      expect(w.mainFiles()).not.toContain(".env");
+    };
+    await held();
     expect(w.log(id)).toMatch(/Auto-merge is on, but this pull request holds what looks like a secret \(\.env: a file that usually holds secrets\)/);
+    // Another round doesn't settle it as long as the file is there.
+    await w.checks.feedback(id, "Something else.");
+    await w.settle(id);
+    await held();
+    rmSync(path.join(w.folder(id), ".env"));
+    await w.checks.feedback(id, "Take it out.");
+    await w.settle(id);
+    for (let i = 0; i < 3; i++) await w.look([id]);
+    expect(w.get(id).state).toBe("done");
+    expect(w.mainFiles()).not.toContain(".env");
   });
 
   it("a task that passed before commits were saved is rechecked, then merged", async () => {

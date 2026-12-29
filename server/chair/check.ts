@@ -16,7 +16,7 @@ import { getTask, listTasks, wouldCycle } from "../db/tasks.js";
 import { saverFor, savingProblem, type Saver } from "../db/saver.js";
 import type { EventBus } from "../events.js";
 import { abortMerge, commitsNotIn, containsCommit, fetchBase, fetchPrHead, filesOnBase, onlyBaseMerges, resetTracked, sameFiles } from "../git/base.js";
-import { holdFeedback, holdLine, secretsOnTopOf } from "../git/before-push.js";
+import { PUSHED_ANYWAY, holdFeedback, holdLine, secretsInMerge } from "../git/before-push.js";
 import { baseRef, branchDiff, ciState, mergeBaseIntoBranch, mergePr, openMerge, parsePrUrl, prDetails, publishBranch, realGh, removeWorktree, type GhRunner, type PrDetails } from "../git/github.js";
 import { githubText } from "../git/github-text.js";
 import { fileList, keepLeftOut, leftOutFiles } from "../git/left-out.js";
@@ -734,9 +734,9 @@ export class CheckLoop {
       const known = latest.commitSha !== null || (folder !== null && (await headSha(folder)) === head);
       if (!known) return void leave("Auto-merge is on, but Roundtable can't tell whether the commit on GitHub is the one that was checked. It waits for you to merge.");
 
-      if (latest.commitSha === null && folder) {
-        // Such a pull request was also pushed before there was a look for secrets.
-        const secrets = await secretsOnTopOf(folder, head, base.sha);
+      // The look before a push is newer than some pull requests. What you chose to push may be merged too.
+      if (!this.pushedAnyway(task.id)) {
+        const secrets = await secretsInMerge(folder ?? table.path, head, base.sha);
         if (secrets === null) return say("Auto-merge: Roundtable couldn't look through this pull request for secrets. It tries again.");
         if (secrets.length > 0) return void leave(`Auto-merge is on, but this pull request holds what looks like a secret (${secrets.slice(0, 5).map(holdLine).join("; ")}). It waits for you: send feedback to have it taken out, or merge it yourself.`);
       }
@@ -782,6 +782,11 @@ export class CheckLoop {
       else this.endTurn(table.id, task.id);
     });
     return merged;
+  }
+
+  /** Did you press "Push it anyway" for this task? */
+  private pushedAnyway(taskId: number): boolean {
+    return this.db.prepare("SELECT 1 FROM run_events e JOIN runs r ON r.id = e.run_id WHERE r.task_id = ? AND e.kind = 'status' AND instr(e.data, ?) > 0 LIMIT 1").get(taskId, PUSHED_ANYWAY) !== undefined;
   }
 
   private endTurn(tableId: number, taskId: number): void {

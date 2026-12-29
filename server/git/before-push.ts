@@ -203,12 +203,22 @@ async function lookThrough(out: Outgoing): Promise<Finding[] | null> {
   return all.some((f) => f === null) ? null : all.flatMap((f) => f ?? []);
 }
 
-/** The secrets in everything `tip` has on top of `base`, pushed or not. Null when it couldn't look. */
-export async function secretsOnTopOf(worktree: string, tip: string, base: string): Promise<Finding[] | null> {
-  const out: Outgoing = { worktree, tip, base, range: [tip, "--not", base, "--"] };
-  const [files, keys] = await Promise.all([secretFiles(out), keysInCode(out)]);
-  return files && keys && [...files, ...keys];
+/**
+ * The secrets a merge of `tip` would bring into `base`: only the files as they are now,
+ * since a squash leaves the earlier commits behind. Null when it couldn't look.
+ */
+export async function secretsInMerge(worktree: string, tip: string, base: string): Promise<Finding[] | null> {
+  const range = `${base}...${tip}`;
+  const names = await git(["diff", "--name-only", "-z", "--no-renames", "--diff-filter=d", range, "--"], { cwd: worktree, timeoutMs: LOOK_TIMEOUT, maxOutput: 64_000_000 });
+  if (names.code !== 0) return null;
+  const files = names.stdout.split("\0").filter((f) => f && isSecretFile(f));
+  const reader = new KeyReader();
+  const read = await eachLine(worktree, [...PLAIN_PATCH, "diff", "-U0", "--no-color", "--no-ext-diff", "--no-textconv", "--no-renames", "--submodule=short", range, "--"], (l) => reader.push(l));
+  return read ? [...files.slice(0, MAX_FINDINGS).map((file) => ({ kind: "secret" as const, file, line: null, what: "a file that usually holds secrets", id: `file:${file}` })), ...reader.found] : null;
 }
+
+/** How the log says that you chose to push what was found. */
+export const PUSHED_ANYWAY = "You chose to push these anyway:";
 
 /** The same findings give the same key, so your "push it anyway" covers exactly what you were shown. */
 function holdKey(found: Finding[]): string {
@@ -315,7 +325,7 @@ export async function beforePush(o: { worktree: string; branch: string; base: st
       reason: `Nothing was pushed. ${HOLD_REASON[holdKind(items)]}: ${items.slice(0, 10).map((i) => `${holdLine(i)}.`).join(" ")}${more}`,
     };
   }
-  const messages = now.length > 0 ? [`You chose to push these anyway: ${now.slice(0, 10).map(holdLine).join("; ")}.`] : [];
+  const messages = now.length > 0 ? [`${PUSHED_ANYWAY} ${now.slice(0, 10).map(holdLine).join("; ")}.`] : [];
   const left = new Set(now.map((f) => f.id));
   if (one && all.some((f) => !left.has(f.id))) {
     // Same files, so the worktree and its index stay as they are.
