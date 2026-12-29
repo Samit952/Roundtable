@@ -41,7 +41,7 @@ function Card({ tone, title, children, icon }: { tone: Tone; title: ReactNode; c
     >
       <div className="flex items-start gap-2.5">
         {icon && <span className="mt-0.5 shrink-0">{icon}</span>}
-        <div className="flex-1">
+        <div className="min-w-0 flex-1">
           <h3 className="text-base font-semibold text-ink">{title}</h3>
           {children}
         </div>
@@ -80,7 +80,7 @@ function FeedbackForm({ table, task: t, label, placeholder, send, sendIcon, busy
         <label htmlFor={`fb-${t.id}`} className="visually-hidden">
           {label}
         </label>
-        <textarea id={`fb-${t.id}`} autoFocus={focus} rows={2} value={draft.text} onChange={(e) => draft.set(e.target.value)} onKeyDown={submitOnEnter} placeholder={placeholder} title="Enter sends it, Shift+Enter starts a new line" className={cx(fieldClass, "sm:flex-1")} />
+        <textarea id={`fb-${t.id}`} autoFocus={focus} rows={2} value={draft.text} onChange={(e) => draft.set(e.target.value)} onKeyDown={submitOnEnter} placeholder={placeholder} title="Enter sends it, Shift+Enter starts a new line" className={cx(fieldClass, "min-w-0 sm:flex-1")} />
         <Button type="submit" disabled={off} aria-busy={draft.sending ? "true" : undefined} icon={sendIcon}>
           {draft.sending ? "Sending" : send}
         </Button>
@@ -196,7 +196,7 @@ function ApprovalCard({ table, task: t }: { table: TableInfo; task: TaskInfo }) 
           {last.command && (
             <div className="flex items-start gap-2">
               <span className={cx("mt-1.5 size-1.5 shrink-0 rounded-full", last.commandPassed ? "bg-good" : "bg-danger")} aria-hidden="true" />
-              <span className="text-ink-2">
+              <span className="min-w-0 text-ink-2">
                 <span className="font-medium text-ink">Check command:</span> <code className="font-mono text-xs">{last.command}</code> {last.commandPassed ? "passed" : "failed"}
               </span>
             </div>
@@ -526,7 +526,7 @@ function LimitCard({ table, task: t }: { table: TableInfo; task: TaskInfo }) {
                   className="flex w-full items-center gap-3 rounded-md border border-line bg-raised px-3 py-2.5 text-left transition-colors hover:border-line-strong disabled:opacity-60"
                 >
                   <SeatDot seat={o.s.seat} size={10} />
-                  <span className="flex-1">
+                  <span className="min-w-0 flex-1">
                     <span className="block text-sm font-medium text-ink">
                       {SEAT_INFO[o.s.seat].name}
                       {i === 0 && <span className="ml-2 text-xs font-normal text-ink-3">Suggested</span>}

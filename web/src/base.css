@@ -1,7 +1,7 @@
 *, *::before, *::after { box-sizing: border-box; }
 html, body { overflow-x: clip; }
 html, body, #root { height: 100%; }
-body { margin: 0; background: var(--bg); color: var(--ink); font-family: var(--font-ui); font-size: 15px; line-height: 22px; -webkit-font-smoothing: antialiased; font-feature-settings: "cv11", "ss01"; caret-color: var(--ink); }
+body { margin: 0; background: var(--bg); color: var(--ink); font-family: var(--font-ui); font-size: 15px; line-height: 22px; -webkit-font-smoothing: antialiased; font-feature-settings: "cv11", "ss01"; caret-color: var(--ink); overflow-wrap: break-word; }
 ::selection { background: color-mix(in oklab, var(--ring) 35%, transparent); }
 :focus-visible { outline: 2px solid var(--ring); outline-offset: 2px; }
 a { color: inherit; text-decoration-thickness: 1px; text-underline-offset: 0.16em; }

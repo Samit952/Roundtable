@@ -97,7 +97,7 @@ export function DrawerShell({
         className="anim-slide-in fixed inset-y-0 right-0 z-50 flex w-full max-w-[460px] flex-col border-l border-line bg-surface shadow-[var(--shadow)] outline-none"
       >
         <div className="flex items-start gap-3 border-b border-line p-4">
-          <div className="flex-1">{head}</div>
+          <div className="min-w-0 flex-1">{head}</div>
           <IconButton label="Close details" onClick={onClose}>
             <X size={18} />
           </IconButton>
@@ -327,7 +327,7 @@ export function Overview({
                   )}
                   aria-hidden="true"
                 />
-                {a}
+                <span className="min-w-0">{a}</span>
               </li>
             ))}
           </ul>
@@ -340,7 +340,7 @@ export function Overview({
       {(waitsFor.length > 0 || neededBy.length > 0) && (
         <div>
           <h3 className="mb-1.5 font-semibold">Order</h3>
-          <dl className="grid grid-cols-[auto_1fr] gap-x-4 gap-y-1.5">
+          <dl className="grid grid-cols-[auto_minmax(0,1fr)] gap-x-4 gap-y-1.5">
             {waitsFor.length > 0 && (
               <>
                 <dt className="text-ink-3">Waits for</dt>
@@ -360,7 +360,7 @@ export function Overview({
           </dl>
         </div>
       )}
-      <dl className="grid grid-cols-[auto_1fr] gap-x-4 gap-y-2 text-ink-2">
+      <dl className="grid grid-cols-[auto_minmax(0,1fr)] gap-x-4 gap-y-2 text-ink-2">
         {t.whyThisSeat && (
           <>
             <dt className="text-ink-3">Why this seat</dt>
@@ -371,7 +371,7 @@ export function Overview({
         <dd>{checker}</dd>
       </dl>
       <Routing table={table} task={t} />
-      <dl className="grid grid-cols-[auto_1fr] gap-x-4 gap-y-2 text-ink-2">
+      <dl className="grid grid-cols-[auto_minmax(0,1fr)] gap-x-4 gap-y-2 text-ink-2">
         <dt className="text-ink-3">Rounds</dt>
         <dd className="tabular">{round ?? `0 of ${table.maxRounds}`}</dd>
         {t.branch && (

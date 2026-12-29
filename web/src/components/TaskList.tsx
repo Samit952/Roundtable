@@ -201,7 +201,7 @@ function TaskCard({ task: t, tasks, held, mine, maxRounds, selected, onSelect }:
       {selected && <span aria-hidden="true" className="absolute top-2.5 bottom-2.5 left-0 w-[3px] rounded-full" style={{ background: t.seat ? `var(--seat-${t.seat})` : "var(--ink-3)" }} />}
       <div className="flex items-start gap-2">
         <span className="tabular mt-px min-w-3.5 text-xs text-ink-3">{pending ? "…" : t.id}</span>
-        <span className="line-clamp-2 flex-1 text-sm font-medium text-ink">{t.title}</span>
+        <span className="line-clamp-2 min-w-0 flex-1 text-sm font-medium text-ink">{t.title}</span>
       </div>
       <div className="mt-2 flex flex-wrap items-center gap-x-2 gap-y-1 pl-[22px]">
         <SeatBadge seat={t.seat} chairPicks={t.chairFills} />

@@ -241,7 +241,7 @@ function ChatBarReady({ table, inputRef }: { table: TableInfo; inputRef: RefObje
             if (e.key === "Escape") e.currentTarget.blur();
           }}
           placeholder="Ask the Chair, or @claude @agy …"
-          className="max-h-36 flex-1 resize-none bg-transparent py-2 text-base text-ink outline-none placeholder:text-ink-3 focus-visible:outline-none"
+          className="max-h-36 min-w-0 flex-1 resize-none bg-transparent py-2 text-base text-ink outline-none placeholder:text-ink-3 focus-visible:outline-none"
         />
         <span className="mb-2.5 hidden sm:inline">
           <Kbd>/</Kbd>

@@ -115,17 +115,17 @@ function TaskHeader({ table, task: t, onOverview, onDetails }: { table: TableInf
   const round = !["todo", "done"].includes(t.state) ? roundText(t.round, table.maxRounds) : null;
   return (
     <header className="flex flex-wrap items-start gap-x-4 gap-y-2">
-      <div className="flex-1 basis-72">
+      <div className="min-w-0 flex-1 basis-72">
         <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-ink-3">
           <span className="tabular">Task {t.id}</span>
           <StateBadge state={t.state} />
           {round && <span className="tabular">{round.replace(/^r/, "R")}</span>}
-          {t.branch && <span className="hidden font-mono sm:inline">{t.branch}</span>}
+          {t.branch && <span className="hidden min-w-0 font-mono sm:inline">{t.branch}</span>}
         </div>
         <h1 className="mt-1 text-xl font-semibold tracking-[-0.015em] text-ink">{t.title}</h1>
         <div className="mt-1.5 flex flex-wrap items-center gap-2">
           <SeatBadge seat={t.seat} chairPicks={t.chairFills} />
-          {t.whyThisSeat && <span className="text-xs text-ink-3">{t.whyThisSeat}</span>}
+          {t.whyThisSeat && <span className="min-w-0 text-xs text-ink-3">{t.whyThisSeat}</span>}
         </div>
       </div>
       <div className="flex flex-wrap items-center gap-2">

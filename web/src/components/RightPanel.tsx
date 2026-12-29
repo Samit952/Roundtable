@@ -77,7 +77,7 @@ function Alerts() {
             )}
           >
             <AlertTriangle size={15} className={cx("mt-0.5 shrink-0", danger ? "text-danger" : "text-attention")} aria-hidden="true" />
-            <div className="flex-1 text-sm">
+            <div className="min-w-0 flex-1 text-sm">
               <p className="font-medium text-ink">{a.text}</p>
               <p className="text-xs text-ink-3">
                 <Ago iso={a.createdAt} />
@@ -231,7 +231,7 @@ export function SeatCard({
           {s.seat === "codex" && chairToday > 0 && <p className="text-xs text-ink-3">Codex doesn't say how much its Chair calls use, so it can run out sooner than it looks.</p>}
           <LimitRow seat={s.seat} out={out} />
           {busy && (
-            <button type="button" className="block text-left text-xs text-ink-2 hover:text-ink hover:underline" onClick={() => onSelect(busy.id)}>
+            <button type="button" className="block max-w-full text-left text-xs text-ink-2 hover:text-ink hover:underline" onClick={() => onSelect(busy.id)}>
               Busy with <span className="tabular">#{busy.id}</span> {busy.title}
             </button>
           )}
