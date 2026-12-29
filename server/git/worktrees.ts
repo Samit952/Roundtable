@@ -7,6 +7,7 @@ import path from "node:path";
 import { isLocalEnvFile, redactSecrets } from "../secrets.js";
 import { abortMerge, baseRef, refName } from "./base.js";
 import { mergeHead, unsettled, unsettledText } from "./conflict-files.js";
+import { bringBackBranch, isMergedBranch } from "./done-branches.js";
 import { commitText } from "./github-text.js";
 import { dropEmptyLinks, untrackedFiles, untrackedRepos } from "./nested.js";
 import { mergeOwnBranch, wasPushed } from "./remote-branch.js";
@@ -99,18 +100,29 @@ export async function forgetWorktree(repo: string, dir: string, branch: string |
 /**
  * Deletes a worktree of Roundtable's. Not with `git worktree remove`: git for Windows goes
  * into junctions, which npm and pnpm make for linked packages, and would delete what is
- * behind them. Returns why it couldn't, or null.
+ * behind them. The folder is renamed first: Windows refuses that while a program uses something
+ * in it, and then it stays whole for the next try. Returns why it couldn't, or null.
  */
 export async function deleteWorktree(repo: string, dir: string): Promise<string | null> {
   const own = await git(["rev-parse", "--absolute-git-dir"], { cwd: dir });
   if (own.code === 0 && existsSync(path.join(own.stdout.trim(), "locked"))) return "it is locked (git worktree lock)";
+  const gone = `${dir}-gone-${Date.now()}`;
   try {
-    await rm(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
+    if (existsSync(dir)) renameSync(dir, gone);
   } catch (err) {
-    return err instanceof Error ? err.message : String(err);
+    return `a program still uses it (${err instanceof Error ? err.message : String(err)})`;
   }
   await forgetWorktree(repo, dir);
+  await rm(gone, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 }).catch(() => undefined);
   return null;
+}
+
+/** Deletes what deleteWorktree couldn't finish: a virus scanner may have held a file. */
+export async function clearGoneFolders(dataDir: string, tableId: number): Promise<void> {
+  const root = path.join(dataDir, "worktrees", String(tableId));
+  for (const name of existsSync(root) ? readdirSync(root) : []) {
+    if (/^(task-\d+(-\d+)?|base)-gone-\d+$/.test(name)) await rm(path.join(root, name), { recursive: true, force: true, maxRetries: 2, retryDelay: 200 }).catch(() => undefined);
+  }
 }
 
 /** Removes locks that a stopped git left in the task's own copy. Only for when nothing of the task is running. Returns their names. */
@@ -216,12 +228,13 @@ export async function prepareWorktree(o: PrepareOptions): Promise<PreparedWorktr
   if (same) throw new GitError(`This project keeps ${same} in git, and Roundtable needs that folder for its own task files. Take it out of git (git rm -r --cached ${same}), commit and push that, then start again.`);
 
   let branch = o.existing?.branch ?? branchName(o.taskId, o.title);
+  if (o.existing?.branch) await bringBackBranch(repo, branch);
   let dir = o.existing?.path ?? worktreeDir(o.dataDir, o.tableId, o.taskId);
 
   // Only a folder and branch this task had before are its own. Others with the same name
   // (an older task's, or another database's) stay as they are, and this task gets new ones.
   if (!o.existing?.branch) {
-    const taken = async (name: string) => (await refExists(repo, `refs/heads/${name}`)) || (await refExists(repo, `refs/remotes/origin/${name}`));
+    const taken = async (name: string) => (await refExists(repo, `refs/heads/${name}`)) || (await refExists(repo, `refs/remotes/origin/${name}`)) || (await isMergedBranch(repo, name));
     const first = branch;
     for (let n = 2; await taken(branch); n++) branch = `${first}-${n}`;
   }

@@ -17,8 +17,8 @@ async function holdsWork(db: Database, tableId: number, root: string): Promise<"
   const tasks = db.prepare("SELECT branch, state FROM tasks WHERE table_id = ? AND branch IS NOT NULL").all(tableId) as { branch: string; state: string }[];
   const start = db.prepare("SELECT r.base_sha AS sha FROM runs r JOIN tasks t ON t.id = r.task_id WHERE t.table_id = ? AND r.base_sha IS NOT NULL ORDER BY r.id DESC LIMIT 1").get(tableId) as { sha: string } | undefined;
   if (start && (await git(["cat-file", "-e", `${start.sha}^{commit}`], { cwd: root })).code !== 0) return "no";
-  const refs = await git(["for-each-ref", "--format=%(refname:short)", "refs/heads/rt/"], { cwd: root });
-  const here = new Set(refs.stdout.split(/\r?\n/).filter(Boolean));
+  const refs = await git(["for-each-ref", "--format=%(refname:short)", "refs/heads/rt/", "refs/roundtable/done/"], { cwd: root });
+  const here = new Set(refs.stdout.split(/\r?\n/).filter(Boolean).map((r) => r.replace(/^(?:refs\/)?roundtable\/done\//, "")));
   if (tasks.some((t) => here.has(t.branch))) return "yes";
   return tasks.some((t) => t.state !== "done") ? "no" : "unknown";
 }

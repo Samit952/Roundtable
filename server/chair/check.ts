@@ -23,10 +23,11 @@ import { branchDiff, ciState, mergeBaseIntoBranch, mergePr, openMerge, parsePrUr
 import { githubText } from "../git/github-text.js";
 import { commitHandEdits, handEdits } from "../git/hand-edits.js";
 import { fileList, keepLeftOut, leftOutFiles } from "../git/left-out.js";
+import { clearMerged, noteMerged } from "../git/done-branches.js";
 import { nestedFeedback, nestedRepos } from "../git/nested.js";
 import { mergeOwnBranch, wasPushed } from "../git/remote-branch.js";
 import { git } from "../git/repo.js";
-import { headSha, prepareWorktree, uncommittedFiles } from "../git/worktrees.js";
+import { clearGoneFolders, headSha, prepareWorktree, uncommittedFiles } from "../git/worktrees.js";
 import { refreshGithubRepo } from "../git/address.js";
 import { RunError, checkStart, type RunManager, type StartOptions } from "../runs/manager.js";
 import { LimitWait } from "../usage/limits.js";
@@ -112,6 +113,8 @@ const doneUnmerged = (t: TaskInfo) => t.state === "done" && t.prState !== "merge
 
 /** Outside Review a pull request rarely changes, so the timer looks at those only this often. The page getting focus always looks. */
 const OTHERS_MS = 5 * 60_000;
+/** How often folders that couldn't be removed are tried again. */
+const CLEAR_MS = 60 * 60_000;
 
 /** How often Roundtable asks GitHub to merge one commit before it leaves that to you. */
 const MAX_MERGE_TRIES = 5;
@@ -303,6 +306,8 @@ export class CheckLoop {
   private readonly silent = new Map<number, number>();
   /** When the pull request of a task outside Review was last looked at. */
   private readonly lookedAt = new Map<number, number>();
+  /** When each table's finished folders were last cleared. */
+  private readonly clearedAt = new Map<number, number>();
   /** Tasks whose log says that their pull request was merged without their newest work (by task, the PR's link). */
   private readonly mergedSaid: LastSaid;
   /** Why a waiting task isn't started yet, so it is said once. */
@@ -669,6 +674,7 @@ export class CheckLoop {
     this.checkWaiting();
     for (const table of listTables(this.db)) {
       await this.releaseWaiting(table);
+      await this.clearLeftFolders(table).catch((err: unknown) => console.error("Couldn't clear finished folders:", err instanceof Error ? err.message : err));
       const asked: Asked = { heard: false, trouble: null };
       for (const task of listTasks(this.db, table.id)) {
         try {
@@ -877,7 +883,7 @@ export class CheckLoop {
     }
     // Asking git took a moment: the task may have moved on.
     if (!this.unchanged(task)) return false;
-    return this.markMerged(table, task, left.commits);
+    return this.markMerged(table, task, pr.headSha, left.commits);
   }
 
   /** Does the task's branch or folder hold work that its merged pull request doesn't? `commits` says it in words, for commits. */
@@ -891,7 +897,7 @@ export class CheckLoop {
   }
 
   /** → Done after a merge. The page hears about it at once; the worktree is removed after. `left` names newer commits that weren't merged. */
-  private async markMerged(table: TableInfo, task: TaskInfo, left: string | null = null): Promise<boolean> {
+  private async markMerged(table: TableInfo, task: TaskInfo, prHead: string | null, left: string | null = null): Promise<boolean> {
     if (!moveTaskIf(this.db, task.id, task.state, "done")) return false;
     setPrState(this.db, task.id, "merged");
     this.db.prepare("UPDATE tasks SET queued = 0 WHERE id = ?").run(task.id);
@@ -900,32 +906,56 @@ export class CheckLoop {
     this.note(task, "The pull request was merged on GitHub. Done.");
     await this.releaseWaiting(table);
     this.tasksChanged(table.id);
-    const wt = taskWorktree(this.db, task.id).path;
+    const { path: wt, branch } = taskWorktree(this.db, task.id);
     if (left) this.note(task, left);
-    if (wt) {
-      const nested = existsSync(wt) ? await nestedRepos(wt) : [];
-      if (nested === null) {
-        this.note(task, `Kept the task's folder, because git couldn't say whether everything in it is in the pull request: ${wt}`);
-        return true;
-      }
-      if (nested.length > 0) {
-        this.note(task, `Kept the task's folder ${wt}: ${fileList(nested.map((n) => n.path))} ${nested.length === 1 ? "holds" : "hold"} work that isn't in the pull request. Delete it when you don't need it.`);
-        return true;
-      }
-      const leftOut = leftOutFiles(wt);
-      if (leftOut.length > 0) {
-        const kept = path.join(this.opts.dataDir, "kept", String(table.id), `task-${task.id}`);
-        if (!keepLeftOut(wt, leftOut, kept)) {
-          this.note(task, `Kept the task's folder ${wt}: it holds files that .gitignore skips, so they aren't in the pull request. Delete it when you don't need them.`);
-          return true;
-        }
-        this.note(task, `The pull request doesn't have ${fileList(leftOut)}, because .gitignore skips ${leftOut.length === 1 ? "it" : "them"}. Kept a copy in ${kept}.`);
-      }
-      const r = await removeWorktree(table.path, wt, this.opts.dataDir);
-      this.note(task, r.message);
-      if (r.removed) this.db.prepare("UPDATE tasks SET worktree_path = NULL WHERE id = ?").run(task.id);
-    }
+    else if (branch && prHead) await noteMerged(table.path, branch, prHead);
+    if (wt) await this.removeFolder(table, task, wt, (text) => this.note(task, text));
+    await clearMerged(table.path);
     return true;
+  }
+
+  /** Removes a merged task's folder, unless it holds work that is nowhere else. `say` hears why it stays, or that it is gone. */
+  private async removeFolder(table: TableInfo, task: TaskInfo, wt: string, say: (text: string) => void): Promise<boolean> {
+    const nested = existsSync(wt) ? await nestedRepos(wt) : [];
+    if (nested === null) {
+      say(`Kept the task's folder, because git couldn't say whether everything in it is in the pull request: ${wt}`);
+      return false;
+    }
+    if (nested.length > 0) {
+      say(`Kept the task's folder ${wt}: ${fileList(nested.map((n) => n.path))} ${nested.length === 1 ? "holds" : "hold"} work that isn't in the pull request. Delete it when you don't need it.`);
+      return false;
+    }
+    const leftOut = leftOutFiles(wt);
+    if (leftOut.length > 0) {
+      const kept = path.join(this.opts.dataDir, "kept", String(table.id), `task-${task.id}`);
+      if (!keepLeftOut(wt, leftOut, kept)) {
+        say(`Kept the task's folder ${wt}: it holds files that .gitignore skips, so they aren't in the pull request. Delete it when you don't need them.`);
+        return false;
+      }
+      say(`The pull request doesn't have ${fileList(leftOut)}, because .gitignore skips ${leftOut.length === 1 ? "it" : "them"}. Kept a copy in ${kept}.`);
+      }
+    const r = await removeWorktree(table.path, wt, this.opts.dataDir);
+    say(r.message);
+    if (r.removed) this.db.prepare("UPDATE tasks SET worktree_path = NULL WHERE id = ?").run(task.id);
+    return r.removed;
+  }
+
+  /** Folders of merged tasks that couldn't be removed at once, because a program had a file open: again at each start, and every hour. */
+  private async clearLeftFolders(table: TableInfo): Promise<void> {
+    if (Date.now() - (this.clearedAt.get(table.id) ?? 0) < CLEAR_MS || !existsSync(table.path)) return;
+    this.clearedAt.set(table.id, Date.now());
+    const left = this.db.prepare("SELECT id FROM tasks WHERE table_id = ? AND state = 'done' AND pr_state = 'merged' AND worktree_path IS NOT NULL").pluck().all(table.id) as number[];
+    for (const id of left) {
+      const task = getTask(this.db, id);
+      const wt = taskWorktree(this.db, id).path;
+      if (!task || !wt || task.state !== "done" || this.isBusy(id)) continue;
+      // Why it stays was said once already.
+      await this.hold(task, async () => {
+        if (await this.removeFolder(table, task, wt, () => undefined)) this.note(task, "Removed the task's folder, which couldn't be removed before.");
+      });
+    }
+    await clearMerged(table.path);
+    await clearGoneFolders(this.opts.dataDir, table.id);
   }
 
   /**
@@ -1089,7 +1119,7 @@ export class CheckLoop {
           : `Auto-merge failed. ${result.message}`,
       );
       if (result.merged) {
-        merged = await this.markMerged(table, task);
+        merged = await this.markMerged(table, task, head);
         return;
       }
       this.endTurn(table.id, task.id);
@@ -1855,7 +1885,7 @@ export class CheckLoop {
     const own = pr.headSha ? await commitsNotIn(worktree, "HEAD", pr.headSha, pr.baseRef ?? table.baseBranch) : null;
     if (own === 0) {
       this.note(task, `Pull request ${prName(task)} was merged on GitHub meanwhile, and this round added nothing to it.`);
-      await this.markMerged(table, task);
+      await this.markMerged(table, task, pr.headSha);
       return null;
     }
     this.note(task, `Pull request ${prName(task)} was merged on GitHub meanwhile. The newer work goes into a new pull request, on top of the latest ${table.baseBranch}.`);
