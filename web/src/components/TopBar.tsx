@@ -70,7 +70,7 @@ export function TopBar({ table, tables, tasks, live, onSettings, onHelp }: Props
       )}
       <span aria-hidden="true" className="hidden h-5 w-px bg-line sm:block" />
 
-      <div ref={menuRef} className="relative">
+      <div ref={menuRef} className="relative min-w-0">
         <button
           type="button"
           id="table-menu"
@@ -78,16 +78,16 @@ export function TopBar({ table, tables, tasks, live, onSettings, onHelp }: Props
           aria-expanded={open}
           disabled={!table}
           onClick={() => setOpen((o) => !o)}
-          className="inline-flex h-9 items-center gap-1.5 rounded-md px-2 text-sm hover:bg-raised"
+          className="inline-flex h-9 max-w-full items-center gap-1.5 rounded-md px-2 text-sm hover:bg-raised"
         >
           <span className="text-ink-3">Table</span>
           <span className="max-w-[14rem] truncate font-medium" title={table?.path}>
             {table ? tableLabel(table, tables ?? []) : "Loading"}
           </span>
-          <ChevronDown size={14} className="text-ink-3" aria-hidden="true" />
+          <ChevronDown size={14} className="shrink-0 text-ink-3" aria-hidden="true" />
         </button>
         {open && table && (
-          <div role="menu" aria-labelledby="table-menu" onKeyDown={onMenuKey} className="anim-fade-up absolute top-11 left-0 z-50 w-64 rounded-md border border-line bg-raised p-1 shadow-[var(--shadow)]">
+          <div role="menu" aria-labelledby="table-menu" onKeyDown={onMenuKey} className="anim-fade-up scroll-quiet absolute top-11 left-0 z-50 max-h-[calc(100dvh-64px)] w-64 overflow-y-auto rounded-md border border-line bg-raised p-1 shadow-[var(--shadow)]">
             {(tables ?? [table]).map((t) => (
               <button
                 key={t.id}
@@ -140,7 +140,7 @@ export function TopBar({ table, tables, tasks, live, onSettings, onHelp }: Props
         </div>
       )}
 
-      <div className="ml-auto flex items-center gap-0.5">
+      <div className="ml-auto flex shrink-0 items-center gap-0.5">
         <span className="mr-2 hidden items-center gap-1.5 text-xs text-ink-2 sm:inline-flex" role="status" title="Connection to the Roundtable server">
           <span className={cx("size-1.5 rounded-full", live === "live" ? "anim-pulse bg-good" : "bg-attention")} aria-hidden="true" />
           {LIVE_TEXT[live]}
