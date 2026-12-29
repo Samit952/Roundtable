@@ -158,7 +158,7 @@ class GitHub {
     }
     const runs = /^repos\/me\/demo\/commits\/([0-9a-f]+)\/check-runs/.exec(ep);
     if (runs) return now(ok({ check_runs: this.ci(runs[1] ?? "") }));
-    if (/\/status$/.test(ep)) return now(ok({ statuses: [] }));
+    if (/\/status\b/.test(ep)) return now(ok({ statuses: [] }));
     return now(bad("Review cannot be requested from pull request author."));
   }
 }

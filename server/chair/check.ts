@@ -776,7 +776,10 @@ export class CheckLoop {
       return leave(`Auto-merge is on, but the pull request has commits that weren't checked here (it is at ${head.slice(0, 7)}, the check was on ${latest.commitSha.slice(0, 7)}). It waits for you: merge it yourself, or send feedback for another round.`);
     }
     const ci = await ciState(this.gh, repo, head, table.path);
-    if (!ci) return false;
+    if (!ci) {
+      say("Auto-merge: GitHub didn't say how its checks went on this commit. Roundtable asks again.");
+      return false;
+    }
     if (ci.state === "pending") {
       say("Auto-merge: waiting for GitHub's checks to finish.");
       return false;

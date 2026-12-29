@@ -3,7 +3,7 @@ import { mkdtempSync, rmSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
-import { publishBranch, summarizeCi, type GhRunner } from "./github.js";
+import { ciState, publishBranch, summarizeCi, type GhRunner } from "./github.js";
 
 describe("GitHub's checks on a commit", () => {
   const run = (name: string, status: string, conclusion: string | null = null) => ({ name, status, conclusion });
@@ -24,6 +24,24 @@ describe("GitHub's checks on a commit", () => {
   it("no checks at all is 'none'", () => {
     expect(summarizeCi({ check_runs: [] }, { statuses: [] }).state).toBe("none");
     expect(summarizeCi(null, null).state).toBe("none");
+  });
+
+  it("only knows how they went when both answers arrived whole", async () => {
+    const said = (v: unknown) => ({ code: 0, stdout: typeof v === "string" ? v : JSON.stringify(v), stderr: "", timedOut: false });
+    const down = { code: 1, stdout: "", stderr: "gh: Server Error (HTTP 502)", timedOut: false };
+    const ask = (runs: (page: number) => ReturnType<typeof said>, status = said({ total_count: 0, statuses: [] })) =>
+      ciState((args) => Promise.resolve(args[1]?.includes("/check-runs") ? runs(Number(/[?&]page=(\d+)/.exec(args[1])?.[1] ?? 1)) : status), "me/demo", "abc1234", ".");
+    const none = said({ total_count: 0, check_runs: [] });
+
+    expect(await ask(() => none)).toEqual({ state: "none", failing: [] });
+    expect(await ask(() => down)).toBeNull();
+    expect(await ask(() => none, down)).toBeNull();
+    expect(await ask(() => said('{"total_count":1,"check_runs":[{"name":"te'))).toBeNull();
+
+    // The one that failed is on the second page.
+    const many = Array.from({ length: 101 }, (_, i) => run(`t${i}`, "completed", i === 100 ? "failure" : "success"));
+    expect(await ask((page) => said({ total_count: 101, check_runs: many.slice((page - 1) * 100, page * 100) }))).toEqual({ state: "failed", failing: ["t100"] });
+    expect(await ask((page) => (page === 1 ? said({ total_count: 101, check_runs: many.slice(0, 100) }) : down))).toBeNull();
   });
 });
 

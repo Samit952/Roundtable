@@ -22,7 +22,7 @@ export function realGh(): GhRunner {
   return (args, cwd) => {
     const gh = which("gh");
     if (!gh) return Promise.resolve({ code: null, stdout: "", stderr: "", timedOut: false, error: "gh isn't installed" });
-    return runProgram(gh, args, { cwd, timeoutMs: 60_000, env: { ...process.env, GH_PROMPT_DISABLED: "1", GH_NO_UPDATE_NOTIFIER: "1" } });
+    return runProgram(gh, args, { cwd, timeoutMs: 60_000, maxOutput: 64_000_000, env: { ...process.env, GH_PROMPT_DISABLED: "1", GH_NO_UPDATE_NOTIFIER: "1" } });
   };
 }
 
@@ -390,15 +390,29 @@ export function summarizeCi(checkRuns: unknown, status: unknown): { state: CiSta
   return { state: runs.length + statuses.length > 0 ? "passed" : "none", failing };
 }
 
-/** GitHub's own checks on a commit (Actions, apps, statuses). Null when gh couldn't tell. */
+const CI_PAGES = 20;
+
+/** Every item of a paged GitHub list, or null when a page is missing, can't be read, or the total says there are more. */
+async function wholeList(gh: NonNullable<GhRunner>, url: string, key: string, cwd: string): Promise<Json[] | null> {
+  const all: Json[] = [];
+  for (let page = 1; page <= CI_PAGES; page++) {
+    const r = await gh(["api", `${url}?per_page=100${page > 1 ? `&page=${page}` : ""}`], cwd);
+    const data = r.code === 0 ? (parseJson(r.stdout) as Json | null) : null;
+    const items = data?.[key];
+    if (!Array.isArray(items)) return null;
+    all.push(...(items as Json[]));
+    const total = typeof data?.total_count === "number" ? data.total_count : all.length;
+    if (all.length >= total) return all;
+    if (items.length === 0) return null;
+  }
+  return null;
+}
+
+/** GitHub's own checks on a commit (Actions, apps, statuses). Null when gh couldn't tell all of it: that never counts as "no checks". */
 export async function ciState(gh: GhRunner, repo: string, sha: string, cwd: string): Promise<{ state: CiState; failing: string[] } | null> {
   if (!gh || !/^[0-9a-f]{7,40}$/i.test(sha)) return null;
-  const [runs, status] = await Promise.all([
-    gh(["api", `repos/${repo}/commits/${sha}/check-runs?per_page=100`], cwd),
-    gh(["api", `repos/${repo}/commits/${sha}/status`], cwd),
-  ]);
-  if (runs.code !== 0 && status.code !== 0) return null;
-  return summarizeCi(runs.code === 0 ? parseJson(runs.stdout) : null, status.code === 0 ? parseJson(status.stdout) : null);
+  const [runs, statuses] = await Promise.all([wholeList(gh, `repos/${repo}/commits/${sha}/check-runs`, "check_runs", cwd), wholeList(gh, `repos/${repo}/commits/${sha}/status`, "statuses", cwd)]);
+  return runs && statuses ? summarizeCi({ check_runs: runs }, { statuses }) : null;
 }
 
 /**

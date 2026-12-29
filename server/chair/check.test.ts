@@ -78,7 +78,7 @@ async function fakeGh(args: string[]): Promise<RunResult> {
     return ok(JSON.stringify({ merged: true, sha: "def5678" }));
   }
   if (endpoint.startsWith(`repos/me/demo/commits/${prHead()}/check-runs`)) return ok(JSON.stringify({ total_count: ciRuns.length, check_runs: ciRuns }));
-  if (endpoint === `repos/me/demo/commits/${prHead()}/status`) return ok(JSON.stringify({ state: "pending", statuses: [] }));
+  if (endpoint.startsWith(`repos/me/demo/commits/${prHead()}/status`)) return ok(JSON.stringify({ state: "pending", statuses: [] }));
   return { code: 1, stdout: "", stderr: "unknown", timedOut: false };
 }
 
