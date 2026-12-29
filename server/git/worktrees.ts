@@ -1,20 +1,25 @@
 // Worktrees (A12): every automatic task works in its own copy of the repo, on
 // its own rt/ branch, under %LOCALAPPDATA%\Roundtable\worktrees. The user's own
 // folder is never touched: `git worktree add` only adds refs and a folder elsewhere.
-import { appendFileSync, existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
+import { appendFileSync, existsSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { isLocalEnvFile, redactSecrets } from "../secrets.js";
+import { abortMerge } from "./base.js";
 import { mergeHead, unsettled, unsettledText } from "./conflict-files.js";
 import { commitText } from "./github-text.js";
-import { dropEmptyLinks, untrackedRepos } from "./nested.js";
+import { dropEmptyLinks, untrackedFiles, untrackedRepos } from "./nested.js";
 import { mergeOwnBranch, wasPushed } from "./remote-branch.js";
-import { GitError, fetchBranch, git, remoteAddress, remoteDefaultBranch } from "./repo.js";
+import { GitError, fetchBranch, git, gitSaid, realPath, remoteAddress, remoteDefaultBranch } from "./repo.js";
 import { stashProblem } from "./stash.js";
+import { fetchSubmodules } from "./submodules.js";
 
 const FETCH_TIMEOUT = 2 * 60_000;
 const GIT_TIMEOUT = 60_000;
 /** A commit runs the project's own hooks (a linter, sometimes its tests), so it gets longer. */
 const COMMIT_TIMEOUT = 10 * 60_000;
+/** Copying a big project onto a slow disk. */
+const COPY_TIMEOUT = 15 * 60_000;
+const LOCK_AGE = 3_000;
 
 /** The folder `.roundtable/` lives in, inside each worktree. Never committed. */
 export const RT_DIR = ".roundtable";
@@ -42,15 +47,9 @@ export function worktreeDir(dataDir: string, tableId: number, taskId: number): s
   return path.join(dataDir, "worktrees", String(tableId), `task-${taskId}`);
 }
 
-function lastLine(r: { stdout: string; stderr: string; error?: string; timedOut: boolean }): string {
-  if (r.timedOut) return "timed out";
-  if (r.error) return r.error;
-  return (r.stderr || r.stdout).trim().split(/\r?\n/).slice(-2).join(" ");
-}
-
 async function gitOk(args: string[], cwd: string, timeoutMs = GIT_TIMEOUT): Promise<string> {
   const r = await git(args, { cwd, timeoutMs });
-  if (r.code !== 0) throw new GitError(`git ${args[0]} failed: ${lastLine(r)}`);
+  if (r.code !== 0) throw new GitError(`git ${args[0]} failed: ${gitSaid(r)}`);
   return r.stdout.trim();
 }
 
@@ -59,11 +58,57 @@ async function refExists(cwd: string, ref: string): Promise<boolean> {
   return r.code === 0;
 }
 
+/** What a folder is to git. "incomplete": git was stopped while it copied the project into it. "other": not a worktree of its own. */
+type FolderState = "worktree" | "incomplete" | "other" | { problem: string };
+
+async function folderState(dir: string): Promise<FolderState> {
+  if (!existsSync(path.join(dir, ".git"))) return "other";
+  const r = await git(["rev-parse", "--show-toplevel", "--absolute-git-dir"], { cwd: dir });
+  if (r.code !== 0) return /not a git repository/i.test(r.stderr) ? "other" : { problem: gitSaid(r) };
+  const [top = "", own = ""] = r.stdout.trim().split(/\r?\n/);
+  if (!samePath(top, dir)) return "other";
+  // Git writes the index last, when every file is there.
+  return existsSync(path.join(own, "index")) ? "worktree" : "incomplete";
+}
+
+const samePath = (a: string, b: string) => realPath(a).toLowerCase() === realPath(b).toLowerCase();
+
 /** Is `dir` the top of a git worktree of some repo? */
 async function isWorktree(dir: string): Promise<boolean> {
-  if (!existsSync(dir)) return false;
-  const r = await git(["rev-parse", "--show-toplevel"], { cwd: dir });
-  return r.code === 0 && path.resolve(r.stdout.trim()).toLowerCase() === path.resolve(dir).toLowerCase();
+  return (await folderState(dir)) === "worktree";
+}
+
+/**
+ * Makes git forget the worktree at `dir`, and one that has `branch` open in a folder of
+ * Roundtable's that is gone. Not `git worktree prune`: that forgets every folder that isn't
+ * there right now, also yours on a drive that isn't plugged in.
+ */
+export async function forgetWorktree(repo: string, dir: string, branch: string | null = null): Promise<void> {
+  const list = await git(["worktree", "list", "--porcelain"], { cwd: repo, timeoutMs: GIT_TIMEOUT });
+  for (const entry of list.stdout.split(/\r?\n\r?\n/)) {
+    const at = /^worktree (.+)$/m.exec(entry)?.[1];
+    if (!at || existsSync(at)) continue;
+    const had = branch !== null && entry.split(/\r?\n/).includes(`branch refs/heads/${branch}`) && /[\\/]worktrees[\\/]\d+[\\/]task-\d+(-\d+)?$/.test(at);
+    // Twice: once for changed files, once for the lock git leaves when it was stopped.
+    if (had || samePath(at, dir)) await git(["worktree", "remove", "--force", "--force", at], { cwd: repo, timeoutMs: GIT_TIMEOUT });
+  }
+}
+
+/** Removes locks that a stopped git left in the task's own copy. Only for when nothing of the task is running. Returns their names. */
+async function clearLocks(worktree: string): Promise<string[]> {
+  const r = await git(["rev-parse", "--absolute-git-dir"], { cwd: worktree });
+  if (r.code !== 0) return [];
+  const age = (file: string) => Date.now() - (statSync(file, { throwIfNoEntry: false })?.mtimeMs ?? Infinity);
+  const out: string[] = [];
+  for (const name of ["index.lock", "HEAD.lock"]) {
+    const file = path.join(r.stdout.trim(), name);
+    // A lock that is in use goes away within moments.
+    while (existsSync(file) && age(file) < LOCK_AGE) await new Promise((done) => setTimeout(done, 200));
+    if (!existsSync(file)) continue;
+    rmSync(file, { force: true });
+    out.push(name);
+  }
+  return out;
 }
 
 /** The branch a worktree is on, or null (a detached HEAD). */
@@ -132,7 +177,7 @@ export async function prepareWorktree(o: PrepareOptions): Promise<PreparedWorktr
       const there = await git(["ls-remote", "--exit-code", "--heads", "origin", `refs/heads/${o.baseBranch}`], { cwd: repo });
       if (there.code === 2) throw new BaseBranchGone(o.baseBranch, await remoteDefaultBranch(repo));
     }
-    notes.push(f.code === 0 ? `Fetched ${o.baseBranch} from origin.` : `Couldn't fetch from origin (${lastLine(f)}). Using what's here.`);
+    notes.push(f.code === 0 ? `Fetched ${o.baseBranch} from origin.` : `Couldn't fetch from origin (${gitSaid(f)}). Using what's here.`);
   }
   let startPoint: string;
   if (hasRemote && (await refExists(repo, `refs/remotes/origin/${o.baseBranch}`))) startPoint = `origin/${o.baseBranch}`;
@@ -161,7 +206,12 @@ export async function prepareWorktree(o: PrepareOptions): Promise<PreparedWorktr
     for (let n = 2; existsSync(dir) && !((await isWorktree(dir)) && (await branchOf(dir)) === branch) && readdirSync(dir).length > 0; n++) dir = `${first}-${n}`;
   }
 
-  if (await isWorktree(dir)) {
+  const state = await folderState(dir);
+  if (typeof state === "object") throw new GitError(`Git can't read this task's folder ${dir}, so nothing was started. It said: ${state.problem}. Your work in that folder is safe. Fix what git says, then start again.`);
+  if (state === "worktree") {
+    // Nothing of this task runs now, so a lock that is there belongs to a git that was stopped.
+    const locks = await clearLocks(dir);
+    if (locks.length > 0) notes.push(`Removed ${locks.join(" and ")}, which a git that was stopped left in this task's folder.`);
     // Its own folder, but the branch was never made (it was taken over from another task): make it here, with the work.
     if ((await branchOf(dir)) !== branch && !(await refExists(repo, `refs/heads/${branch}`))) {
       const made = await git(["checkout", "--quiet", "-b", branch], { cwd: dir });
@@ -172,27 +222,38 @@ export async function prepareWorktree(o: PrepareOptions): Promise<PreparedWorktr
     // Pushed before: the next round starts from what is on GitHub now. Not while a merge waits for the seat.
     if ((await wasPushed(dir, branch)) && !(await refExists(dir, "MERGE_HEAD"))) {
       const own = await mergeOwnBranch(dir, branch, startPoint);
-      if (own.outcome === "conflicts") await git(["merge", "--abort"], { cwd: dir });
+      if (own.outcome === "conflicts") await abortMerge(dir);
       if (own.outcome !== "same") notes.push(own.outcome === "merged" ? own.message : `Couldn't bring in the commits that were added to ${branch} on GitHub: ${own.message}`);
     }
+    notes.push(...(await fetchSubmodules(dir)));
     return { path: dir, branch, startPoint, reused: true, notes };
   }
 
-  if (existsSync(dir) && readdirSync(dir).length > 0) {
-    throw new GitError(`${dir} already exists and isn't a worktree. Delete that folder, then start again.`);
+  if (state === "incomplete") {
+    // An AI may have worked in it already, so it is kept.
+    let aside = `${dir}-incomplete`;
+    for (let n = 2; existsSync(aside); n++) aside = `${dir}-incomplete-${n}`;
+    renameSync(dir, aside);
+    notes.push(`This task's folder wasn't copied completely, so it is made again. The old one is in ${aside}. Delete it when you don't need it.`);
+  } else if (existsSync(dir) && readdirSync(dir).length > 0) {
+    throw new GitError(`The folder ${dir} isn't connected to the project's git anymore. Its files are as they were. Move or rename it to keep what is in it, then start again: the task goes on from its last commit.`);
   }
   mkdirSync(path.dirname(dir), { recursive: true });
-  // Forget worktrees whose folders were deleted by hand, so their branches can be checked out again.
-  await git(["worktree", "prune"], { cwd: repo });
+  await forgetWorktree(repo, dir, branch);
 
-  if (await refExists(repo, `refs/heads/${branch}`)) {
-    await gitOk(["worktree", "add", dir, branch], repo);
-    notes.push(`Checked out the existing branch ${branch}.`);
-  } else {
-    await gitOk(["worktree", "add", "--no-track", "-b", branch, dir, startPoint], repo);
-    notes.push(`Made branch ${branch} from ${startPoint}.`);
+  const there = await refExists(repo, `refs/heads/${branch}`);
+  const add = await git(["worktree", "add", ...(there ? [dir, branch] : ["--no-track", "-b", branch, dir, startPoint])], { cwd: repo, timeoutMs: COPY_TIMEOUT });
+  if (add.code !== 0) {
+    // Half a copy must never be taken for a whole one.
+    await git(["worktree", "remove", "--force", "--force", dir], { cwd: repo, timeoutMs: GIT_TIMEOUT });
+    rmSync(dir, { recursive: true, force: true });
+    await forgetWorktree(repo, dir);
+    if (!there) await git(["branch", "-D", branch], { cwd: repo });
+    throw new GitError(`git worktree failed: ${gitSaid(add)}`);
   }
+  notes.push(there ? `Checked out the existing branch ${branch}.` : `Made branch ${branch} from ${startPoint}.`);
   await excludeRoundtableDir(dir);
+  notes.push(...(await fetchSubmodules(dir)));
   return { path: dir, branch, startPoint, reused: false, notes };
 }
 
@@ -212,7 +273,15 @@ export type CommitResult = (
 ) & {
   /** New .env files that stay in the worktree, uncommitted. */
   leftOut?: string[];
+  /** New files whose names Windows reserves. Git can't save those. */
+  reserved?: string[];
 };
+
+/** New files that git for Windows refuses, and with them the whole save: `some command > nul` in Git Bash makes one. */
+export function reservedOnWindows(files: string[], platform: NodeJS.Platform = process.platform): string[] {
+  if (platform !== "win32") return [];
+  return files.filter((f) => f.split("/").some((part) => /^(?:con|prn|aux|nul|com[1-9]|lpt[1-9])(?:\.|\s*$)/i.test(part)));
+}
 
 /** Paths from `git status --porcelain -z`. A rename lists the new path (the old one follows it and is skipped). */
 export function parsePorcelainZ(output: string): string[] {
@@ -257,10 +326,11 @@ function commitProblem(r: { stdout: string; stderr: string; error?: string; time
 export async function commitLeftovers(worktree: string, message: string): Promise<CommitResult> {
   const taken = await stashProblem(worktree, writeRoundtableFile);
   if (taken) return { committed: false, reason: "failed", error: taken };
+  await clearLocks(worktree);
   await dropEmptyLinks(worktree);
   // Said out loud, because the user's git settings can hide untracked files.
   const status = await git(["status", "--porcelain", "--untracked-files=normal"], { cwd: worktree, timeoutMs: GIT_TIMEOUT });
-  if (status.code !== 0) return { committed: false, reason: "failed", error: lastLine(status) };
+  if (status.code !== 0) return { committed: false, reason: "failed", error: gitSaid(status) };
   // An open merge has to be committed also when nothing differs: every conflict may have gone this branch's way.
   const merging = await mergeHead(worktree);
   if (!merging && !status.stdout.trim()) return { committed: false, reason: "clean" };
@@ -273,12 +343,14 @@ export async function commitLeftovers(worktree: string, message: string): Promis
   }
   // A folder with its own .git would go in as a bare link (or stop the whole add); the check deals with it.
   const nested = await untrackedRepos(worktree);
-  const skip = nested.length > 0 ? ["--", ".", ...nested.map((p) => `:(exclude,literal)${p}`)] : [];
-  const add = await git(["add", "-A", ...skip], { cwd: worktree, timeoutMs: GIT_TIMEOUT });
-  if (add.code !== 0) return { committed: false, reason: "failed", error: lastLine(add) };
+  const reserved = reservedOnWindows(await untrackedFiles(worktree));
+  const out = [...nested, ...reserved];
+  const skip = out.length > 0 ? ["--", ".", ...out.map((p) => `:(exclude,literal)${p}`)] : [];
+  const add = await git(["add", "-A", ...skip], { cwd: worktree, timeoutMs: COMMIT_TIMEOUT });
+  if (add.code !== 0) return { committed: false, reason: "failed", error: gitSaid(add) };
   const envFiles = await unstageNewEnvFiles(worktree, merging !== null);
-  const leftOut = envFiles.length > 0 ? { leftOut: envFiles } : {};
-  if ((envFiles.length > 0 || nested.length > 0) && !merging) {
+  const leftOut = { ...(envFiles.length > 0 ? { leftOut: envFiles } : {}), ...(reserved.length > 0 ? { reserved } : {}) };
+  if ((envFiles.length > 0 || out.length > 0) && !merging) {
     const staged = await git(["diff", "--cached", "--quiet"], { cwd: worktree });
     if (staged.code === 0) return { committed: false, reason: "clean", ...leftOut };
   }

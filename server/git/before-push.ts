@@ -11,7 +11,7 @@ import { awakeTimeout } from "../system/awake.js";
 import { spawnProgram, killTree } from "../system/which.js";
 import { isKeyBody, knownKeys, startsPrivateKey } from "./known-keys.js";
 import { nestedFeedback, nestedRepos } from "./nested.js";
-import { git, gitBinary } from "./repo.js";
+import { git, gitBinary, gitEnv } from "./repo.js";
 import { writeRoundtableFile } from "./worktrees.js";
 
 /** Something that must not be pushed without your word. `id` stays the same as long as the thing itself does. */
@@ -129,7 +129,7 @@ function eachLine(worktree: string, args: string[], line: (text: string) => void
   return new Promise((resolve) => {
     let child;
     try {
-      child = spawnProgram(gitBinary(), args, { cwd: worktree, env: { ...process.env, GIT_TERMINAL_PROMPT: "0" }, stdio: ["ignore", "pipe", "ignore"] });
+      child = spawnProgram(gitBinary(), args, { cwd: worktree, env: gitEnv(worktree), stdio: ["ignore", "pipe", "ignore"] });
     } catch {
       return resolve(false);
     }

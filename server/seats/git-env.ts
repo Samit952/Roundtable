@@ -8,7 +8,7 @@
 // The settings travel in GIT_CONFIG_PARAMETERS, the variable git itself uses to
 // hand `-c` settings to its child programs. GIT_CONFIG_KEY_<n> would do the same,
 // but Codex can drop variables with KEY in their name, and then every git command fails.
-import { git } from "../git/repo.js";
+import { configParameters, git, trustOwnCopy } from "../git/repo.js";
 
 /** Not a scheme git knows, so a push stops at once with this name in the message. */
 const NOWHERE = "url.roundtable-seats-dont-push://";
@@ -49,10 +49,6 @@ export function seatGitSettings(remotes: { url: string; push: boolean }[]): stri
   return [...settings];
 }
 
-function quote(setting: string): string {
-  return `'${setting.replace(/'/g, "'\\''")}'`;
-}
-
 /** The variables for a seat working in `worktree`. Never throws. */
 export async function seatGitEnv(worktree: string, env: NodeJS.ProcessEnv = process.env): Promise<NodeJS.ProcessEnv> {
   let remotes: { url: string; push: boolean }[] = [];
@@ -65,6 +61,5 @@ export async function seatGitEnv(worktree: string, env: NodeJS.ProcessEnv = proc
   } catch {
     // The rules for every network address still hold.
   }
-  const own = seatGitSettings(remotes).map(quote).join(" ");
-  return { GIT_CONFIG_PARAMETERS: env.GIT_CONFIG_PARAMETERS ? `${env.GIT_CONFIG_PARAMETERS} ${own}` : own };
+  return configParameters([...seatGitSettings(remotes), ...trustOwnCopy(worktree)], env);
 }

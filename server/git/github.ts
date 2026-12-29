@@ -6,12 +6,13 @@ import path from "node:path";
 import type { PushHold } from "../../shared/types.js";
 import { isSecretFile, redactSecrets } from "../secrets.js";
 import { runProgram, which, type RunResult } from "../system/which.js";
-import { baseAfterMergedPr, containsCommit } from "./base.js";
+import { abortMerge, baseAfterMergedPr, containsCommit, fetchBase } from "./base.js";
 import { beforePush, unquotePath } from "./before-push.js";
 import { hasNoted, mergeHead, noteConflicts, unmergedFiles, unsettled, type Conflict, type Unsettled } from "./conflict-files.js";
 import { mergeOwnBranch, notePushed, pushRefused } from "./remote-branch.js";
-import { fetchBranch, git, remoteAddress } from "./repo.js";
-import { RT_DIR, commitLeftovers, uncommittedFiles } from "./worktrees.js";
+import { fetchBranch, git, mainRemote, remoteAddress } from "./repo.js";
+import { takeSubmodulesAlong } from "./submodules.js";
+import { RT_DIR, commitLeftovers, forgetWorktree, uncommittedFiles } from "./worktrees.js";
 
 /** Runs `gh` with these arguments. Tests swap in a fake. Null = gh isn't installed. */
 export type GhRunner = ((args: string[], cwd: string) => Promise<RunResult>) | null;
@@ -74,10 +75,10 @@ export async function mergeBaseIntoBranch(worktree: string, baseBranch: string, 
   const fetched = online ? await fetchBranch(worktree, baseBranch) : null;
   if (fetched && fetched.code !== 0) return { outcome: "failed", files: [], message: `couldn't fetch ${baseBranch}: ${lastLine(fetched)}`, offline: true };
   const joined = online && mergedHead && !(await containsCommit(worktree, "HEAD", `origin/${baseBranch}`)) ? await baseAfterMergedPr(worktree, baseBranch, mergedHead) : null;
-  const merge = await git(["-c", "merge.conflictStyle=merge", ...(joined ? ["merge", "-m", `Merge origin/${baseBranch}`, "--no-ff", joined] : ["merge", "--no-edit", "--no-ff", ...(online ? [] : ["-m", `Merge ${baseBranch}`]), from])], { cwd: worktree, timeoutMs: 2 * 60_000 });
+  const merge = await takeSubmodulesAlong(worktree, () => git(["-c", "merge.conflictStyle=merge", ...(joined ? ["merge", "-m", `Merge origin/${baseBranch}`, "--no-ff", joined] : ["merge", "--no-edit", "--no-ff", ...(online ? [] : ["-m", `Merge ${baseBranch}`]), from])], { cwd: worktree, timeoutMs: 2 * 60_000 }));
   if (merge.code === 0) return { outcome: "merged", files: [], message: `Merged origin/${baseBranch}.` };
   if ((await unmergedFiles(worktree)).length === 0) {
-    await git(["merge", "--abort"], { cwd: worktree });
+    await abortMerge(worktree);
     return { outcome: "failed", files: [], message: lastLine(merge) };
   }
   const files = await noteConflicts(worktree, baseBranch);
@@ -233,16 +234,26 @@ export async function publishBranch(o: PublishOptions): Promise<PublishResult> {
   if (!isRtBranch(o.branch, o.baseBranch)) return { outcome: "failed", prUrl: null, messages: [`Roundtable only pushes its own rt/ branches, not "${o.branch}".`] };
 
   const remote = await remoteAddress(o.worktree);
-  const ref = await baseRef(o.worktree, o.baseBranch);
+  let ref = await baseRef(o.worktree, o.baseBranch);
   const ahead = await commitsAheadOf(o.worktree, ref);
   if (ahead === 0) return { outcome: "nothing", prUrl: null, messages: [`${o.branch} has no commits beyond ${ref}, so there is nothing to merge and no pull request.`] };
   if (remote.url === null) {
     return { outcome: "local", prUrl: null, messages: [`${remote.several ? "This project has several remotes and none of them is called origin" : "This project has no remote"}, so nothing was pushed. Merge ${o.branch} into ${o.baseBranch} yourself when you're happy.`] };
   }
 
+  if (ref === o.baseBranch) {
+    // This computer has never seen the base branch on GitHub. An empty project there takes the first branch it gets for its main page.
+    const there = await fetchBase(o.worktree, o.baseBranch);
+    if ("error" in there && (await git(["ls-remote", "--exit-code", "--heads", "origin", `refs/heads/${o.baseBranch}`], { cwd: o.worktree, timeoutMs: 60_000 })).code === 2) {
+      const { name } = await mainRemote(o.worktree);
+      return { outcome: "failed", prUrl: null, messages: [`GitHub doesn't have ${o.baseBranch} yet, so ${o.branch} wasn't pushed. Push ${o.baseBranch} first. Run this in the project folder: git push -u ${name ?? "origin"} ${o.baseBranch}`] };
+    }
+    ref = await baseRef(o.worktree, o.baseBranch);
+  }
+
   const own = await mergeOwnBranch(o.worktree, o.branch, ref);
   if (own.outcome === "conflicts") {
-    await git(["merge", "--abort"], { cwd: o.worktree });
+    await abortMerge(o.worktree);
     return { outcome: "failed", prUrl: null, messages: [`Couldn't push ${o.branch}: commits were added to it on GitHub that change the same lines (${own.files.slice(0, 10).join(", ")}). Send feedback: Roundtable merges them first, and the seat sorts out these files.`] };
   }
   if (own.outcome === "failed") return { outcome: "failed", prUrl: null, messages: [`Couldn't push ${o.branch}: ${own.message}.`] };
@@ -408,7 +419,7 @@ export async function removeWorktree(repoPath: string, worktree: string, dataDir
   const inside = process.platform === "win32" ? target.toLowerCase().startsWith(root.toLowerCase()) : target.startsWith(root);
   if (!inside) return { removed: false, message: `Left ${target} alone: it isn't in Roundtable's worktrees folder.` };
   if (!existsSync(target)) {
-    await git(["worktree", "prune"], { cwd: repoPath });
+    await forgetWorktree(repoPath, target);
     return { removed: true, message: "The worktree folder was gone already." };
   }
   const left = await uncommittedFiles(target);

@@ -3,8 +3,10 @@
 // before the next round and before every push. Nothing is ever forced over them.
 import { redactSecrets } from "../secrets.js";
 import type { RunResult } from "../system/which.js";
+import { abortMerge } from "./base.js";
 import { mergeHead, noteConflicts, type Conflict } from "./conflict-files.js";
 import { fetchBranch, git } from "./repo.js";
+import { takeSubmodulesAlong } from "./submodules.js";
 
 export type OwnBranch = {
   /** "same": nothing new there. "merged": brought in. "conflicts": the merge is open, with markers in `files`. "failed": nothing changed. */
@@ -61,11 +63,11 @@ export async function mergeOwnBranch(worktree: string, branch: string, base: str
   if (shared.code !== 0 || (own.stdout.trim() === "0" && !(await holdsCopies(worktree, sha)))) {
     return result("failed", `${branch} on GitHub holds other commits that don't build on this task's work. Rename or delete that branch on GitHub first`);
   }
-  const merge = await run(["-c", "merge.conflictStyle=merge", "merge", "--no-edit", "--ff", sha, "-m", `Merge ${branch} from GitHub`], 2 * 60_000);
+  const merge = await takeSubmodulesAlong(worktree, () => run(["-c", "merge.conflictStyle=merge", "merge", "--no-edit", "--ff", sha, "-m", `Merge ${branch} from GitHub`], 2 * 60_000));
   if (merge.code === 0) return result("merged", `Merged the commits that were added to ${branch} on GitHub.`);
   const files = await noteConflicts(worktree, `origin/${branch}`);
   if (files.length > 0) return result("conflicts", `${files.length} file(s) conflict with the commits that were added to ${branch} on GitHub.`, files);
-  await run(["merge", "--abort"]);
+  await abortMerge(worktree);
   return result("failed", said(merge));
 }
 

@@ -3,6 +3,7 @@
 // table's settings (like `npm.cmd run check`), so it goes through the shell:
 // `cmd.exe /d /s /c "<line>"` on Windows. Never task text, never from a seat.
 import { spawn, type ChildProcess } from "node:child_process";
+import { configParameters, trustOwnCopy } from "../git/repo.js";
 import { redactSecrets } from "../secrets.js";
 import { awakeTimeout } from "../system/awake.js";
 import { OWN_GROUP, trackGroup, watchEnd } from "../system/ending.js";
@@ -26,10 +27,11 @@ export function tailOf(text: string, max = MAX_CHECK_OUTPUT): string {
 export function runShell(line: string, cwd: string, opts: { timeoutMs: number; signal?: AbortSignal }): Promise<CommandResult> {
   return new Promise((resolve) => {
     let child: ChildProcess;
+    const env = freshEnv(configParameters(trustOwnCopy(cwd)));
     try {
       child = isWin
-        ? spawn(process.env.ComSpec ?? "cmd.exe", ["/d", "/s", "/c", `"${line}"`], { cwd, env: freshEnv(), windowsHide: true, windowsVerbatimArguments: true, stdio: ["ignore", "pipe", "pipe"] })
-        : spawn("/bin/sh", ["-c", line], { cwd, env: freshEnv(), stdio: ["ignore", "pipe", "pipe"], ...OWN_GROUP });
+        ? spawn(process.env.ComSpec ?? "cmd.exe", ["/d", "/s", "/c", `"${line}"`], { cwd, env, windowsHide: true, windowsVerbatimArguments: true, stdio: ["ignore", "pipe", "pipe"] })
+        : spawn("/bin/sh", ["-c", line], { cwd, env, stdio: ["ignore", "pipe", "pipe"], ...OWN_GROUP });
       trackGroup(child);
     } catch (err) {
       resolve({ passed: false, code: null, output: `Couldn't start it: ${(err as Error).message}`, timedOut: false });

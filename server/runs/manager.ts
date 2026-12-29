@@ -613,6 +613,7 @@ export class RunManager {
       const committedLeft = asked.length > 0 ? await filesWithMarkers(wt.path, [...asked, ...lastConflicts(wt.path)], [wt.startPoint], start ? [start] : []) : [];
       if (commit.committed) this.log(entry, { kind: "status", text: `Committed the leftover changes (${commit.sha}).` });
       if (commit.leftOut) this.log(entry, { kind: "status", text: `Left ${commit.leftOut.join(", ")} out of the commit: .env files stay on this computer, and the pull request doesn't have them.` });
+      if (commit.reserved) this.log(entry, { kind: "status", text: `Left ${commit.reserved.join(", ")} out of the commit: Windows reserves that name, so git can't save the file.` });
       const refusedNow = !commit.committed && commit.reason === "failed" && mergeLeft.length === 0 ? commit.error : null;
       if (refusedNow === null && mergeLeft.length === 0) clearCommitErrors(this.db, taskId);
       const hidden = await noteLeftOut(wt.path, ignoredBefore);

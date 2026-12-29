@@ -2,6 +2,7 @@
 // has the base moved, does a commit hold it already, and is what sits on top of a
 // checked commit only the base. Nothing here pushes.
 import { fetchBranch, git } from "./repo.js";
+import { takeSubmodulesAlong } from "./submodules.js";
 
 const SHA = /^[0-9a-f]{40,64}$/i;
 
@@ -74,12 +75,12 @@ export async function changedBetween(worktree: string, from: string, to: string,
  * changes before Roundtable's own step (a base merge, the check command) began.
  */
 export async function resetTracked(worktree: string, commit: string): Promise<boolean> {
-  return (await git(["reset", "--hard", "--quiet", commit], { cwd: worktree, timeoutMs: 60_000 })).code === 0;
+  return (await takeSubmodulesAlong(worktree, () => git(["reset", "--hard", "--quiet", commit], { cwd: worktree, timeoutMs: 60_000 }))).code === 0;
 }
 
 /** Undoes a merge that stopped on conflicts: the worktree is as it was before it. */
 export async function abortMerge(worktree: string): Promise<void> {
-  await git(["merge", "--abort"], { cwd: worktree, timeoutMs: 60_000 });
+  await takeSubmodulesAlong(worktree, () => git(["merge", "--abort"], { cwd: worktree, timeoutMs: 60_000 }));
 }
 
 /** Do two commits hold exactly the same files? */

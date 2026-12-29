@@ -1,6 +1,7 @@
 // Plain git operations for connecting a table (A12): is it a repo, init, clone.
-import { existsSync, readdirSync, statSync } from "node:fs";
+import { existsSync, readdirSync, realpathSync, statSync } from "node:fs";
 import path from "node:path";
+import { redactSecrets } from "../secrets.js";
 import { outsideEnv, runProgram, which, type RunResult } from "../system/which.js";
 
 export class GitError extends Error {}
@@ -14,6 +15,51 @@ export function gitBinary(): string {
   return git;
 }
 
+/**
+ * Git checks who owns a folder, and on some drives (exFAT, a share) nobody does. You trust
+ * your project once, by its path; git asks again for every task's copy, which Roundtable
+ * made itself. The setting for commands in such a copy, and nowhere else.
+ */
+export function trustOwnCopy(dir: string): string[] {
+  const top = /^.*[\\/]worktrees[\\/]\d+[\\/]task-\d+(?:-\d+)?(?=[\\/]|$)/.exec(path.resolve(dir))?.[0];
+  if (!top || !statSync(path.join(top, ".git"), { throwIfNoEntry: false })?.isFile()) return [];
+  const names = [top, path.resolve(dir), realPath(top)].map((p) => p.replace(/\\/g, "/"));
+  return [...new Set(names)].map((p) => `safe.directory=${p}`);
+}
+
+/** One path for every way to write it: a link, a drive letter for a folder, a short Windows name. */
+export function realPath(p: string): string {
+  try {
+    return realpathSync.native(p);
+  } catch {
+    const up = path.dirname(path.resolve(p));
+    return up === path.resolve(p) ? up : path.join(realPath(up), path.basename(p));
+  }
+}
+
+/** Settings the way git hands them to its child programs. */
+export function configParameters(settings: string[], env: NodeJS.ProcessEnv = process.env): NodeJS.ProcessEnv {
+  if (settings.length === 0) return {};
+  const own = settings.map((s) => `'${s.replace(/'/g, "'\\''")}'`).join(" ");
+  return { GIT_CONFIG_PARAMETERS: env.GIT_CONFIG_PARAMETERS ? `${env.GIT_CONFIG_PARAMETERS} ${own}` : own };
+}
+
+/** What Roundtable's own git commands run with in this folder. */
+export function gitEnv(dir?: string): NodeJS.ProcessEnv {
+  // Never hang waiting for a username on a terminal nobody sees. Git Credential Manager still shows its window.
+  return { ...outsideEnv(), GIT_TERMINAL_PROMPT: "0", ...(dir ? configParameters(trustOwnCopy(dir)) : {}) };
+}
+
+/** Why a git command failed, in its own words: the first fatal line, with what git said right before it. */
+export function gitSaid(r: { stdout: string; stderr: string; error?: string; timedOut: boolean }): string {
+  if (r.timedOut) return "timed out";
+  if (r.error) return r.error;
+  const lines = (r.stderr.trim() || r.stdout.trim()).split(/\r?\n/).map((l) => l.trim()).filter((l) => l && !/^(?:hint|warning):|^From /.test(l));
+  const at = lines.findIndex((l) => l.startsWith("fatal: "));
+  const said = at < 0 ? lines.slice(-2) : lines.slice(Math.max(0, at - 1), at + 1);
+  return redactSecrets(said.map((l) => l.replace(/^(?:fatal|error): /, "")).join(" "));
+}
+
 export async function git(args: string[], opts: { cwd?: string; timeoutMs?: number; maxOutput?: number } = {}): Promise<RunResult> {
   const dir = opts.cwd ?? (args[0] === "-C" ? args[1] : undefined);
   const extra = dir && args.includes("origin") ? await asOrigin(dir) : [];
@@ -21,8 +67,7 @@ export async function git(args: string[], opts: { cwd?: string; timeoutMs?: numb
     timeoutMs: opts.timeoutMs ?? 15_000,
     ...(opts.cwd ? { cwd: opts.cwd } : {}),
     ...(opts.maxOutput ? { maxOutput: opts.maxOutput } : {}),
-    // Never hang waiting for a username on a terminal nobody sees. Git Credential Manager still shows its window.
-    env: { ...outsideEnv(), GIT_TERMINAL_PROMPT: "0" },
+    env: gitEnv(dir),
   });
 }
 
@@ -66,7 +111,7 @@ export function githubRepoFromRemote(remote: string): string | null {
 }
 
 /** The remote Roundtable works with: origin, or the only one there is. */
-async function mainRemote(dir: string): Promise<{ name: string } | { name: null; several: boolean }> {
+export async function mainRemote(dir: string): Promise<{ name: string } | { name: null; several: boolean }> {
   const r = await git(["remote"], { cwd: dir });
   const names = r.stdout.split(/\r?\n/).filter(Boolean);
   if (names.includes("origin")) return { name: "origin" };
