@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { prepareWorktree } from "../git/worktrees.js";
-import { seatGitEnv } from "./git-env.js";
+import { seatGitEnv, seatGitSettings } from "./git-env.js";
 
 const root = mkdtempSync(path.join(tmpdir(), "rt seat git "));
 const origin = path.join(root, "origin.git");
@@ -75,6 +75,14 @@ describe("a seat's git", () => {
       expect(git(worktree, ["push", to, "HEAD:main"], now).out).toContain("roundtable-seats-dont-push");
     }
     expect(git(bare, ["for-each-ref"]).out).toBe("");
+  });
+
+  it("stays short enough to start a program with, however many remotes there are", () => {
+    const many = Array.from({ length: 500 }, (_, i) => ({ url: `https://github.com/person-${i}/a-project-with-a-name.git`, push: false }));
+    const settings = seatGitSettings([...many, { url: origin, push: false }]);
+    expect(settings.join(" ").length).toBeLessThan(12_000);
+    expect(settings.some((s) => s.endsWith(`pushInsteadOf=${origin}`))).toBe(true);
+    expect(settings.some((s) => s.endsWith("pushInsteadOf=https://github.com/person-0/a-project-with-a-name.git"))).toBe(true);
   });
 
   it("can push to a folder made by the project's own tests", () => {

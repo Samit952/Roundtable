@@ -17,6 +17,9 @@ const NETWORK = ["https://", "http://", "ssh://", "git://", "git+ssh://", "ssh+g
 /** `git stash` reads this yes/no setting first and stops on anything else, showing the text. */
 const NO_STASH = "stash.showPatch=seats commit on their branch instead of using the shared stash";
 
+/** Room for the rules on top of the ones every push needs, in characters. */
+const MAX_LENGTH = 10_000;
+
 /** The other ways to write the same address, without the .git at the end. */
 function spellings(url: string): string[] {
   const m = /^(?:[a-z+]+:\/\/)?(?:[^@/\s]+@)?([\w.-]+\.[a-z]{2,})(?::\d+)?[:/](.+?)(?:\.git)?\/?$/i.exec(url);
@@ -26,15 +29,23 @@ function spellings(url: string): string[] {
 
 /** The settings for a project with these remote addresses (`push` = set as a push address of its own). */
 export function seatGitSettings(remotes: { url: string; push: boolean }[]): string[] {
-  const settings = new Set<string>(NETWORK.map((prefix) => `${NOWHERE}.pushInsteadOf=${prefix}`));
-  for (const { url, push } of remotes) {
-    if (!url) continue;
-    // git picks the longest match, so the whole address wins over a rule in your own git settings.
-    for (const address of [url, ...spellings(url)]) settings.add(`${NOWHERE}.pushInsteadOf=${address}`);
+  const noPush = (address: string) => `${NOWHERE}.pushInsteadOf=${address}`;
+  const known = remotes.filter((r) => r.url);
+  const onNetwork = (url: string) => NETWORK.some((prefix) => url.startsWith(prefix));
+  const settings = new Set<string>([
+    NO_STASH,
+    ...NETWORK.map(noPush),
     // git skips pushInsteadOf for an address set with pushurl.
-    if (push) settings.add(`${NOWHERE}.insteadOf=${url}`);
+    ...known.filter((r) => r.push).map((r) => `${NOWHERE}.insteadOf=${r.url}`),
+    ...known.filter((r) => !onNetwork(r.url)).map((r) => noPush(r.url)),
+  ]);
+  // git picks the longest match, so the whole address wins over a rule in your own git settings.
+  // With very many remotes the last ones go without: Windows starts nothing with too long an environment.
+  let length = [...settings].reduce((n, s) => n + s.length, 0);
+  for (const address of [...known.map((r) => r.url), ...known.flatMap((r) => spellings(r.url))]) {
+    if ((length += noPush(address).length) > MAX_LENGTH) break;
+    settings.add(noPush(address));
   }
-  settings.add(NO_STASH);
   return [...settings];
 }
 
