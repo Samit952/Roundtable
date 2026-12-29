@@ -4,7 +4,8 @@ import path from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { TaskInfo } from "../../shared/types.js";
 import { git, world } from "../world.kit.js";
-import { pushRefused } from "./remote-branch.js";
+import { resetTracked } from "./base.js";
+import { mergeOwnBranch, pushRefused } from "./remote-branch.js";
 
 vi.setConfig({ testTimeout: 60_000 });
 
@@ -117,6 +118,20 @@ describe("a task's branch that changed on GitHub", () => {
     expect(done.state).toBe("review");
     expect(holds(w, done, pushed)).toBe(true);
     expect(git(w.origin, "log", "-p", done.branch ?? "")).not.toContain(key);
+  });
+
+  it("is merged in again after Roundtable took a merge of it back", async () => {
+    w = world();
+    const t = w.task("Footer");
+    const first = await w.run(t.id, `put("footer.html", "1\\n");`);
+    const [folder, branch] = [w.folder(t.id), first.branch ?? ""];
+    const before = git(folder, "rev-parse", "HEAD");
+    onGitHub(w, branch, "edit.txt", "x\n");
+    // As when the check command fails with the latest base: the folder goes back to where it was.
+    expect((await mergeOwnBranch(folder, branch, "origin/main")).outcome).toBe("merged");
+    await resetTracked(folder, before);
+    expect((await mergeOwnBranch(folder, branch, "origin/main")).outcome).toBe("merged");
+    expect(git(folder, "ls-tree", "--name-only", "HEAD").split("\n")).toContain("edit.txt");
   });
 
   it("another branch of the same name is not merged in, and is left alone", async () => {

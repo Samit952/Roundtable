@@ -40,15 +40,19 @@ async function holdsCopies(worktree: string, sha: string): Promise<boolean> {
   return (await count()) > (await count("--cherry-pick"));
 }
 
+/** What git's log of a folder says about a commit that was made there. */
+const MADE_HERE = /^\S+ (?:commit|cherry-pick|revert|am|merge(?!.*: Fast-forward)|rebase(?! \((?:start|finish|abort)\)|: checkout))/;
+
 /**
  * The seat can rewrite commits that are on GitHub already (an amend, a rebase). Its version
  * then goes on top of the old one: a merge commit that keeps the seat's files as they are,
- * so the push needs no force. Only commits this folder was on count, so nothing that was
+ * so the push needs no force. Only commits made in this folder count, so nothing that was
  * added on GitHub is ever taken for old. Returns a line for the log, or null.
  */
 async function onTopOfRewritten(worktree: string, sha: string, base: string): Promise<string | null> {
   const lines = async (...args: string[]) => (await git(args, { cwd: worktree, timeoutMs: 60_000 })).stdout.split(/\r?\n/).filter(Boolean);
-  const was = new Set(await lines("reflog", "show", "--format=%H", "HEAD"));
+  // Commits made in this folder. One it only moved to (a fast-forward, taken back later) is somebody else's.
+  const was = new Set((await lines("reflog", "show", "--format=%H %gs", "HEAD")).filter((l) => MADE_HERE.test(l)).map((l) => l.slice(0, l.indexOf(" "))));
   const old = (await lines("rev-list", "--topo-order", sha, "^HEAD")).find((c) => was.has(c));
   if (!old) return null;
   // Work from the base branch that only the old version holds comes in first, or this would take it back out.
