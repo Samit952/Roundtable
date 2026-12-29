@@ -70,8 +70,11 @@ export function world(o: { checkCommand?: string; files?: Record<string, string>
   /** What the Chair was asked, and its answers in order (the last one repeats). */
   const asked: string[] = [];
   const answers: object[] = [{ pass: true, problems: [], feedback_for_seat: "" }];
+  /** Set `error` to have the Chair fail with it. */
+  const chair: { error: string | null } = { error: null };
   const call: ChairCall = (r) => {
     asked.push(r.input);
+    if (chair.error !== null) return Promise.resolve({ ok: false, error: chair.error });
     return Promise.resolve({ ok: true, text: JSON.stringify(answers[Math.min(asked.length, answers.length) - 1]) });
   };
   const prs: { number: number; title: string; head: string; base: string; html_url: string; state: string; merged: boolean }[] = [];
@@ -117,7 +120,7 @@ export function world(o: { checkCommand?: string; files?: Record<string, string>
     }
   };
   return {
-    root, repo, origin, dataDir, db, bus, runs, checks, found, setup, limits, starter, tableId, asked, answers, prs, github, seat, get, settle,
+    root, repo, origin, dataDir, db, bus, runs, checks, found, setup, limits, starter, tableId, asked, answers, chair, call, prs, github, seat, get, settle,
     task: (title: string) => createTask(db, { tableId, title, details: "", seat: "claude", acceptance: [], dependsOn: [] }),
     /** Runs a task to its next stop with this seat script. */
     run: (id: number, js: string) => (seat(js), starter.start(id), settle(id)),

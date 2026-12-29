@@ -256,7 +256,11 @@ export function updateTask(db: Database, id: number, patch: TaskPatch): TaskInfo
     else if (patch.details !== undefined) set("details", patch.details);
     if (patch.seat !== undefined) set("seat", patch.seat);
     if (patch.acceptance !== undefined) set("acceptance", JSON.stringify(patch.acceptance));
-    if (patch.state !== undefined) set("state", patch.state);
+    if (patch.state !== undefined) {
+      set("state", patch.state);
+      // You decided where it goes, so no check waits any more.
+      set("check_later", null);
+    }
     if (patch.chairFills !== undefined) set("chair_fills", patch.chairFills ? 1 : 0);
     if (patch.checker !== undefined) set("checker", patch.checker);
     if (patch.limitFallback !== undefined) set("limit_fallback", patch.limitFallback);

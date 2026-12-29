@@ -81,7 +81,8 @@ describe("the folder a check runs in", () => {
     const { renameSync } = await import("node:fs");
     renameSync(path.join(folder, ".roundtable"), `${folder}.roundtable`);
     w.db.prepare("UPDATE tasks SET state = 'checking' WHERE id = ?").run(t.id);
-    expect(w.checks.recover()).toBe(1);
+    // The check starts again by itself, so nothing waits for you.
+    expect(w.checks.recover()).toBe(0);
     await vi.waitFor(() => expect(existsSync(path.join(folder, ".roundtable", "TASK.md"))).toBe(true));
     expect(existsSync(`${folder}.roundtable`)).toBe(false);
   });

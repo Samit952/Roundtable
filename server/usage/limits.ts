@@ -296,27 +296,12 @@ export class LimitService {
    * run's log, or null when it wasn't a limit.
    */
   runFailed(taskId: number, seat: SeatId, text: string, now: Date = new Date()): string | null {
-    if (!isLimitText(text)) {
+    const outText = this.markOut(seat, text, now);
+    if (outText === null) {
       clearLimitStops(this.db, taskId);
       return null;
     }
-    const snap = this.usage.snapshot(now);
-    const fromText = limitResetFromText(text, now);
-    const u = snap.seats[seat];
-    const windowReset = [u?.fiveHour, u?.weekly]
-      .filter((w) => w && !w.reset && w.resetsAt && w.pct >= 90)
-      .map((w) => w?.resetsAt as string)
-      .sort()
-      .pop();
-    const soonest = new Date(now.getTime() + MIN_OUT_MS).toISOString();
-    const said = fromText ?? windowReset ?? new Date(now.getTime() + UNKNOWN_RETURN_MS).toISOString();
-    const until = said < soonest ? soonest : said;
-    const known = fromText ? "" : windowReset ? " (its usage window's reset time)" : " (a guess: the message gave no time)";
-    setSavedOut(this.db, seat, { until, reason: "A run hit its limit", manual: false });
-    this.bus.publish({ type: "usage" });
-    this.checkAlerts(now);
     const name = SEAT_INFO[seat].name;
-    const outText = `${name} hit its usage limit. Out until ${whenText(until, now)}${known}.`;
 
     const task = getTask(this.db, taskId);
     const run = task?.runId ? getRun(this.db, task.runId) : null;
@@ -336,6 +321,30 @@ export class LimitService {
         ? "The task waits in Waiting for limit: move it to another seat, or let it wait."
         : "The task waits in Waiting for limit and starts by itself when the seat is back.";
     return `${outText} ${then}`;
+  }
+
+  /**
+   * Marks a seat out when an error it gave reads as "out of usage" (a run, or the Chair
+   * planning or checking). Returns a line that says so, or null when it wasn't a limit.
+   */
+  markOut(seat: SeatId, text: string, now: Date = new Date()): string | null {
+    if (!isLimitText(text)) return null;
+    const snap = this.usage.snapshot(now);
+    const fromText = limitResetFromText(text, now);
+    const u = snap.seats[seat];
+    const windowReset = [u?.fiveHour, u?.weekly]
+      .filter((w) => w && !w.reset && w.resetsAt && w.pct >= 90)
+      .map((w) => w?.resetsAt as string)
+      .sort()
+      .pop();
+    const soonest = new Date(now.getTime() + MIN_OUT_MS).toISOString();
+    const said = fromText ?? windowReset ?? new Date(now.getTime() + UNKNOWN_RETURN_MS).toISOString();
+    const until = said < soonest ? soonest : said;
+    const known = fromText ? "" : windowReset ? " (its usage window's reset time)" : " (a guess: the message gave no time)";
+    setSavedOut(this.db, seat, { until, reason: "A run hit its limit", manual: false });
+    this.bus.publish({ type: "usage" });
+    this.checkAlerts(now);
+    return `${SEAT_INFO[seat].name} hit its usage limit. Out until ${whenText(until, now)}${known}.`;
   }
 
   /** Limit stops in a row a task gets: each seat it may move to counts as its own try. */

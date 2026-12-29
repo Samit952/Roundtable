@@ -8,9 +8,9 @@
 import { existsSync } from "node:fs";
 import path from "node:path";
 import type { Database } from "better-sqlite3";
-import { SEAT_INFO, holdKind, isAutomaticSeat, seatLabel, type CheckInfo, type PushHold, type RunEventData, type RunInfo, type TableInfo, type TaskInfo } from "../../shared/types.js";
+import { SEAT_INFO, holdKind, isAutomaticSeat, seatLabel, type CheckInfo, type PushHold, type RunEventData, type RunInfo, type SeatId, type SeatOut, type TableInfo, type TaskInfo } from "../../shared/types.js";
 import { createCheck, failedRounds, firstTry, getCheck, listChecks, noteRows, outdateChecks, setCheckedCommit, setVerdict, untellRun } from "../db/checks.js";
-import { addRunEvent, getRun, latestNotes, listRunEvents, listRuns, moveTaskIf, runBaseSha, setPushHold, setTaskResult, taskWorktree, uncommittedRun } from "../db/runs.js";
+import { addRunEvent, checkCutOff, checksWaiting, getRun, setCheckLater, setRunStopping, latestNotes, listRunEvents, listRuns, moveTaskIf, runBaseSha, setPushHold, setTaskResult, taskWorktree, uncommittedRun } from "../db/runs.js";
 import { getTable, listTables, tableFor } from "../db/tables.js";
 import { getTask, listTasks, wouldCycle } from "../db/tasks.js";
 import { saverFor, savingProblem, type Saver } from "../db/saver.js";
@@ -25,7 +25,7 @@ import { mergeOwnBranch, wasPushed } from "../git/remote-branch.js";
 import { headSha, uncommittedFiles } from "../git/worktrees.js";
 import { refreshGithubRepo } from "../git/address.js";
 import { RunError, checkStart, type RunManager, type StartOptions } from "../runs/manager.js";
-import { LimitWait } from "../usage/limits.js";
+import { LimitWait, whenText } from "../usage/limits.js";
 import type { Starter } from "../runs/starter.js";
 import { clip } from "../seats/claude-stream.js";
 import { findClaude } from "../seats/claude.js";
@@ -55,7 +55,7 @@ export type CheckLoopOptions = {
   timeoutMs?: number;
   /** The check command's time limit (ms). Default 15 minutes. */
   commandTimeoutMs?: number;
-  /** How often open pull requests are looked at (ms). Default 30 seconds. */
+  /** How often open pull requests, and checks that wait for the Chair, are looked at (ms). Default 30 seconds. */
   pollMs?: number;
 };
 
@@ -117,24 +117,34 @@ function prName(task: TaskInfo): string {
 /** How far the work is that a task set files aside for: still going, merged in, or done without reaching the task's files. */
 type WaitNow = "waiting" | "here" | { missing: string[] } | { problem: string };
 
+/** In the note of a task that still waits. The note says something else once the wait has ended. */
+const NOT_HERE_YET = "work isn't in your branch yet.";
+
 /** What a waiting task is told when it picks up again. Written when it starts to wait, and again when the wait ends. */
-export function waitFeedback(o: { owners: number[]; baseBranch: string; waits: FileWait[]; now: WaitNow }): string {
-  const { baseBranch: base, now } = o;
-  const [one, are, was] = o.owners.length > 1 ? ["their", "are", "were"] : ["its", "is", "was"];
-  const names = o.owners.map((id) => `task ${id}`).join(" and ") || "that task";
-  const who = `${names.charAt(0).toUpperCase()}${names.slice(1)}`;
+export function waitFeedback(o: { owners: number[]; baseBranch: string; waits: FileWait[]; now: WaitNow; /** Owners that were deleted, or that you took off "Waits for". */ gone?: number[] }): string {
+  const { baseBranch: base, now, gone = [] } = o;
+  const owners = o.owners.filter((id) => !gone.includes(id));
+  const [one, are, was] = owners.length > 1 ? ["their", "are", "were"] : ["its", "is", "was"];
+  const list = (ids: number[]) => {
+    const names = ids.map((id) => `task ${id}`).join(" and ") || "that task";
+    return `${names.charAt(0).toUpperCase()}${names.slice(1)}`;
+  };
+  const who = list(owners);
+  const left = gone.length > 0 ? `${list(gone)} ${gone.length > 1 ? "were" : "was"} deleted, or you don't have to wait for ${gone.length > 1 ? "them" : "it"} any more, so don't expect ${gone.length > 1 ? "their" : "its"} changes here. ` : "";
   const missing = typeof now === "object" && "missing" in now ? now.missing : [];
   const status =
-    now === "waiting"
-      ? `${who} ${was} changing them, and ${one} work isn't in your branch yet. Look at what is in the files now, then finish what you set aside:`
-      : now === "here"
-        ? `${who} ${are} merged now, and Roundtable merged ${base} into your branch, so that work is here. Finish what you set aside:`
-        : "problem" in now
-          ? `${who} ${are} done, but Roundtable couldn't merge ${base} into your branch (${now.problem.replace(/\s+/g, " ")}), so that work may be missing here. Don't do ${one} part yourself. Finish what you set aside:`
-          : missing.length === o.waits.length
-            ? `${who} ${are} done, but ${base} has no new change in these files, so they are as you left them. Finish what you set aside:`
-            : `${who} ${are} done, and Roundtable merged ${base} into your branch. It has no new change in ${missing.join(", ")}. Finish what you set aside:`;
-  return [`${WAIT_FEEDBACK} ${status}`, ...o.waits.map((w) => `- ${w.path}: ${w.need}`), "", "Build on what is in those files now; keep the other task's changes."].join("\n");
+    owners.length === 0 && gone.length > 0
+      ? "Finish what you set aside:"
+      : now === "waiting"
+        ? `${who} ${was} changing them, and ${one} ${NOT_HERE_YET} Look at what is in the files now, then finish what you set aside:`
+        : now === "here"
+          ? `${who} ${are} merged now, and Roundtable merged ${base} into your branch, so that work is here. Finish what you set aside:`
+          : "problem" in now
+            ? `${who} ${are} done, but Roundtable couldn't merge ${base} into your branch (${now.problem.replace(/\s+/g, " ")}), so that work may be missing here. Don't do ${one} part yourself. Finish what you set aside:`
+            : missing.length === o.waits.length
+              ? `${who} ${are} done, but ${base} has no new change in these files, so they are as you left them. Finish what you set aside:`
+              : `${who} ${are} done, and Roundtable merged ${base} into your branch. It has no new change in ${missing.join(", ")}. Finish what you set aside:`;
+  return [`${WAIT_FEEDBACK} ${left}${status}`, ...o.waits.map((w) => `- ${w.path}: ${w.need}`), "", "Build on what is in those files now; keep the other task's changes."].join("\n");
 }
 
 /** The tasks and files of a note waitFeedback wrote. */
@@ -189,6 +199,13 @@ function prTitle(task: TaskInfo): string {
   return githubText(task.title.replace(/[\r\n]+/g, " ").trim());
 }
 
+/** What the check loop needs to know about the Chair's own usage (A10). */
+export type ChairLimits = {
+  out: (seat: SeatId) => SeatOut | null;
+  /** The Chair failed with this error. Says so, and marks its seat out, when it is a usage limit. */
+  markOut: (seat: SeatId, text: string) => string | null;
+};
+
 /** Work going on for a task that no seat does. "pull-request": the task sits in Review and gives way when you send feedback. */
 type Busy = { done: Promise<void>; abort: AbortController; kind: "check" | "pull-request"; /** What is going to GitHub right now can't be called back. */ tooLate?: boolean };
 
@@ -229,6 +246,11 @@ export class CheckLoop {
   private ticking: Promise<number> | null = null;
   private timer: NodeJS.Timeout | null = null;
   private starter: Starter | null = null;
+  private limits: ChairLimits | null = null;
+  /** Checks cut off when Roundtable last stopped, to start again once everything is wired. */
+  private cutOff: { taskId: number; runId: number }[] = [];
+  /** Task files that a check cut off had taken out are back. A check that starts again waits for it. */
+  private notesBack: Promise<unknown> = Promise.resolve();
   private readonly saver: Saver;
 
   constructor(
@@ -247,6 +269,11 @@ export class CheckLoop {
   attach(starter: Starter): void {
     this.starter = starter;
     this.runs.setAfterRun((taskId, runId) => this.begin(taskId, runId));
+  }
+
+  /** Attaches the usage limits: a check whose Chair is out of usage waits for it. */
+  setLimits(limits: ChairLimits): void {
+    this.limits = limits;
   }
 
   /** Is a check (or a push) going for this task? Such a task can't be started, moved or deleted. */
@@ -268,6 +295,10 @@ export class CheckLoop {
     const entry = this.active.get(taskId);
     if (!entry) return false;
     if (entry.tooLate) throw new RunError("Too late to stop: the pull request is on its way to GitHub.", 409);
+    // Saved at once, so a check you stopped doesn't start again after a restart.
+    const task = getTask(this.db, taskId);
+    const runId = task?.state === "checking" ? task.runId : null;
+    if (runId !== null) this.saver.save(() => setRunStopping(this.db, runId));
     entry.abort.abort();
     return true;
   }
@@ -291,13 +322,24 @@ export class CheckLoop {
     const approved = async () => {
       // Work git refused before is committed first, or the pull request would lack it.
       await this.runs.commitHeldBack(taskId);
+      setCheckLater(this.db, taskId, null);
       const latest = listChecks(this.db, taskId)[0] ?? null;
-      if (latest && latest.pass === null) setVerdict(this.db, latest.id, { checker: "me", pass: true, problems: [], feedback: null });
+      const folder = taskWorktree(this.db, taskId).path;
+      const commitSha = folder && existsSync(folder) ? await headSha(folder) : null;
+      let checkId = latest?.id ?? null;
+      if (latest && latest.runId === runId && latest.source === "check" && latest.pass === null) {
+        setVerdict(this.db, latest.id, { checker: "me", pass: true, problems: [], feedback: null });
+        setCheckedCommit(this.db, latest.id, commitSha);
+      } else if (latest?.pass !== true || latest.runId !== runId) {
+        // Your verdict is a check of its own: it counts from here on, and what the Chair said stays in the history.
+        const command = latest?.runId === runId ? { command: latest.command, commandPassed: latest.commandPassed, commandOutput: latest.commandOutput } : {};
+        checkId = createCheck(this.db, { taskId, runId, round: Math.max(1, task.round), checker: "me", pass: true, commitSha, ...command }).id;
+      }
       // You took the work as it is, so what the Chair still wanted is settled.
       outdateChecks(this.db, taskId, "chair");
       // Your verdict on the run, for learning which seat and model work (run_outcomes).
       if (runId !== null) recordOutcome(this.db, runId, "user_approved");
-      const check = latest ? getCheck(this.db, latest.id) : null;
+      const check = checkId === null ? null : getCheck(this.db, checkId);
       await this.publish(task, table, runId, check, "needs_you", pushAnyway);
     };
     const abort = new AbortController();
@@ -352,6 +394,19 @@ export class CheckLoop {
     if (merge.outcome === "conflicts" && !merge.resumed) await abortMerge(wt);
     if (merge.outcome === "merged") this.note(task, `Brought the latest ${base} into the branch before checking again.`);
     else this.note(task, `Checking again without the latest ${base}: ${merge.outcome === "conflicts" ? `it conflicts in ${fileList(merge.files)}` : merge.message}.`);
+  }
+
+  /** Starts the checks that waited for a Chair that is back. */
+  private checkWaiting(): void {
+    for (const { taskId, tableId, runId } of checksWaiting(this.db)) {
+      const task = getTask(this.db, taskId);
+      const table = task ? tableFor(this.db, task) : null;
+      if (!table || this.isBusy(taskId) || this.limits?.out(table.chairSeat)) continue;
+      if (!moveTaskIf(this.db, taskId, "needs_you", "checking")) continue;
+      this.log(taskId, runId, { kind: "status", text: "The Chair is back, so it checks this now." });
+      this.begin(taskId, runId);
+      this.tasksChanged(tableId);
+    }
   }
 
   /**
@@ -436,18 +491,44 @@ export class CheckLoop {
     }
   }
 
-  /** On startup: a check cut off by a restart has nothing to finish it, so its task waits for the user. */
+  /**
+   * On startup: a check cut off by a restart starts again (resumeChecks). One that is cut
+   * off a second time waits for you, in case the check itself is what ends Roundtable.
+   * Returns how many wait.
+   */
   recover(): number {
     const stuck = this.db.prepare("SELECT id FROM tasks WHERE state = 'checking'").all() as { id: number }[];
-    for (const { path: folder } of this.db.prepare("SELECT worktree_path AS path FROM tasks WHERE worktree_path IS NOT NULL").all() as { path: string }[]) {
-      void bringNotesBack(folder).catch((err: unknown) => console.error("Couldn't put a task's files back:", err instanceof Error ? err.message : err));
-    }
+    let waiting = 0;
+    const folders = this.db.prepare("SELECT worktree_path AS path FROM tasks WHERE worktree_path IS NOT NULL").all() as { path: string }[];
+    this.notesBack = Promise.all(folders.map(({ path: folder }) => bringNotesBack(folder).catch((err: unknown) => console.error("Couldn't put a task's files back:", err instanceof Error ? err.message : err))));
     for (const { id } of stuck) {
-      if (!moveTaskIf(this.db, id, "checking", "needs_you")) continue;
       const task = getTask(this.db, id);
-      if (task?.runId) addRunEvent(this.db, task.runId, { kind: "error", text: "Roundtable stopped while checking this. Look it over: Approve, send feedback, or start it again." });
+      const runId = task?.runId ?? null;
+      const why = "Roundtable stopped while checking this.";
+      const latest = listChecks(this.db, id)[0];
+      if (latest && latest.pass === null && !latest.error) setVerdict(this.db, latest.id, { pass: null, error: why });
+      if (runId !== null && checkCutOff(this.db, runId)) {
+        this.cutOff.push({ taskId: id, runId });
+        continue;
+      }
+      if (!moveTaskIf(this.db, id, "checking", "needs_you")) continue;
+      waiting++;
+      if (runId === null || !task) continue;
+      // The card offers Check again for a check that says why it wasn't made.
+      if (latest?.runId !== runId) setVerdict(this.db, createCheck(this.db, { taskId: id, runId, round: Math.max(1, task.round), checker: "chair" }).id, { pass: null, error: why });
+      addRunEvent(this.db, runId, { kind: "error", text: "Roundtable stopped while checking this. Look it over: Approve, check it again, send feedback, or start it again." });
     }
-    return stuck.length;
+    return waiting;
+  }
+
+  /** Starts the checks that recover() found again, once everything is wired. Returns how many. */
+  resumeChecks(): number {
+    const again = this.cutOff.splice(0);
+    for (const { taskId, runId } of again) {
+      this.log(taskId, runId, { kind: "status", text: "Roundtable stopped while checking this, so the check starts again." });
+      this.begin(taskId, runId);
+    }
+    return again.length;
   }
 
   /** Starts looking at open pull requests every `pollMs`. */
@@ -481,6 +562,7 @@ export class CheckLoop {
 
   private async lookAtPrs(timed: boolean): Promise<number> {
     let merged = 0;
+    this.checkWaiting();
     for (const table of listTables(this.db)) {
       await this.releaseWaiting(table);
       for (const task of listTasks(this.db, table.id)) {
@@ -1098,10 +1180,12 @@ export class CheckLoop {
       const tasks = listTasks(this.db, table.id);
       const state = new Map(tasks.map((t) => [t.id, t.state]));
       const t = tasks.find((x) => x.id === id);
-      if (!t || t.state !== "todo" || t.queued || this.isBusy(t.id) || t.dependsOn.length === 0) continue;
+      if (!t || t.state !== "todo" || t.queued || this.isBusy(t.id)) continue;
       if (!t.dependsOn.every((d) => state.get(d) === "done" || !state.has(d))) continue;
       const latest = this.db.prepare("SELECT id, run_id, feedback FROM checks WHERE task_id = ? ORDER BY id DESC LIMIT 1").get(t.id) as { id: number; run_id: number | null; feedback: string | null } | undefined;
       if (!latest?.feedback?.startsWith(WAIT_FEEDBACK)) continue;
+      // Its blockers were deleted or taken off: only a task that still waits goes on by itself.
+      if (t.dependsOn.length === 0 && !latest.feedback.split("\n")[0]?.includes(NOT_HERE_YET)) continue;
       const { path: wt, branch } = taskWorktree(this.db, t.id);
       // Busy while its files change, so it isn't started in the middle of the merge.
       await this.hold(t, async (signal) => {
@@ -1117,19 +1201,23 @@ export class CheckLoop {
           }
           this.waitSaid.delete(t.id);
           const { owners, waits } = readWaitFeedback(latest.feedback ?? "");
+          const gone = owners.filter((d) => state.get(d) !== "done");
+          const allGone = owners.length > 0 && gone.length === owners.length;
           const landed = before && merge.outcome !== "failed" ? await filesOnBase(wt, before, await baseRef(wt, base)) : [];
           const missing = waits.filter((w) => !namesOneOf(w.path, landed)).map((w) => w.path);
           const now = merge.outcome === "failed" ? { problem: merge.message } : missing.length === 0 ? "here" : { missing };
-          const note = waitFeedback({ owners, baseBranch: base, waits, now });
+          const note = waitFeedback({ owners, baseBranch: base, waits, now, gone });
           this.db.prepare("UPDATE checks SET feedback = ? WHERE id = ?").run(merge.outcome === "conflicts" ? `${note}\n\n${conflictFeedback(merge.from ?? base, merge.files, merge)}` : note, latest.id);
           const none = missing.length > 0 && missing.length === waits.length;
           this.note(
             t,
-            merge.outcome === "failed"
-              ? `What it waited for is done. Couldn't merge ${base} into the branch (${merge.message}); starting anyway, and the seat is told that the work may be missing.`
-              : none
-                ? `What it waited for is done, but ${base} has no new change in ${missing.join(", ")}. Picking the task up again with the files as they are.`
-                : `What it waited for is merged. Merged ${base} into the branch; picking the task up again.`,
+            allGone
+              ? `There is nothing left to wait for. ${merge.outcome === "failed" ? `Couldn't merge ${base} into the branch (${merge.message}); starting anyway.` : `Merged ${base} into the branch; picking the task up again.`}`
+              : merge.outcome === "failed"
+                ? `What it waited for is done. Couldn't merge ${base} into the branch (${merge.message}); starting anyway, and the seat is told that the work may be missing.`
+                : none
+                  ? `What it waited for is done, but ${base} has no new change in ${missing.join(", ")}. Picking the task up again with the files as they are.`
+                  : `What it waited for is merged. Merged ${base} into the branch; picking the task up again.`,
           );
         }
         if (!signal.aborted) this.db.prepare(`UPDATE tasks SET queued = 1, updated_at = ${NOW} WHERE id = ? AND state = 'todo'`).run(t.id);
@@ -1157,6 +1245,7 @@ export class CheckLoop {
   }
 
   private begin(taskId: number, runId: number): void {
+    setCheckLater(this.db, taskId, null);
     const abort = new AbortController();
     const done = this.check(taskId, runId, abort.signal)
       .catch((err: unknown) => {
@@ -1176,6 +1265,7 @@ export class CheckLoop {
   private async check(taskId: number, runId: number, signal: AbortSignal): Promise<void> {
     // Called from the end of the run itself: let it finish first, so a next round can start.
     await this.runs.whenDone(taskId);
+    await this.notesBack;
     const task = getTask(this.db, taskId);
     const run = getRun(this.db, runId);
     let table = task ? tableFor(this.db, task) : null;
@@ -1188,6 +1278,12 @@ export class CheckLoop {
       return true;
     };
 
+    const before = listChecks(this.db, taskId)[0];
+    if (before?.runId === runId && before.source === "check" && before.pass === true) {
+      // Cut off after the check had passed: only what comes after it is left.
+      say("This work passed its check already.");
+      return this.publish(task, table, runId, before, "checking");
+    }
     if (stopped() || (await this.waitForFiles(task, table, runId, signal)) || stopped()) return;
 
     const round = run.round;
@@ -1252,16 +1348,29 @@ export class CheckLoop {
     }
 
     // 2b. Checker = the Chair.
+    const chair = SEAT_INFO[table.chairSeat].name;
+    /** The Chair's seat is out of usage: the work waits for it, and you can decide without it. */
+    const waitForChair = (reason: string) => {
+      const why = `${reason} Roundtable checks this by itself once it's back.`;
+      setVerdict(this.db, check.id, { pass: null, error: why });
+      setCheckLater(this.db, taskId, runId);
+      this.log(taskId, runId, { kind: "error", text: `${why} Or look it over yourself: Approve, or send feedback.` });
+      moveTaskIf(this.db, taskId, "checking", "needs_you");
+    };
+    const out = this.limits?.out(table.chairSeat);
+    if (out) return waitForChair(`The Chair (${chair}) is out of usage until ${whenText(out.until)}.`);
     say(`The Chair is checking the work (${table.checkModel}).`);
     const diff = worktree ? await branchDiff(worktree, table.baseBranch) : { stat: "", patch: "", truncated: false };
     if (stopped()) return;
     const verdict = await this.askChair(table, { table, task, round, seat: run.seat, summary: run.summary, command, diff, leftOut: worktree ? leftOutFiles(worktree) : [], notes: latestNotes(this.db, table.id, 0), ...notesForChair(noteRows(this.db, taskId), check.id) }, signal);
     if (stopped()) return;
+    const limit = verdict.ok ? null : (this.limits?.markOut(table.chairSeat, verdict.error) ?? null);
+    if (limit) return waitForChair(`The Chair couldn't check it: ${limit}`);
     if (!verdict.ok) {
       const error = clip(redactSecrets(verdict.error), 1500);
       setVerdict(this.db, check.id, { pass: null, error });
       moveTaskIf(this.db, taskId, "checking", "needs_you");
-      this.log(taskId, runId, { kind: "error", text: `The Chair couldn't check it: ${error} Look it over yourself: Approve, or send feedback.` });
+      this.log(taskId, runId, { kind: "error", text: `The Chair couldn't check it: ${error} Look it over yourself: Approve, check it again, or send feedback.` });
       return;
     }
     // The settings may have changed while the command and the Chair were at work.

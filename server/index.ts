@@ -120,6 +120,7 @@ runs.setLimitHook((taskId, seat, text) => {
   void setup.look([seat]);
   return limits.runFailed(taskId, seat, text);
 });
+checks.setLimits(limits);
 const starter = makeStarter(runs, checks, limits);
 // Interrupted runs start again through the starter, so the usage limits still apply.
 runs.setResumer((taskId, why) => {
@@ -139,7 +140,7 @@ limits.onAlert((alert) => notifier.alert(alert));
 const issues = demo ? undefined : new IssueSync(db, bus, { gh: realGh(), dataDir: dir });
 checks.attach(starter);
 checks.watch();
-const chair = new Chair(db, bus, demo ? { dataDir: dir, usage, call: demoChairCall } : { dataDir: dir, usage });
+const chair = new Chair(db, bus, { dataDir: dir, usage, limits, ...(demo ? { call: demoChairCall } : {}) });
 chair.recover();
 // Starts queued tasks (approved plans, "@seat ...") once they are ready.
 const dispatcher = new Dispatcher(db, starter, bus, undefined, () => usage.snapshot());
@@ -177,7 +178,9 @@ const server = serve({ fetch: app.fetch, hostname: HOST, port }, () => {
     const resumed = runs.resumeAfterRestart(interrupted);
     console.log(`${interrupted.length} run(s) were cut off when Roundtable last stopped. ${resumed} picked back up; the rest wait in Failed.`);
   }
-  if (stuckChecks > 0) console.log(`${stuckChecks} task(s) were cut off while being checked. They wait in Needs you.`);
+  const checked = checks.resumeChecks();
+  if (checked > 0) console.log(`${checked} task(s) were cut off while being checked. The check starts again.`);
+  if (stuckChecks > 0) console.log(`${stuckChecks} task(s) were cut off while being checked, more than once. They wait in Needs you.`);
   notifier.start();
   if (!demo) {
     for (const table of listTables(db)) void refreshGithubRepo(db, table).then((changed) => changed && bus.publish({ type: "table", tableId: table.id }));

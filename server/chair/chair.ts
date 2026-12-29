@@ -57,6 +57,8 @@ export type ChairOptions = {
   timeoutMs?: number;
   /** Live usage, so the Chair picks seats with room left (A8). Without it the Chair sees runs today only. */
   usage?: UsageService;
+  /** Marks the Chair's seat out when its error is a usage limit. */
+  limits?: { markOut: (seat: SeatId, text: string) => string | null };
 };
 
 const NOW = "strftime('%Y-%m-%dT%H:%M:%fZ', 'now')";
@@ -338,9 +340,11 @@ export class Chair {
     const done = (async () => {
       let outcome: Checked<T>;
       try {
+        // Also when its seat counts as out: you asked for it now, and that time may be a guess.
         const first = await ask(prompt());
         if (!first.ok) {
-          outcome = first;
+          const limit = this.opts.limits?.markOut(table.chairSeat, first.error);
+          outcome = limit ? { ok: false, error: `${limit} Ask again then, or pick another Chair in the table's settings.` } : first;
         } else {
           outcome = read(first.text);
           if (!outcome.ok) {

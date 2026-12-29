@@ -260,10 +260,27 @@ export function earlierRuns(db: Database, taskId: number): EarlierRun[] {
   return rows.map((r) => ({ seat: r.seat, status: r.status, sessionId: r.session_id, pickup: r.resumed_after !== null, limit: r.result === "limit" }));
 }
 
+/** Roundtable was closed while it checked this run. True the first time only, and never for a check you stopped. */
+export function checkCutOff(db: Database, runId: number): boolean {
+  return db.prepare("UPDATE runs SET check_cut = 1 WHERE id = ? AND status = 'finished' AND check_cut = 0 AND stopping = 0").run(runId).changes > 0;
+}
+
 // ---- Task fields set by runs ----
 
 export function setTaskWorktree(db: Database, taskId: number, worktreePath: string, branch: string, baseBranch: string | null = null): void {
   db.prepare(`UPDATE tasks SET worktree_path = ?, branch = ?, base_branch = COALESCE(?, base_branch), updated_at = ${NOW} WHERE id = ?`).run(worktreePath, branch, baseBranch, taskId);
+}
+
+/** This run is checked once the Chair is back. null: it isn't waiting for that. */
+export function setCheckLater(db: Database, taskId: number, runId: number | null): void {
+  db.prepare("UPDATE tasks SET check_later = ? WHERE id = ?").run(runId, taskId);
+}
+
+/** Tasks in Needs you whose latest run waits for the Chair. */
+export function checksWaiting(db: Database): { taskId: number; tableId: number; runId: number }[] {
+  return db
+    .prepare("SELECT id AS taskId, table_id AS tableId, check_later AS runId FROM tasks WHERE state = 'needs_you' AND check_later IS NOT NULL AND check_later = (SELECT MAX(id) FROM runs WHERE task_id = tasks.id) ORDER BY id")
+    .all() as { taskId: number; tableId: number; runId: number }[];
 }
 
 /** How the task's finished work left Roundtable, for the page. */
