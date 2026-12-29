@@ -10,11 +10,11 @@ const PLACEHOLDER = /x{6,}|example|placeholder|your[-_]/i;
 /** Random-looking: a CSS class like `sk-loading-spinner-container` has no digits and capitals. */
 const random = (s: string) => /\d/.test(s) && (/[A-Z]/.test(s) || /[0-9a-f]{32}/.test(s));
 
-/** A sign-in token that ran out, or one its maker calls public (Supabase's "anon" key), is no secret. */
+/** A sign-in token that ran out, one its maker calls public (Supabase's "anon" key), or the sample on jwt.io is no secret. */
 function liveToken(jwt: string, now = Date.now()): boolean {
   try {
-    const claims = JSON.parse(Buffer.from(jwt.split(".")[1] ?? "", "base64url").toString("utf8")) as { role?: unknown; exp?: unknown };
-    if (claims.role === "anon") return false;
+    const claims = JSON.parse(Buffer.from(jwt.split(".")[1] ?? "", "base64url").toString("utf8")) as { role?: unknown; exp?: unknown; sub?: unknown };
+    if (claims.role === "anon" || claims.sub === "1234567890") return false;
     return !(typeof claims.exp === "number" && claims.exp * 1000 < now);
   } catch {
     return false;

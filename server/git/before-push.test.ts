@@ -24,6 +24,8 @@ describe("known keys", () => {
     for (const k of keys) expect(knownKeys(`const x = "${k}";`), k.slice(0, 8)).toHaveLength(1);
     expect(knownKeys(`token: "${jwt({ role: "anon" })}"`)).toEqual([]);
     expect(knownKeys(`token: "${jwt({ sub: "1", exp: 1_000_000_000 })}"`)).toEqual([]);
+    // The one on jwt.io, that docs and tests copy.
+    expect(knownKeys(`token: "${jwt({ sub: "1234567890", name: "John Doe", iat: 1516239022 })}"`)).toEqual([]);
   });
 
   it("leaves ordinary code and placeholders alone", () => {
