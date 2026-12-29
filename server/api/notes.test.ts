@@ -139,4 +139,20 @@ describe("AGENTS.md", () => {
     expect(existsSync(path.join(folder, ".git"))).toBe(false);
     expect((await call("POST", "/tables/999/agents-md")).status).toBe(404);
   });
+
+  it("leaves an AGENTS.md in another encoding as it is, and says so", async () => {
+    const file = path.join(folder, "AGENTS.md");
+    const text = "# Our rules\r\nÜber alles: café first.\r\n";
+    for (const bytes of [Buffer.concat([Buffer.from([0xff, 0xfe]), Buffer.from(text, "utf16le")]), Buffer.from("# Rules\n", "utf16le"), Buffer.from(text, "latin1")]) {
+      writeFileSync(file, bytes);
+      const r = await call<{ error: string }>("POST", `/tables/${tableId}/agents-md`);
+      expect(r.status).toBe(400);
+      expect(r.json.error).toMatch(/isn't saved as UTF-8/);
+      expect(readFileSync(file).equals(bytes)).toBe(true);
+    }
+    // UTF-8 with a mark at the start keeps it.
+    writeFileSync(file, `\uFEFF${text}`);
+    expect((await call("POST", `/tables/${tableId}/agents-md`)).status).toBe(200);
+    expect(readFileSync(file, "utf8").startsWith(`\uFEFF${text}`)).toBe(true);
+  });
 });

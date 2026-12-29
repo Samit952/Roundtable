@@ -48,11 +48,24 @@ export function mergeAgents(existing: string | null, section: string): string {
 
 export type AgentsResult = { path: string; created: boolean; changed: boolean };
 
+/** The file's text. Throws when it isn't UTF-8: written back as UTF-8, letters in another encoding would be lost. */
+function readUtf8(file: string): string {
+  const bytes = readFileSync(file);
+  try {
+    // ignoreBOM keeps a mark at the start in the text, so it is written back too.
+    const text = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(bytes);
+    if (!text.includes("\0")) return text;
+  } catch {
+    // not UTF-8
+  }
+  throw new Error(`the file isn't saved as UTF-8, so Roundtable left it alone. Open it in an editor, save it as UTF-8 and try again: ${file}`);
+}
+
 /** Writes AGENTS.md into the table's folder. */
 export function writeAgents(table: Pick<TableInfo, "path" | "seats" | "chairSeat">): AgentsResult {
   if (!existsSync(table.path)) throw new Error(`The table's folder is gone: ${table.path}`);
   const file = path.join(table.path, AGENTS_FILE);
-  const existing = existsSync(file) ? readFileSync(file, "utf8") : null;
+  const existing = existsSync(file) ? readUtf8(file) : null;
   const next = mergeAgents(existing, agentsSection(table));
   if (next !== existing) writeFileSync(file, next, "utf8");
   return { path: file, created: existing === null, changed: next !== existing };
