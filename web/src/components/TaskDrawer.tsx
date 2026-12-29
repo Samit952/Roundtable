@@ -210,6 +210,7 @@ export function TaskDrawer({
         ))}
       </div>
       <div
+        key={tab}
         id="drawer-panel"
         className="scroll-quiet flex-1 overflow-y-auto p-4"
         role="tabpanel"

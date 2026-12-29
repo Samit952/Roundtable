@@ -34,6 +34,13 @@ const mentions: { tag: string; seat: SeatId }[] = [
 /** The longest message the server takes (server/api/chat.ts). */
 const MAX_CHAT = 20_000;
 
+/** As high as its text, up to a few lines. A hidden box has nothing to measure. */
+function fitHeight(el: HTMLTextAreaElement): void {
+  if (el.clientWidth === 0) return;
+  el.style.height = "0px";
+  el.style.height = `${Math.min(el.scrollHeight, 140)}px`;
+}
+
 export function ChatBar({ table, inputRef }: { table: TableInfo | undefined; inputRef: RefObject<HTMLTextAreaElement | null> }) {
   if (!table) {
     return (
@@ -104,13 +111,23 @@ function ChatBarReady({ table, inputRef }: { table: TableInfo; inputRef: RefObje
     if (threadBox.current) threadBox.current.scrollTop = threadBox.current.scrollHeight;
   }, [count, threadOpen]);
 
-  // Grow the box with its text, up to a few lines.
+  // Grow the box with its text, up to a few lines. A new width wraps the lines
+  // differently, and a box that comes back into view has no size of its own yet.
+  useEffect(() => {
+    if (inputRef.current) fitHeight(inputRef.current);
+  }, [text, inputRef]);
   useEffect(() => {
     const el = inputRef.current;
     if (!el) return;
-    el.style.height = "0px";
-    el.style.height = `${Math.min(el.scrollHeight, 140)}px`;
-  }, [text, inputRef]);
+    let width = el.clientWidth;
+    const watch = new ResizeObserver(() => {
+      if (el.clientWidth === width) return;
+      width = el.clientWidth;
+      fitHeight(el);
+    });
+    watch.observe(el);
+    return () => watch.disconnect();
+  }, [inputRef]);
 
   const submit = () => {
     if (sending || tooMuch || !text.trim()) return; // Enter works even while the button is off
