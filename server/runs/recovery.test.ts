@@ -270,3 +270,38 @@ describe("a run that was cut off goes on where it was", () => {
     expect(calls()[3]).toMatchObject({ model: "claude-opus-4-6", effort: "low" });
   });
 });
+
+describe("a run that goes on after a wake", () => {
+  it("gets the whole wait again when the computer sleeps a second time", async () => {
+    w = world({ runs: { stallMs: 2_000 } });
+    const go = path.join(w.root, "go");
+    w.seat(`while (!fs.existsSync(${JSON.stringify(go)})) await new Promise((r) => setTimeout(r, 20)); put("a.txt", "a");`);
+    const id = w.task("Thinks long").id;
+    w.starter.start(id);
+    await until(() => listRuns(w.db, id)[0]?.sessionId === "s1");
+    w.runs.noteWake();
+    await sleep(1_500);
+    w.runs.noteWake();
+    await sleep(1_000);
+    expect(w.log(id)).not.toMatch(/No output since the computer woke up/);
+    writeFileSync(go, "");
+    expect((await w.settle(id)).state).toBe("review");
+    expect(listRuns(w.db, id)).toHaveLength(1);
+  });
+
+  it("is left alone while it prints, also when the clock is set back after the wake", async () => {
+    w = world({ runs: { stallMs: 500 } });
+    const go = path.join(w.root, "go");
+    w.seat(`while (!fs.existsSync(${JSON.stringify(go)})) { console.log(JSON.stringify({ type: "system", subtype: "thinking" })); await new Promise((r) => setTimeout(r, 20)); }`);
+    const id = w.task("Prints").id;
+    w.starter.start(id);
+    await until(() => listRuns(w.db, id)[0]?.sessionId === "s1");
+    // The clock was ten minutes ahead when it woke up.
+    w.runs.noteWake(Date.now() + 600_000);
+    await sleep(1_000);
+    expect(w.log(id)).not.toMatch(/No output since the computer woke up/);
+    writeFileSync(go, "");
+    expect((await w.settle(id)).state).toBe("review");
+    expect(listRuns(w.db, id)).toHaveLength(1);
+  });
+});

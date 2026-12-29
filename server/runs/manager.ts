@@ -76,6 +76,7 @@ import { watchSettings } from "../git/shared-settings.js";
 import { noteStash, stashProblem } from "../git/stash.js";
 import { seatGitEnv } from "../seats/git-env.js";
 import { redactSecrets } from "../secrets.js";
+import { awakeTimeout, type AwakeTimeout } from "../system/awake.js";
 import { watchEnd, type Ending } from "../system/ending.js";
 import { buildContext } from "./context.js";
 import { heldRound, noteKind, notesForRun, notesText } from "./notes.js";
@@ -206,9 +207,12 @@ type Active = {
   interrupted: Interruption | null;
   /** A plain start of a task whose last run was cut off: how it goes on with that work. */
   goesOn: ReturnType<typeof goesOn>;
-  startedAt: number;
-  /** When the seat last printed anything. */
-  lastOutputAt: number;
+  /** The computer slept while this run was going. */
+  slept: boolean;
+  /** The program has printed nothing since the last wake. */
+  quiet: boolean;
+  /** Runs out when it stays quiet too long after a wake. */
+  stall: AwakeTimeout | null;
   /** The program going now named its session, and used a tool. */
   opened: boolean;
   worked: boolean;
@@ -224,7 +228,6 @@ type Active = {
 };
 
 function newEntry(run: { taskId: number; tableId: number; runId: number }): Active {
-  const now = Date.now();
   return {
     taskId: run.taskId,
     tableId: run.tableId,
@@ -237,8 +240,9 @@ function newEntry(run: { taskId: number; tableId: number; runId: number }): Acti
     resume: false,
     interrupted: null,
     goesOn: null,
-    startedAt: now,
-    lastOutputAt: now,
+    slept: false,
+    quiet: false,
+    stall: null,
     opened: false,
     worked: false,
     toolsOpen: 0,
@@ -581,26 +585,28 @@ export class RunManager {
   noteWake(at = Date.now()): void {
     this.lastWakeAt = at;
     for (const entry of this.active.values()) {
-      if (entry.startedAt >= at || entry.stopped) continue;
+      if (entry.stopped) continue;
       this.log(entry, { kind: "status", text: "The computer woke up from sleep. Watching that this run is still going." });
-      const stallMs = this.opts.stallMs ?? DEFAULT_STALL_MS;
-      const check = (waited: number) => {
-        const timer = setTimeout(() => {
-          this.timers.delete(timer);
-          // Not started yet (still getting the worktree ready), or printed since the wake: it's fine.
-          if (this.active.get(entry.taskId) !== entry || entry.stopped || !entry.child || entry.lastOutputAt > at) return;
-          // A tool call is still going (a long build or test run prints nothing until it ends):
-          // give it longer before calling the run stuck.
-          if (entry.toolsOpen > 0 && waited + stallMs < stallMs * TOOL_STALL_FACTOR) return check(waited + stallMs);
-          entry.wakeStalled = true;
-          this.log(entry, { kind: "status", text: "No output since the computer woke up. Restarting it so it picks up where it left off." });
-          entry.ending?.stop();
-        }, stallMs);
-        timer.unref?.();
-        this.timers.add(timer);
-      };
-      check(0);
+      entry.slept = true;
+      entry.quiet = true;
+      this.watchQuiet(entry, 0);
     }
+  }
+
+  /** Ends the run's program when it stays quiet too long. Another wake starts the wait again. */
+  private watchQuiet(entry: Active, waited: number): void {
+    const stallMs = this.opts.stallMs ?? DEFAULT_STALL_MS;
+    entry.stall?.clear();
+    entry.stall = awakeTimeout(stallMs, () => {
+      // Not started yet (still getting the worktree ready), or it printed something: it's fine.
+      if (this.active.get(entry.taskId) !== entry || entry.stopped || !entry.child || !entry.quiet) return;
+      // A tool call is still going (a long build or test run prints nothing until it ends):
+      // give it longer before calling the run stuck.
+      if (entry.toolsOpen > 0 && waited + stallMs < stallMs * TOOL_STALL_FACTOR) return this.watchQuiet(entry, waited + stallMs);
+      entry.wakeStalled = true;
+      this.log(entry, { kind: "status", text: "No output since the computer woke up. Restarting it so it picks up where it left off." });
+      entry.ending?.stop();
+    });
   }
 
   /** On shutdown: kill every seat process. Their runs are picked up by recover() next start. */
@@ -609,6 +615,7 @@ export class RunManager {
     this.timers.clear();
     for (const entry of this.active.values()) {
       entry.stopped = true;
+      entry.stall?.clear();
       entry.ending?.stop();
     }
     const to = Date.now();
@@ -736,6 +743,7 @@ export class RunManager {
         this.afterWakeFailure(entry);
       }
     } finally {
+      entry.stall?.clear();
       await this.saver.idle();
       this.active.delete(taskId);
       this.flushPublish(entry);
@@ -944,7 +952,7 @@ export class RunManager {
    */
   private afterWakeFailure(entry: Active): void {
     try {
-      const sleptThrough = this.lastWakeAt > 0 && entry.startedAt < this.lastWakeAt;
+      const sleptThrough = entry.slept;
       // A pickup that fails too: the internet may not be back yet, so the next one waits a little.
       const pickup = entry.interrupted === "wake" && this.lastWakeAt > 0;
       if (!entry.wakeStalled && !sleptThrough && !pickup) return;
@@ -1051,7 +1059,7 @@ export class RunManager {
         return;
       }
       entry.child = child;
-      entry.lastOutputAt = Date.now();
+      entry.quiet = false;
       // These say how this program is doing, not one before it.
       entry.opened = false;
       entry.worked = false;
@@ -1064,7 +1072,7 @@ export class RunManager {
         this.saver.save(() => setRunPid(this.db, entry.runId, pid, at));
       }
       const take = (events: RunEventData[]) => {
-        entry.lastOutputAt = Date.now();
+        entry.quiet = false;
         for (const e of events) {
           if (e.kind === "session") this.saver.save(() => setRunSession(this.db, entry.runId, e.sessionId));
           if (e.kind === "session") entry.opened = true;
@@ -1091,7 +1099,7 @@ export class RunManager {
         }
       };
       child.stderr?.setEncoding("utf8").on("data", (chunk: string) => {
-        entry.lastOutputAt = Date.now();
+        entry.quiet = false;
         takeErr(errLines.push(chunk));
       });
 
