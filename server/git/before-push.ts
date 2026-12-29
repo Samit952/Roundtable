@@ -263,6 +263,9 @@ export function holdLine(item: PushHoldItem): string {
   return `${item.file}${item.line === null ? "" : `, line ${item.line}`}: ${item.what}`;
 }
 
+/** The start of the part about conflict markers in holdFeedback. */
+export const MARKERS_FEEDBACK = "These files still hold conflict markers (`<<<<<<<`, `=======`, `>>>>>>>`), so nothing was pushed:";
+
 /** The start of the part about secrets in holdFeedback. */
 export const HOLD_FEEDBACK = "Roundtable didn't push this branch, because of these:";
 
@@ -284,7 +287,7 @@ export function holdFeedback(hold: PushHold): string {
   if (conflicts.length > 0) {
     parts.push(
       [
-        "These files still hold conflict markers (`<<<<<<<`, `=======`, `>>>>>>>`), so nothing was pushed:",
+        MARKERS_FEEDBACK,
         ...conflicts.slice(0, 50).map((i) => `- ${i.file}${i.line === null ? "" : `, line ${i.line}`}`),
         "In each one, keep what both sides are for and take the marker lines out.",
       ].join("\n"),

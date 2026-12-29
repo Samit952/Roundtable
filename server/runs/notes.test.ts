@@ -4,7 +4,7 @@ import { openDb } from "../db/index.js";
 import { createRun, endRun } from "../db/runs.js";
 import { createTable } from "../db/tables.js";
 import { createTask } from "../db/tasks.js";
-import { HOLD_FEEDBACK } from "../git/before-push.js";
+import { holdFeedback, HOLD_FEEDBACK } from "../git/before-push.js";
 import { nestedFeedback } from "../git/nested.js";
 import { conflictFeedback, conflictFiles } from "./conflicts.js";
 import { notesForChair, notesForRun, notesText, ownWords, type NoteRow } from "./notes.js";
@@ -93,6 +93,7 @@ describe("notesText", () => {
 describe("ownWords", () => {
   it("cuts off what Roundtable added, not what you quoted", () => {
     expect(ownWords(`Fix it.\n\n${HOLD_FEEDBACK}\n- a.ts\n\n${conflictFeedback("main", ["a.ts"])}`)).toBe("Fix it.");
+    expect(ownWords(`Finish it.\n\n${holdFeedback({ key: "k", items: [{ kind: "conflict", file: "a.ts", line: 2, what: "x" }] })}`)).toBe("Finish it.");
     expect(ownWords("GitHub says this pull request conflicts with main. Please look.")).toBe("GitHub says this pull request conflicts with main. Please look.");
   });
 });

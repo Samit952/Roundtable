@@ -2,7 +2,7 @@
 // conflict to fix, files it waited for. Each reaches the seat once, oldest first, and
 // your words win. Pure, tested directly; the rows come from db/checks.ts.
 import type { CheckInfo } from "../../shared/types.js";
-import { HOLD_FEEDBACK } from "../git/before-push.js";
+import { HOLD_FEEDBACK, MARKERS_FEEDBACK } from "../git/before-push.js";
 import { NESTED_FEEDBACK } from "../git/nested.js";
 import { redactSecrets } from "../secrets.js";
 import { CONFLICT_FEEDBACK } from "./conflicts.js";
@@ -42,7 +42,7 @@ function withoutConflict(text: string): string {
 
 /** Your own words from a feedback row, without what Roundtable added below them (a conflict, a stopped push). */
 export function ownWords(text: string): string {
-  const added = [HOLD_FEEDBACK, NESTED_FEEDBACK].map((t) => text.indexOf(`\n\n${t}`)).filter((at) => at >= 0);
+  const added = [HOLD_FEEDBACK, MARKERS_FEEDBACK, NESTED_FEEDBACK].map((t) => text.indexOf(`\n\n${t}`)).filter((at) => at >= 0);
   return withoutConflict(added.length > 0 ? text.slice(0, Math.min(...added)) : text);
 }
 
