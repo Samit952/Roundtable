@@ -202,6 +202,24 @@ describe("coming back", () => {
   });
 });
 
+describe("telling the page", () => {
+  it("says when an AI comes back or a window resets, also with no task waiting", () => {
+    limits.setOut("claude", later(1), "x", true, NOW);
+    claudeReports(50, later(2));
+    limits.tick(NOW);
+    const news = (at: string) => {
+      events = [];
+      limits.tick(new Date(at));
+      return events.map((e) => e.type);
+    };
+    expect(news(later(0.5))).toEqual([]);
+    expect(news(later(1.01))).toEqual(["usage", "alerts"]);
+    expect(news(later(1.5))).toEqual([]);
+    expect(news(later(2.01))).toEqual(["usage"]);
+    expect(news(later(2.5))).toEqual([]);
+  });
+});
+
 describe("the limit card", () => {
   it("moves a waiting task to another seat, and Wait sets the task's own rule", () => {
     const t = task();

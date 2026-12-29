@@ -26,3 +26,12 @@ export function isTyping(e: KeyboardEvent): boolean {
 
 /** The usage numbers, and whether each AI can be used. Every part of the page shares one request. */
 export const useUsage = () => useQuery({ queryKey: keys.usage, queryFn: api.usage }).data;
+
+/** Draws the component again every so often, for texts like "3 min ago". */
+export function useTicking(ms = 30_000): void {
+  const [, again] = useState(0);
+  useEffect(() => {
+    const timer = setInterval(() => again((n) => n + 1), ms);
+    return () => clearInterval(timer);
+  }, [ms]);
+}

@@ -2,11 +2,12 @@
 // shared notes. Meters show only numbers a seat reported (Claude Code from its runs,
 // the Antigravity CLI from `agy usage`), never a made-up figure.
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { AlertTriangle, BellRing, Crown, FileText, Plus, Trash2, X } from "lucide-react";
 import { SEAT_INFO, seatLabel, type AgentsResponse, type SeatConfig, type SeatId, type SeatOut, type SeatUsage, type TableInfo, type TaskInfo, type UsageWindow } from "../../../shared/types.ts";
 import { needsSetup, seatProblem, type SeatProblem } from "../../../shared/usable.ts";
 import { api } from "../api.ts";
+import { useTicking } from "../lib/hooks.ts";
 import { ago, cx, errorText, seatColor } from "../lib/meta.ts";
 import { keys } from "../useTableEvents.ts";
 import { Button, IconButton, InlineError, Meter, SeatDot } from "./ui.tsx";
@@ -36,10 +37,19 @@ export function RightPanel({ table, tasks, onSelect }: { table: TableInfo | unde
   );
 }
 
+/** Limits reset and alerts end with time alone. The server says so too, but a page that slept missed it. */
+const KEEP_FRESH = { refetchInterval: 60_000, refetchOnWindowFocus: "always" } as const;
+
+/** "3 min ago", kept true while the page stays open. */
+function Ago({ iso }: { iso: string }) {
+  useTicking();
+  return <>{ago(iso)}</>;
+}
+
 /** Usage alerts (A10): each level once per usage window, until the window resets or you dismiss it. */
 function Alerts() {
   const qc = useQueryClient();
-  const alerts = useQuery({ queryKey: keys.alerts, queryFn: api.alerts });
+  const alerts = useQuery({ queryKey: keys.alerts, queryFn: api.alerts, ...KEEP_FRESH });
   const dismiss = useMutation({
     mutationFn: (id: number) => api.dismissAlert(id),
     onMutate: (id) => qc.setQueryData(keys.alerts, (old: typeof alerts.data) => old?.filter((a) => a.id !== id)),
@@ -67,7 +77,7 @@ function Alerts() {
             <div className="flex-1 text-sm">
               <p className="font-medium text-ink">{a.text}</p>
               <p className="text-xs text-ink-3">
-                {ago(a.createdAt)}
+                <Ago iso={a.createdAt} />
                 {a.expiresAt ? `. Goes away when it resets, ${when(a.expiresAt)}.` : "."}
               </p>
             </div>
@@ -82,11 +92,17 @@ function Alerts() {
 }
 
 function Seats({ table, tasks, onSelect }: { table: TableInfo; tasks: TaskInfo[]; onSelect: (id: number) => void }) {
-  const usage = useQuery({ queryKey: keys.usage, queryFn: api.usage });
+  const usage = useQuery({ queryKey: keys.usage, queryFn: api.usage, ...KEEP_FRESH });
   // While an AI is missing or not signed in, look again when you come back to the window:
   // the server hears the answer, and the usage numbers come with it.
   const unset = table.seats.some((s) => needsSetup(seatProblem(s.seat, table, usage.data)));
-  useQuery({ queryKey: keys.computer, queryFn: api.checks, enabled: unset, staleTime: Infinity, refetchOnWindowFocus: "always" });
+  const { refetch: lookAgain } = useQuery({ queryKey: keys.computer, queryFn: api.checks, enabled: unset, staleTime: Infinity });
+  useEffect(() => {
+    if (!unset) return;
+    const look = () => void lookAgain();
+    window.addEventListener("focus", look);
+    return () => window.removeEventListener("focus", look);
+  }, [unset, lookAgain]);
   // Seats that are on first, each group in A5 order.
   const seats = [...table.seats.filter((s) => s.enabled), ...table.seats.filter((s) => !s.enabled)];
   return (
@@ -256,7 +272,7 @@ function UsageMeters({ seat, reading, alertAt, stopAt }: { seat: SeatConfig["sea
       <Meter label="5-hour" pct={pct(reading?.fiveHour ?? null)} sub={windowSub(reading?.fiveHour ?? null)} alertAt={alertAt} stopAt={stopAt} emptyText={empty} />
       <Meter label="Weekly" pct={pct(reading?.weekly ?? null)} sub={windowSub(reading?.weekly ?? null)} alertAt={alertAt} stopAt={stopAt} emptyText={empty} />
       {reading?.extra && <p className="text-xs text-ink-2">Your plan's limit is used up. Runs go on with your paid extra usage.</p>}
-      {reading && <p className="text-xs text-ink-3">Read {ago(reading.readAt)}</p>}
+      {reading && <p className="text-xs text-ink-3">Read <Ago iso={reading.readAt} /></p>}
     </>
   );
 }
@@ -416,7 +432,7 @@ function Notes({ table }: { table: TableInfo }) {
                 <span className="font-medium text-ink-2">You</span>
               )}
               {n.taskId !== null && <span className="tabular">· #{n.taskId}</span>}
-              <span>· {ago(n.createdAt)}</span>
+              <span>· <Ago iso={n.createdAt} /></span>
               <button
                 type="button"
                 aria-label={`Remove the note from ${ago(n.createdAt)}`}

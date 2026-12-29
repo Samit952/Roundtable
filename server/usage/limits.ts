@@ -50,6 +50,8 @@ export class LimitService {
   private readonly listeners = new Set<(alert: UsageAlert) => void>();
   private timer: NodeJS.Timeout | null = null;
   private unsubscribe: (() => void) | null = null;
+  /** What the page could know after the last look (announce). */
+  private told: { usage: string; alerts: string } | null = null;
 
   constructor(
     private readonly db: Database,
@@ -85,9 +87,22 @@ export class LimitService {
     try {
       this.release(now);
       this.checkAlerts(now);
+      this.announce(now);
     } catch (err) {
       console.error("Usage limit check failed:", err instanceof Error ? err.message : err);
     }
+  }
+
+  /** Time alone brings a seat back, resets a window and ends an alert: tell the page, which only asks when it hears of something. */
+  private announce(now: Date): void {
+    const { out, seats } = this.usage.snapshot(now);
+    const usage = JSON.stringify(Object.entries(out).map(([seat, o]) => [seat, o?.until, seats[seat as SeatId]?.fiveHour?.reset, seats[seat as SeatId]?.weekly?.reset]));
+    const alerts = JSON.stringify(activeAlerts(this.db, now).map((a) => a.id));
+    const before = this.told;
+    this.told = { usage, alerts };
+    if (!before) return;
+    if (before.usage !== usage) this.bus.publish({ type: "usage" });
+    if (before.alerts !== alerts) this.bus.publish({ type: "alerts" });
   }
 
   /** Hears every new alert (the phone push in Step 11). */
