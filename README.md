@@ -191,7 +191,7 @@ How many points each limit went up, shown as 5-hour / weekly:
 | Codex CLI | install it, run `codex.cmd login` |
 | Antigravity CLI | install it, run `agy.exe`, sign in |
 
-Optional but recommended: the [GitHub CLI](https://cli.github.com), then run `gh auth login` once. That turns on pull requests and issue sync.
+Optional but recommended: the [GitHub CLI](https://cli.github.com), then run `gh auth login` once. That turns on pull requests, and lets you turn on issue sync in Settings.
 
 Then, in **PowerShell**:
 
@@ -293,7 +293,7 @@ Not officially yet. It's built and tested for Windows first. The code is written
 <details>
 <summary><b>Where does my data go?</b></summary>
 
-It stays on your computer, in `%LOCALAPPDATA%\Roundtable`. The only things that leave are what the AI programs themselves send, your pushes to GitHub, and phone notifications if you turn them on.
+It stays on your computer, in `%LOCALAPPDATA%\Roundtable`. The only things that leave are what the AI programs themselves send, your pushes and pull requests on GitHub, and, only if you turn them on, GitHub issues with your tasks' titles and details and phone notifications.
 </details>
 
 ---
@@ -358,7 +358,7 @@ Open them with the gear icon in the top bar.
 - **Base branch:** the branch tasks start from and pull requests go into. Roundtable takes your GitHub default, and you can pick another.
 - **Usage:** alert levels and what happens when an AI runs out.
 - **Phone notifications:** see [Get notifications on your phone](#get-notifications-on-your-phone).
-- **GitHub Issues:** turn on sync. Add a `seat:claude`, `seat:codex` or `seat:agy` label to pick which AI takes the issue.
+- **GitHub Issues:** off until you turn on sync. Then each new task gets an issue with its title and details, and issues you label `roundtable` become tasks. Add a `seat:claude`, `seat:codex` or `seat:agy` label to pick which AI takes the issue.
 - **Keep awake while working:** stops the PC from sleeping while AIs are busy.
 
 Keyboard shortcuts: **N** new task, **/** chat, **?** help and the tour.

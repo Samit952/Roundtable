@@ -130,7 +130,7 @@ function SettingsBody({ table }: { table: TableInfo }) {
       {table.githubRepo && (
         <Row
           label="GitHub Issues"
-          hint={table.issuesSync ? `Each new task gets an issue on ${table.githubRepo}, and issues labeled roundtable become tasks` : "Tasks stay in Roundtable only"}
+          hint={table.issuesSync ? `Each new task gets an issue on ${table.githubRepo} with its title and details, and issues labeled roundtable become tasks` : "Off, so tasks stay in Roundtable. On, each new task's title and details become an issue on GitHub"}
         >
           <Segmented
             label="GitHub Issues"

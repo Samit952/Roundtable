@@ -90,11 +90,12 @@ function findByPath(db: Database, p: string): TableRow | undefined {
 
 /**
  * Saves the GitHub address a project has now. Tasks made before that get no issues
- * there (issues_since), or every old one would be opened at once. True when it changed.
+ * there (issues_since), or every old one would be opened at once. A project's first
+ * address leaves Issues sync off: Settings only shows that switch once there is one. True when it changed.
  */
 export function setGithubRepo(db: Database, id: number, githubRepo: string): boolean {
   return (
-    db.prepare("UPDATE tables SET github_repo = ?, issues_error = NULL, issues_since = strftime('%Y-%m-%dT%H:%M:%fZ', 'now') WHERE id = ? AND github_repo IS NOT ?").run(githubRepo, id, githubRepo)
+    db.prepare("UPDATE tables SET github_repo = ?, issues_error = NULL, issues_sync = CASE WHEN github_repo IS NULL THEN 0 ELSE issues_sync END, issues_since = strftime('%Y-%m-%dT%H:%M:%fZ', 'now') WHERE id = ? AND github_repo IS NOT ?").run(githubRepo, id, githubRepo)
       .changes > 0
   );
 }
@@ -105,7 +106,8 @@ export function followDefaultBranch(db: Database, id: number, branch: string): b
 }
 
 /**
- * Saves a table and its five seats with the default roles from A5.
+ * Saves a table and its five seats with the default roles from A5. GitHub Issues
+ * sync starts off: it posts task text on GitHub, so you turn it on in Settings.
  * If the folder is already connected, returns that table, with what git says about it now.
  */
 export function createTable(db: Database, repo: RepoInfo, name: string): { table: TableInfo; created: boolean } {
@@ -118,7 +120,7 @@ export function createTable(db: Database, repo: RepoInfo, name: string): { table
 
   const id = db.transaction(() => {
     const res = db
-      .prepare("INSERT INTO tables (name, path, github_repo, base_branch, issues_since) VALUES (?, ?, ?, ?, strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))")
+      .prepare("INSERT INTO tables (name, path, github_repo, base_branch, issues_sync, issues_since) VALUES (?, ?, ?, ?, 0, strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))")
       .run(name, repo.root, repo.githubRepo, repo.baseBranch);
     const tableId = Number(res.lastInsertRowid);
     const insertSeat = db.prepare("INSERT INTO seats (table_id, seat, role, enabled) VALUES (?, ?, ?, ?)");

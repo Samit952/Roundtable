@@ -4,7 +4,7 @@ import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import type { Database } from "better-sqlite3";
 import { openDb } from "../db/index.js";
-import { createTable, getTable, updateTable } from "../db/tables.js";
+import { createTable, getTable, setGithubRepo, updateTable } from "../db/tables.js";
 import { createTask, deleteTask, getTask, listTasks } from "../db/tasks.js";
 import { EventBus } from "../events.js";
 import type { RunResult } from "../system/which.js";
@@ -52,6 +52,7 @@ beforeEach(() => {
   failLabels = false;
   nextNumber = 40;
   tableId = createTable(db, { root: "C:/Code/Site", githubRepo: "o/r", baseBranch: "main" }, "Site").table.id;
+  updateTable(db, tableId, { issuesSync: true });
   sync = new IssueSync(db, bus, { gh: fakeGh, dataDir: dir, intervalMs: 0, log: () => undefined });
 });
 afterEach(() => {
@@ -88,6 +89,29 @@ describe("pieces", () => {
     expect(body).toContain("- [ ] Logo fits");
     expect(body).toContain(MADE_BY);
     expect(body).not.toContain("abcdef123456");
+  });
+});
+
+describe("a project's setting", () => {
+  it("starts off, and stays as you set it when the folder is connected again", async () => {
+    const repo = { root: "C:/Code/New", githubRepo: "o/new", baseBranch: "main" };
+    const added = createTable(db, repo, "New").table;
+    expect(added.issuesSync).toBe(false);
+    createTask(db, { tableId: added.id, title: "Private plan", details: "", seat: null, acceptance: [], dependsOn: [] });
+    await sync.syncAll();
+    expect(calls.filter((c) => c.args.some((a) => a.includes("o/new")))).toHaveLength(0);
+    updateTable(db, added.id, { issuesSync: true });
+    expect(createTable(db, repo, "New").table.issuesSync).toBe(true);
+  });
+
+  it("is off when an older local project gets its first GitHub address", () => {
+    const id = createTable(db, { root: "C:/Code/Local", githubRepo: null, baseBranch: "main" }, "Local").table.id;
+    db.prepare("UPDATE tables SET issues_sync = 1 WHERE id = ?").run(id);
+    setGithubRepo(db, id, "o/local");
+    expect(getTable(db, id)?.issuesSync).toBe(false);
+    // A project that moves on GitHub keeps its setting.
+    setGithubRepo(db, tableId, "o/moved");
+    expect(getTable(db, tableId)?.issuesSync).toBe(true);
   });
 });
 
