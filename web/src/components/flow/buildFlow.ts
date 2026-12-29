@@ -4,7 +4,7 @@
 import type { CSSProperties } from "react";
 import { MarkerType, Position, type Edge, type Node } from "@xyflow/react";
 import { SEAT_INFO, STATE_LABELS, type CheckInfo, type PlanTask, type RunInfo, type TaskInfo, type TaskState } from "../../../../shared/types.ts";
-import { onBranch } from "../../lib/finished.ts";
+import { approvedBy, onBranch } from "../../lib/finished.ts";
 import { prNumber, seatColor } from "../../lib/meta.ts";
 
 export type StepStatus = "done" | "active" | "needs" | "blocked" | "upcoming" | "failed" | "draft";
@@ -149,8 +149,8 @@ export function buildTaskFlow({ task: t, all, maxRounds, checks, lastRun, checkC
     checkBadge = `${t.round} of ${maxRounds} rounds`;
   } else if (at("review")) {
     checkStatus = "done";
-    checkSub = lastCheck ? `Passed in round ${lastCheck.round}` : "Passed";
-    checkBadge = "Passed";
+    checkSub = lastCheck ? (lastCheck.pass === true ? approvedBy(lastCheck) : `Round ${lastCheck.round}: not a pass, you went on`) : commandText;
+    checkBadge = lastCheck && lastCheck.pass !== true ? "Not a pass" : "Passed";
   }
   add("check", { kind: "check", title: "Check", subtitle: checkSub, status: checkStatus, color: "var(--seat-chair)", badge: checkBadge, loop: "source" });
   link("run", "check", s === "checking" ? "active" : at("checking") && s !== "failed" ? "done" : s === "working" ? "active" : "idle");

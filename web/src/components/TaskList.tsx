@@ -212,7 +212,7 @@ export function subline(t: TaskInfo, all: TaskInfo[], held: { short: string } | 
   if (t.state === "waiting_for_limit") return { text: "Waiting for the seat's limit to reset", tone: "text-ink-3" };
   if (t.state === "review" && t.prUrl) return { text: "Ready to merge on GitHub", tone: "text-good" };
   if (t.state === "review" && onBranch(t)) return { text: "Merge its branch, then mark it done", tone: "text-good" };
-  if (t.state === "review") return { text: "Passed. Mark it done when you're happy", tone: "text-good" };
+  if (t.state === "review") return { text: "Finished. Mark it done when you're happy", tone: "text-good" };
   if (t.state === "failed") return { text: "Failed. Open it to retry", tone: "text-danger" };
   if (t.state === "todo" && t.dependsOn.length) {
     const open = t.dependsOn.filter((d) => all.find((x) => x.id === d)?.state !== "done");

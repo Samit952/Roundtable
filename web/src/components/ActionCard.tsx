@@ -9,7 +9,7 @@ import { highestUse, seatProblem } from "../../../shared/usable.ts";
 import { api } from "../api.ts";
 import { useChat, useFill } from "../chairMutations.ts";
 import { feedbackKey, getDraft, sendDraft, useTextDraft } from "../lib/drafts.ts";
-import { finishedText, onBranch } from "../lib/finished.ts";
+import { finishedText, onBranch, reviewText } from "../lib/finished.ts";
 import { useUsage } from "../lib/hooks.ts";
 import { cx, errorText, prNumber, tooLong } from "../lib/meta.ts";
 import { heldBack, seatChoices, suggestedSeat } from "../lib/seats.ts";
@@ -268,11 +268,10 @@ function ApprovalCard({ table, task: t }: { table: TableInfo; task: TaskInfo }) 
 /* Finished: the PR is open and only you merge (A12, A14). */
 function ReviewCard({ table, task: t }: { table: TableInfo; task: TaskInfo }) {
   const checks = useTaskChecks(t.id);
-  const passed = checks.data?.find((c) => c.source === "check" && c.pass === true);
+  const last = checks.data?.find((c) => c.source === "check");
   // Open again when you were already writing.
   const [changes, setChanges] = useState(() => getDraft(feedbackKey(t.id)).value !== undefined);
   const done = useUpdateTask(table, t.id);
-  const pr = prNumber(t.prUrl);
 
   const changesForm = changes && (
     <FeedbackForm table={table} task={t} label="What should change" placeholder="What should change?" send="Start another round" focus onSent={() => setChanges(false)} />
@@ -283,7 +282,7 @@ function ReviewCard({ table, task: t }: { table: TableInfo; task: TaskInfo }) {
     return (
       <Card tone="good" icon={<Check size={18} className="text-good" />} title={f.title}>
         <p className="mt-1 text-sm text-ink-2 [overflow-wrap:anywhere]">{f.text}</p>
-        {onBranch(t) && <NoTests check={passed} table={table} />}
+        {onBranch(t) && <NoTests check={last} table={table} />}
         {f.command && (
           <p className="mt-2 text-sm text-ink-2">
             In {table.path}, on {t.baseBranch ?? table.baseBranch}: <code className="rounded-sm bg-raised px-1.5 py-0.5 font-mono text-xs break-all text-ink select-all">{f.command}</code>
@@ -309,14 +308,11 @@ function ReviewCard({ table, task: t }: { table: TableInfo; task: TaskInfo }) {
     );
   }
 
+  const words = reviewText(t, table, last);
   return (
-    <Card tone="good" icon={<Check size={18} className="text-good" />} title={`Passed${passed ? ` in round ${passed.round}` : ""}. ${pr !== null ? `PR #${pr}` : "The pull request"} is ready to merge.`}>
-      <p className="mt-1 text-sm text-ink-2">
-        {table.autoMerge
-          ? "Auto-merge is on: Roundtable merges it once GitHub's checks pass and it merges cleanly. You can merge it yourself first."
-          : "Auto-merge is off, so this one is yours. It moves to Done as soon as GitHub shows it merged."}
-      </p>
-      <NoTests check={passed} table={table} />
+    <Card tone="good" icon={<Check size={18} className="text-good" />} title={words.title}>
+      <p className="mt-1 text-sm text-ink-2">{words.text}</p>
+      <NoTests check={last} table={table} />
       <div className="mt-3 flex flex-wrap gap-2">
         <LinkButton variant="primary" href={t.prUrl} target="_blank" rel="noopener noreferrer">
           Merge on GitHub

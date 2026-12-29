@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
-import type { TableInfo, TaskInfo } from "../../../shared/types.ts";
+import type { CheckInfo, TableInfo, TaskInfo } from "../../../shared/types.ts";
 import { buildTaskFlow } from "../components/flow/buildFlow.ts";
-import { finishedText, mergeCommand } from "./finished.ts";
+import { finishedText, mergeCommand, reviewText } from "./finished.ts";
 
 const table = { baseBranch: "main", githubRepo: null } as TableInfo;
 const task = (t: Partial<TaskInfo>) => ({ id: 2, title: "T", seat: "claude", state: "review", round: 1, dependsOn: [], planId: null, prUrl: null, branch: "rt/2-footer", result: "local", ...t }) as TaskInfo;
@@ -31,6 +31,26 @@ describe("the Review card of a task without a pull request", () => {
   it("gives no command for a branch name a shell would read differently", () => {
     expect(mergeCommand("rt/1-a;echo")).toBeNull();
     expect(mergeCommand("--abort")).toBeNull();
+  });
+});
+
+describe("the Review card of a task with a pull request", () => {
+  const pr = { prUrl: "https://github.com/me/demo/pull/5" };
+  const on = { autoMerge: true };
+
+  it("says who let the work through, from its last check", () => {
+    expect(reviewText(pr, on, { pass: true, checker: "chair", round: 2 })).toEqual({ title: "Passed in round 2. PR #5 is ready to merge.", text: expect.stringMatching(/^Auto-merge is on/) as string });
+    expect(reviewText(pr, on, { pass: true, checker: "me", round: 1 }).title).toBe("You approved round 1. PR #5 is ready to merge.");
+    expect(reviewText(pr, on, undefined).title).toBe("PR #5 is ready to merge.");
+  });
+
+  it("doesn't call a failed check a pass, and promises no auto-merge for it", () => {
+    const text = reviewText(pr, on, { pass: false, checker: "chair", round: 3 });
+    expect(text.title).toBe("You approved round 3. PR #5 is ready to merge.");
+    expect(text.text).toMatch(/^Auto-merge leaves this one to you, because its last check didn't pass/);
+    const check = { id: 1, source: "check", round: 3, pass: false, checker: "chair", problems: ["a"] } as unknown as CheckInfo;
+    const { nodes } = buildTaskFlow({ task: task(pr), all: [], maxRounds: 3, checks: [check], lastRun: undefined, checkCommand: null, vertical: false });
+    expect(nodes.find((n) => n.id === "check")?.data).toMatchObject({ subtitle: "Round 3: not a pass, you went on", badge: "Not a pass" });
   });
 });
 
