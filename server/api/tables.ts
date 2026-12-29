@@ -23,6 +23,7 @@ import { baseBranchProblem, cloneRepo, inspectFolder } from "../git/repo.js";
 import { makeRepo, needsFirstCommit } from "../git/first-commit.js";
 import { findMoved, moveTo, withFolder } from "../git/moved.js";
 import type { EventBus } from "../events.js";
+import { checkCommandProblem } from "../../shared/check-command.js";
 
 export type ApiDeps = {
   detectAll: () => Promise<CheckItem[]>;
@@ -56,7 +57,12 @@ const updateBody = z.object({
   planEffort: z.enum(EFFORT_LEVELS).nullable().optional(),
   checkEffort: z.enum(EFFORT_LEVELS).nullable().optional(),
   routingMode: z.enum(ROUTING_MODES).optional(),
-  checkCommand: z.string().trim().max(300, "Keep the check command under 300 characters").refine((c) => !/[\r\n\0]/.test(c), "The check command must be one line").nullable().optional(),
+  checkCommand: z.string().trim().max(300, "Keep the check command under 300 characters").refine((c) => !/[\r\n\0]/.test(c), "The check command must be one line")
+    .superRefine((c, ctx) => {
+      const problem = checkCommandProblem(c, process.platform === "win32");
+      if (problem) ctx.addIssue({ code: "custom", message: problem });
+    })
+    .nullable().optional(),
   installFirst: z.boolean().optional(),
   checker: z.enum(CHECKERS).optional(),
   maxRounds: z.number().int().min(1, "At least 1 round").max(10, "At most 10 rounds").optional(),

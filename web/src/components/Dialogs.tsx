@@ -172,7 +172,7 @@ function SettingsBody({ table }: { table: TableInfo }) {
       <TextRow
         id="check-command"
         label="Check command"
-        hint="Runs in the task's folder after every run. Costs no AI usage."
+        hint="Your tests, run in the task's folder after every run. Costs no AI usage. On Windows it runs in cmd: join commands with &&."
         value={table.checkCommand ?? ""}
         placeholder="npm.cmd run check"
         saving={save.isPending}
