@@ -84,6 +84,17 @@ describe("the next round of an AI that is out of usage", () => {
     expect(picks).toEqual(["sonnet low", "sonnet medium", "sonnet medium", "sonnet high", "sonnet high"]);
   });
 
+  it("asks again the next time, after you chose Wait for this one", async () => {
+    w = world();
+    const t = w.task("Footer");
+    w.limits.setOut("claude", inHours(3));
+    expect(() => w.starter.start(t.id)).toThrow(/out of usage/);
+    w.limits.chooseWait(t.id);
+    expect(w.get(t.id).limitFallback).toBe("wait");
+    w.limits.setOut("claude", null);
+    expect(await w.run(t.id, WORK)).toMatchObject({ state: "review", limitFallback: null });
+  });
+
   it("keeps a conflict to fix, with the merge open in the task's folder", async () => {
     w = world({ files: { "app.txt": "one\n" } });
     const t = w.task("Two");

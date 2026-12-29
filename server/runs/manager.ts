@@ -429,9 +429,10 @@ export class RunManager {
     const round = opts.round ?? Math.max(1, task.round);
     const pick = this.pickModel(task, seat, opts, on === "resume" || on === "fresh");
     const run = this.db.transaction(() => {
-      // Start skips the Chair, so a one-line task stops waiting for it.
+      // Start skips the Chair, so a one-line task stops waiting for it. "Wait" was the answer for
+      // the limit that is over now: the next one asks again, or follows the table's rule.
       this.db
-        .prepare("UPDATE tasks SET seat = ?, state = 'working', chair_fills = 0, queued = 0, push_hold = NULL, result = NULL, round = ?, updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now') WHERE id = ?")
+        .prepare("UPDATE tasks SET seat = ?, state = 'working', limit_fallback = NULL, chair_fills = 0, queued = 0, push_hold = NULL, result = NULL, round = ?, updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now') WHERE id = ?")
         .run(seat, round, taskId);
       return createRun(this.db, { taskId, seat, round, resumedAfter: opts.interrupted ?? null, model: pick.model, effort: pick.effort, routeWhy: pick.why });
     })();
