@@ -145,6 +145,15 @@ export function tasksApi(db: Database, bus: EventBus, opts: TaskRunHooks = NO_RU
       // Only the runner sets Working, when it starts a seat (POST /tasks/:id/start).
       if (p.state === "working") return c.json({ error: "Use Start to put a seat to work on this task" }, 400);
     }
+    // The AI at work, the Chair's check and the next round all go by these, so they hold until that is over.
+    const reworded =
+      (p.seat !== undefined && p.seat !== current.seat) ||
+      (p.title !== undefined && p.title !== current.title) ||
+      (p.details !== undefined && p.details !== current.details) ||
+      (p.acceptance !== undefined && JSON.stringify(p.acceptance) !== JSON.stringify(current.acceptance));
+    if (reworded && isRunning(taskId)) {
+      return c.json({ error: "This task is being worked on or checked. Change its AI and its text once that's done, or stop it first." }, 409);
+    }
     const problem =
       (p.seat !== undefined ? seatProblem(current.tableId, p.seat) : null) ??
       (p.dependsOn !== undefined ? depsProblem(current.tableId, taskId, p.dependsOn) : null);

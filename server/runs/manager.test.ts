@@ -515,6 +515,14 @@ describe("runs API", () => {
     // A running task can't be moved or deleted.
     expect((await call("PATCH", `/tasks/${task.id}`, { state: "failed" })).status).toBe(409);
     expect((await call("DELETE", `/tasks/${task.id}`)).status).toBe(409);
+    // The seat at work and the check go by the task's seat and text, so those hold until it is done.
+    for (const change of [{ seat: "codex" }, { seat: null }, { title: "Something else" }, { details: "More" }, { acceptance: ["New point"] }]) {
+      const refused = await call<{ error: string }>("PATCH", `/tasks/${task.id}`, change);
+      expect(refused).toMatchObject({ status: 409, json: { error: expect.stringMatching(/once that's done, or stop it first/) as string } });
+    }
+    expect(getTask(db, task.id)).toMatchObject({ seat: "claude", title: "Over the API", details: "", acceptance: [] });
+    // What it waits for, or a model for the next round, can change; the form sends the rest along unchanged.
+    expect((await call("PATCH", `/tasks/${task.id}`, { title: "Over the API", details: "", seat: "claude", acceptance: [], model: "opus" })).status).toBe(200);
 
     await waitFor(() => events(started.json.run.id).some((e) => e.kind === "session"));
     expect((await call("POST", `/tasks/${task.id}/stop`)).status).toBe(200);

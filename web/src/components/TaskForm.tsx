@@ -37,6 +37,8 @@ export function TaskForm({ table, tasks, task, edits, onEdit, busy, error, onSav
   const { title, details, seat, acceptance, dependsOn } = formFields(task, edits);
   const request = edits.request ?? "";
   const [more, setMore] = useState(() => !!(edits.title || edits.details || edits.acceptance || edits.seat || edits.waits));
+  // The AI at work and the Chair's check go by these words, so the server keeps them until that is over.
+  const locked = task !== undefined && (task.running || task.state === "checking");
   const [missing, setMissing] = useState(false);
   // While it's being saved, what you see is what is saved.
   const edit = (patch: TaskEdits) => {
@@ -73,6 +75,7 @@ export function TaskForm({ table, tasks, task, edits, onEdit, busy, error, onSav
           type="text"
           autoComplete="off"
           value={title}
+          disabled={locked}
           aria-invalid={titleTooLong || (!isNew && missing) ? "true" : undefined}
           aria-describedby="task-title-help"
           onChange={(e) => {
@@ -95,7 +98,7 @@ export function TaskForm({ table, tasks, task, edits, onEdit, busy, error, onSav
         <label className="field__label" htmlFor="task-details">
           Details
         </label>
-        <textarea id="task-details" name="details" className="input textarea" rows={isNew ? 3 : 5} value={details} onChange={(e) => edit({ details: e.target.value })} />
+        <textarea id="task-details" name="details" className="input textarea" rows={isNew ? 3 : 5} value={details} disabled={locked} onChange={(e) => edit({ details: e.target.value })} />
         <span className="field__help">{isNew ? "Goes under what you wrote above. Leave empty and the Chair fills them in." : "What to do, in plain words."}</span>
       </div>
 
@@ -108,6 +111,7 @@ export function TaskForm({ table, tasks, task, edits, onEdit, busy, error, onSav
           name="seat"
           className="input select"
           value={seat ?? ""}
+          disabled={locked}
           onChange={(e) => edit({ seat: e.target.value === "" ? null : (e.target.value as SeatId) })}
         >
           <option value="">Let the Chair pick</option>
@@ -130,6 +134,7 @@ export function TaskForm({ table, tasks, task, edits, onEdit, busy, error, onSav
           className="input textarea"
           rows={isNew ? 3 : 4}
           value={acceptance}
+          disabled={locked}
           onChange={(e) => edit({ acceptance: e.target.value })}
         />
         <span className="field__help">One checkable point per line.</span>
@@ -161,6 +166,7 @@ export function TaskForm({ table, tasks, task, edits, onEdit, busy, error, onSav
 
   return (
     <form className="task-form" onSubmit={submit} noValidate>
+      {locked && <p className="field__help">An AI is working on this, or it is being checked. Its AI and its text can change once that's done, or after you stop it.</p>}
       {isNew && (
         <div className="field">
           <label className="field__label field__label--big" htmlFor="task-request">
