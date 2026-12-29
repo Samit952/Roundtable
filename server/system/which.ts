@@ -11,6 +11,7 @@
 import { spawn, spawnSync, type ChildProcess, type SpawnOptions } from "node:child_process";
 import { existsSync } from "node:fs";
 import path from "node:path";
+import { packageRoot } from "../paths.js";
 import { awakeTimeout } from "./awake.js";
 import { OWN_GROUP, killTree, trackGroup, watchEnd } from "./ending.js";
 
@@ -61,23 +62,50 @@ export function mergePathLists(...lists: string[][]): string {
   return out.join(path.delimiter);
 }
 
+// `npm start` puts Roundtable's own tools (tsc, eslint, vitest ...) first on the PATH and
+// describes Roundtable in npm_ variables. A project's check, an install, a commit hook or
+// a seat must find the project's tools or none, as in a terminal you open yourself.
+
+/** Folders npm adds in front of the PATH when it runs a script. */
+const FROM_NPM = /[\\/]node_modules[\\/]\.bin[\\/]?$|[\\/]node-gyp-bin[\\/]?$/;
+const OWN_BIN = path.join(packageRoot, "node_modules", ".bin");
+/** What npm says about the script it runs. Your own settings (registry, proxy, cache) stay. */
+const ABOUT_THE_SCRIPT = /^(?:npm_(?:lifecycle|package)_.*|npm_command|npm_execpath|npm_node_execpath|npm_config_(?:local_prefix|global_prefix|user_agent|npm_version|node_gyp|init_module)|init_cwd|color)$/i;
+
+/** PATH entries without the ones that came from npm starting Roundtable. */
+export function outsidePath(entries: string[], startedByNpm: boolean): string[] {
+  const first = startedByNpm ? entries.findIndex((e) => !FROM_NPM.test(e)) : 0;
+  const same = (e: string) => (isWin ? path.resolve(e).toLowerCase() === OWN_BIN.toLowerCase() : path.resolve(e) === OWN_BIN);
+  return entries.slice(first < 0 ? entries.length : first).filter((e) => !e || !same(e));
+}
+
+/** This process's variables as they were before npm started Roundtable. */
+export function outsideEnv(env: NodeJS.ProcessEnv = process.env): NodeJS.ProcessEnv {
+  const npm = env.npm_lifecycle_event !== undefined;
+  const out: NodeJS.ProcessEnv = {};
+  for (const [k, v] of Object.entries(env)) {
+    if (npm && ABOUT_THE_SCRIPT.test(k)) continue;
+    out[k] = k.toLowerCase() === "path" ? outsidePath((v ?? "").split(path.delimiter), npm).join(path.delimiter) : v;
+  }
+  return out;
+}
+
 /**
  * The PATH a freshly opened terminal would get: machine PATH, then user PATH
- * (from the registry), then anything else this process had (for example the
- * folders npm adds when it runs us).
+ * (from the registry), then anything else this process had.
  */
 export function freshPath(): string {
-  const current = (process.env.PATH ?? process.env.Path ?? "").split(path.delimiter);
+  const current = outsidePath((process.env.PATH ?? process.env.Path ?? "").split(path.delimiter), process.env.npm_lifecycle_event !== undefined);
   if (!isWin) return current.join(path.delimiter);
   const machine = regPath("HKLM\\SYSTEM\\CurrentControlSet\\Control\\Session Manager\\Environment");
   const user = regPath("HKCU\\Environment");
   return mergePathLists(machine, user, current);
 }
 
-/** process.env with PATH replaced by freshPath(). On Windows the key is "Path" in any case. */
+/** outsideEnv() with PATH replaced by freshPath(). On Windows the key is "Path" in any case. */
 export function freshEnv(extra: NodeJS.ProcessEnv = {}): NodeJS.ProcessEnv {
   const env: NodeJS.ProcessEnv = {};
-  for (const [k, v] of Object.entries(process.env)) if (k.toLowerCase() !== "path") env[k] = v;
+  for (const [k, v] of Object.entries(outsideEnv())) if (k.toLowerCase() !== "path") env[k] = v;
   env[isWin ? "Path" : "PATH"] = freshPath();
   return { ...env, ...extra };
 }

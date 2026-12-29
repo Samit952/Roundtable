@@ -1,8 +1,11 @@
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { afterAll, describe, expect, it } from "vitest";
-import { buildCmdLine, expandWinVars, mergePathLists, parseRegQuery, pickWhereResult, quoteCmdArg, runProgram, which } from "./which.js";
+import { afterAll, afterEach, describe, expect, it } from "vitest";
+import { runShell } from "../chair/check-command.js";
+import { git } from "../git/repo.js";
+import { packageRoot } from "../paths.js";
+import { buildCmdLine, expandWinVars, freshEnv, mergePathLists, outsideEnv, parseRegQuery, pickWhereResult, quoteCmdArg, runProgram, which } from "./which.js";
 
 const isWin = process.platform === "win32";
 
@@ -32,6 +35,48 @@ describe("pickWhereResult", () => {
 
   it("keeps the first .exe when there are two", () => {
     expect(pickWhereResult("C:\\a\\git.exe\nC:\\b\\git.exe")).toBe("C:\\a\\git.exe");
+  });
+});
+
+describe("what a project's own commands get", () => {
+  const bin = path.join(packageRoot, "node_modules", ".bin");
+  const before = { ...process.env };
+  afterEach(() => {
+    for (const k of Object.keys(process.env)) if (!(k in before)) delete process.env[k];
+    Object.assign(process.env, before);
+  });
+  /** As `npm start` leaves it. */
+  const startedByNpm = () => {
+    const key = Object.keys(process.env).find((k) => k.toLowerCase() === "path") ?? "PATH";
+    process.env[key] = [bin, path.join(path.dirname(packageRoot), "node_modules", ".bin"), path.join("x", "node-gyp-bin"), process.env[key]].join(path.delimiter);
+    Object.assign(process.env, { npm_lifecycle_event: "start", npm_package_name: "roundtable", INIT_CWD: packageRoot, npm_config_registry: "https://npm.example.com" });
+  };
+
+  it("holds none of Roundtable's tools when npm started Roundtable", async () => {
+    startedByNpm();
+    for (const env of [freshEnv(), outsideEnv()]) {
+      const paths = (env.PATH ?? env.Path ?? "").split(path.delimiter);
+      expect(paths.filter((p) => /node_modules.\.bin$|node-gyp-bin$/.test(p))).toEqual([]);
+      expect([env.npm_package_name, env.npm_lifecycle_event, env.INIT_CWD]).toEqual([undefined, undefined, undefined]);
+      // Your own settings go through.
+      expect(env.npm_config_registry).toBe("https://npm.example.com");
+    }
+    const dir = mkdtempSync(path.join(tmpdir(), "rt outside "));
+    try {
+      expect(await runShell("tsc --version", dir, { timeoutMs: 20_000 })).toMatchObject({ passed: false });
+      // Commit hooks run through git.
+      await git(["init", "-q"], { cwd: dir });
+      expect((await git(["-c", "alias.t=!tsc --version", "t"], { cwd: dir })).code).not.toBe(0);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("keeps a node_modules/.bin that is on your own PATH", () => {
+    const own = path.resolve("tools", "node_modules", ".bin");
+    const PATH = [own, bin, "/usr/bin"].join(path.delimiter);
+    expect(outsideEnv({ PATH }).PATH).toBe([own, "/usr/bin"].join(path.delimiter));
+    expect(outsideEnv({ PATH: [bin, "/usr/bin", own].join(path.delimiter), npm_lifecycle_event: "dev" }).PATH).toBe(["/usr/bin", own].join(path.delimiter));
   });
 });
 

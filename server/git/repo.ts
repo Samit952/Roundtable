@@ -1,7 +1,7 @@
 // Plain git operations for connecting a table (A12): is it a repo, init, clone.
 import { existsSync, readdirSync, statSync } from "node:fs";
 import path from "node:path";
-import { runProgram, which, type RunResult } from "../system/which.js";
+import { outsideEnv, runProgram, which, type RunResult } from "../system/which.js";
 
 export class GitError extends Error {}
 
@@ -22,7 +22,7 @@ export async function git(args: string[], opts: { cwd?: string; timeoutMs?: numb
     ...(opts.cwd ? { cwd: opts.cwd } : {}),
     ...(opts.maxOutput ? { maxOutput: opts.maxOutput } : {}),
     // Never hang waiting for a username on a terminal nobody sees. Git Credential Manager still shows its window.
-    env: { ...process.env, GIT_TERMINAL_PROMPT: "0" },
+    env: { ...outsideEnv(), GIT_TERMINAL_PROMPT: "0" },
   });
 }
 
