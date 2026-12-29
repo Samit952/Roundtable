@@ -422,12 +422,7 @@ export function Overview({
       <div className="border-t border-line pt-4">
         {confirmDelete ? (
           <div className="space-y-2" role="group" aria-label="Confirm delete">
-            <p className="text-ink">
-              Delete this task?
-              {neededBy.length > 0
-                ? ` ${neededBy.length === 1 ? "One task waits" : `${neededBy.length} tasks wait`} for it and will stop waiting.`
-                : ""}
-            </p>
+            <DeleteQuestion task={t} neededBy={neededBy.length} />
             <div className="flex flex-wrap gap-2">
               <Button
                 variant="danger"
@@ -723,6 +718,30 @@ export function Changes({ table, task: t }: { table: TableInfo; task: TaskInfo }
         <p className="text-ink-3">Loading the changes.</p>
       )}
     </div>
+  );
+}
+
+/** Asks before a task goes, and names what of it stays on GitHub: Roundtable won't know those any more. */
+export function DeleteQuestion({ task: t, neededBy }: { task: TaskInfo; neededBy: number }) {
+  const open = [
+    t.prUrl && prIsOpen(t) ? { url: t.prUrl, name: `pull request #${prNumber(t.prUrl) ?? ""}` } : null,
+    t.issueUrl && t.state !== "done" ? { url: t.issueUrl, name: `issue #${issueNumber(t.issueUrl) ?? ""}` } : null,
+  ].filter((x) => x !== null);
+  return (
+    <p className="text-ink">
+      Delete this task?
+      {neededBy > 0 && ` ${neededBy === 1 ? "One task waits" : `${neededBy} tasks wait`} for it and will stop waiting.`}
+      {open.length > 0 && " Its "}
+      {open.map((x, i) => (
+        <span key={x.url}>
+          {i > 0 && " and "}
+          <a href={x.url} target="_blank" rel="noopener noreferrer" className="underline decoration-line-strong underline-offset-2 hover:decoration-ink">
+            {x.name}
+          </a>
+        </span>
+      ))}
+      {open.length > 0 && ` ${open.length === 1 ? "stays" : "stay"} open on GitHub.`}
+    </p>
   );
 }
 

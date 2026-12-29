@@ -2,7 +2,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 import type { TableInfo, TaskChanges, TaskInfo } from "../../../shared/types.ts";
-import { ChangeList, Changes, Overview } from "./TaskDrawer.tsx";
+import { ChangeList, Changes, DeleteQuestion, Overview } from "./TaskDrawer.tsx";
 
 const files = [{ status: "M", path: "README.md" }, { status: "A", path: "two.txt" }];
 const text = (c: Partial<TaskChanges>, running = false) =>
@@ -35,6 +35,25 @@ describe("the pull request in the Changes tab", () => {
     const old = changes({ state: "done" });
     expect(old).toContain("Pull request #5 is on GitHub.");
     expect(old).toContain("Issue #3 is on GitHub.");
+  });
+});
+
+describe("the question before a task is deleted", () => {
+  const ask = (t: Partial<TaskInfo>, neededBy = 0) => {
+    const html = renderToStaticMarkup(<DeleteQuestion task={{ state: "review", prUrl: null, issueUrl: null, prState: null, ...t } as TaskInfo} neededBy={neededBy} />);
+    return { html, text: html.replace(/<!-- -->|<[^>]+>/g, "") };
+  };
+  const pr = { prUrl: "https://github.com/me/x/pull/6" };
+  const issue = { issueUrl: "https://github.com/me/x/issues/3" };
+
+  it("says what stays open on GitHub", () => {
+    expect(ask({}).text).toBe("Delete this task?");
+    expect(ask({}, 2).text).toBe("Delete this task? 2 tasks wait for it and will stop waiting.");
+    expect(ask(pr, 1).text).toBe("Delete this task? One task waits for it and will stop waiting. Its pull request #6 stays open on GitHub.");
+    expect(ask(pr).html).toContain('href="https://github.com/me/x/pull/6"');
+    expect(ask({ ...pr, ...issue }).text).toBe("Delete this task? Its pull request #6 and issue #3 stay open on GitHub.");
+    expect(ask({ ...pr, ...issue, state: "done", prState: "merged" }).text).toBe("Delete this task?");
+    expect(ask({ ...issue, state: "todo" }).text).toBe("Delete this task? Its issue #3 stays open on GitHub.");
   });
 });
 
