@@ -207,3 +207,5 @@ function shutdown(): void {
 }
 process.on("SIGINT", shutdown);
 process.on("SIGTERM", shutdown);
+// The terminal window was closed.
+process.on("SIGHUP", shutdown);

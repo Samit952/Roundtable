@@ -4,6 +4,7 @@ import type { ChildProcess } from "node:child_process";
 import { agySlug, isEffort, isModelName, type Effort } from "../../shared/models.js";
 import { FIXED_PROMPT } from "../runs/task-files.js";
 import { freshEnv, spawnProgram, which } from "../system/which.js";
+import { OWN_GROUP } from "../system/ending.js";
 import type { SeatCommand } from "./claude.js";
 
 export function findAgy(): SeatCommand | null {
@@ -83,5 +84,5 @@ export function agyModelFlags(model: string | null | undefined, effort: Effort |
 
 /** Starts agy in the worktree. stdin is closed: headless mode takes its prompt from -p. */
 export function spawnAgy(cmd: SeatCommand, args: string[], cwd: string, opts: { env?: NodeJS.ProcessEnv } = {}): ChildProcess {
-  return spawnProgram(cmd.file, [...cmd.prefixArgs, ...args], { cwd, env: freshEnv(opts.env), stdio: ["ignore", "pipe", "pipe"] });
+  return spawnProgram(cmd.file, [...cmd.prefixArgs, ...args], { cwd, env: freshEnv(opts.env), stdio: ["ignore", "pipe", "pipe"], ...OWN_GROUP });
 }

@@ -64,7 +64,7 @@ import { claudeArgs, findClaude, spawnClaude, type SeatCommand } from "../seats/
 import { noteStash, stashProblem } from "../git/stash.js";
 import { seatGitEnv } from "../seats/git-env.js";
 import { redactSecrets } from "../secrets.js";
-import { killTree } from "../system/which.js";
+import { watchEnd, type Ending } from "../system/ending.js";
 import { buildContext } from "./context.js";
 import { noteKind, notesForRun, notesText } from "./notes.js";
 import { taskMarkdown } from "./task-files.js";
@@ -153,6 +153,8 @@ type Active = {
   tableId: number;
   runId: number;
   child: ChildProcess | null;
+  /** Stops the program and hears when it is done. */
+  ending: Ending | null;
   stopped: boolean;
   done: Promise<void>;
   /** Resume the seat's last session (a check-loop round), not a fresh one. */
@@ -356,6 +358,7 @@ export class RunManager {
       tableId: task.tableId,
       runId: run.id,
       child: null,
+      ending: null,
       stopped: false,
       done: Promise.resolve(),
       resume: opts.resume === true,
@@ -413,7 +416,7 @@ export class RunManager {
     if (!entry.stopped) {
       entry.stopped = true;
       this.log(entry, { kind: "status", text: "Stopping." });
-      if (entry.child?.pid !== undefined) killTree(entry.child.pid);
+      entry.ending?.stop();
     }
     return true;
   }
@@ -493,7 +496,7 @@ export class RunManager {
           if (entry.toolsOpen > 0 && waited + stallMs < stallMs * TOOL_STALL_FACTOR) return check(waited + stallMs);
           entry.wakeStalled = true;
           this.log(entry, { kind: "status", text: "No output since the computer woke up. Restarting it so it picks up where it left off." });
-          if (entry.child?.pid !== undefined) killTree(entry.child.pid);
+          entry.ending?.stop();
         }, stallMs);
         timer.unref?.();
         this.stallTimers.add(timer);
@@ -508,7 +511,7 @@ export class RunManager {
     this.stallTimers.clear();
     for (const entry of this.active.values()) {
       entry.stopped = true;
-      if (entry.child?.pid !== undefined) killTree(entry.child.pid);
+      entry.ending?.stop();
     }
   }
 
@@ -881,9 +884,6 @@ export class RunManager {
       entry.child = child;
       entry.lastOutputAt = Date.now();
       if (child.pid !== undefined) setRunPid(this.db, entry.runId, child.pid);
-      // Stop was pressed while it was starting.
-      if (entry.stopped && child.pid !== undefined) killTree(child.pid);
-
       const take = (events: RunEventData[]) => {
         entry.lastOutputAt = Date.now();
         for (const e of events) {
@@ -920,16 +920,18 @@ export class RunManager {
           resolve(null);
         }
       });
-      // "close" (not "exit") fires once stdout and stderr are fully read.
-      child.on("close", (code) => {
+      entry.ending = watchEnd(child, (code, leftBehind) => {
         take(parser.end());
         takeErr(errLines.end());
         setRunPid(this.db, entry.runId, null);
+        if (leftBehind && !entry.stopped && !entry.wakeStalled) this.log(entry, { kind: "status", text: `A program ${driver.name} started was still running. Roundtable ended it and goes on.` });
         if (!settled) {
           settled = true;
           resolve(code);
         }
       });
+      // Stop was pressed while it was starting.
+      if (entry.stopped) entry.ending.stop();
     });
   }
 

@@ -4,6 +4,7 @@ import type { ChildProcess } from "node:child_process";
 import { isEffort, isModelName, type Effort } from "../../shared/models.js";
 import { FIXED_PROMPT } from "../runs/task-files.js";
 import { freshEnv, spawnProgram, which } from "../system/which.js";
+import { OWN_GROUP } from "../system/ending.js";
 
 /** A program to start, plus arguments that go before Roundtable's own (tests use node + a replay script). */
 export type SeatCommand = { file: string; prefixArgs: string[] };
@@ -72,7 +73,7 @@ export function spawnClaude(cmd: SeatCommand, args: string[], cwd: string, opts:
   for (const key of Object.keys(env)) if (PARENT_SESSION_VARS.includes(key.toUpperCase())) delete env[key];
   // CLAUDE_CODE_EFFORT_LEVEL outranks --effort, so when Roundtable picks one it is dropped from the child's environment.
   if (args.includes("--effort")) for (const key of Object.keys(env)) if (key.toUpperCase() === "CLAUDE_CODE_EFFORT_LEVEL") delete env[key];
-  return spawnProgram(cmd.file, [...cmd.prefixArgs, ...args], { cwd, env, stdio: [opts.stdin ? "pipe" : "ignore", "pipe", "pipe"] });
+  return spawnProgram(cmd.file, [...cmd.prefixArgs, ...args], { cwd, env, stdio: [opts.stdin ? "pipe" : "ignore", "pipe", "pipe"], ...OWN_GROUP });
 }
 
 /**

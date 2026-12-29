@@ -11,6 +11,9 @@
 import { spawn, spawnSync, type ChildProcess, type SpawnOptions } from "node:child_process";
 import { existsSync } from "node:fs";
 import path from "node:path";
+import { OWN_GROUP, killTree, trackGroup, watchEnd } from "./ending.js";
+
+export { killTree };
 
 const isWin = process.platform === "win32";
 
@@ -168,20 +171,9 @@ export function spawnProgram(file: string, args: readonly string[], opts: SpawnO
     const comspec = process.env.ComSpec ?? "cmd.exe";
     return spawn(comspec, ["/d", "/s", "/c", buildCmdLine(file, args)], { ...base, windowsVerbatimArguments: true });
   }
-  return spawn(file, [...args], base);
-}
-
-/** Kills a process and all its children. */
-export function killTree(pid: number): void {
-  if (isWin) {
-    spawnSync("taskkill", ["/pid", String(pid), "/T", "/F"], { stdio: "ignore", windowsHide: true });
-  } else {
-    try {
-      process.kill(pid, "SIGKILL");
-    } catch {
-      // already gone
-    }
-  }
+  const child = spawn(file, [...args], base);
+  if (base.detached) trackGroup(child);
+  return child;
 }
 
 export type RunResult = {
@@ -199,15 +191,17 @@ export type RunOptions = {
   env?: NodeJS.ProcessEnv;
   /** Cap on captured output per stream, so a chatty program can't eat memory. */
   maxOutput?: number;
+  /** A project's own scripts run in it (npm install): what it leaves running is ended with it. */
+  endLeftovers?: boolean;
 };
 
 /** Runs a program to completion, capturing its output, with a timeout that kills the whole tree. */
 export function runProgram(file: string, args: readonly string[], opts: RunOptions = {}): Promise<RunResult> {
-  const { cwd, timeoutMs = 10_000, env, maxOutput = 1_000_000 } = opts;
+  const { cwd, timeoutMs = 10_000, env, maxOutput = 1_000_000, endLeftovers = false } = opts;
   return new Promise((resolve) => {
     let child: ChildProcess;
     try {
-      child = spawnProgram(file, args, { cwd, env: env ?? freshEnv(), stdio: ["ignore", "pipe", "pipe"] });
+      child = spawnProgram(file, args, { cwd, env: env ?? freshEnv(), stdio: ["ignore", "pipe", "pipe"], ...(endLeftovers ? OWN_GROUP : {}) });
     } catch (err) {
       resolve({ code: null, stdout: "", stderr: "", timedOut: false, error: (err as Error).message });
       return;
@@ -224,7 +218,7 @@ export function runProgram(file: string, args: readonly string[], opts: RunOptio
     });
     const timer = setTimeout(() => {
       timedOut = true;
-      if (child.pid !== undefined) killTree(child.pid);
+      ending.stop();
     }, timeoutMs);
     const finish = (r: RunResult) => {
       if (settled) return;
@@ -233,6 +227,6 @@ export function runProgram(file: string, args: readonly string[], opts: RunOptio
       resolve(r);
     };
     child.on("error", (err) => finish({ code: null, stdout, stderr, timedOut, error: err.message }));
-    child.on("close", (code) => finish({ code, stdout, stderr, timedOut }));
+    const ending = watchEnd(child, (code) => finish({ code, stdout, stderr, timedOut }), { leftovers: endLeftovers ? "end" : "leave" });
   });
 }

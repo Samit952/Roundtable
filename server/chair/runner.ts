@@ -10,7 +10,7 @@ import type { Effort } from "../../shared/models.js";
 import { chairArgs, spawnClaude, type SeatCommand } from "../seats/claude.js";
 import { CodexStreamParser } from "../seats/codex-stream.js";
 import { chairCodexArgs, spawnCodex } from "../seats/codex.js";
-import { killTree } from "../system/which.js";
+import { watchEnd } from "../system/ending.js";
 import { modelRefused } from "../routing/router.js";
 import { CHAIR_PROMPT } from "./prompts.js";
 
@@ -91,12 +91,10 @@ function runChair(p: Program, cwd: string, timeoutMs: number, signal: AbortSigna
     };
     const kill = (reason: string) => {
       why = reason;
-      if (child.pid !== undefined) killTree(child.pid);
+      ending.stop();
     };
     const timer = setTimeout(() => kill(`The Chair took longer than ${Math.round(timeoutMs / 1000)} seconds, so Roundtable stopped it.`), timeoutMs);
     const onAbort = () => kill("Cancelled.");
-    if (signal?.aborted) onAbort();
-    signal?.addEventListener("abort", onAbort);
 
     child.stdout?.setEncoding("utf8").on("data", (d: string) => {
       if (stdout.length < MAX_STDOUT) stdout += d;
@@ -105,7 +103,7 @@ function runChair(p: Program, cwd: string, timeoutMs: number, signal: AbortSigna
       if (stderr.length < MAX_STDERR) stderr += d;
     });
     child.on("error", (err) => finish({ ok: false, error: `${p.name} failed to run: ${err.message}` }));
-    child.on("close", (code) => {
+    const ending = watchEnd(child, (code) => {
       if (why) return finish({ ok: false, error: why });
       if (stdout.trim()) {
         const answer = p.read(stdout);
@@ -119,6 +117,9 @@ function runChair(p: Program, cwd: string, timeoutMs: number, signal: AbortSigna
         error: `${p.name} stopped without an answer (exit code ${code ?? "none"})${firstLine ? `: ${clip(redactSecrets(firstLine.trim()), 300)}` : "."}`,
       });
     });
+
+    if (signal?.aborted) onAbort();
+    else signal?.addEventListener("abort", onAbort);
 
     // A closed pipe (the program died early) must not crash the server.
     child.stdin?.on("error", () => undefined);

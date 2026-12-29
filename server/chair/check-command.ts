@@ -6,7 +6,8 @@ import { spawn, type ChildProcess } from "node:child_process";
 import { existsSync } from "node:fs";
 import path from "node:path";
 import { redactSecrets } from "../secrets.js";
-import { freshEnv, killTree, runProgram, which } from "../system/which.js";
+import { OWN_GROUP, trackGroup, watchEnd } from "../system/ending.js";
+import { freshEnv, runProgram, which } from "../system/which.js";
 
 const isWin = process.platform === "win32";
 
@@ -29,7 +30,8 @@ export function runShell(line: string, cwd: string, opts: { timeoutMs: number; s
     try {
       child = isWin
         ? spawn(process.env.ComSpec ?? "cmd.exe", ["/d", "/s", "/c", `"${line}"`], { cwd, env: freshEnv(), windowsHide: true, windowsVerbatimArguments: true, stdio: ["ignore", "pipe", "pipe"] })
-        : spawn("/bin/sh", ["-c", line], { cwd, env: freshEnv(), stdio: ["ignore", "pipe", "pipe"] });
+        : spawn("/bin/sh", ["-c", line], { cwd, env: freshEnv(), stdio: ["ignore", "pipe", "pipe"], ...OWN_GROUP });
+      trackGroup(child);
     } catch (err) {
       resolve({ passed: false, code: null, output: `Couldn't start it: ${(err as Error).message}`, timedOut: false });
       return;
@@ -44,14 +46,11 @@ export function runShell(line: string, cwd: string, opts: { timeoutMs: number; s
     child.stderr?.setEncoding("utf8").on("data", take);
     let timedOut = false;
     let settled = false;
-    const kill = () => {
-      if (child.pid !== undefined) killTree(child.pid);
-    };
+    const kill = () => ending.stop();
     const timer = setTimeout(() => {
       timedOut = true;
       kill();
     }, opts.timeoutMs);
-    opts.signal?.addEventListener("abort", kill);
     const finish = (code: number | null, extra = "") => {
       if (settled) return;
       settled = true;
@@ -61,7 +60,9 @@ export function runShell(line: string, cwd: string, opts: { timeoutMs: number; s
       resolve({ passed: code === 0 && !timedOut, code, output: tailOf(redactSecrets(out + extra + note)), timedOut });
     };
     child.on("error", (err) => finish(null, `\n${err.message}`));
-    child.on("close", (code) => finish(code));
+    const ending = watchEnd(child, (code, leftBehind) => finish(code, leftBehind && !timedOut && !opts.signal?.aborted ? "\n[A program it started was still running. Roundtable ended that program and went on.]" : ""));
+    if (opts.signal?.aborted) kill();
+    else opts.signal?.addEventListener("abort", kill);
   });
 }
 
@@ -76,7 +77,7 @@ export async function installIfNeeded(worktree: string, timeoutMs: number, again
   const verb = existsSync(path.join(worktree, "package-lock.json")) ? "ci" : "install";
   const command = `npm ${verb}`;
   if (!npm) return { command, passed: false, code: null, output: "npm isn't installed, or Roundtable can't find it.", timedOut: false };
-  const r = await runProgram(npm, [verb, "--no-audit", "--no-fund"], { cwd: worktree, timeoutMs, maxOutput: MAX_CHECK_OUTPUT * 4 });
+  const r = await runProgram(npm, [verb, "--no-audit", "--no-fund"], { cwd: worktree, timeoutMs, maxOutput: MAX_CHECK_OUTPUT * 4, endLeftovers: true });
   const output = tailOf(redactSecrets(`${r.stdout}\n${r.stderr}${r.error ? `\n${r.error}` : ""}`));
   return { command, passed: r.code === 0 && !r.timedOut, code: r.code, output, timedOut: r.timedOut };
 }

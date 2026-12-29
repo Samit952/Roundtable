@@ -8,6 +8,7 @@ import path from "node:path";
 import { isEffort, isModelName, type Effort } from "../../shared/models.js";
 import { FIXED_PROMPT } from "../runs/task-files.js";
 import { freshEnv, spawnProgram, which } from "../system/which.js";
+import { OWN_GROUP } from "../system/ending.js";
 import type { SeatCommand } from "./claude.js";
 
 export function findCodex(): SeatCommand | null {
@@ -85,5 +86,5 @@ export function sandboxNpmEnv(
  */
 export function spawnCodex(cmd: SeatCommand, args: string[], cwd: string, opts: { stdin?: boolean; env?: NodeJS.ProcessEnv } = {}): ChildProcess {
   const env = freshEnv({ ...opts.env, ...sandboxNpmEnv(args, process.platform === "win32" ? which("node") : null) });
-  return spawnProgram(cmd.file, [...cmd.prefixArgs, ...args], { cwd, env, stdio: [opts.stdin ? "pipe" : "ignore", "pipe", "pipe"] });
+  return spawnProgram(cmd.file, [...cmd.prefixArgs, ...args], { cwd, env, stdio: [opts.stdin ? "pipe" : "ignore", "pipe", "pipe"], ...OWN_GROUP });
 }

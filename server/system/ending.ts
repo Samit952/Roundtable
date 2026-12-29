@@ -1,0 +1,139 @@
+// When is a started program done? "close" comes only when every program that holds
+// its output has ended, so a test server left running in the background would keep a
+// run or a check open for good. So: after "exit", a few seconds for the rest of the
+// output, then go on, and end what the program left behind.
+import { spawn, spawnSync, type ChildProcess } from "node:child_process";
+import path from "node:path";
+
+const isWin = process.platform === "win32";
+
+/** How long the output may take to end after the program itself has ended. */
+export const CLOSE_GRACE_MS = 3000;
+/** How long a program may take to end after it was killed. */
+const KILL_GRACE_MS = 5000;
+
+// ---- Process trees ----
+
+/**
+ * Off Windows a program started with OWN_GROUP leads a process group, so it and
+ * everything it starts can be ended together. Windows has taskkill /T for that.
+ */
+export const OWN_GROUP = isWin ? {} : { detached: true };
+const groups = new Set<number>();
+
+function endGroups(): void {
+  for (const pid of groups) kill(-pid);
+}
+
+/** Remembers a program started with OWN_GROUP until it and its output have ended. */
+export function trackGroup(child: ChildProcess): void {
+  const { pid } = child;
+  if (isWin || pid === undefined) return;
+  // A group of its own doesn't hear Ctrl+C in the terminal, so Roundtable passes its own end on.
+  if (groups.size === 0 && !process.listeners("exit").includes(endGroups)) process.on("exit", endGroups);
+  groups.add(pid);
+  child.once("close", () => groups.delete(pid));
+}
+
+function kill(pid: number): void {
+  try {
+    process.kill(pid, "SIGKILL");
+  } catch {
+    // already gone
+  }
+}
+
+/** Kills a running process and all its children. */
+export function killTree(pid: number): void {
+  if (isWin) {
+    spawnSync("taskkill", ["/pid", String(pid), "/T", "/F"], { stdio: "ignore", windowsHide: true });
+    return;
+  }
+  if (groups.has(pid)) kill(-pid);
+  kill(pid);
+}
+
+/**
+ * The PowerShell line that ends what a program left behind on Windows: processes
+ * whose parent it was, made while it ran (times in ms since 1970), each with its
+ * own children. A later process that got the same number for its parent isn't touched.
+ */
+export function leftoversScript(pid: number, from: number, to: number): string {
+  return [
+    `Get-CimInstance Win32_Process -Filter "ParentProcessId=${Math.trunc(pid)}" | ForEach-Object {`,
+    "$t = ([DateTimeOffset]$_.CreationDate).ToUnixTimeMilliseconds()",
+    `if ($t -ge ${Math.trunc(from) - 1000} -and $t -le ${Math.trunc(to) + 50}) { & taskkill.exe /pid $_.ProcessId /T /F | Out-Null }`,
+    "}",
+  ].join("\n");
+}
+
+function endLeftovers(pid: number, from: number, to: number): void {
+  if (!isWin) {
+    // The group's number stays taken as long as one of its processes lives.
+    if (groups.has(pid)) kill(-pid);
+    return;
+  }
+  const root = process.env.SystemRoot ?? process.env.windir;
+  const powershell = root ? path.win32.join(root, "System32", "WindowsPowerShell", "v1.0", "powershell.exe") : "powershell.exe";
+  const script = Buffer.from(leftoversScript(pid, from, to), "utf16le").toString("base64");
+  const helper = spawn(powershell, ["-NoLogo", "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-EncodedCommand", script], { stdio: "ignore", windowsHide: true });
+  helper.on("error", () => undefined);
+  helper.unref();
+}
+
+// ---- The end of a program ----
+
+export type Ending = {
+  /** Kills the program with everything it started; `onEnd` follows in any case. */
+  stop: () => void;
+};
+
+/**
+ * Calls `onEnd` once when the program is done: its exit code, and whether something
+ * it started was still holding its output. Attach right after starting it.
+ * `leftovers: "leave"` is for git and gh, whose background helpers may stay.
+ */
+export function watchEnd(child: ChildProcess, onEnd: (code: number | null, leftBehind: boolean) => void, opts: { leftovers?: "end" | "leave"; graceMs?: number } = {}): Ending {
+  const startedAt = Date.now();
+  let exitedAt: number | null = null;
+  let code: number | null = null;
+  let done = false;
+  let timer: NodeJS.Timeout | null = null;
+
+  const finish = (leftBehind: boolean) => {
+    if (done) return;
+    done = true;
+    if (timer) clearTimeout(timer);
+    onEnd(code, leftBehind);
+  };
+  const goOn = () => {
+    if (done) return;
+    if (exitedAt !== null && child.pid !== undefined && opts.leftovers !== "leave") endLeftovers(child.pid, startedAt, exitedAt);
+    finish(true);
+    child.stdout?.destroy();
+    child.stderr?.destroy();
+  };
+  const within = (ms: number) => {
+    if (timer) clearTimeout(timer);
+    timer = setTimeout(goOn, ms);
+  };
+
+  child.once("exit", (c) => {
+    code = c;
+    exitedAt = Date.now();
+    if (!done) within(opts.graceMs ?? CLOSE_GRACE_MS);
+  });
+  child.once("close", (c) => {
+    code = c;
+    finish(false);
+  });
+  return {
+    stop: () => {
+      if (done) return;
+      // Its number may belong to another program once it has ended.
+      if (exitedAt !== null || child.exitCode !== null || child.signalCode !== null) return goOn();
+      if (child.pid !== undefined) killTree(child.pid);
+      within(KILL_GRACE_MS);
+    },
+  };
+}
