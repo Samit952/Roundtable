@@ -1,11 +1,12 @@
 import { spawnSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterAll, describe, expect, it } from "vitest";
 import type { CheckItem, ConnectResponse, TableInfo, TablesResponse } from "../../shared/types.js";
 import { createApp } from "../app.js";
 import { openDb } from "../db/index.js";
+import { listTables } from "../db/tables.js";
 import { parseGithubRepo, githubRepoFromRemote } from "../git/repo.js";
 import { TOKEN_HEADER, allowedHosts, generateToken } from "../security.js";
 
@@ -156,5 +157,23 @@ describe("tables API", () => {
     const r = await call<{ checks: CheckItem[] }>("GET", "/checks");
     expect(r.json.checks).toEqual([fakeCheck]);
     expect((await call("GET", "/checks/nope")).status).toBe(404);
+  });
+});
+
+describe("demo mode", () => {
+  it("connects, makes and clones no project of yours", async () => {
+    const demoDb = openDb(":memory:");
+    const demo = createApp({ token, hosts: allowedHosts(4545), version: "0.0.0-test", db: demoDb, demo: true });
+    const mine = path.join(root, "Mine");
+    const plain = path.join(root, "Mine, no git");
+    gitInit(mine);
+    mkdirSync(plain);
+    for (const [url, body] of [["/tables", { path: mine }], ["/tables/init", { path: plain }], ["/tables/clone", { url: "a/b", parentDir: root }]] as const) {
+      const r = await demo.request(`/api${url}`, { method: "POST", headers, body: JSON.stringify(body) });
+      expect([url, r.status, ((await r.json()) as { error: string }).error]).toEqual([url, 403, expect.stringContaining("Demo mode has one made-up project")]);
+    }
+    expect(listTables(demoDb)).toHaveLength(0);
+    expect(existsSync(path.join(plain, ".git"))).toBe(false);
+    demoDb.close();
   });
 });

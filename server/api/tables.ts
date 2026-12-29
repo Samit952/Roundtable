@@ -25,7 +25,11 @@ export type ApiDeps = {
   detectAll: () => Promise<CheckItem[]>;
   detectOne: (id: CheckId) => Promise<CheckItem>;
   pickFolder: () => Promise<string | null>;
+  /** Demo mode only has its made-up project: its fake seats write made-up commits. */
+  demo?: boolean;
 };
+
+const DEMO_ONLY = "Demo mode has one made-up project and leaves yours alone. Start Roundtable without --demo to connect your own.";
 
 const folderPath = z
   .string()
@@ -90,6 +94,10 @@ export function tablesApi(db: Database, deps: ApiDeps, bus?: EventBus): Hono {
     const table = getTable(db, Number(c.req.param("id")));
     return table ? c.json(table) : c.json({ error: "No such table" }, 404);
   });
+
+  for (const route of ["/tables", "/tables/init", "/tables/clone"]) {
+    api.post(route, async (c, next) => (deps.demo ? c.json({ error: DEMO_ONLY }, 403) : next()));
+  }
 
   // Connect a folder. Not a git repo -> { needsInit } so the page can offer "Make this a git repo".
   api.post("/tables", async (c) => {

@@ -111,6 +111,7 @@ export function createApp(opts: AppOptions): Hono {
       detectAll: () => detectAll(),
       detectOne: (id) => detectOne(id),
       pickFolder,
+      demo: opts.demo === true,
       ...opts.deps,
     }, bus),
   );

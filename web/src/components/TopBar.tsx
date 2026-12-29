@@ -86,18 +86,22 @@ export function TopBar({ table, tables, tasks, live, onSettings, onHelp }: Props
                 {t.id === table.id && <span className="text-xs text-ink-3">open</span>}
               </button>
             ))}
-            <div className="my-1 h-px bg-line" />
-            <button
-              type="button"
-              role="menuitem"
-              className="w-full rounded px-2.5 py-2 text-left text-sm text-ink-2 hover:bg-sunken"
-              onClick={() => {
-                setOpen(false);
-                navigate("/");
-              }}
-            >
-              Connect another table…
-            </button>
+            {!health.data?.demo && (
+              <>
+                <div className="my-1 h-px bg-line" />
+                <button
+                  type="button"
+                  role="menuitem"
+                  className="w-full rounded px-2.5 py-2 text-left text-sm text-ink-2 hover:bg-sunken"
+                  onClick={() => {
+                    setOpen(false);
+                    navigate("/");
+                  }}
+                >
+                  Connect another table…
+                </button>
+              </>
+            )}
           </div>
         )}
       </div>
