@@ -3,12 +3,10 @@
 // table's settings (like `npm.cmd run check`), so it goes through the shell:
 // `cmd.exe /d /s /c "<line>"` on Windows. Never task text, never from a seat.
 import { spawn, type ChildProcess } from "node:child_process";
-import { existsSync } from "node:fs";
-import path from "node:path";
 import { redactSecrets } from "../secrets.js";
 import { awakeTimeout } from "../system/awake.js";
 import { OWN_GROUP, trackGroup, watchEnd } from "../system/ending.js";
-import { freshEnv, runProgram, which } from "../system/which.js";
+import { freshEnv } from "../system/which.js";
 
 const isWin = process.platform === "win32";
 
@@ -73,20 +71,4 @@ export async function runCheckCommand(line: string, cwd: string, opts: { timeout
   if (r.passed || !r.slept || opts.signal?.aborted) return r;
   opts.onAgain?.();
   return runShell(line, cwd, opts);
-}
-
-/**
- * A worktree has no node_modules (A12). When package.json is there and
- * node_modules isn't, install first: `npm ci` with a lockfile, else `npm install`.
- * Returns null when nothing needed installing. `again`: the packages the project asks for changed.
- */
-export async function installIfNeeded(worktree: string, timeoutMs: number, again = false): Promise<(CommandResult & { command: string }) | null> {
-  if (!existsSync(path.join(worktree, "package.json")) || (!again && existsSync(path.join(worktree, "node_modules")))) return null;
-  const npm = which("npm");
-  const verb = existsSync(path.join(worktree, "package-lock.json")) ? "ci" : "install";
-  const command = `npm ${verb}`;
-  if (!npm) return { command, passed: false, code: null, output: "npm isn't installed, or Roundtable can't find it.", timedOut: false };
-  const r = await runProgram(npm, [verb, "--no-audit", "--no-fund"], { cwd: worktree, timeoutMs, maxOutput: MAX_CHECK_OUTPUT * 4, endLeftovers: true });
-  const output = tailOf(redactSecrets(`${r.stdout}\n${r.stderr}${r.error ? `\n${r.error}` : ""}`));
-  return { command, passed: r.code === 0 && !r.timedOut, code: r.code, output, timedOut: r.timedOut };
 }

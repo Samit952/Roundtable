@@ -14,6 +14,7 @@ import {
   type ChecksResponse,
   type ConnectResponse,
   type PickFolderResponse,
+  type SuggestedCheckResponse,
   type TableInfo,
   type TablesResponse,
 } from "../../shared/types.js";
@@ -23,6 +24,7 @@ import { baseBranchProblem, cloneRepo, inspectFolder } from "../git/repo.js";
 import { makeRepo, needsFirstCommit } from "../git/first-commit.js";
 import { findMoved, moveTo, withFolder } from "../git/moved.js";
 import type { EventBus } from "../events.js";
+import { suggestCheckCommand } from "../chair/suggest-check.js";
 import { checkCommandProblem } from "../../shared/check-command.js";
 
 export type ApiDeps = {
@@ -142,6 +144,13 @@ export function tablesApi(db: Database, deps: ApiDeps, bus?: EventBus): Hono {
     const moved = await moveTo(db, table, body.data.path);
     bus?.publish({ type: "table", tableId: moved.id });
     return c.json<TableInfo>(moved);
+  });
+
+  // A check command to offer when none is set (the project's own test script).
+  api.get("/tables/:id/suggested-check", async (c) => {
+    const table = getTable(db, Number(c.req.param("id")));
+    if (!table) return c.json({ error: "No such table" }, 404);
+    return c.json<SuggestedCheckResponse>({ command: await suggestCheckCommand(table.path).catch(() => null) });
   });
 
   api.patch("/tables/:id", async (c) => {

@@ -9,13 +9,13 @@ import { existsSync } from "node:fs";
 import path from "node:path";
 import type { Database } from "better-sqlite3";
 import { SEAT_INFO, holdKind, isAutomaticSeat, seatLabel, type CheckInfo, type PushHold, type RunEventData, type TableInfo, type TaskInfo } from "../../shared/types.js";
-import { createCheck, failedRounds, getCheck, listChecks, noteRows, outdateChecks, setCheckedCommit, setVerdict, untellRun } from "../db/checks.js";
+import { createCheck, failedRounds, firstTry, getCheck, listChecks, noteRows, outdateChecks, setCheckedCommit, setVerdict, untellRun } from "../db/checks.js";
 import { addRunEvent, getRun, latestNotes, listRuns, moveTaskIf, runBaseSha, setPushHold, setTaskResult, taskWorktree, uncommittedRun } from "../db/runs.js";
 import { getTable, listTables } from "../db/tables.js";
 import { getTask, listTasks, wouldCycle } from "../db/tasks.js";
 import { saverFor, savingProblem, type Saver } from "../db/saver.js";
 import type { EventBus } from "../events.js";
-import { abortMerge, changedBetween, commitsNotIn, containsCommit, fetchBase, fetchPrHead, filesOnBase, onlyBaseMerges, resetTracked, sameFiles } from "../git/base.js";
+import { abortMerge, commitsNotIn, containsCommit, fetchBase, fetchPrHead, filesOnBase, onlyBaseMerges, resetTracked, sameFiles } from "../git/base.js";
 import { holdFeedback, holdLine, secretsOnTopOf } from "../git/before-push.js";
 import { baseRef, branchDiff, ciState, mergeBaseIntoBranch, mergePr, parsePrUrl, prDetails, publishBranch, realGh, removeWorktree, type GhRunner, type PrDetails } from "../git/github.js";
 import { githubText } from "../git/github-text.js";
@@ -31,7 +31,8 @@ import { clip } from "../seats/claude-stream.js";
 import { findClaude } from "../seats/claude.js";
 import { findCodex } from "../seats/codex.js";
 import { redactSecrets } from "../secrets.js";
-import { installIfNeeded, runShell } from "./check-command.js";
+import { bringNotesBack } from "../git/check-folder.js";
+import { CheckRunner, type CommandOutcome } from "./check-runner.js";
 import { fileOwners, namesOneOf } from "../runs/context.js";
 import { CONFLICT_FEEDBACK, MAX_CONFLICT_FIXES, conflictFeedback, conflictTries } from "../runs/conflicts.js";
 import { WAIT_FEEDBACK, notesForChair } from "../runs/notes.js";
@@ -181,7 +182,7 @@ function prTitle(task: TaskInfo): string {
 }
 
 /** Work going on for a task that no seat does. "pull-request": the task sits in Review and gives way when you send feedback. */
-type Busy = { done: Promise<void>; abort: AbortController; kind: "check" | "pull-request" };
+type Busy = { done: Promise<void>; abort: AbortController; kind: "check" | "pull-request"; /** What is going to GitHub right now can't be called back. */ tooLate?: boolean };
 
 /** Why a pull request update was cut short: your feedback comes first. Any other abort is Stop. */
 const GIVE_WAY = "feedback";
@@ -196,6 +197,7 @@ type WithBase =
 export class CheckLoop {
   private readonly call: ChairCall;
   private readonly gh: GhRunner;
+  private readonly runner: CheckRunner;
   private readonly active = new Map<number, Busy>();
   private readonly closedSeen = new Set<number>();
   /** The last auto-merge line logged per task, so each reason is said once. */
@@ -230,6 +232,7 @@ export class CheckLoop {
     this.saver = saverFor(db);
     this.call = countedCall(db, bus, opts.call ?? seatChairCall({ claude: findClaude, codex: findCodex }));
     this.gh = opts.gh === undefined ? realGh() : opts.gh;
+    this.runner = new CheckRunner({ dataDir: opts.dataDir, ...(opts.commandTimeoutMs ? { timeoutMs: opts.commandTimeoutMs } : {}) });
   }
 
   /** Hooks the loop up: finished runs come here. */
@@ -248,10 +251,15 @@ export class CheckLoop {
     await this.active.get(taskId)?.done;
   }
 
-  /** Stops a check that is going: kills the check command or the Chair's call. The task goes to Failed. */
+  /**
+   * Stops a check that is going: kills the install, the check command or the Chair's
+   * call, and the task goes to Failed. After a pass, nothing more goes to GitHub and the
+   * task waits in Needs you. Throws when it is too late for that.
+   */
   stop(taskId: number): boolean {
     const entry = this.active.get(taskId);
     if (!entry) return false;
+    if (entry.tooLate) throw new RunError("Too late to stop: the pull request is on its way to GitHub.", 409);
     entry.abort.abort();
     return true;
   }
@@ -299,24 +307,43 @@ export class CheckLoop {
   }
 
   /**
-   * "Commit and check" for a task that waits because git refused the commit: once the
-   * cause is fixed, the same work is committed and checked, with no new run.
+   * "Commit and check" for a task that waits because git refused the commit, and "Check
+   * again" for one whose check couldn't be made (packages, a check that fails on the base
+   * branch too, no answer from the Chair): once the cause is fixed, the same work is
+   * checked, with no new run.
    */
   async commitAndCheck(taskId: number): Promise<TaskInfo> {
     const task = this.guard(taskId);
+    const table = getTable(this.db, task.tableId);
     const held = uncommittedRun(this.db, taskId);
-    if (task.state !== "needs_you" || !held) throw new RunError("This task has no work waiting to be committed.", 400);
-    const done = this.runs.commitHeldBack(taskId);
-    this.active.set(taskId, { done: done.catch(() => undefined), abort: new AbortController(), kind: "check" });
+    const last = listChecks(this.db, taskId)[0];
+    const again = !held && last?.source === "check" && last.pass === null && last.error !== null;
+    const runId = task.runId ?? held?.id ?? last?.runId ?? null;
+    if (task.state !== "needs_you" || !table || runId === null || (!held && !again)) throw new RunError("This task has no work waiting to be committed or checked again.", 400);
+    const abort = new AbortController();
+    const done = held ? this.runs.commitHeldBack(taskId) : last?.commandPassed === false ? this.latestBase(task, table) : Promise.resolve();
+    this.active.set(taskId, { done: done.catch(() => undefined), abort, kind: "check" });
     try {
       await done;
     } finally {
       this.active.delete(taskId);
       this.tasksChanged(task.tableId);
     }
-    if (moveTaskIf(this.db, taskId, "needs_you", "checking")) this.begin(taskId, task.runId ?? held.id);
+    if (!abort.signal.aborted && moveTaskIf(this.db, taskId, "needs_you", "checking")) this.begin(taskId, runId);
     this.tasksChanged(task.tableId);
     return getTask(this.db, taskId) ?? task;
+  }
+
+  /** Before the same work is checked again: what was fixed on the base branch comes in, and old results are forgotten. */
+  private async latestBase(task: TaskInfo, table: TableInfo): Promise<void> {
+    this.runner.forget(table);
+    const wt = taskWorktree(this.db, task.id).path;
+    if (!wt || !existsSync(wt)) return;
+    const { base, mergedHead } = await this.baseFor(task, table);
+    const merge = await this.runs.withTableLock(table.id, () => mergeBaseIntoBranch(wt, base, mergedHead));
+    if (merge.outcome === "conflicts" && !merge.resumed) await abortMerge(wt);
+    if (merge.outcome === "merged") this.note(task, `Brought the latest ${base} into the branch before checking again.`);
+    else this.note(task, `Checking again without the latest ${base}: ${merge.outcome === "conflicts" ? `it conflicts in ${fileList(merge.files)}` : merge.message}.`);
   }
 
   /**
@@ -343,13 +370,21 @@ export class CheckLoop {
     let full = task.pushHold ? `${words}\n\n${holdFeedback(task.pushHold)}` : words;
     const table = getTable(this.db, task.tableId);
     const wt = taskWorktree(this.db, taskId);
+    const abort = new AbortController();
+    /** Stop, while the base is being merged in: nothing is sent, and a merge with conflicts is undone. */
+    const stopped = async (conflicts: boolean) => {
+      if (!abort.signal.aborted) return;
+      if (conflicts && wt.path) await abortMerge(wt.path);
+      throw new RunError("Stopped. Your feedback wasn't sent, and no round started.", 409);
+    };
     if (table && task.prUrl && wt.path && isAutomaticSeat(task.seat)) {
-      this.active.set(taskId, { done: Promise.resolve(), abort: new AbortController(), kind: "check" });
+      this.active.set(taskId, { done: Promise.resolve(), abort, kind: "check" });
       try {
         // Uncommitted work would block the merge. If git still refuses it, the run is told why.
         await this.runs.commitHeldBack(taskId).catch(() => undefined);
         const { base, mergedHead } = await this.baseFor(task, table);
         const merge = await mergeBaseIntoBranch(wt.path, base, mergedHead);
+        await stopped(merge.outcome === "conflicts" && !merge.resumed);
         if (merge.outcome === "conflicts") {
           const from = merge.from ?? base;
           full = `${full}\n\n${conflictFeedback(from, merge.files)}`;
@@ -365,9 +400,10 @@ export class CheckLoop {
       task = getTask(this.db, taskId) ?? task;
     } else if (table && wt.path && wt.branch && isAutomaticSeat(task.seat) && (await wasPushed(wt.path, wt.branch))) {
       // Pushed without a pull request: what was added to the branch since still comes first.
-      this.active.set(taskId, { done: Promise.resolve(), abort: new AbortController(), kind: "check" });
+      this.active.set(taskId, { done: Promise.resolve(), abort, kind: "check" });
       try {
         const own = await mergeOwnBranch(wt.path, wt.branch, await baseRef(wt.path, table.baseBranch));
+        await stopped(own.outcome === "conflicts");
         if (own.outcome === "conflicts") full = `${full}\n\n${conflictFeedback(wt.branch, own.files)}`;
         if (own.outcome !== "same") this.note(task, own.outcome === "failed" ? `Couldn't bring in what is on GitHub: ${own.message}` : own.message);
       } finally {
@@ -392,6 +428,9 @@ export class CheckLoop {
   /** On startup: a check cut off by a restart has nothing to finish it, so its task waits for the user. */
   recover(): number {
     const stuck = this.db.prepare("SELECT id FROM tasks WHERE state = 'checking'").all() as { id: number }[];
+    for (const { path: folder } of this.db.prepare("SELECT worktree_path AS path FROM tasks WHERE worktree_path IS NOT NULL").all() as { path: string }[]) {
+      void bringNotesBack(folder).catch((err: unknown) => console.error("Couldn't put a task's files back:", err instanceof Error ? err.message : err));
+    }
     for (const { id } of stuck) {
       if (!moveTaskIf(this.db, id, "checking", "needs_you")) continue;
       const task = getTask(this.db, id);
@@ -719,6 +758,8 @@ export class CheckLoop {
       // The last look: nothing between here and the merge waits for anything.
       const fresh = getTable(this.db, table.id);
       if (signal.aborted || !fresh?.autoMerge || fresh.baseBranch !== table.baseBranch || getTask(this.db, task.id)?.state !== "review" || listChecks(this.db, task.id)[0]?.id !== latest.id) return;
+      const busy = this.active.get(task.id);
+      if (busy) busy.tooLate = true;
       const result = await mergePr(this.gh, task.prUrl ?? "", head, table.path);
       const tested = untested ? ` ${table.baseBranch} moved on since the check, and this table has no check command and GitHub runs no checks, so nothing has tested the two together.` : "";
       say(
@@ -795,13 +836,14 @@ export class CheckLoop {
 
     o.goOn?.();
     this.note(task, `Merged origin/${table.baseBranch} into the branch. Running the check command on the two together: ${table.checkCommand}`);
-    const command = await this.runCommand(table, worktree, signal, await changedBetween(worktree, before, head, ["package.json", "package-lock.json"]));
-    if (await stop()) return { outcome: "stopped" };
-    // The folder had no uncommitted changes before the merge, so what changed now came from the command.
-    await resetTracked(worktree, command.passed ? head : before);
-    if (command.passed) return { outcome: "ready", before, sha: head, changed: true, tested: true, text: `${merged} and ran the check command on the two together: it passed.` };
+    const command = await this.runner.run({ table, worktree, signal, say: (text) => this.note(task, text) });
+    if ((await stop()) || command.kind === "stopped") return { outcome: "stopped" };
+    const fine = command.kind === "ran" && command.passed;
+    if (!fine) await resetTracked(worktree, before);
+    if (fine) return { outcome: "ready", before, sha: head, changed: true, tested: true, text: `${merged} and ran the check command on the two together: it passed.` };
 
-    const text = `With the latest ${table.baseBranch} merged in, the check command \`${command.line}\` fails.`;
+    const blocked = command.kind === "blocked";
+    const text = blocked ? command.why : `With the latest ${table.baseBranch} merged in, the check command \`${command.line}\` fails.`;
     createCheck(this.db, {
       taskId: task.id,
       runId: task.runId,
@@ -810,11 +852,10 @@ export class CheckLoop {
       command: command.line,
       commandPassed: false,
       commandOutput: command.output,
-      pass: false,
-      problems: [text],
+      ...(blocked ? { pass: null, error: text } : { pass: false, problems: [text] }),
       commitSha: head,
     });
-    this.note(task, `${text} Nothing was pushed or merged. It waits for you: send feedback to have it fixed, or approve it anyway.`);
+    this.note(task, `${text} Nothing was pushed or merged. It waits for you${blocked ? "" : ": send feedback to have it fixed, or approve it anyway"}.`);
     moveTaskIf(this.db, task.id, o.from, "needs_you");
     return { outcome: "stopped" };
   }
@@ -823,6 +864,8 @@ export class CheckLoop {
   private async takeInBase(table: TableInfo, task: TaskInfo, check: CheckInfo | null, wt: { path: string; branch: string }, signal: AbortSignal, goOn: () => void, wanted?: () => boolean): Promise<WithBase> {
     const taken = await this.tryWithBase(table, task, check, wt.path, signal, { from: "review", goOn, ...(wanted ? { wanted } : {}) });
     if (taken.outcome !== "ready" || !taken.changed) return taken;
+    const busy = this.active.get(task.id);
+    if (busy) busy.tooLate = true;
     const result = await publishBranch({
       worktree: wt.path,
       branch: wt.branch,
@@ -832,6 +875,7 @@ export class CheckLoop {
       body: "",
       gh: this.gh,
     });
+    if (busy) busy.tooLate = false;
     if (result.hold) {
       // The merge stays: what you decide about is exactly these commits.
       setPushHold(this.db, task.id, result.hold);
@@ -851,16 +895,6 @@ export class CheckLoop {
     // Only what was tested counts as checked: a push that had to take in other commits doesn't.
     if (check?.pass === true && (await headSha(wt.path)) === taken.sha && (!check.commitSha || (await onlyBaseMerges(wt.path, check.commitSha, table.baseBranch)))) setCheckedCommit(this.db, check.id, taken.sha);
     return { ...taken, text: `${taken.text} ${result.messages.join(" ")}` };
-  }
-
-  /** The table's check command in a worktree, after an install when the packages aren't there (or changed). No AI usage. */
-  private async runCommand(table: TableInfo, worktree: string, signal: AbortSignal, installAgain = false): Promise<{ line: string; passed: boolean; output: string }> {
-    const timeoutMs = this.opts.commandTimeoutMs ?? 15 * 60_000;
-    const install = table.installFirst ? await installIfNeeded(worktree, timeoutMs, installAgain) : null;
-    if (install && !install.passed) return { line: install.command, passed: false, output: install.output };
-    if (signal.aborted) return { line: table.checkCommand ?? "", passed: false, output: "" };
-    const r = await runShell(table.checkCommand ?? "", worktree, { timeoutMs, signal });
-    return { line: table.checkCommand ?? "", passed: r.passed, output: r.output };
   }
 
   /**
@@ -1138,7 +1172,7 @@ export class CheckLoop {
       return true;
     };
 
-    if (await this.waitForFiles(task, table, runId, signal)) return;
+    if (stopped() || (await this.waitForFiles(task, table, runId, signal)) || stopped()) return;
 
     const round = run.round;
     const worktree = run.worktreePath ?? taskWorktree(this.db, taskId).path;
@@ -1162,23 +1196,20 @@ export class CheckLoop {
     }
 
     // 1. The project's own check command (no AI usage).
-    let command: { line: string; passed: boolean; output: string } | null = null;
+    let command: CommandOutcome | null = null;
     if (table.checkCommand && worktree) {
-      const timeoutMs = this.opts.commandTimeoutMs ?? 15 * 60_000;
-      const install = table.installFirst ? await installIfNeeded(worktree, timeoutMs) : null;
-      if (stopped()) return;
-      if (install) say(install.passed ? `Ran ${install.command} first (the worktree had no node_modules).` : `${install.command} failed, so the check command can't run.`);
-      if (install && !install.passed) {
-        command = { line: install.command, passed: false, output: install.output };
-      } else {
-        say(`Running the check command: ${table.checkCommand}`);
-        const r = await runShell(table.checkCommand, worktree, { timeoutMs, signal });
-        if (stopped()) return;
-        command = { line: table.checkCommand, passed: r.passed, output: r.output };
-        say(r.passed ? "The check command passed." : `The check command failed${r.timedOut ? " (it ran out of time)" : ` (exit code ${r.code ?? "none"})`}.`);
+      command = await this.runner.run({ table, worktree, signal, say, tryBase: firstTry(this.db, taskId) });
+      if (command.kind === "blocked" && !signal.aborted) {
+        // Nothing here says the work is wrong, so it costs no round and no Chair call.
+        const why = clip(redactSecrets(command.why), 3000);
+        createCheck(this.db, { taskId, runId, round, checker: "me", command: command.line, commandPassed: false, commandOutput: command.output || null, error: why, commitSha });
+        moveTaskIf(this.db, taskId, "checking", "needs_you");
+        this.log(taskId, runId, { kind: "error", text: why });
+        return;
       }
+      if (command.kind !== "ran" || stopped()) return void stopped();
     } else if (!table.checkCommand) {
-      say("No check command is set for this table, so only the Checker looks at it.");
+      say("No check command is set for this table, so no tests run and only the Checker looks at it. Set one in Table settings.");
     }
 
     let checker = task.checker ?? table.checker;
@@ -1311,6 +1342,15 @@ export class CheckLoop {
   private async publish(task: TaskInfo, table: TableInfo, runId: number | null, check: CheckInfo | null, from: "checking" | "needs_you", pushAnyway?: string): Promise<void> {
     const say = (text: string) => (runId ? this.log(task.id, runId, { kind: "status", text }) : undefined);
     const wt = taskWorktree(this.db, task.id);
+    const busy = this.active.get(task.id);
+    /** Stop after the pass: the work is fine, so it waits for your word instead of for a new run. */
+    const stopped = () => {
+      if (!busy?.abort.signal.aborted) return false;
+      if (from === "checking") moveTaskIf(this.db, task.id, "checking", "needs_you");
+      say("Stopped, so nothing more goes to GitHub. The work waits in Needs you: Approve sends it, feedback starts another round.");
+      return true;
+    };
+    if (stopped()) return;
     if (!wt.path || !wt.branch) {
       setTaskResult(this.db, task.id, "nothing");
       moveTaskIf(this.db, task.id, from, "review");
@@ -1322,7 +1362,9 @@ export class CheckLoop {
       this.bus.publish({ type: "table", tableId: table.id });
     }
     const merged = await this.mergedPr(task, table);
+    if (stopped()) return;
     if (merged && !(await this.goOnAfterMerge(table, { ...task, state: from }, check, wt.path, merged, from))) return;
+    if (stopped()) return;
     const note = runId ? (getRun(this.db, runId)?.note ?? null) : null;
     const result = await publishBranch({
       worktree: wt.path,
@@ -1333,8 +1375,11 @@ export class CheckLoop {
       body: prBody(task, check, note, table.maxRounds),
       gh: this.gh,
       pushAnyway: pushAnyway ?? null,
+      prOpen: getTask(this.db, task.id)?.prUrl != null,
+      ...(busy ? { signal: busy.abort.signal, tooLate: () => void (busy.tooLate = true) } : {}),
     });
     for (const m of result.messages) say(m);
+    if (result.outcome === "stopped") return void stopped();
     // The look before a push can join commits into one. With the same files, it is still what was checked.
     const pushed = check?.pass === true && check.commitSha ? await headSha(wt.path) : null;
     if (check?.commitSha && pushed && pushed !== check.commitSha && (await sameFiles(wt.path, check.commitSha, pushed))) setCheckedCommit(this.db, check.id, pushed);

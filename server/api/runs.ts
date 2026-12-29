@@ -98,8 +98,13 @@ export function runsApi(db: Database, runs: Starter, checks?: CheckLoop): Hono {
   api.post("/tasks/:id/stop", (c) => {
     const taskId = id.safeParse(c.req.param("id"));
     if (!taskId.success || !getTask(db, taskId.data)) return c.json({ error: "No such task" }, 404);
-    if (!runs.stop(taskId.data)) return c.json({ error: "Nothing is running for this task" }, 409);
-    return c.json({ ok: true });
+    try {
+      if (!runs.stop(taskId.data)) return c.json({ error: "Nothing is running for this task" }, 409);
+      return c.json({ ok: true });
+    } catch (err) {
+      if (err instanceof RunError) return c.json({ error: err.message }, err.status);
+      throw err;
+    }
   });
 
   api.get("/tasks/:id/runs", (c) => {

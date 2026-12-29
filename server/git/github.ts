@@ -154,8 +154,8 @@ export async function branchDiff(worktree: string, baseBranch: string): Promise<
 // ---- Push and pull request ----
 
 export type PublishResult = {
-  /** "pr": a PR is open. "pushed": pushed, but no PR (no gh, or gh failed). "nothing": no commits to merge. "local": no remote. "failed": the push failed. "held": the look before the push found something you have to decide on. */
-  outcome: "pr" | "pushed" | "nothing" | "local" | "failed" | "held";
+  /** "pr": a PR is open. "pushed": pushed, but no PR (no gh, or gh failed). "nothing": no commits to merge. "local": no remote. "failed": the push failed. "held": the look before the push found something you have to decide on. "stopped": you pressed Stop in time. */
+  outcome: "pr" | "pushed" | "nothing" | "local" | "failed" | "held" | "stopped";
   prUrl: string | null;
   /** Plain words for the log. */
   messages: string[];
@@ -174,6 +174,12 @@ export type PublishOptions = {
   gh: GhRunner;
   /** The key of an earlier hold that you chose to push anyway. */
   pushAnyway?: string | null;
+  /** Stop: looked at before the push and before the pull request is opened. */
+  signal?: AbortSignal;
+  /** The task has an open pull request already. */
+  prOpen?: boolean;
+  /** Called when Stop comes too late from here on. */
+  tooLate?: () => void;
 };
 
 type Json = Record<string, unknown>;
@@ -223,6 +229,9 @@ export async function publishBranch(o: PublishOptions): Promise<PublishResult> {
   if (!look.ok) return { outcome: look.hold ? "held" : "failed", prUrl: null, messages: [look.reason], ...(look.hold ? { hold: look.hold } : {}) };
   messages.push(...look.messages);
 
+  if (o.signal?.aborted) return { outcome: "stopped", prUrl: null, messages };
+  // With a pull request open, the push itself changes it.
+  if (o.prOpen) o.tooLate?.();
   // An explicit refspec: only ever refs/heads/rt/..., never the base branch.
   const push = await git(["push", "--porcelain", "origin", `HEAD:refs/heads/${o.branch}`], { cwd: o.worktree, timeoutMs: 2 * 60_000 });
   if (push.code !== 0) return { outcome: "failed", prUrl: null, messages: [...messages, `Couldn't push ${o.branch}: ${pushRefused(push)}`] };
@@ -231,6 +240,7 @@ export async function publishBranch(o: PublishOptions): Promise<PublishResult> {
   // --porcelain marks a ref that was already up to date with "=" (the same in every language): nothing was pushed.
   const pushedNothing = /^=\t/m.test(push.stdout);
   messages.push(pushedNothing ? `${o.branch} on GitHub already had these commits, so nothing new was pushed.` : `Pushed ${o.branch}.`);
+  if (o.signal?.aborted && !o.prOpen) return { outcome: "stopped", prUrl: null, messages };
 
   const compare = o.githubRepo ? `https://github.com/${o.githubRepo}/compare/${o.baseBranch}...${o.branch}?expand=1` : null;
   const noPr = (why: string): PublishResult => ({ outcome: "pushed", prUrl: null, messages: [...messages, `${why}${compare ? ` Open the pull request here: ${compare}` : ""}`] });
@@ -249,6 +259,8 @@ export async function publishBranch(o: PublishOptions): Promise<PublishResult> {
     }
   }
 
+  if (o.signal?.aborted) return { outcome: "stopped", prUrl: null, messages };
+  o.tooLate?.();
   const file = bodyFile(o.worktree, "PR.json", { title: o.title, head: o.branch, base: o.baseBranch, body: o.body });
   const made = await o.gh(["api", "-X", "POST", `repos/${o.githubRepo}/pulls`, "--input", file], o.worktree);
   const pr = made.code === 0 ? (parseJson(made.stdout) as Json | null) : null;

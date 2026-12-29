@@ -190,7 +190,7 @@ export type TableInfo = {
   routingMode: RoutingMode;
   /** The project's own test command, run in the worktree after every run (A8). Null = none. */
   checkCommand: string | null;
-  /** Run `npm ci` first when the worktree has package.json but no node_modules (A12). */
+  /** Install the project's packages before the check command when they are missing or changed (A12). */
   installFirst: boolean;
   /** Who checks finished runs by default: the Chair, or the user (A8). */
   checker: Checker;
@@ -233,6 +233,9 @@ export type UpdateTableRequest = {
   limitFallback?: LimitRule;
   issuesSync?: boolean;
 };
+
+/** GET /tables/:id/suggested-check: the project's own test script as a command, or null when it has none. */
+export type SuggestedCheckResponse = { command: string | null };
 
 /**
  * POST /tables answers either with the table or with "this folder needs git init first"
@@ -400,7 +403,7 @@ export type CheckInfo = {
   pass: boolean | null;
   problems: string[];
   feedback: string | null;
-  /** Why no verdict came (the Chair failed, ...). */
+  /** Why no verdict came: the Chair failed, or the check command couldn't say anything about the work (then `commandPassed` is false). */
   error: string | null;
   /** The commit it was made on. Auto-merge merges no other. Null = not known (an older check, your feedback). */
   commitSha: string | null;
