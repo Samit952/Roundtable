@@ -39,6 +39,7 @@ describe("pushing a branch whose pull request is open already", { timeout: 30_00
     run(work, "-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-q", "--allow-empty", "-m", "base");
     run(work, "push", "-q", "origin", "HEAD:refs/heads/main");
     run(work, "fetch", "-q", "origin");
+    run(work, "checkout", "-q", "-b", "rt/7-demo");
     run(work, "-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-q", "--allow-empty", "-m", "work");
     const gh: GhRunner = async (args) => {
       const open = args.some((a) => a.includes("pulls?state=open"));

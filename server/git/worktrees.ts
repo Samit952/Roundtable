@@ -9,6 +9,7 @@ import { mergeHead, unsettled, unsettledText } from "./conflict-files.js";
 import { commitText } from "./github-text.js";
 import { dropEmptyLinks, untrackedFiles, untrackedRepos } from "./nested.js";
 import { mergeOwnBranch, wasPushed } from "./remote-branch.js";
+import { backOnBranch, bringBack, leaveOtherBranch } from "./own-branch.js";
 import { GitError, fetchBranch, git, gitSaid, realPath, remoteAddress, remoteDefaultBranch } from "./repo.js";
 import { stashProblem } from "./stash.js";
 import { fetchSubmodules } from "./submodules.js";
@@ -217,6 +218,10 @@ export async function prepareWorktree(o: PrepareOptions): Promise<PreparedWorktr
       const made = await git(["checkout", "--quiet", "-b", branch], { cwd: dir });
       if (made.code === 0) notes.push(`This task's folder was on another branch. Its work goes on in ${branch}.`);
     }
+    else {
+      const { note } = await backOnBranch(dir, branch);
+      if (note) notes.push(note);
+    }
     await excludeRoundtableDir(dir);
     notes.push("Reusing this task's worktree from its last run.");
     // Pushed before: the next round starts from what is on GitHub now. Not while a merge waits for the seat.
@@ -273,6 +278,8 @@ export type CommitResult = (
 ) & {
   /** New .env files that stay in the worktree, uncommitted. */
   leftOut?: string[];
+  /** The seat had left the task's branch, and what it did is back on it. */
+  moved?: string;
   /** New files whose names Windows reserves. Git can't save those. */
   reserved?: string[];
 };
@@ -320,13 +327,23 @@ function commitProblem(r: { stdout: string; stderr: string; error?: string; time
 }
 
 /**
- * Commits whatever the seat left uncommitted (A12). The message goes through a
- * file, never the command line (A15).
+ * Commits whatever the seat left uncommitted (A12), on the task's own branch wherever the
+ * seat worked. The message goes through a file, never the command line (A15).
  */
-export async function commitLeftovers(worktree: string, message: string): Promise<CommitResult> {
+export async function commitLeftovers(worktree: string, message: string, branch: string | null = null): Promise<CommitResult> {
   const taken = await stashProblem(worktree, writeRoundtableFile);
   if (taken) return { committed: false, reason: "failed", error: taken };
   await clearLocks(worktree);
+  const left = branch ? await leaveOtherBranch(worktree, branch) : {};
+  if (left.problem) return { committed: false, reason: "failed", error: left.problem };
+  const done = await commitHere(worktree, message);
+  const failed = !done.committed && done.reason === "failed";
+  const back = branch && left.away && !failed ? await bringBack(worktree, branch, left.away) : left;
+  if (back.problem) return { ...done, committed: false, reason: "failed", error: back.problem };
+  return back.note ? { ...done, moved: back.note } : done;
+}
+
+async function commitHere(worktree: string, message: string): Promise<CommitResult> {
   await dropEmptyLinks(worktree);
   // Said out loud, because the user's git settings can hide untracked files.
   const status = await git(["status", "--porcelain", "--untracked-files=normal"], { cwd: worktree, timeoutMs: GIT_TIMEOUT });

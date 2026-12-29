@@ -603,7 +603,7 @@ export class RunManager {
         moveTaskIf(this.db, taskId, "working", "needs_you");
         return;
       }
-      const commit = await commitLeftovers(wt.path, `rt(${seat}): ${task.title}`);
+      const commit = await commitLeftovers(wt.path, `rt(${seat}): ${task.title}`, wt.branch);
       // A conflict fix that left markers behind isn't finished, whatever the seat says:
       // it is never checked or pushed (that only cost a Chair check and pushed nothing).
       const mergeLeft = !commit.committed && commit.reason === "failed" ? (commit.conflicts ?? []) : [];
@@ -611,6 +611,7 @@ export class RunManager {
       const asked = mergeLeft.length === 0 ? conflictFiles(feedback) : [];
       const start = runBaseSha(this.db, runId);
       const committedLeft = asked.length > 0 ? await filesWithMarkers(wt.path, [...asked, ...lastConflicts(wt.path)], [wt.startPoint], start ? [start] : []) : [];
+      if (commit.moved) this.log(entry, { kind: "status", text: commit.moved });
       if (commit.committed) this.log(entry, { kind: "status", text: `Committed the leftover changes (${commit.sha}).` });
       if (commit.leftOut) this.log(entry, { kind: "status", text: `Left ${commit.leftOut.join(", ")} out of the commit: .env files stay on this computer, and the pull request doesn't have them.` });
       if (commit.reserved) this.log(entry, { kind: "status", text: `Left ${commit.reserved.join(", ")} out of the commit: Windows reserves that name, so git can't save the file.` });
@@ -706,7 +707,7 @@ export class RunManager {
    */
   private async commitEarlier(entry: Active, task: TaskInfo, worktree: string): Promise<{ error: string; setup: boolean } | null> {
     if (!uncommittedRun(this.db, entry.taskId)) return null;
-    const commit = await commitLeftovers(worktree, `rt(${task.seat ?? "claude"}): ${task.title}`);
+    const commit = await commitLeftovers(worktree, `rt(${task.seat ?? "claude"}): ${task.title}`, taskWorktree(this.db, entry.taskId).branch);
     if (!commit.committed && commit.reason === "failed") return commit.conflicts ? null : { error: commit.error, setup: commit.setup === true };
     clearCommitErrors(this.db, entry.taskId);
     if (commit.committed) this.log(entry, { kind: "status", text: `Committed what the last run left (${commit.sha}).` });
@@ -737,7 +738,7 @@ export class RunManager {
     const line = { taskId, tableId: task.tableId, runId: held.id };
     const { path: worktree, branch } = taskWorktree(this.db, taskId);
     if (!worktree || !branch || !existsSync(worktree)) throw new RunError("The task's folder is gone, so its work can't be committed. Start the task again.", 409);
-    const commit = await commitLeftovers(worktree, `rt(${held.seat}): ${task.title}`);
+    const commit = await commitLeftovers(worktree, `rt(${held.seat}): ${task.title}`, branch);
     if (!commit.committed && commit.reason === "failed") {
       setCommitError(this.db, held.id, commit.error);
       this.log(line, { kind: "error", text: `Git still refuses to commit the work: ${commit.error}` });

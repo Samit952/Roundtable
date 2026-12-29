@@ -9,6 +9,7 @@ import { runProgram, which, type RunResult } from "../system/which.js";
 import { abortMerge, baseAfterMergedPr, containsCommit, fetchBase } from "./base.js";
 import { beforePush, unquotePath } from "./before-push.js";
 import { hasNoted, mergeHead, noteConflicts, unmergedFiles, unsettled, type Conflict, type Unsettled } from "./conflict-files.js";
+import { backOnBranch } from "./own-branch.js";
 import { mergeOwnBranch, notePushed, pushRefused } from "./remote-branch.js";
 import { fetchBranch, git, mainRemote, remoteAddress } from "./repo.js";
 import { takeSubmodulesAlong } from "./submodules.js";
@@ -234,9 +235,12 @@ export async function publishBranch(o: PublishOptions): Promise<PublishResult> {
   if (!isRtBranch(o.branch, o.baseBranch)) return { outcome: "failed", prUrl: null, messages: [`Roundtable only pushes its own rt/ branches, not "${o.branch}".`] };
 
   const remote = await remoteAddress(o.worktree);
+  const back = await backOnBranch(o.worktree, o.branch);
+  if (back.problem) return { outcome: "failed", prUrl: null, messages: [`Nothing was pushed: ${back.problem}.`] };
+  if (back.note) messages.push(back.note);
   let ref = await baseRef(o.worktree, o.baseBranch);
   const ahead = await commitsAheadOf(o.worktree, ref);
-  if (ahead === 0) return { outcome: "nothing", prUrl: null, messages: [`${o.branch} has no commits beyond ${ref}, so there is nothing to merge and no pull request.`] };
+  if (ahead === 0) return { outcome: "nothing", prUrl: null, messages: [...messages, `${o.branch} has no commits beyond ${ref}, so there is nothing to merge and no pull request.`] };
   if (remote.url === null) {
     return { outcome: "local", prUrl: null, messages: [`${remote.several ? "This project has several remotes and none of them is called origin" : "This project has no remote"}, so nothing was pushed. Merge ${o.branch} into ${o.baseBranch} yourself when you're happy.`] };
   }
