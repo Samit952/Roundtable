@@ -6,7 +6,7 @@ import path from "node:path";
 import { isGenerated } from "../../shared/generated.js";
 import type { PushHold } from "../../shared/types.js";
 import { isSecretFile, redactSecrets } from "../secrets.js";
-import { runProgram, which, type RunResult } from "../system/which.js";
+import { freshEnv, runProgram, which, type RunResult } from "../system/which.js";
 import { abortMerge, baseAfterMergedPr, baseRef, containsCommit, fetchBase, refName } from "./base.js";
 import { beforePush, unquotePath } from "./before-push.js";
 import { hasNoted, mergeHead, noteConflicts, unmergedFiles, unsettled, type Conflict, type Unsettled } from "./conflict-files.js";
@@ -24,7 +24,7 @@ export function realGh(): GhRunner {
   return (args, cwd) => {
     const gh = which("gh");
     if (!gh) return Promise.resolve({ code: null, stdout: "", stderr: "", timedOut: false, error: "gh isn't installed" });
-    return runProgram(gh, args, { cwd, timeoutMs: 60_000, maxOutput: 64_000_000, env: { ...process.env, GH_PROMPT_DISABLED: "1", GH_NO_UPDATE_NOTIFIER: "1" } });
+    return runProgram(gh, args, { cwd, timeoutMs: 60_000, maxOutput: 64_000_000, env: { ...freshEnv(), GH_PROMPT_DISABLED: "1", GH_NO_UPDATE_NOTIFIER: "1" } });
   };
 }
 

@@ -76,6 +76,12 @@ describe("what a project's own commands get", () => {
     }
   });
 
+  it("holds none of Roundtable's own settings", () => {
+    Object.assign(process.env, { ROUNDTABLE_TOKEN: "made-up", ROUNDTABLE_PORT: "4545", ROUNDTABLE_DATA_DIR: "x", ROUNDTABLE_DEV: "1" });
+    for (const env of [freshEnv(), outsideEnv()]) expect(Object.keys(env).filter((k) => k.startsWith("ROUNDTABLE_") && k !== "ROUNDTABLE_DEMO_STEP_MS")).toEqual([]);
+    expect(freshEnv({ ROUNDTABLE_RUN: "7" }).ROUNDTABLE_RUN).toBe("7");
+  });
+
   it("keeps a node_modules/.bin that is on your own PATH", () => {
     const own = path.resolve("tools", "node_modules", ".bin");
     const PATH = [own, bin, "/usr/bin"].join(path.delimiter);

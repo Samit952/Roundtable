@@ -81,12 +81,13 @@ export function outsidePath(entries: string[], startedByNpm: boolean): string[] 
   return entries.slice(first < 0 ? entries.length : first).filter((e) => !e || !same(e));
 }
 
-/** This process's variables as they were before npm started Roundtable. */
+/** This process's variables as they were before npm started Roundtable, and without Roundtable's own settings. */
 export function outsideEnv(env: NodeJS.ProcessEnv = process.env): NodeJS.ProcessEnv {
   const npm = env.npm_lifecycle_event !== undefined;
   const out: NodeJS.ProcessEnv = {};
   for (const [k, v] of Object.entries(env)) {
-    if (npm && ABOUT_THE_SCRIPT.test(k)) continue;
+    // ROUNDTABLE_ names are for this server alone. (The demo's fake seats read their speed.)
+    if (/^roundtable_(?!demo_step_ms$)/i.test(k) || (npm && ABOUT_THE_SCRIPT.test(k))) continue;
     out[k] = k.toLowerCase() === "path" ? outsidePath((v ?? "").split(path.delimiter), npm).join(path.delimiter) : v;
   }
   return out;
