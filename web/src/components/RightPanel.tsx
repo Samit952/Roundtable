@@ -6,6 +6,7 @@ import { useEffect, useState } from "react";
 import { AlertTriangle, BellRing, Crown, FileText, Plus, Trash2, X } from "lucide-react";
 import { SEAT_INFO, seatLabel, type AgentsResponse, type SeatConfig, type SeatId, type SeatOut, type SeatUsage, type TableInfo, type TaskInfo, type UsageWindow } from "../../../shared/types.ts";
 import { needsSetup, seatProblem, type SeatProblem } from "../../../shared/usable.ts";
+import { whenText } from "../../../shared/when.ts";
 import { api } from "../api.ts";
 import { sendDraft, useTextDraft } from "../lib/drafts.ts";
 import { githubLines } from "../lib/github-lines.ts";
@@ -80,7 +81,7 @@ function Alerts() {
               <p className="font-medium text-ink">{a.text}</p>
               <p className="text-xs text-ink-3">
                 <Ago iso={a.createdAt} />
-                {a.expiresAt ? `. Goes away when it resets, ${when(a.expiresAt)}.` : "."}
+                {a.expiresAt ? `. Goes away when it resets, ${whenText(a.expiresAt)}.` : "."}
               </p>
             </div>
             <IconButton label="Dismiss alert" className="-my-1 -mr-1.5 size-7" onClick={() => dismiss.mutate(a.id)}>
@@ -246,17 +247,10 @@ export function SeatCard({
   );
 }
 
-/** "3:40 PM" today, else "Fri 3:40 PM". */
-function when(iso: string): string {
-  const d = new Date(iso);
-  const sameDay = d.toDateString() === new Date().toDateString();
-  return d.toLocaleString(undefined, sameDay ? { hour: "numeric", minute: "2-digit" } : { weekday: "short", hour: "numeric", minute: "2-digit" });
-}
-
 function windowSub(w: UsageWindow | null): string | undefined {
   if (!w) return undefined;
-  if (w.reset) return w.resetsAt ? `Reset at ${when(w.resetsAt)}. New number after the next run` : "You said it's back. New number after the next run";
-  return w.resetsAt ? `Resets ${when(w.resetsAt)}` : undefined;
+  if (w.reset) return w.resetsAt ? `Reset at ${whenText(w.resetsAt)}. New number after the next run` : "You said it's back. New number after the next run";
+  return w.resetsAt ? `Resets ${whenText(w.resetsAt)}` : undefined;
 }
 
 /**
@@ -305,7 +299,7 @@ export function LimitRow({ seat, out }: { seat: SeatId; out: SeatOut | null }) {
     body = (
       <div className="flex items-center justify-between gap-2 text-sm">
         <span className="font-medium text-danger" title={out.reason}>
-          Out until {out.until ? when(out.until) : "its limit resets"}
+          Out until {whenText(out.until)}
         </span>
         <Button size="sm" variant="ghost" disabled={set.isPending} onClick={() => set.mutate(null)}>
           It's back

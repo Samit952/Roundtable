@@ -8,6 +8,7 @@ import { activeAlerts, addAlert, clearLimitStops, countLimitStop, dismissAlert, 
 import { addRunError, getRun } from "../db/runs.js";
 import { getTable } from "../db/tables.js";
 import { getTask, listTasks } from "../db/tasks.js";
+import { whenText } from "../../shared/when.js";
 import { cannotStart, needsSetup, problemText, seatProblem } from "../../shared/usable.js";
 import type { EventBus } from "../events.js";
 import { busySeats } from "../runs/busy.js";
@@ -32,14 +33,6 @@ const NOW = "strftime('%Y-%m-%dT%H:%M:%fZ', 'now')";
 
 /** The states a task may wait for a limit from: every one it can start from. */
 const LIMITED = STARTABLE_STATES.map((s) => `'${s}'`).join(", ");
-
-/** "3:40 PM", or "Tue 3:40 PM" when it isn't today. The server runs on your PC, so its clock is yours. */
-export function whenText(iso: string | null, now: Date = new Date()): string {
-  if (!iso) return "its limit resets";
-  const d = new Date(iso);
-  const time = d.toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
-  return d.toDateString() === now.toDateString() ? time : `${d.toLocaleDateString([], { weekday: "short" })} ${time}`;
-}
 
 export type LimitOptions = {
   /** How often to look for seats that came back and for new alerts (ms). 0 = never (tests tick by hand). */

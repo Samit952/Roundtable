@@ -2,12 +2,12 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
-import { SEAT_INFO, type SeatOut, type TableInfo } from "../../../shared/types.ts";
+import { SEAT_INFO, type SeatOut, type SeatUsage, type TableInfo } from "../../../shared/types.ts";
 import type { SeatProblem } from "../../../shared/usable.ts";
 import { LimitRow, SeatCard, todayText } from "./RightPanel.tsx";
 
-describe("the card of an AI that isn't signed in", () => {
-  const card = (problem: SeatProblem | null, chairSeat = "codex") =>
+describe("the card of an AI", () => {
+  const card = (problem: SeatProblem | null, chairSeat = "codex", reading: SeatUsage | null = null, alertAt = 75) =>
     renderToStaticMarkup(
       createElement(
         QueryClientProvider,
@@ -19,16 +19,16 @@ describe("the card of an AI that isn't signed in", () => {
           problem,
           runsToday: 0,
           chairToday: 0,
-          reading: null,
+          reading,
           out: null,
-          alertAt: 75,
+          alertAt,
           stopAt: 90,
           onSelect: () => undefined,
         }),
       ),
     );
 
-  it("says so with the command, and never OK", () => {
+  it("says that it isn't signed in, with the command, and never OK", () => {
     const html = card({ why: "signed-out", text: "Claude Code isn't signed in.", fix: "claude auth login", fixIsCommand: true });
     expect(html).toContain("Not signed in.");
     expect(html).toContain("claude auth login");
@@ -38,6 +38,12 @@ describe("the card of an AI that isn't signed in", () => {
 
   it("says what the table can't do without it when it is the Chair", () => {
     expect(card({ why: "signed-out", text: "" }, "claude")).toContain("It can&#x27;t plan or check");
+  });
+
+  it("names the date of a reset that is a week away", () => {
+    const at = (days: number) => ({ weekly: { pct: 80, reset: false, resetsAt: new Date(Date.now() + days * 86_400_000 - 60_000).toISOString() }, fiveHour: null, readAt: new Date().toISOString(), source: "" });
+    expect(card(null, "codex", at(7))).toMatch(/Resets \w{3}, \w{3} \d+, /);
+    expect(card(null, "codex", at(2))).toMatch(/Resets \w{3} \d+:/);
   });
 });
 

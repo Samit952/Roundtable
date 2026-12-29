@@ -6,6 +6,7 @@ import { useState, type ReactNode } from "react";
 import { ArrowRight, ArrowUpRight, Check, Hourglass, Play, ScanSearch, Sparkles } from "lucide-react";
 import { SEAT_INFO, holdKind, type PushHold, type PushHoldItem, type RunInfo, type SeatId, type TableInfo, type TaskInfo } from "../../../shared/types.ts";
 import { highestUse, seatProblem } from "../../../shared/usable.ts";
+import { whenText } from "../../../shared/when.ts";
 import { api } from "../api.ts";
 import { useChat, useFill } from "../chairMutations.ts";
 import { feedbackKey, getDraft, sendDraft, useTextDraft } from "../lib/drafts.ts";
@@ -470,14 +471,6 @@ function TodoCard({ table, task: t, tasks }: { table: TableInfo; task: TaskInfo;
   );
 }
 
-/** "3:40 PM" today, else "Fri 3:40 PM". */
-function whenText(iso: string | null): string {
-  if (!iso) return "when its limit resets";
-  const d = new Date(iso);
-  const sameDay = d.toDateString() === new Date().toDateString();
-  return d.toLocaleString(undefined, sameDay ? { hour: "numeric", minute: "2-digit" } : { weekday: "short", hour: "numeric", minute: "2-digit" });
-}
-
 /**
  * A task whose seat is out of usage (A10). The table's rule "Ask me" holds it here
  * with Move and Wait; "Wait" (the table's or this card's) starts it by itself once the
@@ -548,7 +541,7 @@ function LimitCard({ table, task: t }: { table: TableInfo; task: TaskInfo }) {
 
   if (rule !== "ask" && !picking) {
     return (
-      <Card tone="neutral" icon={<Hourglass size={18} className="text-ink-2" />} title={`Waiting for ${seatName} to come back ${out ? whenText(out.until) : "soon"}`}>
+      <Card tone="neutral" icon={<Hourglass size={18} className="text-ink-2" />} title={`Waiting for ${seatName} to come back ${out ? (out.until ? whenText(out.until) : "when its limit resets") : "soon"}`}>
         <p className="mt-1 text-sm text-ink-2">
           {out ? "It starts by itself the moment the seat has usage again." : "The seat is back. It starts in a moment."}
           {rule === "move" && " No other seat has room right now. It moves as soon as one has."}
@@ -567,7 +560,7 @@ function LimitCard({ table, task: t }: { table: TableInfo; task: TaskInfo }) {
   }
 
   return (
-    <Card tone="attention" icon={<Hourglass size={18} className="text-attention" />} title={`${seatName} is out of usage until ${out ? whenText(out.until) : "its limit resets"}.`}>
+    <Card tone="attention" icon={<Hourglass size={18} className="text-attention" />} title={`${seatName} is out of usage until ${whenText(out?.until ?? null)}.`}>
       <p className="mt-1 text-sm text-ink-2">
         {rule === "ask"
           ? `The table's limit rule is "Ask me", so this task is holding. Move it to another seat, or wait for the reset. If you do neither, it starts when the seat is back.`
