@@ -19,6 +19,7 @@ type CheckRow = {
   feedback: string | null;
   error: string | null;
   commit_sha: string | null;
+  unseen: string | null;
   created_at: string;
 };
 
@@ -52,6 +53,7 @@ function toCheck(r: CheckRow): CheckInfo {
     feedback: r.feedback,
     error: r.error,
     commitSha: r.commit_sha ?? null,
+    unseen: r.unseen ? parseList(r.unseen) : [],
     createdAt: r.created_at,
   };
 }
@@ -87,6 +89,11 @@ export function setVerdict(db: Database, id: number, v: { checker?: Checker; pas
 /** The commit a passed check stands for: the one it was made on, or that one with the base branch merged in and the check command run again. Null = that still has to run. */
 export function setCheckedCommit(db: Database, id: number, sha: string | null): void {
   db.prepare("UPDATE checks SET commit_sha = ? WHERE id = ?").run(sha, id);
+}
+
+/** Files whose changes were too long to show the Chair in full. */
+export function setUnseen(db: Database, id: number, files: string[]): void {
+  db.prepare("UPDATE checks SET unseen = ? WHERE id = ?").run(files.length > 0 ? JSON.stringify(files.slice(0, 500)) : null, id);
 }
 
 /** A task's checks, newest first. */

@@ -24,6 +24,7 @@ const row = (r: Partial<NoteRow>): NoteRow => ({
   problems: [],
   feedback: null,
   commitSha: null,
+  unseen: [],
   error: null,
   createdAt: "",
   told: false,

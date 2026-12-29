@@ -1,6 +1,7 @@
 // What the page says about finished work: a pull request to merge, a branch you
 // merge yourself, or an answer with no files. Pure, tested directly.
 import type { CheckInfo, PrState, TableInfo, TaskInfo } from "../../../shared/types.ts";
+import { isGenerated } from "../../../shared/generated.ts";
 import { prNumber } from "./meta.ts";
 
 /** Who let the work through after its last check. */
@@ -27,7 +28,7 @@ export const PR_WORDS: Record<PrState, { line: string; badge: string; tone: "goo
 };
 
 /** The Review card of a task with a pull request. `last` is its newest check, not your feedback. */
-export function reviewText(t: Pick<TaskInfo, "prUrl" | "prState">, table: Pick<TableInfo, "autoMerge" | "baseBranch">, last: Pick<CheckInfo, "pass" | "checker" | "round"> | undefined): ReviewText {
+export function reviewText(t: Pick<TaskInfo, "prUrl" | "prState">, table: Pick<TableInfo, "autoMerge" | "baseBranch">, last: (Pick<CheckInfo, "pass" | "checker" | "round"> & Partial<Pick<CheckInfo, "unseen">>) | undefined): ReviewText {
   const pr = prNumber(t.prUrl);
   const name = pr !== null ? `PR #${pr}` : "The pull request";
   switch (t.prState) {
@@ -39,6 +40,11 @@ export function reviewText(t: Pick<TaskInfo, "prUrl" | "prState">, table: Pick<T
       return { ready: false, title: `GitHub's checks failed on ${name}.`, text: "See what failed on GitHub, then ask for changes to have it fixed." };
     case "blocked":
       return { ready: false, title: `GitHub wants something before ${name} can be merged.`, text: "That can be a review, a branch rule, or taking it out of draft. The pull request says what is missing." };
+  }
+  const unseen = last?.checker === "chair" ? (last.unseen ?? []).filter((f) => !isGenerated(f)) : [];
+  if (last?.pass === true && unseen.length > 0) {
+    const files = `${unseen.slice(0, 5).join(", ")}${unseen.length > 5 ? ` and ${unseen.length - 5} more` : ""}`;
+    return { ready: true, title: `${approvedBy(last)}, but not all of it was seen. Look at ${name} before you merge.`, text: `The changes were too long to show the Chair all of ${files}.${table.autoMerge ? " Auto-merge leaves this one to you." : ""}` };
   }
   return {
     ready: true,

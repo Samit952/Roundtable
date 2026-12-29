@@ -285,7 +285,7 @@ export type CheckRequest = {
   /** The check command and its result, when one ran. */
   command: { line: string; passed: boolean; output: string } | null;
   /** What the branch changes against its base, trimmed (secret files left out). */
-  diff: { stat: string; patch: string; truncated: boolean };
+  diff: { stat: string; patch: string; truncated: boolean; cut?: string[] };
   /** Files the runs made that .gitignore skips: in the folder the check command ran in, but not in the pull request. */
   leftOut?: string[];
   /** The table's notes. The Chair gets the ones the user wrote. */
@@ -354,7 +354,7 @@ export function checkPrompt(req: CheckRequest, retry?: Retry): string {
     lines.push("Nothing: the branch has no changes.");
   } else {
     lines.push("```", req.diff.stat.trim(), "```", "", "```diff", req.diff.patch.trim(), "```");
-    if (req.diff.truncated) lines.push("(The diff was cut short to fit. Judge what you can see; don't fail it only for the part you can't.)");
+    if (req.diff.truncated) lines.push(`(The diff was cut short to fit${req.diff.cut?.length ? `: you don't see all of ${clip(req.diff.cut.join(", "), 2000)}` : ""}. Judge what you can see; don't fail it only for the part you can't. The user is told which files you didn't see in full.)`);
   }
   if (req.leftOut?.length) {
     lines.push(

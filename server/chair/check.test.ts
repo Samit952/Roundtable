@@ -512,7 +512,7 @@ describe("check helpers", () => {
       "diff --git a/a.txt b/a.txt\n+hello\n",
       `diff --git a/big.txt b/big.txt\n+${"x".repeat(200)}\n`,
     ].join("");
-    const out = trimDiff(patch, 100, 10_000);
+    const out = trimDiff(patch, 100, 250);
     expect(out.patch).not.toContain("hunter2");
     expect(out.patch).toContain("[.env: a secret file, left out]");
     expect(out.patch).toContain("+hello");

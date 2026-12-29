@@ -44,6 +44,13 @@ describe("the Review card of a task with a pull request", () => {
     expect(reviewText(pr, on, undefined).title).toBe("PR #5 is ready to merge.");
   });
 
+  it("says when the Chair couldn't see all of it", () => {
+    const text = reviewText(pr, on, { pass: true, checker: "chair", round: 1, unseen: ["src/a.js", "package-lock.json"] });
+    expect(text.title).toBe("Passed in round 1, but not all of it was seen. Look at PR #5 before you merge.");
+    expect(text.text).toBe("The changes were too long to show the Chair all of src/a.js. Auto-merge leaves this one to you.");
+    expect(reviewText(pr, on, { pass: true, checker: "chair", round: 1, unseen: ["package-lock.json"] }).title).toBe("Passed in round 1. PR #5 is ready to merge.");
+  });
+
   it("doesn't call a failed check a pass, and promises no auto-merge for it", () => {
     const text = reviewText(pr, on, { pass: false, checker: "chair", round: 3 });
     expect(text.title).toBe("You approved round 3. PR #5 is ready to merge.");

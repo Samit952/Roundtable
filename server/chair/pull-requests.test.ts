@@ -399,6 +399,32 @@ describe("auto-merge and GitHub's checks", () => {
   });
 });
 
+describe("a change that is too long for the Chair's check", () => {
+  const long = (file: string) => `fs.mkdirSync("src", { recursive: true }); fs.writeFileSync("${file}", "const a = 1;\\n".repeat(6000)); fs.writeFileSync("src/z.js", "z\\n"); say(end);`;
+
+  it("is named in the log and the pull request, and isn't merged by itself", async () => {
+    const w = await world({ seat: long("src/a.js"), table: { autoMerge: true } });
+    const id = w.add("Long one");
+    expect((await w.work(id)).state).toBe("review");
+    expect(w.chair[0]).toMatch(/you don't see all of src\/a\.js\./);
+    expect(w.log(id)).toMatch(/the Chair doesn't see all of src\/a\.js\. Look at those yourself before you merge/);
+    expect(w.gh.prs[0]?.body).toMatch(/It didn't see all of: `src\/a\.js`/);
+    expect(listChecks(w.db, id)[0]).toMatchObject({ pass: true, unseen: ["src/a.js"] });
+    await w.look([id]);
+    expect(w.gh.mergedShas).toEqual([]);
+    expect(w.log(id)).toMatch(/Auto-merge is on, but the changes were too long to show the Chair all of src\/a\.js/);
+  });
+
+  it("is merged when only a lock file was too long", async () => {
+    const w = await world({ seat: long("package-lock.json"), table: { autoMerge: true } });
+    const id = w.add("Long lock file");
+    await w.work(id);
+    expect(w.gh.prs[0]?.body).toMatch(/It didn't see all of: `package-lock\.json`/);
+    await w.look([id]);
+    expect(w.get(id).state).toBe("done");
+  });
+});
+
 describe("auto-merge merges only the commit that was checked", () => {
   it("leaves a commit that was pushed after the check to you, and says why", async () => {
     const w = await world({ seat: OWN_FILE, table: { autoMerge: true } });

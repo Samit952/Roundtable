@@ -419,6 +419,8 @@ export type CheckInfo = {
   error: string | null;
   /** The commit it was made on. Auto-merge merges no other. Null = not known (an older check, your feedback). */
   commitSha: string | null;
+  /** Files whose changes were too long for the Chair to see in full. */
+  unseen: string[];
   createdAt: string;
 };
 

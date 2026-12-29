@@ -9,9 +9,10 @@ import { existsSync } from "node:fs";
 import path from "node:path";
 import type { Database } from "better-sqlite3";
 import { SEAT_INFO, holdKind, isAutomaticSeat, seatLabel, type CheckInfo, type PushHold, type RunEventData, type RunInfo, type SeatId, type SeatOut, type TableInfo, type TaskInfo, type PrState } from "../../shared/types.js";
-import { createCheck, failedRounds, firstTry, getCheck, listChecks, noteRows, outdateChecks, setCheckedCommit, setVerdict, untellRun } from "../db/checks.js";
+import { createCheck, failedRounds, firstTry, getCheck, listChecks, noteRows, outdateChecks, setCheckedCommit, setVerdict, untellRun, setUnseen } from "../db/checks.js";
 import { addRunEvent, checkCutOff, checksWaiting, getRun, setCheckLater, setRunStopping, latestNotes, listRunEvents, listRuns, moveTaskIf, runBaseSha, setPushHold, setTaskResult, taskWorktree, uncommittedRun, setPr, setPrState } from "../db/runs.js";
 import { getTable, listTables, tableFor } from "../db/tables.js";
+import { isGenerated } from "../../shared/generated.js";
 import { getTask, listTasks, wouldCycle } from "../db/tasks.js";
 import { saverFor, savingProblem, type Saver } from "../db/saver.js";
 import type { EventBus } from "../events.js";
@@ -186,6 +187,9 @@ function refusedFiles(db: Database, run: RunInfo, asked: string): string[] {
   return [...new Set(files)].filter((f) => !changed.has(f) && (text.includes(f.toLowerCase()) || text.includes(path.posix.basename(f).toLowerCase())));
 }
 
+/** What the Chair didn't see in full and somebody should have: not lock files and other output of tools. */
+const unseenCode = (files: string[]) => files.filter((f) => !isGenerated(f));
+
 /** The pull request's text (A12): task, done-when, check results, the seat's note, and the Roundtable line. */
 export function prBody(task: TaskInfo, check: CheckInfo | null, note: string | null, maxRounds: number): string {
   // The issue this task was imported from is the one number here that means an issue.
@@ -197,7 +201,10 @@ export function prBody(task: TaskInfo, check: CheckInfo | null, note: string | n
   lines.push("", `## Check (${roundOf(check?.round ?? task.round, maxRounds)})`, "");
   if (check?.command) lines.push(`- Check command \`${check.command}\`: ${check.commandPassed ? "passed" : "failed"}`);
   else lines.push("- No check command is set for this project.");
-  if (check?.checker === "chair" && check.pass) lines.push("- The Chair checked the work against the list above: passed.");
+  if (check?.checker === "chair" && check.pass) {
+    lines.push("- The Chair checked the work against the list above: passed.");
+    if (check.unseen.length > 0) lines.push(`- The changes were too long to show it all of them. It didn't see all of: ${fileList(check.unseen.map((f) => `\`${f}\``), 50)}`);
+  }
   else lines.push("- Approved by you in Roundtable.");
   if (note?.trim()) lines.push("", "## For the team", "", githubText(note.trim()));
   lines.push("", "---", "Made with [Roundtable](https://github.com/Samit952/Roundtable).");
@@ -850,6 +857,8 @@ export class CheckLoop {
     const latest = listChecks(this.db, task.id)[0] ?? null;
     if (!latest || latest.pass !== true) return leave("Auto-merge is on, but this task's last check didn't pass, so it waits for you to merge.");
     if (this.stopped.get(task.id) === latest.id) return false;
+    const unseen = latest.checker === "chair" ? unseenCode(latest.unseen) : [];
+    if (unseen.length > 0) return leave(`Auto-merge is on, but the changes were too long to show the Chair all of ${fileList(unseen)}. It waits for you: look at those files, then merge it yourself.`);
     const repo = parsePrUrl(task.prUrl ?? "")?.repo;
     const head = pr.headSha;
     if (!repo || !head) return false;
@@ -1450,8 +1459,17 @@ export class CheckLoop {
     const out = this.limits?.out(table.chairSeat);
     if (out) return waitForChair(`The Chair (${chair}) is out of usage until ${whenText(out.until)}.`);
     say(`The Chair is checking the work (${table.checkModel}).`);
-    const diff = worktree ? await branchDiff(worktree, table.baseBranch) : { stat: "", patch: "", truncated: false };
+    const diff = worktree ? await branchDiff(worktree, table.baseBranch) : { stat: "", patch: "", truncated: false, cut: [] };
     if (stopped()) return;
+    if (!diff) {
+      const error = "Git couldn't say what the branch changes, so the Chair had nothing to check.";
+      setVerdict(this.db, check.id, { pass: null, error });
+      moveTaskIf(this.db, taskId, "checking", "needs_you");
+      this.log(taskId, runId, { kind: "error", text: `${error} Look it over yourself: Approve, or send feedback.` });
+      return;
+    }
+    setUnseen(this.db, check.id, diff.cut);
+    if (diff.cut.length > 0) say(`The changes are too long for one check, so the Chair doesn't see all of ${fileList(diff.cut)}.${unseenCode(diff.cut).length > 0 ? " Look at those yourself before you merge." : ""}`);
     const verdict = await this.askChair(table, { table, task, round, seat: run.seat, summary: run.summary, command, diff, leftOut: worktree ? leftOutFiles(worktree) : [], notes: latestNotes(this.db, table.id, 0), ...notesForChair(noteRows(this.db, taskId), check.id) }, signal);
     if (stopped()) return;
     const limit = verdict.ok ? null : (this.limits?.markOut(table.chairSeat, verdict.error) ?? null);

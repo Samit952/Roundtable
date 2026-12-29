@@ -3,6 +3,7 @@
 // only when the table's auto-merge opt-in is on (A14 rule 3). PR text goes to `gh api --input <file>`, never on a command line (A15).
 import { existsSync, mkdirSync, writeFileSync } from "node:fs";
 import path from "node:path";
+import { isGenerated } from "../../shared/generated.js";
 import type { PushHold } from "../../shared/types.js";
 import { isSecretFile, redactSecrets } from "../secrets.js";
 import { runProgram, which, type RunResult } from "../system/which.js";
@@ -132,49 +133,64 @@ function blockNames(block: string): string[] | null {
 
 /**
  * Splits a unified diff into one block per file, drops secret files (A14 rule 6:
- * a seat could have committed a .env), hides secrets in the rest, and trims each
- * file and the whole. Pure, tested directly.
+ * a seat could have committed a .env), hides secrets in the rest, and makes it fit.
+ * Generated files go last. When there isn't room for all of it, every file gets up to
+ * `perFile` and the first ones get what is left over. `cut` names every file that isn't
+ * there in full. Pure, tested directly.
  */
-export function trimDiff(patch: string, perFile = DIFF_PER_FILE, total = DIFF_TOTAL): { patch: string; truncated: boolean; hidden: string[] } {
-  const blocks = patch.split(/(?<![^\n])(?=diff --git )/).filter((b) => b.trim());
-  const out: string[] = [];
+export function trimDiff(patch: string, perFile = DIFF_PER_FILE, total = DIFF_TOTAL): { patch: string; truncated: boolean; hidden: string[]; cut: string[]; files: string[] } {
   const hidden: string[] = [];
-  let used = 0;
-  let truncated = false;
-  for (const block of blocks) {
+  const files: string[] = [];
+  const blocks: { file: string; body: string }[] = [];
+  for (const block of patch.split(/(?<![^\n])(?=diff --git )/).filter((b) => b.trim())) {
     const names = blockNames(block);
     const file = names?.at(-1) ?? "A name that can't be read";
-    if (!names || names.some(isSecretFile)) {
-      hidden.push(file);
-      continue;
-    }
-    let body = redactSecrets(block);
-    if (body.length > perFile) {
-      body = `${body.slice(0, perFile)}\n[... the rest of ${file} cut ...]\n`;
-      truncated = true;
-    }
-    if (used + body.length > total) {
-      truncated = true;
-      out.push(`[... ${blocks.length - out.length - hidden.length} more file(s) cut ...]\n`);
-      break;
-    }
-    used += body.length;
-    out.push(body);
+    files.push(file);
+    if (!names || names.some(isSecretFile)) hidden.push(file);
+    else blocks.push({ file, body: redactSecrets(block) });
   }
+  blocks.sort((a, b) => Number(isGenerated(a.file)) - Number(isGenerated(b.file)));
+
+  let left = total;
+  const room = blocks.map(({ body }) => {
+    const size = Math.min(body.length, perFile, left);
+    left -= size;
+    return size;
+  });
+  const cut: string[] = [];
+  const gone: string[] = [];
+  const out = blocks.flatMap(({ file, body }, i) => {
+    const size = Math.min(body.length, (room[i] ?? 0) + left);
+    left -= size - (room[i] ?? 0);
+    if (size === body.length) return [body];
+    cut.push(file);
+    if (size > 0) return [`${body.slice(0, size)}\n[... the rest of ${file} cut ...]\n`];
+    gone.push(file);
+    return [];
+  });
+  if (gone.length > 0) out.push(`[... ${gone.length} more file(s) cut: ${gone.slice(0, 50).join(", ")} ...]\n`);
   for (const f of hidden) out.push(`[${f}: a secret file, left out]\n`);
-  return { patch: out.join(""), truncated, hidden };
+  return { patch: out.join(""), truncated: cut.length > 0, hidden, cut, files };
 }
 
-/** What the whole branch changes against its base: what the pull request will hold. */
-export async function branchDiff(worktree: string, baseBranch: string): Promise<{ stat: string; patch: string; truncated: boolean }> {
-  const ref = await baseRef(worktree, baseBranch);
-  const [stat, patch] = await Promise.all([
-    git(["diff", "--stat", "--no-color", `${ref}...HEAD`], { cwd: worktree }),
+export type BranchDiff = { stat: string; patch: string; truncated: boolean; cut: string[] };
+
+/** What the whole branch changes against its base: what the pull request will hold. Null when git can't say. */
+export async function branchDiff(worktree: string, baseBranch: string): Promise<BranchDiff | null> {
+  const range = `${await baseRef(worktree, baseBranch)}...HEAD`;
+  const big = { cwd: worktree, timeoutMs: 2 * 60_000, maxOutput: 64_000_000 };
+  const [stat, names, patch] = await Promise.all([
+    git(["diff", "--stat", "--stat-count=300", "--no-color", range], big),
+    git(["diff", "--name-only", "-z", range], big),
     // Said out loud, because the user's git settings can write the names in other ways.
-    git(["-c", "core.quotePath=false", "diff", "--no-color", "--no-ext-diff", "--submodule=short", "--src-prefix=a/", "--dst-prefix=b/", `${ref}...HEAD`], { cwd: worktree, timeoutMs: 30_000 }),
+    git(["-c", "core.quotePath=false", "diff", "--no-color", "--no-ext-diff", "--submodule=short", "--src-prefix=a/", "--dst-prefix=b/", range], big),
   ]);
-  const trimmed = trimDiff(patch.code === 0 ? patch.stdout : "");
-  return { stat: stat.code === 0 ? stat.stdout : "", patch: trimmed.patch, truncated: trimmed.truncated };
+  if (stat.code !== 0 || names.code !== 0 || patch.code !== 0) return null;
+  const trimmed = trimDiff(patch.stdout);
+  // Too big even to read: what never got here counts as cut too.
+  const read = new Set(trimmed.files);
+  const cut = [...trimmed.cut, ...(patch.stdout.length < big.maxOutput ? [] : names.stdout.split("\0").filter((f) => f && !read.has(f)))];
+  return { stat: stat.stdout, patch: trimmed.patch, truncated: cut.length > 0, cut };
 }
 
 // ---- Push and pull request ----
