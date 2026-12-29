@@ -1,4 +1,6 @@
 // Queries for tasks and their dependencies (task_deps: "task_id waits for depends_on").
+import { readdirSync } from "node:fs";
+import path from "node:path";
 import type { Database } from "better-sqlite3";
 import { AUTOMATIC_SEATS_SQL } from "./runs.js";
 import { SEAT_IDS, TASK_STATES, type Checker, type LimitRule, type PushHold, type SeatId, type TaskInfo, type TaskState } from "../../shared/types.js";
@@ -151,14 +153,37 @@ export function cleanTitle(title: string): string {
   return clean === title ? title : clean.slice(0, 200);
 }
 
+/** The next task number. Never one that was used before, also when that task is deleted. */
+function nextNumber(db: Database): number {
+  db.prepare("UPDATE task_numbers SET last = MAX(last, COALESCE((SELECT MAX(id) FROM tasks), 0)) + 1").run();
+  return (db.prepare("SELECT last FROM task_numbers").get() as { last: number }).last;
+}
+
+/**
+ * Counts numbers whose task folders are still on disk as used: tasks deleted before
+ * task_numbers existed, or made with a database that is gone.
+ */
+export function countTaskFolders(db: Database, dataDir: string): void {
+  const names = (dir: string) => {
+    try {
+      return readdirSync(dir);
+    } catch {
+      return [];
+    }
+  };
+  const root = path.join(dataDir, "worktrees");
+  const used = names(root).flatMap((table) => names(path.join(root, table)).map((f) => Number(/^task-(\d{1,9})/.exec(f)?.[1] ?? 0)));
+  db.prepare("UPDATE task_numbers SET last = MAX(last, ?)").run(used.reduce((a, b) => Math.max(a, b), 0));
+}
+
 export function createTask(db: Database, t: NewTask): TaskInfo {
   const title = cleanTitle(t.title);
   // What you typed isn't lost: the task on this computer keeps it in its details.
   const details = title !== t.title && !t.details.trim() ? t.title : t.details;
   const id = db.transaction(() => {
     const res = db
-      .prepare("INSERT INTO tasks (table_id, title, details, seat, acceptance, chair_fills, kind, difficulty, model, effort) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)")
-      .run(t.tableId, title, details, t.seat, JSON.stringify(t.acceptance), t.chairFills ? 1 : 0, t.kind ?? null, t.difficulty ?? null, t.model ?? null, t.effort ?? null);
+      .prepare("INSERT INTO tasks (id, table_id, title, details, seat, acceptance, chair_fills, kind, difficulty, model, effort) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)")
+      .run(nextNumber(db), t.tableId, title, details, t.seat, JSON.stringify(t.acceptance), t.chairFills ? 1 : 0, t.kind ?? null, t.difficulty ?? null, t.model ?? null, t.effort ?? null);
     const taskId = Number(res.lastInsertRowid);
     setDeps(db, taskId, t.dependsOn);
     return taskId;

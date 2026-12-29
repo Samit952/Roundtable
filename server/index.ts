@@ -2,6 +2,7 @@ import path from "node:path";
 import { serve } from "@hono/node-server";
 import { AUTH_PATH, createApp } from "./app.js";
 import { openDb } from "./db/index.js";
+import { countTaskFolders } from "./db/tasks.js";
 import { EventBus } from "./events.js";
 import { RunManager } from "./runs/manager.js";
 import { makeStarter } from "./runs/starter.js";
@@ -56,6 +57,7 @@ function startDemo(folder: string): ReturnType<typeof resetDemo> {
 }
 const dbFile = path.join(dir, "roundtable.db");
 const db = openDb(dbFile);
+countTaskFolders(db, dir);
 if (demoFiles) seedDemo(db, demoFiles.repo);
 // Before anything reads a title: it goes into issues, pull requests, commits and phone pushes.
 else await cleanOldTitles(db).catch((err: unknown) => console.error("Couldn't clean the saved titles:", err instanceof Error ? err.message : err));

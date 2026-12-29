@@ -414,11 +414,12 @@ export class Chair {
     const update = this.db.prepare(
       `UPDATE tasks SET title = ?, details = ?, seat = ?, why_this_seat = ?, acceptance = ?, kind = ?, difficulty = ?, model = ?, effort = ?,
                         chair_fills = 0, queued = 1, plan_id = ?, updated_at = ${NOW}
-       WHERE id = ? AND table_id = ? AND chair_fills = 1 AND state = 'todo'`,
+       WHERE id = ? AND table_id = ? AND chair_fills = 1 AND state = 'todo'
+         AND created_at <= (SELECT created_at FROM plans WHERE id = ?)`,
     );
     for (const t of fill.tasks) {
       const shape = this.shape(t);
-      const res = update.run(cleanTitle(t.title), t.details, t.seat, t.why_this_seat || null, JSON.stringify(t.acceptance), shape.kind, shape.difficulty, t.model ?? null, t.effort ?? null, planId, t.id, tableId);
+      const res = update.run(cleanTitle(t.title), t.details, t.seat, t.why_this_seat || null, JSON.stringify(t.acceptance), shape.kind, shape.difficulty, t.model ?? null, t.effort ?? null, planId, t.id, tableId, planId);
       (res.changes > 0 ? ids : skipped).push(t.id);
     }
     return { ids, skipped };

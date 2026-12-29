@@ -63,6 +63,12 @@ async function isWorktree(dir: string): Promise<boolean> {
   return r.code === 0 && path.resolve(r.stdout.trim()).toLowerCase() === path.resolve(dir).toLowerCase();
 }
 
+/** The branch a worktree is on, or null (a detached HEAD). */
+async function branchOf(dir: string): Promise<string | null> {
+  const r = await git(["symbolic-ref", "--quiet", "--short", "HEAD"], { cwd: dir });
+  return r.code === 0 ? r.stdout.trim() : null;
+}
+
 /**
  * Adds `.roundtable/` to the repo's local ignore list. In a worktree `.git` is
  * a file, so the path comes from git itself (it's shared by all worktrees).
@@ -116,10 +122,27 @@ export async function prepareWorktree(o: PrepareOptions): Promise<PreparedWorktr
   else if (await refExists(repo, `refs/heads/${o.baseBranch}`)) startPoint = o.baseBranch;
   else throw new GitError(`The base branch "${o.baseBranch}" has no commits yet. Make a first commit in the project, then start again.`);
 
-  const branch = o.existing?.branch ?? branchName(o.taskId, o.title);
-  const dir = o.existing?.path ?? worktreeDir(o.dataDir, o.tableId, o.taskId);
+  let branch = o.existing?.branch ?? branchName(o.taskId, o.title);
+  let dir = o.existing?.path ?? worktreeDir(o.dataDir, o.tableId, o.taskId);
+
+  // Only a folder and branch this task had before are its own. Others with the same name
+  // (an older task's, or another database's) stay as they are, and this task gets new ones.
+  if (!o.existing?.branch) {
+    const taken = async (name: string) => (await refExists(repo, `refs/heads/${name}`)) || (await refExists(repo, `refs/remotes/origin/${name}`));
+    const first = branch;
+    for (let n = 2; await taken(branch); n++) branch = `${first}-${n}`;
+  }
+  if (!o.existing?.path) {
+    const first = dir;
+    for (let n = 2; existsSync(dir) && !((await isWorktree(dir)) && (await branchOf(dir)) === branch) && readdirSync(dir).length > 0; n++) dir = `${first}-${n}`;
+  }
 
   if (await isWorktree(dir)) {
+    // Its own folder, but the branch was never made (it was taken over from another task): make it here, with the work.
+    if ((await branchOf(dir)) !== branch && !(await refExists(repo, `refs/heads/${branch}`))) {
+      const made = await git(["checkout", "--quiet", "-b", branch], { cwd: dir });
+      if (made.code === 0) notes.push(`This task's folder was on another branch. Its work goes on in ${branch}.`);
+    }
     await excludeRoundtableDir(dir);
     notes.push("Reusing this task's worktree from its last run.");
     return { path: dir, branch, startPoint, reused: true, notes };

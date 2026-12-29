@@ -250,7 +250,9 @@ export class IssueSync {
 
   private link(tableId: number, taskId: number, number: number, url: string, imported: boolean): void {
     this.db.transaction(() => {
-      this.db.prepare("INSERT OR REPLACE INTO issue_links (table_id, number, task_id, url, imported) VALUES (?, ?, ?, ?, ?)").run(tableId, number, taskId, url, imported ? 1 : 0);
+      // The task can be deleted while GitHub answers: then the issue is known, but belongs to no task.
+      const there = this.db.prepare("SELECT 1 FROM tasks WHERE id = ?").get(taskId) !== undefined;
+      this.db.prepare("INSERT OR REPLACE INTO issue_links (table_id, number, task_id, url, imported) VALUES (?, ?, ?, ?, ?)").run(tableId, number, there ? taskId : null, url, imported ? 1 : 0);
       this.db.prepare("UPDATE tasks SET issue_number = ?, issue_url = ? WHERE id = ?").run(number, url, taskId);
     })();
   }
