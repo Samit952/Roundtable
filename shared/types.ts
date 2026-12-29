@@ -538,6 +538,9 @@ export type SeatUsage = {
   models?: string[];
 };
 
+/** Whether a seat's program is on this computer and signed in, from the same look as the setup list. "unknown" counts as usable. */
+export type SeatSetup = Pick<CheckItem, "status" | "fix" | "fixIsCommand">;
+
 /**
  * GET /usage: runs today (from local midnight, across all tables) and, where a seat
  * reports it, its 5-hour and weekly usage. null = no reading yet.
@@ -547,6 +550,7 @@ export type UsageResponse = {
   seats: Record<SeatId, SeatUsage | null>;
   /** Seats out of usage right now (A10), and until when. null = it has usage. */
   out: Record<SeatId, SeatOut | null>;
+  setup: Record<SeatId, SeatSetup>;
   /** Assign nothing new to a seat at or above this % (A10 "stop assigning at"). */
   stopAt: number;
   /** The alert levels per seat, in %, lowest first (A10, default 75 and 90). */

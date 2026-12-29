@@ -4,7 +4,8 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState, type ReactNode } from "react";
 import { ArrowRight, ArrowUpRight, Check, Hourglass, Play, ScanSearch, Sparkles } from "lucide-react";
-import { SEAT_INFO, holdKind, type PushHold, type PushHoldItem, type RunInfo, type SeatId, type SeatUsage, type TableInfo, type TaskInfo } from "../../../shared/types.ts";
+import { SEAT_INFO, holdKind, type PushHold, type PushHoldItem, type RunInfo, type SeatId, type TableInfo, type TaskInfo } from "../../../shared/types.ts";
+import { highestUse, seatProblem } from "../../../shared/usable.ts";
 import { api } from "../api.ts";
 import { useChat, useFill } from "../chairMutations.ts";
 import { finishedText } from "../lib/finished.ts";
@@ -434,12 +435,6 @@ function TodoCard({ table, task: t, tasks }: { table: TableInfo; task: TaskInfo;
   );
 }
 
-/** The highest % a seat used in a window that hasn't reset, or null when it reports none. */
-function highestUse(u: SeatUsage | null | undefined): number | null {
-  const live = [u?.fiveHour, u?.weekly].filter((w) => w && !w.reset).map((w) => w?.pct ?? 0);
-  return live.length > 0 ? Math.max(...live) : null;
-}
-
 /** "3:40 PM" today, else "Fri 3:40 PM". */
 function whenText(iso: string | null): string {
   if (!iso) return "when its limit resets";
@@ -467,15 +462,14 @@ function LimitCard({ table, task: t }: { table: TableInfo; task: TaskInfo }) {
   const error = move.error ?? wait.error ?? back.error;
 
   const options = table.seats
-    .filter((s) => s.enabled && s.seat !== t.seat && !usage.data?.out[s.seat])
+    .filter((s) => s.seat !== t.seat && seatProblem(s.seat, table, usage.data) === null)
     .map((s) => ({ s, used: highestUse(usage.data?.seats[s.seat]) }))
-    .filter((o) => (o.used ?? 0) < (usage.data?.stopAt ?? 90))
     .sort((a, b) => (a.used ?? 50) - (b.used ?? 50));
 
   const picker = (
     <div className="mt-3">
       {options.length === 0 ? (
-        <p className="text-sm text-ink-2">Every other seat is off, out of usage or nearly full. Wait for {seatName}, or turn on another seat.</p>
+        <p className="text-sm text-ink-2">No other seat can take it: each one is off, not set up, out of usage or nearly full. Wait for {seatName}, or turn on another seat.</p>
       ) : (
         <>
           <p className="mb-2 text-sm font-medium text-ink">Which seat? The one with the most room is first.</p>

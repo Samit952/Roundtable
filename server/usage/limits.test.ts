@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Database } from "better-sqlite3";
-import type { ServerEvent, UsageAlert } from "../../shared/types.js";
+import type { CheckStatus, SeatId, ServerEvent, UsageAlert } from "../../shared/types.js";
 import { openDb } from "../db/index.js";
 import { getRun } from "../db/runs.js";
 import { createTable, updateTable } from "../db/tables.js";
@@ -8,11 +8,19 @@ import { createTask, getTask, updateTask } from "../db/tasks.js";
 import { EventBus } from "../events.js";
 import { makeStarter } from "../runs/starter.js";
 import type { RunManager } from "../runs/manager.js";
+import { SetupWatch } from "../seats/setup.js";
 import { LimitService, LimitWait } from "./limits.js";
 import { UsageService } from "./service.js";
 
 const NOW = new Date("2026-12-12T15:00:00.000Z");
 const later = (h: number, from = NOW) => new Date(from.getTime() + h * 3_600_000).toISOString();
+
+/** The setup list says this about each AI; the ones left out can't be looked at. */
+function setupWith(status: Partial<Record<SeatId, CheckStatus>>): SetupWatch {
+  const w = new SetupWatch(() => Promise.reject(new Error("no looking in tests")));
+  w.note((Object.keys(status) as SeatId[]).map((id) => ({ id, label: id, optional: false, status: status[id] ?? "unknown", detail: "" })));
+  return w;
+}
 
 let db: Database;
 let bus: EventBus;
@@ -84,6 +92,25 @@ describe("the limit gate before a start", () => {
     limits.gate(t.id, undefined, NOW);
     expect(getTask(db, t.id)).toMatchObject({ seat: "agy", model: null, effort: "high" });
     expect(getTask(db, t.id)?.whyThisSeat).toBe("Moved from Claude Code while it's out of usage. You chose Opus for Claude Code, so Roundtable picks the model there.");
+  });
+
+  it("Move it and the card's Move leave out an AI that isn't installed or signed in", () => {
+    usage = new UsageService(db, bus, { readAgy: async () => null, setup: setupWith({ agy: "missing", codex: "ok" }) });
+    limits = new LimitService(db, bus, usage, { intervalMs: 0 });
+    limits.setOut("claude", later(1), "x", true, NOW);
+    const waiting = task();
+    expect(() => limits.gate(waiting.id, undefined, NOW)).toThrow(LimitWait);
+    expect(() => limits.moveTask(waiting.id, "agy", NOW)).toThrow("Antigravity CLI isn't installed on this computer.");
+    updateTable(db, tableId, { limitFallback: "move" });
+    const t = task();
+    limits.gate(t.id, undefined, NOW);
+    expect(getTask(db, t.id)?.seat).toBe("codex");
+    // With no other AI to go to, it waits for its own.
+    usage = new UsageService(db, bus, { readAgy: async () => null, setup: setupWith({ agy: "missing", codex: "signed-out" }) });
+    limits = new LimitService(db, bus, usage, { intervalMs: 0 });
+    const t2 = task();
+    expect(() => limits.gate(t2.id, undefined, NOW)).toThrow(LimitWait);
+    expect(getTask(db, t2.id)).toMatchObject({ seat: "claude", state: "waiting_for_limit" });
   });
 
   it("is used by the starter, so neither Start nor the dispatcher runs an out seat", () => {

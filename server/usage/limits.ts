@@ -8,6 +8,7 @@ import { activeAlerts, addAlert, clearLimitStops, countLimitStop, dismissAlert, 
 import { addRunError, getRun } from "../db/runs.js";
 import { getTable } from "../db/tables.js";
 import { getTask } from "../db/tasks.js";
+import { needsSetup, problemText, seatProblem } from "../../shared/usable.js";
 import type { EventBus } from "../events.js";
 import { RunError } from "../runs/manager.js";
 import { MAX_LIMIT_STOPS, dueAlerts, isLimitText, limitResetFromText, madeProgress, pickMoveSeat } from "./limit-rules.js";
@@ -168,8 +169,8 @@ export class LimitService {
     const table = task ? getTable(this.db, task.tableId) : null;
     if (!table) return null;
     const snap = this.usage.snapshot(now);
-    const enabled = table.seats.filter((s) => s.enabled).map((s) => s.seat);
-    return pickMoveSeat(from, enabled, snap.seats, snap.out, snap.stopAt, highestUse);
+    const works = table.seats.map((s) => s.seat).filter((s) => seatProblem(s, table, snap) === null);
+    return pickMoveSeat(from, works, snap.seats, snap.out, snap.stopAt, highestUse);
   }
 
   private reassign(taskId: number, from: SeatId, to: SeatId): void {
@@ -191,6 +192,8 @@ export class LimitService {
     if (task.state !== "waiting_for_limit") throw new RunError("Only a task waiting for a limit can be moved this way.", 400);
     const table = getTable(this.db, task.tableId);
     if (!table?.seats.find((s) => s.seat === seat)?.enabled) throw new RunError("That seat is turned off at this table", 400);
+    const problem = seatProblem(seat, table, this.usage.snapshot(now));
+    if (needsSetup(problem)) throw new RunError(problemText(problem), 409);
     if (seat === task.seat) throw new RunError("The task is already on that seat.", 400);
     if (this.out(seat, now)) throw new RunError(`${SEAT_INFO[seat].name} is out of usage too.`, 409);
     this.reassign(taskId, task.seat ?? seat, seat);

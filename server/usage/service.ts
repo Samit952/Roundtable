@@ -3,7 +3,8 @@
 // Codex CLI's from the session files of its runs (codex-sessions.ts).
 import { readFileSync, statSync } from "node:fs";
 import type { Database } from "better-sqlite3";
-import { SEAT_IDS, type SeatId, type SeatOut, type SeatUsage, type UsageResponse } from "../../shared/types.js";
+import { SEAT_IDS, type SeatId, type SeatOut, type SeatSetup, type SeatUsage, type UsageResponse } from "../../shared/types.js";
+import type { SetupWatch } from "../seats/setup.js";
 import { DEFAULT_STOP_AT, getUsageSettings, savedOuts, seatsBack } from "../db/limits.js";
 import { runsToday } from "../db/usage.js";
 import type { EventBus } from "../events.js";
@@ -25,6 +26,8 @@ export type UsageOptions = {
   claudeStatusFile?: string;
   /** Codex's sessions folder ($CODEX_HOME/sessions). Omit for the real one; null reads none (demo). */
   codexSessionsDir?: string | null;
+  /** Which AIs are installed and signed in. Omitted: nothing is known, so every AI counts as usable. */
+  setup?: SetupWatch;
 };
 
 /** How many of Codex's newest runs to try when the newest has no numbers (an API-key login has none). */
@@ -43,6 +46,7 @@ export class UsageService {
   private readonly readAgy: () => Promise<string | null>;
   private readonly claudeStatusFile: string | null;
   private readonly codexDir: string | null;
+  private readonly setup: SetupWatch | null;
   /** Thread id to rollout file, so the day folders are searched once per thread. */
   private readonly codexFiles = new Map<string, string>();
   /** The last reading per file, kept while the file is unchanged. */
@@ -55,6 +59,7 @@ export class UsageService {
   ) {
     this.readAgy = opts.readAgy ?? realReadAgy;
     this.claudeStatusFile = opts.claudeStatusFile ?? null;
+    this.setup = opts.setup ?? null;
     this.codexDir = opts.codexSessionsDir === undefined ? codexSessionsDir() : opts.codexSessionsDir;
   }
 
@@ -168,7 +173,13 @@ export class UsageService {
     const settings = getUsageSettings(this.db);
     const saved = savedOuts(this.db);
     const out = Object.fromEntries(SEAT_IDS.map((s) => [s, seatOut(seats[s], saved[s], now)])) as Record<SeatId, SeatOut | null>;
-    return { runsToday: runsToday(this.db, now), seats, out, stopAt: settings.stopAt, alertLevels: settings.alertLevels };
+    const setup = this.setup?.read() ?? (Object.fromEntries(SEAT_IDS.map((s) => [s, { status: "unknown" }])) as Record<SeatId, SeatSetup>);
+    return { runsToday: runsToday(this.db, now), seats, out, setup, stopAt: settings.stopAt, alertLevels: settings.alertLevels };
+  }
+
+  /** Looks again whether a seat is installed and signed in (you may have just fixed that). */
+  async lookAgain(seat: SeatId): Promise<void> {
+    await this.setup?.look([seat]);
   }
 
   /**

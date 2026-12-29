@@ -9,6 +9,8 @@ import { makeStarter } from "./runs/starter.js";
 import { Chair } from "./chair/chair.js";
 import { CheckLoop } from "./chair/check.js";
 import { Dispatcher } from "./chair/dispatcher.js";
+import { detectOne } from "./seats/detect.js";
+import { SetupWatch } from "./seats/setup.js";
 import { UsageService } from "./usage/service.js";
 import { LimitService } from "./usage/limits.js";
 import { ClaudeBridge } from "./usage/claude-bridge.js";
@@ -101,8 +103,11 @@ const checks = new CheckLoop(db, bus, runs, demo ? { dataDir: dir, call: demoCha
 const stuckChecks = checks.recover();
 // The demo leaves the bridge out: turning it on would change Claude Code's real settings file.
 const bridge = demo ? undefined : new ClaudeBridge({ dataDir: dir });
-const usage = new UsageService(db, bus, bridge ? { claudeStatusFile: bridge.usageFile } : { readAgy: () => Promise.resolve(demoAgyUsage()), codexSessionsDir: null });
+// Which AIs are installed and signed in: one that isn't gets no tasks, and its card says why.
+const setup = new SetupWatch((seat) => (demo ? Promise.resolve(demoCheck(seat)) : detectOne(seat)));
+const usage = new UsageService(db, bus, bridge ? { claudeStatusFile: bridge.usageFile, setup } : { setup, readAgy: () => Promise.resolve(demoAgyUsage()), codexSessionsDir: null });
 void usage.refreshAgy(true);
+setup.onChange(() => bus.publish({ type: "usage" }));
 // The router reads each seat's meter, so a seat that is filling up gets lighter models.
 runs.setUsageReader(() => usage.snapshot().seats);
 // Usage limits (A10): a seat out of usage holds or moves its tasks, and alerts fire once per window.
@@ -145,6 +150,7 @@ const app = createApp({
   runs,
   chair,
   checks,
+  setup,
   usage,
   limits,
   bridge,
@@ -174,8 +180,11 @@ const server = serve({ fetch: app.fetch, hostname: HOST, port }, () => {
   void issues?.syncAll();
   limits.tick();
   limits.watch();
-  const started = dispatcher.tickAll();
-  if (started > 0) console.log(`Started ${started} queued task(s).`);
+  // Queued tasks start once it is known which AIs can take them.
+  void setup.look().then(() => {
+    const started = dispatcher.tickAll();
+    if (started > 0) console.log(`Started ${started} queued task(s).`);
+  });
   if (!dev) {
     console.log(`Open this link if the browser didn't open (it holds your session token):\n  ${authUrl}`);
     if (process.env.ROUNDTABLE_NO_OPEN !== "1") openBrowser(authUrl);

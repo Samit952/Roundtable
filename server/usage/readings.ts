@@ -11,6 +11,7 @@
 // words around it. The fullest bucket per window is shown: that is the one
 // that stops the seat first.
 import { SEAT_MODELS } from "../../shared/models.js";
+export { highestUse } from "../../shared/usable.js";
 import type { SeatUsage, UsageWindow } from "../../shared/types.js";
 
 type Json = Record<string, unknown>;
@@ -146,13 +147,6 @@ export function agyUsage(stdout: string, readAt: string, now: Date = new Date())
   if (!fiveHour && !weekly) return null;
   const models = agyModels(json, SEAT_MODELS.agy.models);
   return { fiveHour, weekly, readAt, source: "agy usage", ...(models.length > 0 ? { models } : {}) };
-}
-
-/** The highest % a seat has used in any window that hasn't reset yet. Null when nothing is known. */
-export function highestUse(u: SeatUsage | null): number | null {
-  if (!u) return null;
-  const live = [u.fiveHour, u.weekly].filter((w): w is UsageWindow => w !== null && !w.reset);
-  return live.length > 0 ? Math.max(...live.map((w) => w.pct)) : null;
 }
 
 /**

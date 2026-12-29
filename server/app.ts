@@ -4,7 +4,7 @@ import { serveStatic } from "@hono/node-server/serve-static";
 import { Hono } from "hono";
 import { setCookie } from "hono/cookie";
 import type { Database } from "better-sqlite3";
-import type { HealthResponse } from "../shared/types.js";
+import type { CheckId, CheckItem, HealthResponse } from "../shared/types.js";
 import { tablesApi, type ApiDeps } from "./api/tables.js";
 import { chatApi } from "./api/chat.js";
 import { notesApi } from "./api/notes.js";
@@ -26,6 +26,7 @@ import { GitError } from "./git/repo.js";
 import { Chair, ChairError } from "./chair/chair.js";
 import type { CheckLoop } from "./chair/check.js";
 import { detectAll, detectOne } from "./seats/detect.js";
+import type { SetupWatch } from "./seats/setup.js";
 import { UsageService } from "./usage/service.js";
 import { LimitService } from "./usage/limits.js";
 import type { ClaudeBridge } from "./usage/claude-bridge.js";
@@ -49,6 +50,8 @@ export type AppOptions = {
   bus?: EventBus;
   /** Starts and stops seat runs. Made from the bus when omitted. */
   runs?: RunManager;
+  /** Which AIs are installed and signed in: the setup list's answers go there too. */
+  setup?: SetupWatch;
   /** Usage meters (A10). Made from the bus when omitted. */
   usage?: UsageService;
   /** Usage limits and alerts (A10). Made from the usage meters when omitted (without its background timer). */
@@ -105,14 +108,19 @@ export function createApp(opts: AppOptions): Hono {
     return c.json({ error: "Something went wrong on the server. See the terminal for details." }, 500);
   });
   api.get("/health", (c) => c.json<HealthResponse>({ ok: true, name: "roundtable", version: opts.version, demo: opts.demo === true }));
+  const looks = { detectAll: () => detectAll(), detectOne: (id: CheckId) => detectOne(id), ...opts.deps };
+  const noted = <T extends CheckItem | CheckItem[]>(found: T): T => {
+    opts.setup?.note(Array.isArray(found) ? found : [found]);
+    return found;
+  };
   api.route(
     "/",
     tablesApi(opts.db, {
-      detectAll: () => detectAll(),
-      detectOne: (id) => detectOne(id),
       pickFolder,
       demo: opts.demo === true,
       ...opts.deps,
+      detectAll: () => looks.detectAll().then(noted),
+      detectOne: (id) => looks.detectOne(id).then(noted),
     }, bus),
   );
   api.route(
