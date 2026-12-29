@@ -26,7 +26,7 @@ type Props = {
 export function TopBar({ table, tables, tasks, live, onSettings, onHelp }: Props) {
   const [open, setOpen] = useState(false);
   const menuRef = useRef<HTMLDivElement>(null);
-  const openPrs = (tasks ?? []).filter((t) => t.state === "review" && t.prUrl).length;
+  const openPrs = (tasks ?? []).filter((t) => t.state === "review" && t.prUrl && t.prState !== "closed" && t.prState !== "merged").length;
   const health = useQuery({ queryKey: keys.health, queryFn: api.health, staleTime: Infinity });
 
   useEffect(() => {

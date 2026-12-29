@@ -1,6 +1,6 @@
 // What the page says about finished work: a pull request to merge, a branch you
 // merge yourself, or an answer with no files. Pure, tested directly.
-import type { CheckInfo, TableInfo, TaskInfo } from "../../../shared/types.ts";
+import type { CheckInfo, PrState, TableInfo, TaskInfo } from "../../../shared/types.ts";
 import { prNumber } from "./meta.ts";
 
 /** Who let the work through after its last check. */
@@ -8,14 +8,41 @@ export function approvedBy(last: Pick<CheckInfo, "pass" | "checker" | "round">):
   return last.pass === true && last.checker === "chair" ? `Passed in round ${last.round}` : `You approved round ${last.round}`;
 }
 
-export type ReviewText = { title: string; text: string };
+export type ReviewText = {
+  title: string;
+  text: string;
+  /** Nothing is in the way of merging it now. */
+  ready: boolean;
+};
+
+/** The state of a task's pull request in a few words, for the list and the map. */
+export const PR_WORDS: Record<PrState, { line: string; badge: string; tone: "good" | "wait" | "attention" }> = {
+  open: { line: "Ready to merge on GitHub", badge: "Open", tone: "good" },
+  checks_running: { line: "GitHub's checks are running", badge: "Open", tone: "wait" },
+  checks_failed: { line: "GitHub's checks failed", badge: "Checks failed", tone: "attention" },
+  blocked: { line: "GitHub wants something first, like a review", badge: "Open", tone: "attention" },
+  conflicts: { line: "Conflicts with the base branch", badge: "Conflicts", tone: "attention" },
+  closed: { line: "Closed on GitHub without merging", badge: "Closed", tone: "attention" },
+  merged: { line: "Merged on GitHub", badge: "Merged", tone: "good" },
+};
 
 /** The Review card of a task with a pull request. `last` is its newest check, not your feedback. */
-export function reviewText(t: Pick<TaskInfo, "prUrl">, table: Pick<TableInfo, "autoMerge">, last: Pick<CheckInfo, "pass" | "checker" | "round"> | undefined): ReviewText {
+export function reviewText(t: Pick<TaskInfo, "prUrl" | "prState">, table: Pick<TableInfo, "autoMerge" | "baseBranch">, last: Pick<CheckInfo, "pass" | "checker" | "round"> | undefined): ReviewText {
   const pr = prNumber(t.prUrl);
   const name = pr !== null ? `PR #${pr}` : "The pull request";
+  switch (t.prState) {
+    case "closed":
+      return { ready: false, title: `${name} was closed without merging.`, text: `Its changes aren't in ${table.baseBranch}. Ask for changes to go on with it, or mark the task done if you don't need it.` };
+    case "conflicts":
+      return { ready: false, title: `${name} conflicts with ${table.baseBranch}.`, text: `Roundtable brings ${table.baseBranch} into it by itself, and sends it back to its seat when files conflict. If it stays like this, the log says what it needs from you.` };
+    case "checks_failed":
+      return { ready: false, title: `GitHub's checks failed on ${name}.`, text: "See what failed on GitHub, then ask for changes to have it fixed." };
+    case "blocked":
+      return { ready: false, title: `GitHub wants something before ${name} can be merged.`, text: "That can be a review, a branch rule, or taking it out of draft. The pull request says what is missing." };
+  }
   return {
-    title: `${last ? `${approvedBy(last)}. ` : ""}${name} is ready to merge.`,
+    ready: true,
+    title: `${last ? `${approvedBy(last)}. ` : ""}${t.prState === "checks_running" ? `GitHub's checks are running on ${name}.` : `${name} is ready to merge.`}`,
     text: !table.autoMerge
       ? "Auto-merge is off, so this one is yours. It moves to Done as soon as GitHub shows it merged."
       : last && last.pass !== true
@@ -27,6 +54,18 @@ export function reviewText(t: Pick<TaskInfo, "prUrl">, table: Pick<TableInfo, "a
 /** Is this task's work on a branch that you have to merge yourself? */
 export function onBranch(t: Pick<TaskInfo, "result" | "prUrl" | "branch">): boolean {
   return !t.prUrl && t.branch !== null && (t.result === "pushed" || t.result === "local");
+}
+
+/** The card of a Done task. */
+export function doneText(t: Pick<TaskInfo, "prUrl" | "prState">, baseBranch: string): { title: string; text: string } {
+  const pr = prNumber(t.prUrl);
+  const name = pr !== null ? `PR #${pr}` : "The pull request";
+  const nothing = "Nothing left to do here.";
+  if (!t.prUrl || t.prState === null) return { title: "Done", text: nothing };
+  if (t.prState === "merged") return { title: `Merged. ${name} is in ${baseBranch}.`, text: nothing };
+  return t.prState === "closed"
+    ? { title: `Done. ${name} was closed without merging.`, text: `Its changes aren't in ${baseBranch}.` }
+    : { title: `You marked it done. ${name} isn't merged.`, text: `Its changes aren't in ${baseBranch} until you merge it on GitHub.` };
 }
 
 /** A git command line with this branch in it, safe to paste. Null for a name that would need quoting. */

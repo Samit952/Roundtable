@@ -607,6 +607,46 @@ describe("an open pull request that goes into another branch than the table's ba
   });
 });
 
+describe("what the page is told about a pull request on GitHub", () => {
+  it("follows it: checks, a review, a conflict, closed, open again", async () => {
+    const w = await world({ seat: OWN_FILE });
+    const id = w.add("Follow me");
+    expect(await w.work(id)).toMatchObject({ state: "review", prState: "open" });
+    const pr = w.gh.prs[0];
+    if (!pr) throw new Error("no pull request");
+    const now = async (state2: string, conclusion?: string | null) => {
+      pr.state2 = state2;
+      w.gh.ci = () => (conclusion === undefined ? [] : [{ name: "test", status: conclusion ? "completed" : "in_progress", conclusion }]);
+      // The checks are read for the card only now and then: a new commit is always read.
+      w.gh.push(pr.head, { "more.txt": `${state2} ${String(conclusion)}\n` });
+      await w.look([id]);
+      return w.get(id).prState;
+    };
+    expect(await now("unstable", null)).toBe("checks_running");
+    expect(await now("unstable", "failure")).toBe("checks_failed");
+    expect(await now("blocked", "success")).toBe("blocked");
+    expect(await now("unknown")).toBe("blocked");
+    expect(await now("clean")).toBe("open");
+
+    Object.assign(pr, { state: "closed" });
+    await w.look([id]);
+    expect(w.get(id)).toMatchObject({ state: "review", prState: "closed" });
+    Object.assign(pr, { state: "open" });
+    await w.look([id]);
+    expect(w.get(id).prState).toBe("open");
+  });
+
+  it("says that it conflicts when Roundtable leaves the conflict to you", async () => {
+    const w = await world({ files: { "a.txt": "one\n" }, seat: 'fs.writeFileSync("a.txt", `mine ${round}\\n`); say(end);' });
+    const id = w.add("Change a");
+    await w.work(id);
+    w.db.prepare("UPDATE tasks SET worktree_path = NULL WHERE id = ?").run(id);
+    w.gh.push("main", { "a.txt": "theirs\n" });
+    await w.look([id]);
+    expect(w.get(id)).toMatchObject({ state: "review", prState: "conflicts" });
+  });
+});
+
 describe("a pull request merged on GitHub while its task is somewhere else than Review", () => {
   const failsRound2 = (_: string, n: number) => (n === 2 ? { pass: false, problems: ["Not blue"], feedback_for_seat: "Make it blue." } : { pass: true, problems: [], feedback_for_seat: "" });
 

@@ -264,6 +264,13 @@ export function holdKind(items: readonly Pick<PushHoldItem, "kind">[]): PushHold
 /** How finished work left Roundtable: a pull request, a pushed branch without one, a branch only in your project, or no changed files. */
 export type TaskResult = "pr" | "pushed" | "local" | "nothing";
 
+/**
+ * What GitHub last said about a task's pull request. "blocked": something on GitHub keeps it from
+ * merging, like a required review or its draft state. Null = not asked yet.
+ */
+export const PR_STATES = ["open", "checks_running", "checks_failed", "blocked", "conflicts", "closed", "merged"] as const;
+export type PrState = (typeof PR_STATES)[number];
+
 export type TaskInfo = {
   id: number;
   tableId: number;
@@ -288,6 +295,7 @@ export type TaskInfo = {
   prUrl: string | null;
   /** The branch this task's branch was made from, where its pull request goes. Null until it has one: then it's the table's base branch. */
   baseBranch?: string | null;
+  prState: PrState | null;
   /** Null until the task is in Review or Done. */
   result: TaskResult | null;
   /** Set while a push waits for your word, because of what the look before it found. */

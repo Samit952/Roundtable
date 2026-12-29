@@ -4,7 +4,7 @@ import path from "node:path";
 import type { Database } from "better-sqlite3";
 import { outdateChecks } from "./checks.js";
 import { AUTOMATIC_SEATS_SQL } from "./runs.js";
-import { SEAT_IDS, TASK_STATES, type Checker, type LimitRule, type PushHold, type SeatId, type TaskInfo, type TaskResult, type TaskState } from "../../shared/types.js";
+import { PR_STATES, SEAT_IDS, TASK_STATES, type Checker, type LimitRule, type PushHold, type SeatId, type TaskInfo, type TaskResult, type TaskState } from "../../shared/types.js";
 import { asLimitRule } from "./tables.js";
 import { redactSecrets } from "../secrets.js";
 import { isDifficulty, isEffort, isTaskKind, type Difficulty, type Effort, type TaskKind } from "../../shared/models.js";
@@ -26,6 +26,7 @@ type TaskRow = {
   branch: string | null;
   base_branch: string | null;
   pr_url: string | null;
+  pr_state: string | null;
   push_hold: string | null;
   issue_url: string | null;
   chair_fills: number;
@@ -99,6 +100,7 @@ function toInfo(row: TaskRow, deps: number[]): TaskInfo {
     branch: row.branch,
     baseBranch: row.base_branch ?? null,
     prUrl: row.pr_url,
+    prState: row.pr_url ? (PR_STATES.find((s) => s === row.pr_state) ?? null) : null,
     result: resultOf(row),
     pushHold: parseHold(row.push_hold),
     uncommitted: row.uncommitted === 1,

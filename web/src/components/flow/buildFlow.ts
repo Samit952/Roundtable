@@ -4,7 +4,7 @@
 import type { CSSProperties } from "react";
 import { MarkerType, Position, type Edge, type Node } from "@xyflow/react";
 import { SEAT_INFO, STATE_LABELS, type CheckInfo, type PlanTask, type RunInfo, type TaskInfo, type TaskState } from "../../../../shared/types.ts";
-import { approvedBy, onBranch } from "../../lib/finished.ts";
+import { PR_WORDS, approvedBy, onBranch } from "../../lib/finished.ts";
 import { prNumber, seatColor } from "../../lib/meta.ts";
 
 export type StepStatus = "done" | "active" | "needs" | "blocked" | "upcoming" | "failed" | "draft";
@@ -184,20 +184,21 @@ export function buildTaskFlow({ task: t, all, maxRounds, checks, lastRun, checkC
   // A pass with no commits (research, an answer) goes to Review with no pull request.
   const branch = onBranch(t) ? t.branch : null;
   const noCode = at("review") && !t.prUrl && !branch;
+  const prWords = t.prUrl && t.prState ? PR_WORDS[t.prState] : null;
   add("pr", {
     kind: "pr",
     title: branch ? "Branch" : noCode ? "Result" : pr !== null ? `Pull request #${pr}` : "Pull request",
-    subtitle: branch ?? (noCode ? "Saved as a note, no code changed" : t.prUrl ? "Open on GitHub" : "Opened when the check passes"),
+    subtitle: branch ?? (noCode ? "Saved as a note, no code changed" : prWords ? prWords.line : t.prUrl ? "Open on GitHub" : "Opened when the check passes"),
     status: s === "review" ? "active" : s === "done" ? "done" : "upcoming",
-    badge: s === "review" ? (t.prUrl ? "Open" : "Review") : s === "done" ? "Done" : "Later",
-    color: "var(--good)",
+    badge: s === "review" ? (prWords?.badge ?? (t.prUrl ? "Open" : "Review")) : s === "done" ? "Done" : "Later",
+    color: prWords?.tone === "attention" ? "var(--attention)" : "var(--good)",
   });
   link(prPrev, "pr", s === "review" || s === "done" ? "done" : "idle");
 
   add("merge", {
     kind: "merge",
-    title: branch ? "Merged by you" : noCode ? "Done" : "Merged on GitHub",
-    subtitle: s === "done" ? "Done" : branch ? "Merge the branch, then mark it done" : noCode || !t.prUrl ? "You mark it done" : "You merge. Roundtable never does",
+    title: branch ? "Merged by you" : noCode || (s === "done" && prWords && t.prState !== "merged") ? "Done" : "Merged on GitHub",
+    subtitle: s === "done" ? (prWords && t.prState !== "merged" ? "Marked done by you" : "Done") : branch ? "Merge the branch, then mark it done" : noCode || !t.prUrl ? "You mark it done" : "You merge. Roundtable never does",
     status: s === "done" ? "done" : s === "review" ? "needs" : "upcoming",
     badge: s === "done" ? "Done" : s === "review" ? "Your move" : "Later",
     color: "var(--good)",

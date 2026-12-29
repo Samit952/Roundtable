@@ -9,9 +9,9 @@ import { highestUse, seatProblem } from "../../../shared/usable.ts";
 import { api } from "../api.ts";
 import { useChat, useFill } from "../chairMutations.ts";
 import { feedbackKey, getDraft, sendDraft, useTextDraft } from "../lib/drafts.ts";
-import { finishedText, onBranch, reviewText } from "../lib/finished.ts";
+import { finishedText, onBranch, reviewText, doneText } from "../lib/finished.ts";
 import { useUsage } from "../lib/hooks.ts";
-import { cx, errorText, prNumber, tooLong } from "../lib/meta.ts";
+import { cx, errorText, tooLong } from "../lib/meta.ts";
 import { heldBack, seatChoices, suggestedSeat } from "../lib/seats.ts";
 import { navigate, planUrl } from "../router.ts";
 import { useStartTask, useUpdateTask } from "../taskMutations.ts";
@@ -308,21 +308,27 @@ function ReviewCard({ table, task: t }: { table: TableInfo; task: TaskInfo }) {
     );
   }
 
-  const words = reviewText(t, table, last);
+  const words = reviewText(t, { ...table, baseBranch: t.baseBranch ?? table.baseBranch }, last);
   return (
-    <Card tone="good" icon={<Check size={18} className="text-good" />} title={words.title}>
+    <Card tone={words.ready ? "good" : "attention"} icon={words.ready ? <Check size={18} className="text-good" /> : undefined} title={words.title}>
       <p className="mt-1 text-sm text-ink-2">{words.text}</p>
       <NoTests check={last} table={table} />
       <div className="mt-3 flex flex-wrap gap-2">
         <LinkButton variant="primary" href={t.prUrl} target="_blank" rel="noopener noreferrer">
-          Merge on GitHub
+          {words.ready ? "Merge on GitHub" : "Open it on GitHub"}
           <ArrowUpRight size={16} aria-hidden="true" />
         </LinkButton>
         <Button onClick={() => setChanges((c) => !c)} aria-expanded={changes}>
           Ask for changes
         </Button>
+        {t.prState === "closed" && (
+          <Button icon={<Check size={16} />} disabled={done.isPending} onClick={() => done.mutate({ state: "done" })}>
+            Mark it done
+          </Button>
+        )}
       </div>
       {changesForm}
+      {done.error && <div className="mt-2"><InlineError>{errorText(done.error)}</InlineError></div>}
     </Card>
   );
 }
@@ -592,10 +598,10 @@ function LimitCard({ table, task: t }: { table: TableInfo; task: TaskInfo }) {
 }
 
 function DoneCard({ table, task: t }: { table: TableInfo; task: TaskInfo }) {
-  const pr = prNumber(t.prUrl);
+  const words = doneText(t, t.baseBranch ?? table.baseBranch);
   return (
-    <Card tone="neutral" icon={<Check size={18} className="text-good" />} title={pr !== null ? `Merged. PR #${pr} is in ${t.baseBranch ?? table.baseBranch}.` : "Done"}>
-      <p className="mt-1 text-sm text-ink-2">Nothing left to do here.</p>
+    <Card tone="neutral" icon={<Check size={18} className="text-good" />} title={words.title}>
+      <p className="mt-1 text-sm text-ink-2">{words.text}</p>
     </Card>
   );
 }

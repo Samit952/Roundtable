@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import type { CheckInfo, TableInfo, TaskInfo } from "../../../shared/types.ts";
+import type { CheckInfo, PrState, TableInfo, TaskInfo } from "../../../shared/types.ts";
 import { buildTaskFlow } from "../components/flow/buildFlow.ts";
 import { finishedText, mergeCommand, reviewText } from "./finished.ts";
 
@@ -35,11 +35,11 @@ describe("the Review card of a task without a pull request", () => {
 });
 
 describe("the Review card of a task with a pull request", () => {
-  const pr = { prUrl: "https://github.com/me/demo/pull/5" };
-  const on = { autoMerge: true };
+  const pr = { prUrl: "https://github.com/me/demo/pull/5", prState: null };
+  const on = { autoMerge: true, baseBranch: "main" };
 
   it("says who let the work through, from its last check", () => {
-    expect(reviewText(pr, on, { pass: true, checker: "chair", round: 2 })).toEqual({ title: "Passed in round 2. PR #5 is ready to merge.", text: expect.stringMatching(/^Auto-merge is on/) as string });
+    expect(reviewText(pr, on, { pass: true, checker: "chair", round: 2 })).toEqual({ ready: true, title: "Passed in round 2. PR #5 is ready to merge.", text: expect.stringMatching(/^Auto-merge is on/) as string });
     expect(reviewText(pr, on, { pass: true, checker: "me", round: 1 }).title).toBe("You approved round 1. PR #5 is ready to merge.");
     expect(reviewText(pr, on, undefined).title).toBe("PR #5 is ready to merge.");
   });
@@ -51,6 +51,28 @@ describe("the Review card of a task with a pull request", () => {
     const check = { id: 1, source: "check", round: 3, pass: false, checker: "chair", problems: ["a"] } as unknown as CheckInfo;
     const { nodes } = buildTaskFlow({ task: task(pr), all: [], maxRounds: 3, checks: [check], lastRun: undefined, checkCommand: null, vertical: false });
     expect(nodes.find((n) => n.id === "check")?.data).toMatchObject({ subtitle: "Round 3: not a pass, you went on", badge: "Not a pass" });
+  });
+});
+
+describe("the state of a task's pull request", () => {
+  const pr = (prState: PrState | null) => ({ prUrl: "https://github.com/me/demo/pull/5", prState });
+  const last = { pass: true, checker: "chair", round: 1 } as const;
+  const at = (prState: PrState | null) => reviewText(pr(prState), { autoMerge: true, baseBranch: "main" }, last);
+
+  it("is ready to merge on the card only when nothing is known to be in the way", () => {
+    for (const s of ["open", null] as const) expect(at(s)).toMatchObject({ ready: true, title: "Passed in round 1. PR #5 is ready to merge." });
+    expect(at("checks_running")).toMatchObject({ ready: true, title: "Passed in round 1. GitHub's checks are running on PR #5." });
+    expect(at("closed")).toMatchObject({ ready: false, title: "PR #5 was closed without merging." });
+    expect(at("conflicts")).toMatchObject({ ready: false, title: "PR #5 conflicts with main." });
+    expect(at("checks_failed")).toMatchObject({ ready: false, title: "GitHub's checks failed on PR #5." });
+    expect(at("blocked").ready).toBe(false);
+  });
+
+  it("shows on the map", () => {
+    const step = (t: Partial<TaskInfo>) => buildTaskFlow({ task: task({ result: "pr", ...t }), all: [], maxRounds: 3, checks: [], lastRun: undefined, checkCommand: null, vertical: false }).nodes.find((n) => n.id === "pr")?.data;
+    expect(step(pr("closed"))).toMatchObject({ subtitle: "Closed on GitHub without merging", badge: "Closed" });
+    expect(step(pr("conflicts"))).toMatchObject({ badge: "Conflicts" });
+    expect(step(pr("open"))).toMatchObject({ badge: "Open" });
   });
 });
 

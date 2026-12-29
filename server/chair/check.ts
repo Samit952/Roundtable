@@ -8,16 +8,16 @@
 import { existsSync } from "node:fs";
 import path from "node:path";
 import type { Database } from "better-sqlite3";
-import { SEAT_INFO, holdKind, isAutomaticSeat, seatLabel, type CheckInfo, type PushHold, type RunEventData, type RunInfo, type SeatId, type SeatOut, type TableInfo, type TaskInfo } from "../../shared/types.js";
+import { SEAT_INFO, holdKind, isAutomaticSeat, seatLabel, type CheckInfo, type PushHold, type RunEventData, type RunInfo, type SeatId, type SeatOut, type TableInfo, type TaskInfo, type PrState } from "../../shared/types.js";
 import { createCheck, failedRounds, firstTry, getCheck, listChecks, noteRows, outdateChecks, setCheckedCommit, setVerdict, untellRun } from "../db/checks.js";
-import { addRunEvent, checkCutOff, checksWaiting, getRun, setCheckLater, setRunStopping, latestNotes, listRunEvents, listRuns, moveTaskIf, runBaseSha, setPushHold, setTaskResult, taskWorktree, uncommittedRun } from "../db/runs.js";
+import { addRunEvent, checkCutOff, checksWaiting, getRun, setCheckLater, setRunStopping, latestNotes, listRunEvents, listRuns, moveTaskIf, runBaseSha, setPushHold, setTaskResult, taskWorktree, uncommittedRun, setPr, setPrState } from "../db/runs.js";
 import { getTable, listTables, tableFor } from "../db/tables.js";
 import { getTask, listTasks, wouldCycle } from "../db/tasks.js";
 import { saverFor, savingProblem, type Saver } from "../db/saver.js";
 import type { EventBus } from "../events.js";
 import { abortMerge, commitsNotIn, containsCommit, fetchBase, fetchPrHead, filesOnBase, onlyBaseMerges, resetTracked, sameFiles } from "../git/base.js";
 import { PUSHED_ANYWAY, holdFeedback, holdLine, secretsInMerge } from "../git/before-push.js";
-import { baseRef, branchDiff, ciState, mergeBaseIntoBranch, mergePr, openMerge, parsePrUrl, prDetails, publishBranch, realGh, removeWorktree, type GhRunner, type PrDetails } from "../git/github.js";
+import { baseRef, branchDiff, ciState, mergeBaseIntoBranch, mergePr, openMerge, parsePrUrl, prDetails, publishBranch, realGh, removeWorktree, type GhRunner, type PrDetails, type CiState } from "../git/github.js";
 import { githubText } from "../git/github-text.js";
 import { fileList, keepLeftOut, leftOutFiles } from "../git/left-out.js";
 import { nestedFeedback, nestedRepos } from "../git/nested.js";
@@ -102,8 +102,14 @@ export const MAX_BASE_UPDATES = 5;
  */
 const LOOKED_AT = new Set(["review", "needs_you", "failed", "todo", "waiting_for_limit"]);
 
+/** A task you moved to Done yourself: its pull request is looked at now and then, until it is merged or closed. */
+const doneUnmerged = (t: TaskInfo) => t.state === "done" && t.prState !== "merged" && t.prState !== "closed";
+
 /** Outside Review a pull request rarely changes, so the timer looks at those only this often. The page getting focus always looks. */
 const OTHERS_MS = 5 * 60_000;
+
+/** With auto-merge off, GitHub's checks are only read for the card, and this rarely. */
+const CI_CARD_MS = 2 * 60_000;
 
 /** How long GitHub's checks may take to show up on a commit Roundtable just pushed. */
 const CI_START_MS = 10 * 60_000;
@@ -247,6 +253,8 @@ export class CheckLoop {
   private readonly expectCi = new Map<number, { sha: string; until: number }>();
   /** The commit each pull request in Review is at, and since when, as far as Roundtable saw. */
   private readonly headSeen = new Map<number, { sha: string; at: number }>();
+  /** What GitHub's checks said for the card, per task. */
+  private readonly ciSeen = new Map<number, { sha: string; at: number; state: CiState | null }>();
   /** When the pull request of a task outside Review was last looked at. */
   private readonly lookedAt = new Map<number, number>();
   /** Tasks whose log says that their pull request was merged without their newest work (by task, the PR's link). */
@@ -589,15 +597,22 @@ export class CheckLoop {
   /** One look at one task's pull request. True when it was found merged, or merged here. */
   private async lookAtPr(taskId: number, timed: boolean): Promise<boolean> {
     const seen = getTask(this.db, taskId);
-    if (!seen?.prUrl || !LOOKED_AT.has(seen.state) || this.isBusy(taskId)) return false;
+    if (!seen?.prUrl || !(LOOKED_AT.has(seen.state) || doneUnmerged(seen)) || this.isBusy(taskId)) return false;
     if (seen.state !== "review") {
-      if (timed && Date.now() - (this.lookedAt.get(taskId) ?? 0) < OTHERS_MS) return false;
+      if ((timed || seen.state === "done") && Date.now() - (this.lookedAt.get(taskId) ?? 0) < OTHERS_MS) return false;
       this.lookedAt.set(taskId, Date.now());
     }
-    const pr = await prDetails(this.gh, seen.prUrl, getTable(this.db, seen.tableId)?.path ?? "");
+    const cwd = getTable(this.db, seen.tableId)?.path ?? "";
+    const pr = await prDetails(this.gh, seen.prUrl, cwd);
+    const state = pr && (await this.prStateNow(seen, pr, cwd));
     const now = this.unchanged(seen);
-    if (!pr || !now) return false;
+    if (!pr || !state || !now) return false;
     const { task, table } = now;
+    this.showPrState(task, state);
+    if (task.state === "done") {
+      if (pr.state === "merged") this.note(task, `Pull request ${prName(task)} was merged on GitHub.`);
+      return false;
+    }
     if (pr.state === "merged") return this.foundMerged(table, task, pr);
     if (pr.state === "closed") {
       if (!this.closedSeen.has(task.id)) {
@@ -612,6 +627,32 @@ export class CheckLoop {
     else if (table.autoMerge) return this.autoMerge(table, task, pr);
     else if (pr.mergeableState === "clean" || pr.mergeableState === "has_hooks") this.cleanAfterFix(task);
     return false;
+  }
+
+  /** The pull request in one word, for the card, the list and the map. GitHub's checks are read only when it says something is in the way. */
+  private async prStateNow(task: TaskInfo, pr: PrDetails, cwd: string): Promise<PrState> {
+    if (pr.state !== "open") return pr.state;
+    const m = pr.mergeableState;
+    // GitHub is still working it out: what it said before stands.
+    if (m === null || m === "unknown") return task.prState === null || task.prState === "closed" ? "open" : task.prState;
+    if (m === "dirty") return "conflicts";
+    if (m === "draft") return "blocked";
+    if (m !== "unstable" && m !== "blocked") return "open";
+    let ci = this.ciSeen.get(task.id);
+    if (task.state === "review" && pr.headSha && (ci?.sha !== pr.headSha || Date.now() - ci.at >= CI_CARD_MS)) {
+      const answer = await ciState(this.gh, parsePrUrl(task.prUrl ?? "")?.repo ?? "", pr.headSha, cwd);
+      ci = { sha: pr.headSha, at: Date.now(), state: answer?.state ?? null };
+      this.ciSeen.set(task.id, ci);
+    }
+    if (ci?.state === "failed") return "checks_failed";
+    if (ci?.state === "pending") return "checks_running";
+    return m === "blocked" ? "blocked" : "open";
+  }
+
+  private showPrState(task: TaskInfo, state: PrState): void {
+    if (task.prState === state) return;
+    setPrState(this.db, task.id, state);
+    this.tasksChanged(task.tableId);
   }
 
   /** Is a seat, a check or a pull request update going for this task? */
@@ -698,6 +739,7 @@ export class CheckLoop {
   /** → Done after a merge. The page hears about it at once; the worktree is removed after. `left` names newer commits that weren't merged. */
   private async markMerged(table: TableInfo, task: TaskInfo, left: string | null = null): Promise<boolean> {
     if (!moveTaskIf(this.db, task.id, task.state, "done")) return false;
+    setPrState(this.db, task.id, "merged");
     this.db.prepare("UPDATE tasks SET queued = 0 WHERE id = ?").run(task.id);
     this.autoMergeSaid.delete(task.id);
     this.conflictSaid.delete(task.id);
@@ -791,6 +833,7 @@ export class CheckLoop {
       say("Auto-merge: GitHub didn't say how its checks went on this commit. Roundtable asks again.");
       return false;
     }
+    this.ciSeen.set(task.id, { sha: head, at: Date.now(), state: ci.state });
     if (ci.state === "pending") {
       say("Auto-merge: waiting for GitHub's checks to finish.");
       return false;
@@ -1532,7 +1575,7 @@ export class CheckLoop {
     // The look before a push can join commits into one. With the same files, it is still what was checked.
     const pushed = check?.pass === true && check.commitSha ? await headSha(wt.path) : null;
     if (check?.commitSha && pushed && pushed !== check.commitSha && (await sameFiles(wt.path, check.commitSha, pushed))) setCheckedCommit(this.db, check.id, pushed);
-    if (result.prUrl) this.db.prepare(`UPDATE tasks SET pr_url = ?, updated_at = ${NOW} WHERE id = ?`).run(result.prUrl, task.id);
+    if (result.prUrl) setPr(this.db, task.id, result.prUrl, "open");
     if (result.outcome === "failed") {
       if (from === "checking") moveTaskIf(this.db, task.id, "checking", "needs_you");
       say(result.feedbackFirst ? "It waits in Needs you for your feedback." : "It waits in Needs you. Fix the problem above, then press Approve to push again.");
@@ -1577,7 +1620,7 @@ export class CheckLoop {
       if (check?.pass === true && taken.changed) setCheckedCommit(this.db, check.id, taken.tested || !table.checkCommand ? taken.sha : null);
       this.note(task, taken.text);
       // The old link would say "merged" about work that isn't.
-      this.db.prepare("UPDATE tasks SET pr_url = NULL WHERE id = ?").run(task.id);
+      setPr(this.db, task.id, null, null);
       for (const said of [this.autoMergeSaid, this.conflictSaid, this.mergedSaid]) said.delete(task.id);
       this.closedSeen.delete(task.id);
       return true;

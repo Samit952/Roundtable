@@ -673,8 +673,8 @@ function Changes({ table, task: t }: { table: TableInfo; task: TaskInfo }) {
       {t.prUrl && (
         <div className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-line bg-raised px-3 py-2.5">
           <span className="text-ink-2">
-            {pr !== null ? `Pull request #${pr}` : "Pull request"} is open on
-            GitHub.
+            {pr !== null ? `Pull request #${pr}` : "The pull request"}{" "}
+            {t.prState === "merged" ? "is merged." : t.prState === "closed" ? "was closed without merging." : "is open on GitHub."}
           </span>
           <LinkButton
             size="sm"

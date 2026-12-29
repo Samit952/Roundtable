@@ -6,7 +6,7 @@ import { useChat, useFill } from "../chairMutations.ts";
 import { newTaskKey, useDraft } from "../lib/drafts.ts";
 import { hasWords, type TaskEdits } from "../lib/taskEdits.ts";
 import { cx, errorText, prNumber, stateMeta, stateOrder, toneText } from "../lib/meta.ts";
-import { onBranch } from "../lib/finished.ts";
+import { PR_WORDS, onBranch } from "../lib/finished.ts";
 import { useUsage } from "../lib/hooks.ts";
 import { heldBack } from "../lib/seats.ts";
 import { isPending } from "../taskMutations.ts";
@@ -210,7 +210,10 @@ export function subline(t: TaskInfo, all: TaskInfo[], held: { short: string } | 
   if (t.state === "needs_you" && t.pushHold) return { text: "Not pushed. Look at what it found", tone: "text-attention" };
   if (t.state === "needs_you") return { text: t.round > 0 ? `The Chair wants your call on round ${t.round}` : "Waiting for your call", tone: "text-attention" };
   if (t.state === "waiting_for_limit") return { text: "Waiting for the seat's limit to reset", tone: "text-ink-3" };
-  if (t.state === "review" && t.prUrl) return { text: "Ready to merge on GitHub", tone: "text-good" };
+  if (t.state === "review" && t.prUrl) {
+    const pr = PR_WORDS[t.prState ?? "open"];
+    return { text: pr.line, tone: { good: "text-good", wait: "text-ink-3", attention: "text-attention" }[pr.tone] };
+  }
   if (t.state === "review" && onBranch(t)) return { text: "Merge its branch, then mark it done", tone: "text-good" };
   if (t.state === "review") return { text: "Finished. Mark it done when you're happy", tone: "text-good" };
   if (t.state === "failed") return { text: "Failed. Open it to retry", tone: "text-danger" };
