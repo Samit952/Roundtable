@@ -132,13 +132,17 @@ export class Notifier {
     this.log = opts.log ?? ((line) => console.log(line));
   }
 
-  /** Remembers where every task is now (nothing is sent for that), then listens. */
-  start(): void {
+  /**
+   * Remembers where every task is now (nothing is sent for that), then listens. `cutOff`:
+   * tasks that were in the middle when Roundtable last stopped, so you hear which wait for you now.
+   */
+  start(cutOff: number[] = []): void {
     for (const table of listTables(this.db)) this.snapshot(table.id);
     this.unsubscribe = this.bus.subscribe((e) => {
       if (e.type === "tasks") this.tasksChanged(e.tableId);
       else if (e.type === "waits") this.waits(e.taskId, e.text);
     });
+    this.tellCutOff(cutOff);
   }
 
   stop(): void {
@@ -208,6 +212,27 @@ export class Notifier {
       if (task.state === "review" && task.prUrl && push) this.prsSeen.add(task.prUrl);
       if (task.state === "done" && task.planId !== null) this.checkPlan(task.planId, tasks, name);
     }
+  }
+
+  /** One push for all tasks that a restart left waiting for you. */
+  private tellCutOff(taskIds: number[]): void {
+    const { events } = this.settings();
+    const waiting = taskIds.flatMap((id) => {
+      const task = getTask(this.db, id);
+      if (!task || (task.state !== "failed" && task.state !== "needs_you")) return [];
+      const push = taskPush(task, getTable(this.db, task.tableId)?.name ?? "Roundtable", task.state, this.facts(task, "working"));
+      return push && events[push.event] ? [{ task, ...push }] : [];
+    });
+    const [first] = waiting;
+    if (!first) return;
+    if (waiting.length === 1) return this.send(first.event, first.push);
+    const titles = waiting.slice(0, 3).map((w) => clip(w.task.title, 60)).join(", ");
+    this.send(first.event, {
+      title: `${waiting.length} tasks need you`,
+      message: `Roundtable was closed while they were worked on: ${titles}${waiting.length > 3 ? `, and ${waiting.length - 3} more` : ""}. Open it to go on.`,
+      tags: ["raising_hand"],
+      priority: 4,
+    });
   }
 
   /** What the push for this task's move needs from its latest run and check. */

@@ -109,6 +109,7 @@ const runs = new RunManager(
       }
     : { dataDir: dir },
 );
+const inTheMiddle = (db.prepare("SELECT id FROM tasks WHERE state IN ('working', 'checking') ORDER BY id").all() as { id: number }[]).map((t) => t.id);
 // Runs cut off when Roundtable last stopped; picked back up once everything is wired (A13).
 const interrupted = runs.recover();
 // The check loop (A8): finished runs are checked, then pushed as PRs or sent back with feedback.
@@ -191,7 +192,7 @@ const server = serve({ fetch: app.fetch, hostname: HOST, port }, () => {
   const checked = checks.resumeChecks();
   if (checked > 0) console.log(`${checked} task(s) were cut off while being checked. The check starts again.`);
   if (stuckChecks > 0) console.log(`${stuckChecks} task(s) were cut off while being checked, more than once. They wait in Needs you.`);
-  notifier.start();
+  notifier.start(inTheMiddle);
   if (!demo) {
     for (const table of listTables(db)) void refreshGithubRepo(db, table).then((changed) => changed && bus.publish({ type: "table", tableId: table.id }));
   }

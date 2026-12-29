@@ -260,3 +260,30 @@ describe("a failed task that needs nothing from you", () => {
     expect(sent.map((s) => s.body.title)).toEqual(["Failed: Fix the header"]);
   });
 });
+
+describe("tasks a restart cut off", () => {
+  it("are told in one push, without those that go on or that you stopped", async () => {
+    saveNotifySettings(db, { on: true });
+    const put = (title: string, state: TaskState, status: "interrupted" | "stopped" | "finished") => {
+      const t = task(title);
+      endRun(db, createRun(db, { taskId: t.id, seat: "claude", round: 1 }).id, { status });
+      db.prepare("UPDATE tasks SET state = ? WHERE id = ?").run(state, t.id);
+      return t.id;
+    };
+    const ids = [put("Header", "failed", "interrupted"), put("Footer", "needs_you", "finished"), put("Goes on", "working", "interrupted"), put("Stopped", "failed", "stopped")];
+    put("Failed last week", "failed", "finished");
+    notifier.start(ids);
+    await notifier.idle();
+    expect(sent.map((s) => [s.body.title, s.body.message])).toEqual([["2 tasks need you", "Roundtable was closed while they were worked on: Header, Footer. Open it to go on."]]);
+
+    saveNotifySettings(db, { events: { needs_you: false } });
+    notifier.stop();
+    notifier.start(ids);
+    await notifier.idle();
+    expect(sent.at(-1)?.body.title).toBe("Failed: Header");
+    notifier.stop();
+    notifier.start();
+    await notifier.idle();
+    expect(sent).toHaveLength(2);
+  });
+});
