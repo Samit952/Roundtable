@@ -104,7 +104,7 @@ async function clearLocks(worktree: string): Promise<string[]> {
   for (const name of ["index.lock", "HEAD.lock"]) {
     const file = path.join(r.stdout.trim(), name);
     // A lock that is in use goes away within moments.
-    while (existsSync(file) && age(file) < LOCK_AGE) await new Promise((done) => setTimeout(done, 200));
+    for (let waited = 0; waited < LOCK_AGE && existsSync(file) && age(file) < LOCK_AGE; waited += 200) await new Promise((done) => setTimeout(done, 200));
     if (!existsSync(file)) continue;
     rmSync(file, { force: true });
     out.push(name);

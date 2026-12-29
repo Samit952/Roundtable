@@ -111,6 +111,12 @@ describe("a lock that a stopped git left behind", () => {
     expect(w.log(t.id)).toMatch(/Removed index\.lock and HEAD\.lock/);
   });
 
+  it("is waited for only for moments, whatever its date says", async () => {
+    w = world();
+    const t = await w.run(w.task("Work").id, `put("a.txt", "1"); const lock = path.join(sh("rev-parse", "--absolute-git-dir"), "index.lock"); fs.writeFileSync(lock, ""); fs.utimesSync(lock, 4e9, 4e9);`);
+    expect(git(w.origin, "show", `${t.branch ?? ""}:a.txt`)).toBe("1");
+  });
+
   it("made during the run is cleared before the commit", async () => {
     w = world();
     const t = await w.run(w.task("Work").id, `put("a.txt", "1"); const lock = path.join(sh("rev-parse", "--absolute-git-dir"), "index.lock"); fs.writeFileSync(lock, ""); fs.utimesSync(lock, 1, 1);`);
