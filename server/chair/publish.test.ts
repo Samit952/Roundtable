@@ -2,6 +2,7 @@
 import { readFileSync, rmSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { createRun, endRun } from "../db/runs.js";
 import { git, world } from "../world.kit.js";
 
 vi.setConfig({ testTimeout: 60_000 });
@@ -123,6 +124,35 @@ describe("a pull request that couldn't be opened", () => {
     expect(w.get(t.id).state).toBe("review");
     expect(w.prs.map((p) => p.state)).toEqual(["closed", "open"]);
     expect(w.get(t.id).prUrl).toBe("https://github.com/me/demo/pull/2");
+  });
+});
+
+describe("the pull request's text", () => {
+  it("has the check of the round it holds, or says that there is none", async () => {
+    w = world({ checkCommand: 'node -e "process.exit(1)"', maxRounds: 1 });
+    const t = w.task("Footer");
+    expect((await w.run(t.id, `put("footer.html", "1");`)).state).toBe("needs_you");
+    // Roundtable was closed while it checked the next round.
+    endRun(w.db, createRun(w.db, { taskId: t.id, seat: "claude", round: 2 }).id, { status: "finished" });
+    w.db.prepare("UPDATE tasks SET round = 2 WHERE id = ?").run(t.id);
+    await w.checks.approve(t.id);
+    const body = w.prs[0]?.body ?? "";
+    expect(body).toContain('- Check command `node -e "process.exit(1)"`: no result for this work.');
+    expect(body).toContain("round 2");
+    expect(body).not.toMatch(/failed|No check command/);
+  });
+
+  it("ticks what the Chair passed, and names what it found when you approve anyway", async () => {
+    w = world({ maxRounds: 1 });
+    w.answers.splice(0, 1, { pass: false, problems: ["The link is dead."], feedback_for_seat: "Fix it." }, { pass: true, problems: [], feedback_for_seat: "" });
+    const [a, b] = [w.task("Footer"), w.task("Header")];
+    w.db.prepare("UPDATE tasks SET acceptance = ?").run(JSON.stringify(["The link works"]));
+    await w.run(a.id, `put("footer.html", "1");`);
+    await w.checks.approve(a.id);
+    expect(w.prs[0]?.body).toContain("- [ ] The link works");
+    expect(w.prs[0]?.body).toContain("- The Chair's check found:\n  - The link is dead.\n- Approved by you in Roundtable.");
+    await w.run(b.id, `put("header.html", "1");`);
+    expect(w.prs[1]?.body).toContain("- [x] The link works");
   });
 });
 

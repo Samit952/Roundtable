@@ -552,7 +552,8 @@ describe("check helpers", () => {
   it("writes a PR body with the task, the checks and the Roundtable line", () => {
     const task = newTask("Body test", { acceptance: ["It works"] });
     const body = prBody(task, null, "Changed README.", 3);
-    expect(body).toContain("- [x] It works");
+    // Only the Chair's pass ticks a box.
+    expect(body).toContain("- [ ] It works");
     expect(body).toContain("## For the team");
     expect(body).toContain("Made with [Roundtable]");
   });

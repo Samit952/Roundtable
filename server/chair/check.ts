@@ -38,7 +38,7 @@ import { bringNotesBack } from "../git/check-folder.js";
 import { CheckRunner, type CommandOutcome } from "./check-runner.js";
 import { fileOwners, namesOneOf } from "../runs/context.js";
 import { CONFLICT_FEEDBACK, MAX_CONFLICT_FIXES, conflictFeedback, conflictTries, type ConflictNews } from "../runs/conflicts.js";
-import { WAIT_FEEDBACK, notesForChair } from "../runs/notes.js";
+import { WAIT_FEEDBACK, noteKind, notesForChair } from "../runs/notes.js";
 import { extractWaitingOnFiles, roundOf, type FileWait } from "../runs/task-files.js";
 import { countedCall } from "./counted.js";
 import { checkPrompt, type CheckRequest, type Retry } from "./prompts.js";
@@ -206,21 +206,25 @@ function refusedFiles(db: Database, run: RunInfo, asked: string): string[] {
 const unseenCode = (files: string[]) => files.filter((f) => !isGenerated(f));
 
 /** The pull request's text (A12): task, done-when, check results, the seat's note, and the Roundtable line. */
-export function prBody(task: TaskInfo, check: CheckInfo | null, note: string | null, maxRounds: number): string {
+export function prBody(task: TaskInfo, check: CheckInfo | null, note: string | null, maxRounds: number, o: { /** The table's check command. */ checkCommand?: string | null; /** What the Chair found when you approved work it didn't pass. */ found?: string[] } = {}): string {
+  const passed = check?.checker === "chair" && check.pass === true;
   // The issue this task was imported from is the one number here that means an issue.
   const source = `From GitHub issue #${/\/(\d+)$/.exec(task.issueUrl ?? "")?.[1]}.`;
   const details = githubText(task.details.trim() || task.title).replace(githubText(source), source);
   const lines = ["## Task", "", details, "", "## Done when", ""];
-  if (task.acceptance.length > 0) for (const c of task.acceptance) lines.push(`- [x] ${githubText(c)}`);
+  if (task.acceptance.length > 0) for (const c of task.acceptance) lines.push(`- [${passed ? "x" : " "}] ${githubText(c)}`);
   else lines.push("- The task above is done and nothing else is broken.");
   lines.push("", `## Check (${roundOf(check?.round ?? task.round, maxRounds)})`, "");
   if (check?.command) lines.push(`- Check command \`${check.command}\`: ${check.commandPassed ? "passed" : "failed"}`);
+  else if (o.checkCommand) lines.push(`- Check command \`${o.checkCommand}\`: no result for this work.`);
   else lines.push("- No check command is set for this project.");
-  if (check?.checker === "chair" && check.pass) {
+  if (passed) {
     lines.push("- The Chair checked the work against the list above: passed.");
     if (check.unseen.length > 0) lines.push(`- The changes were too long to show it all of them. It didn't see all of: ${fileList(check.unseen.map((f) => `\`${f}\``), 50)}`);
+  } else {
+    if (o.found?.length) lines.push("- The Chair's check found:", ...o.found.map((p) => `  - ${githubText(p.replace(/\s+/g, " "))}`));
+    lines.push("- Approved by you in Roundtable.");
   }
-  else lines.push("- Approved by you in Roundtable.");
   if (note?.trim()) lines.push("", "## For the team", "", githubText(note.trim()));
   lines.push("", "---", "Made with [Roundtable](https://github.com/Samit952/Roundtable).");
   return redactSecrets(lines.join("\n"));
@@ -713,7 +717,7 @@ export class CheckLoop {
       return this.lookAtPr(seen.id, false);
     }
     await this.hold(seen, async (signal) => {
-      const check = listChecks(this.db, seen.id).find((c) => c.source === "check") ?? null;
+      const check = listChecks(this.db, seen.id).find((c) => c.source === "check" && c.runId === seen.runId) ?? null;
       const cwd = folder && existsSync(folder) ? folder : table.path;
       const made = await openPullRequest({
         worktree: cwd,
@@ -722,7 +726,7 @@ export class CheckLoop {
         baseBranch: table.baseBranch,
         githubRepo: table.githubRepo,
         title: prTitle(seen),
-        body: prBody(seen, check, seen.runId ? (getRun(this.db, seen.runId)?.note ?? null) : null, table.maxRounds),
+        body: this.prText(seen, table, check, seen.runId),
         gh: this.gh,
         signal,
         opened: (url) => setPr(this.db, seen.id, url, "open"),
@@ -1740,14 +1744,13 @@ export class CheckLoop {
     const after = merged ? await this.goOnAfterMerge(table, { ...task, state: from }, check, wt.path, merged, from) : true;
     if (after !== true) return after;
     if (stopped()) return null;
-    const note = runId ? (getRun(this.db, runId)?.note ?? null) : null;
     const result = await publishBranch({
       worktree: wt.path,
       branch: wt.branch,
       baseBranch: table.baseBranch,
       githubRepo: table.githubRepo,
       title: prTitle(task),
-      body: prBody(task, check, note, table.maxRounds),
+      body: this.prText(task, table, check, runId),
       gh: this.gh,
       pushAnyway: pushAnyway ?? null,
       prOpen: getTask(this.db, task.id)?.prUrl != null,
@@ -1831,6 +1834,12 @@ export class CheckLoop {
     this.note(task, why);
     moveTaskIf(this.db, task.id, "checking", "needs_you");
     return why;
+  }
+
+  private prText(task: TaskInfo, table: TableInfo, check: CheckInfo | null, runId: number | null): string {
+    const note = runId ? (getRun(this.db, runId)?.note ?? null) : null;
+    const failed = listChecks(this.db, task.id).find((c) => c.runId === runId && c.checker === "chair" && c.pass !== null && noteKind(c) === "chair");
+    return prBody(task, check, note, table.maxRounds, { checkCommand: table.checkCommand, found: failed?.pass === false ? failed.problems : [] });
   }
 
   /** Forgets the task's pull request, and what was said about it. */
