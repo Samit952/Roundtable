@@ -3,7 +3,8 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 import type { RunEventData } from "../../shared/types.js";
-import { ClaudeStreamParser, LineSplitter, MAX_RESULT_CHARS, extractForTheTeam } from "./claude-stream.js";
+import { readClaudeJson } from "../chair/runner.js";
+import { ClaudeStreamParser, LineSplitter, MAX_RESULT_CHARS, extractForTheTeam, failWord } from "./claude-stream.js";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 // Recorded from a real `claude -p ... --output-format stream-json --verbose` run
@@ -161,6 +162,24 @@ describe("ClaudeStreamParser edge cases", () => {
     expect(events[1]).toMatchObject({ kind: "tool_result", isError: true });
     expect(events[2]).toMatchObject({ kind: "result", ok: false, subtype: "error_max_turns", denied: ["PowerShell"] });
     expect(parser.result?.ok).toBe(false);
+  });
+
+  it("gives the reasons of a failure that has no text", () => {
+    const { parser, events } = parseAll(line({ type: "result", subtype: "error_during_execution", is_error: true, errors: ["The connection was closed.", { message: "Gave up after 3 tries." }] }));
+    expect(parser.result?.text).toBe("The connection was closed. Gave up after 3 tries.");
+    expect(events[0]).toMatchObject({ kind: "result", ok: false, text: parser.result?.text });
+    expect(readClaudeJson(line({ type: "result", subtype: "error_during_execution", is_error: true, errors: ["The connection was closed."] }))).toEqual({
+      ok: false,
+      error: "Claude Code reported an error (error_during_execution): The connection was closed.",
+    });
+  });
+
+  it("doesn't call a failure a success", () => {
+    const said = line({ type: "result", subtype: "success", is_error: true, result: "Connection error." });
+    expect(parseAll(said).parser.result).toMatchObject({ ok: false, text: "Connection error." });
+    expect(readClaudeJson(said)).toEqual({ ok: false, error: "Claude Code reported an error: Connection error." });
+    expect(failWord("success")).toBe("");
+    expect(failWord("error_max_turns")).toBe(" (error_max_turns)");
   });
 
   it("keeps the answer when something it left running ends later and gets a line of its own", () => {

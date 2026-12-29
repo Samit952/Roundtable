@@ -70,7 +70,7 @@ import { AGY_SETTINGS_FILE, agyArgs, agySettings, findAgy, spawnAgy } from "../s
 import { AgyStreamParser } from "../seats/agy-stream.js";
 import { CodexStreamParser } from "../seats/codex-stream.js";
 import { codexArgs, findCodex, spawnCodex } from "../seats/codex.js";
-import { ClaudeStreamParser, LineSplitter, clip, logged, extractForTheTeam, type SeatResult } from "../seats/claude-stream.js";
+import { ClaudeStreamParser, LineSplitter, clip, failWord, logged, extractForTheTeam, type SeatResult } from "../seats/claude-stream.js";
 import { claudeArgs, findClaude, projectGuides, projectSettings, spawnClaude, type SeatCommand } from "../seats/claude.js";
 import { watchSettings } from "../git/shared-settings.js";
 import { noteStash, stashProblem } from "../git/stash.js";
@@ -845,7 +845,7 @@ export class RunManager {
         ? `${driver.name} ended without finishing (exit code ${exitCode ?? "none"}).${tail}`
         : result.ok
           ? `${driver.name} exited with code ${exitCode ?? "none"}.`
-          : `${driver.name} reported an error (${result.subtype}).${said}`;
+          : `${driver.name} reported an error${failWord(result.subtype)}.${said}`;
       this.fail(entry, why);
       if (refusedNow !== null) {
         setCommitError(this.db, runId, refusedNow);

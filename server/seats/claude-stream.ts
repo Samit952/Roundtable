@@ -142,6 +142,21 @@ function resultText(content: unknown): string {
   return "";
 }
 
+/** What a result line says: its text, or for a failure without one the reasons in `errors`. */
+export function resultSaid(e: Json): string {
+  const text = (str(e.result) ?? "").trim();
+  if (text || !Array.isArray(e.errors) || (e.is_error !== true && e.subtype === "success")) return text;
+  return e.errors
+    .map((err) => (isObj(err) ? (str(err.message) ?? "") : (str(err) ?? "")).trim())
+    .filter(Boolean)
+    .join(" ");
+}
+
+/** Claude Code's word for how it failed, in brackets. It says "success" for a request that failed, which helps nobody. */
+export function failWord(subtype: string): string {
+  return subtype === "success" ? "" : ` (${subtype})`;
+}
+
 export class ClaudeStreamParser {
   private readonly lines = new LineSplitter();
   /** Tool calls whose results must not be logged (they touched a secret file). */
@@ -265,7 +280,7 @@ export class ClaudeStreamParser {
 
   private finish(e: Json): RunEventData[] {
     const subtype = str(e.subtype) ?? "unknown";
-    const text = (str(e.result) ?? "").trim();
+    const text = resultSaid(e);
     const denials = Array.isArray(e.permission_denials) ? e.permission_denials.map((d) => this.denial(d)) : [];
     const denied = denials.map((d) => d.tool);
     const ok = e.is_error !== true && subtype === "success";

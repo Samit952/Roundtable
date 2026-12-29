@@ -5,7 +5,7 @@
 import type { ChildProcess } from "node:child_process";
 import { mkdirSync } from "node:fs";
 import { redactSecrets } from "../secrets.js";
-import { clip } from "../seats/claude-stream.js";
+import { clip, failWord, resultSaid } from "../seats/claude-stream.js";
 import type { Effort } from "../../shared/models.js";
 import { chairArgs, spawnClaude, type SeatCommand } from "../seats/claude.js";
 import { CodexStreamParser } from "../seats/codex-stream.js";
@@ -66,10 +66,10 @@ export function readClaudeJson(stdout: string): ChairAnswer {
 
 function readResult(out: Json | undefined): ChairAnswer {
   if (!out) return { ok: false, error: "Claude Code's answer had no result in it." };
-  const text = typeof out.result === "string" ? out.result : "";
+  const text = resultSaid(out);
   const subtype = typeof out.subtype === "string" ? out.subtype : "unknown";
   if (out.is_error === true || subtype !== "success") {
-    return { ok: false, error: `Claude Code reported an error (${subtype})${text ? `: ${clip(redactSecrets(text), 300)}` : "."}` };
+    return { ok: false, error: `Claude Code reported an error${failWord(subtype)}${text ? `: ${clip(redactSecrets(text), 300)}` : "."}` };
   }
   return { ok: true, text };
 }
