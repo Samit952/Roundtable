@@ -169,7 +169,10 @@ export function Dialog({ open, onClose, title, children, width = 560 }: { open: 
       ref={ref}
       className="rt-dialog m-auto"
       aria-labelledby={id}
-      onClose={onClose}
+      onClose={() => {
+        // Closed from code: whoever did that knows already.
+        if (open) onClose();
+      }}
       onCancel={(e) => {
         e.preventDefault();
         onClose();

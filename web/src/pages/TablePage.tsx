@@ -59,7 +59,13 @@ export function TablePage({ id, task, tab, plan }: { id: number; task: TaskRoute
     },
     [id],
   );
-  const openNew = useCallback(() => navigate(tableUrl(id, "new")), [id]);
+  // Closing New task without adding one leads back to the task you were at.
+  const before = useRef<number | null>(null);
+  const openNew = useCallback(() => {
+    before.current = selected;
+    navigate(tableUrl(id, "new"));
+  }, [id, selected]);
+  const closeNew = useCallback(() => navigate(tableUrl(id, before.current ?? undefined)), [id]);
   const overview = useCallback(() => navigate(tableUrl(id)), [id]);
   const closeDrawer = useCallback(() => navigate(selected !== null ? tableUrl(id, selected) : tableUrl(id)), [id, selected]);
   const openDrawer = useCallback((t: DrawerTab) => selected !== null && navigate(tableUrl(id, selected, t)), [id, selected]);
@@ -201,7 +207,7 @@ export function TablePage({ id, task, tab, plan }: { id: number; task: TaskRoute
           </div>
         </DrawerShell>
       )}
-      <NewTaskDialog open={task === "new"} table={table.data} tasks={tasks.data} onClose={overview} onCreated={select} />
+      <NewTaskDialog open={task === "new"} table={table.data} tasks={tasks.data} onClose={closeNew} onCreated={select} />
       <HelpDialog
         open={helpOpen}
         onClose={() => setHelpOpen(false)}
