@@ -177,13 +177,19 @@ function parseObject(text: string): Checked<unknown> {
  * and braces inside its strings, or in the words around it, don't.
  */
 export function extractJson(answer: string): Checked<unknown> {
+  const all = extractAll(answer);
+  return all[all.length - 1] as Checked<unknown>;
+}
+
+/** Every JSON object in an answer, in order; always at least one entry. */
+function extractAll(answer: string): Checked<unknown>[] {
   const body = answer.trim();
   const start = body.indexOf("{");
   const end = body.lastIndexOf("}");
-  if (start === -1 || end <= start) return { ok: false, error: "The answer has no JSON object in it." };
+  if (start === -1 || end <= start) return [{ ok: false, error: "The answer has no JSON object in it." }];
   const whole = parseObject(body.slice(start, end + 1));
-  if (whole.ok) return whole;
-  let last: Checked<unknown> | null = null;
+  if (whole.ok) return [whole];
+  const found: Checked<unknown>[] = [];
   for (let at = start; at !== -1; ) {
     // An object starts with a quoted key; "{footer}" in a sentence is something else.
     if (!/^\{\s*"/.test(body.slice(at, at + 200))) {
@@ -191,10 +197,10 @@ export function extractJson(answer: string): Checked<unknown> {
       continue;
     }
     const to = objectEnd(body, at);
-    last = parseObject(body.slice(at, to === -1 ? undefined : to));
+    found.push(parseObject(body.slice(at, to === -1 ? undefined : to)));
     at = to === -1 ? -1 : body.indexOf("{", to);
   }
-  return last ?? whole;
+  return found.length > 0 ? found : [whole];
 }
 
 function seatsProblem(tasks: { seat: SeatId }[], enabled: readonly SeatId[], reader: Reader): string | null {
@@ -249,13 +255,16 @@ export const checkSchema = z.object({
   minor: z.array(text(500, "each minor note")).max(20, "Keep minor under 20").default([]).transform((l) => l.filter((p) => p.length > 0)),
 });
 
-/** Reads the Chair's verdict out of its answer text. A fail must say what to fix. */
+/** Reads the Chair's verdict out of its answer text. A fail must say what to fix, and a pass can't follow a fail. */
 export function readCheckAnswer(answer: string): Checked<CheckVerdict> {
-  const json = extractJson(answer);
+  const all = extractAll(answer);
+  const json = all[all.length - 1] as Checked<unknown>;
   if (!json.ok) return json;
   const parsed = checkSchema.safeParse(json.value);
   if (!parsed.success) return { ok: false, error: describeIssues(parsed.error) };
   const v = parsed.data;
+  // A correction, or only an example of what it would say later: work goes to GitHub on a pass, so it isn't guessed.
+  if (v.pass && all.some((o) => o.ok && (o.value as { pass?: unknown } | null)?.pass === false)) return { ok: false, error: "The answer holds both a fail and a pass. Give one JSON object with the verdict you mean." };
   if (!v.pass && v.problems.length === 0 && !v.feedback_for_seat) return { ok: false, error: "A failed check needs problems or feedback_for_seat, so the seat knows what to fix." };
   return { ok: true, value: v };
 }

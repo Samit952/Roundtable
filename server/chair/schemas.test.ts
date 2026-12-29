@@ -81,6 +81,16 @@ describe("plan rules", () => {
     }
   });
 
+  it("has the Chair say it again when a pass follows a fail in one answer", () => {
+    const fail = JSON.stringify({ pass: false, problems: ["The link is wrong"] });
+    for (const answer of [`${fail}\nOnce that is fixed, the answer would be {"pass": true}`, `${fail}\nCorrected:\n\`\`\`json\n{"pass":true}\n\`\`\``]) {
+      const read = readCheckAnswer(answer);
+      expect(read.ok ? read.value.pass : read.error).toMatch(/both a fail and a pass/);
+    }
+    // Its own words may hold one, quoted.
+    expect(readCheckAnswer(JSON.stringify({ pass: true, minor: ['a test expects {"pass": false}'] })).ok).toBe(true);
+  });
+
   it("refuses seats that are turned off at the table", () => {
     expect(problem({ tasks: [task("t1", { seat: "codex" })] })).toMatch(/turned off or out of usage.*codex \(Codex CLI\)/);
   });
