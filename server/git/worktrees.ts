@@ -283,9 +283,22 @@ export async function prepareWorktree(o: PrepareOptions): Promise<PreparedWorktr
     throw new GitError(`git worktree failed: ${gitSaid(add)}`);
   }
   notes.push(there ? `Checked out the existing branch ${branch}.` : `Made branch ${branch} from ${refName(startPoint)}.`);
+  if (!there) notes.push(...(await onlyWithYou(repo, o.baseBranch, startPoint)));
   await excludeRoundtableDir(dir);
   notes.push(...(await fetchSubmodules(dir)));
   return { path: dir, branch, startPoint, reused: false, notes };
+}
+
+/** What is in your own folder and not in a new task's copy: commits you haven't pushed, and changes you haven't committed. */
+async function onlyWithYou(repo: string, baseBranch: string, startPoint: string): Promise<string[]> {
+  const here = `refs/heads/${baseBranch}`;
+  const ahead = startPoint === here ? 0 : Number((await git(["rev-list", "--count", `${startPoint}..${here}`], { cwd: repo })).stdout.trim());
+  const changed = await git(["--no-optional-locks", "status", "--porcelain", "-z", "--untracked-files=no"], { cwd: repo, timeoutMs: GIT_TIMEOUT });
+  const files = changed.code === 0 ? parsePorcelainZ(changed.stdout).length : 0;
+  return [
+    ...(ahead > 0 ? [`Your last ${ahead === 1 ? "commit" : `${ahead} commits`} on ${baseBranch} ${ahead === 1 ? "isn't" : "aren't"} pushed, so the AI doesn't have ${ahead === 1 ? "it" : "them"}. If this task needs ${ahead === 1 ? "it" : "them"}, push first and start a new task.`] : []),
+    ...(files > 0 ? [`You changed ${files === 1 ? "1 file" : `${files} files`} in your folder and haven't committed that, so the AI doesn't have it.`] : []),
+  ];
 }
 
 /** Writes a file into the worktree's .roundtable/ folder (`name` may include a subfolder, like results/run-4.md). */
@@ -490,14 +503,15 @@ async function ownFiles(worktree: string, from: string, to: string | null, baseR
 /**
  * Files changed between two commits (what one run did), or from a commit to what is
  * staged (`to` null: work git refused to commit). What a merge of `baseRef` brought in is
- * left out. Capped so a huge change can't bloat the database.
+ * left out. Capped so a huge change can't bloat the database; `more` counts the rest.
  */
-export async function changedFiles(worktree: string, from: string, to: string | null, baseRef: string, max = 200): Promise<{ status: string; path: string }[]> {
-  if (from === to) return [];
-  const r = await git(["diff", "--name-status", "-z", "--no-renames", ...(to === null ? ["--cached", from] : [from, to])], { cwd: worktree });
-  if (r.code !== 0) return [];
+export async function changedFiles(worktree: string, from: string, to: string | null, baseRef: string, max = 200): Promise<{ files: { status: string; path: string }[]; more: number }> {
+  if (from === to) return { files: [], more: 0 };
+  const r = await git(["diff", "--name-status", "-z", "--no-renames", ...(to === null ? ["--cached", from] : [from, to])], { cwd: worktree, timeoutMs: GIT_TIMEOUT, maxOutput: 16_000_000 });
+  if (r.code !== 0) return { files: [], more: 0 };
   const own = await ownFiles(worktree, from, to, baseRef);
-  return parseNameStatus(r.stdout).filter((f) => !own || own.has(f.path)).slice(0, max);
+  const all = parseNameStatus(r.stdout).filter((f) => !own || own.has(f.path));
+  return { files: all.slice(0, max), more: Math.max(0, all.length - max) };
 }
 
 /** Sums up `git diff --numstat` (binary files count as 0), for the files in `only` when given (that needs -z). */

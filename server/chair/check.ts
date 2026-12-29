@@ -1800,7 +1800,7 @@ export class CheckLoop {
       body: this.prText(task, table, check, runId),
       gh: this.gh,
       pushAnyway: pushAnyway ?? null,
-      prOpen: getTask(this.db, task.id)?.prUrl != null,
+      pr: getTask(this.db, task.id)?.prUrl ?? null,
       opened: (url) => setPr(this.db, task.id, url, "open"),
       ...(busy ? { signal: busy.abort.signal, tooLate: () => void (busy.tooLate = true) } : {}),
     });

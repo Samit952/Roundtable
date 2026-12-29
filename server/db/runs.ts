@@ -20,6 +20,7 @@ type RunRow = {
   summary: string | null;
   branch: string | null;
   files: string;
+  more_files: number;
   error: string | null;
   commit_error: string | null;
   note: string | null;
@@ -85,6 +86,7 @@ function toRun(r: RunRow): RunInfo {
     routeWhy: r.route_why ?? null,
     tokens: parseUsage(r.usage ?? null),
     files: parseFiles(r.files),
+    moreFiles: r.more_files,
     error: r.error,
     commitError: r.commit_error ?? null,
     note: r.note,
@@ -143,8 +145,8 @@ export function taskBaseShas(db: Database, taskId: number): string[] {
 }
 
 /** What the run changed, worked out once it has ended. */
-export function setRunChanges(db: Database, id: number, c: { headSha: string | null; files: ChangedFile[] }): void {
-  db.prepare("UPDATE runs SET head_sha = ?, files = ? WHERE id = ?").run(c.headSha, JSON.stringify(c.files), id);
+export function setRunChanges(db: Database, id: number, c: { headSha: string | null; files: ChangedFile[]; more?: number }): void {
+  db.prepare("UPDATE runs SET head_sha = ?, files = ?, more_files = ? WHERE id = ?").run(c.headSha, JSON.stringify(c.files), c.more ?? 0, id);
 }
 
 /**

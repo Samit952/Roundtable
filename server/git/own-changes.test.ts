@@ -16,7 +16,7 @@ function git(...args: string[]): string {
 /** Like git, for a merge that is meant to stop at a conflict. */
 const tryGit = (...args: string[]) => spawnSync("git", args, { cwd: repo, encoding: "utf8" }).status;
 const write = (file: string, text: string) => writeFileSync(path.join(repo, file), text);
-const names = async (...args: Parameters<typeof changedFiles>) => (await changedFiles(...args)).map((f) => f.path);
+const names = async (...args: Parameters<typeof changedFiles>) => (await changedFiles(...args)).files.map((f) => f.path);
 
 beforeEach(() => {
   repo = mkdtempSync(path.join(tmpdir(), "rt own changes "));
@@ -91,4 +91,13 @@ describe("after main was merged into the branch", () => {
     expect(await names(repo, start, git("rev-parse", "HEAD"), "no-such-branch")).toEqual(["b.txt"]);
     expect(await touchedFiles(repo, start)).toEqual(["b.txt"]);
   });
+});
+
+it("counts every file of a very big change, and lists only the first ones", async () => {
+  const start = git("rev-parse", "HEAD");
+  for (let i = 0; i < 12; i++) write(`f${i}.txt`, "x\n");
+  git("add", "-A");
+  git("commit", "-q", "-m", "many");
+  const { files, more } = await changedFiles(repo, start, git("rev-parse", "HEAD"), "main~1", 10);
+  expect([files.length, more]).toEqual([10, 2]);
 });

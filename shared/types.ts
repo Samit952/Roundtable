@@ -474,8 +474,10 @@ export type RunInfo = {
   routeWhy: string | null;
   /** What it used, as the seat reported it. Null = not reported. */
   tokens: TokenUsage | null;
-  /** Files the run changed (from its first to its last commit). */
+  /** Files the run changed (from its first to its last commit), at most 200 of them. */
   files: ChangedFile[];
+  /** How many more it changed than `files` lists. */
+  moreFiles: number;
   /** Why it failed or what went wrong, in plain words. Null when all went fine. */
   error: string | null;
   /** Git refused to commit what the run left (git's reason); that work is only in the task's folder. Null = all committed. */

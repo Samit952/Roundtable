@@ -86,6 +86,7 @@ function RunDetail({ run, number, open }: { run: RunInfo; number: number; open: 
                     <code className="run__code">{f.path}</code> <span className="run__file-status">{FILE_STATUS[f.status] ?? f.status}</span>
                   </li>
                 ))}
+                {run.moreFiles > 0 && <li className="drawer__empty">and {run.moreFiles} more</li>}
               </ul>
             ) : (
               <span className="drawer__empty">{run.status === "running" ? "Counted when the run ends" : "No files changed"}</span>

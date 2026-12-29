@@ -40,5 +40,7 @@ export async function taskChanges(db: Database, table: TableInfo, taskId: number
   // Work git refused to commit is in the folder, not in the branch yet.
   const held = runs.filter((r) => r.commitError !== null);
   const files = (branch ? filesOfRuns([...held, { files: branch }]) : filesOfRuns(runs)).sort((a, b) => (a.path < b.path ? -1 : 1));
-  return { files: files.slice(0, MAX_LISTED), more: Math.max(0, files.length - MAX_LISTED), compared: branch !== null, branch: taskWorktree(db, taskId).branch };
+  // Each run lists only its first files, so without the branch the rest is known by number alone.
+  const unlisted = Math.max(0, ...(branch ? held : runs).map((r) => r.moreFiles));
+  return { files: files.slice(0, MAX_LISTED), more: Math.max(0, files.length - MAX_LISTED) + unlisted, compared: branch !== null, branch: taskWorktree(db, taskId).branch };
 }

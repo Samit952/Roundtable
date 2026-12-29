@@ -101,8 +101,13 @@ export async function git(args: string[], opts: { cwd?: string; timeoutMs?: numb
  * Fetches one branch into its copy under origin/. The place is said out loud, because a
  * clone of a single branch (`git clone --depth 1`) only keeps a copy of that one.
  */
-export function fetchBranch(cwd: string, branch: string, timeoutMs = 2 * 60_000): Promise<RunResult> {
-  return git(["fetch", "origin", `+refs/heads/${branch}:refs/remotes/origin/${branch}`], { cwd, timeoutMs });
+export async function fetchBranch(cwd: string, branch: string, timeoutMs = 2 * 60_000): Promise<RunResult> {
+  for (let n = 1; ; n++) {
+    const r = await git(["fetch", "origin", `+refs/heads/${branch}:refs/remotes/origin/${branch}`], { cwd, timeoutMs });
+    // Another task, or your editor, is fetching the same branch at this moment.
+    if (r.code === 0 || n >= 4 || !/cannot lock ref/.test(r.stderr)) return r;
+    await new Promise((done) => setTimeout(done, 150 * n));
+  }
 }
 
 /** Account and project names on GitHub. A company's managed accounts have a `_`. */

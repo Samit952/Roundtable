@@ -37,7 +37,7 @@ Roundtable puts all of them at **one table**. You type what you want in plain wo
 
 1. A manager AI called **the Chair** turns it into small tasks.
 2. Each task goes to the AI that fits it best **and** still has usage left.
-3. The AIs work **at the same time**, each in its own copy of your project, so they never step on each other.
+3. The AIs work **at the same time**, each in its own copy of your project, so none of them overwrites another's files.
 4. When one finishes, Roundtable runs your tests (once you name them, see [Quick start](#quick-start)) and the Chair **checks the work**. If it's not right, it goes back with notes.
 5. Good work shows up as a **pull request**. You merge it, even from the GitHub app on your phone.
 
@@ -77,7 +77,7 @@ A few words you'll see everywhere:
 
 - 🖥️ **One screen for everything.** Tasks on the left, a live map of the work in the middle with a chat bar, and each AI's usage on the right.
 - 🪑 **A Chair that plans and double-checks.** It proposes a plan for you to approve, then reviews every finished task and sends it back with feedback until it passes, or until you step in.
-- ⚡ **Real teamwork, not taking turns.** Several AIs work at once in separate copies of your project. If two tasks need the same file, the second one waits for the first to be merged instead of causing a conflict.
+- ⚡ **Real teamwork, not taking turns.** Several AIs work at once in separate copies of your project. Each one hears which files the others are changing, leaves those alone, and finishes that part once the other work is merged. When two tasks still change the same lines, Roundtable sends the later one back to put both together.
 - 💸 **Saves your usage.** Each task gets the cheapest AI, model and effort level that should still pass the check. If a check fails, it steps up the effort, then the model.
 - 📊 **Usage meters and alerts.** See how much of each AI's 5-hour and weekly limit is gone. Get a heads-up at 75% and 90%, and choose what happens when one runs out: wait, move the task to another AI, or ask you.
 - 📱 **Phone notifications** through the free ntfy app: a task is ready to merge, needs you, failed, or an AI is running low. [Set it up in 2 minutes](#get-notifications-on-your-phone).

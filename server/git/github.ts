@@ -234,8 +234,8 @@ export type PublishOptions = {
   pushAnyway?: string | null;
   /** Stop: looked at before the push and before the pull request is opened. */
   signal?: AbortSignal;
-  /** The task has an open pull request already. */
-  prOpen?: boolean;
+  /** The task's own pull request from an earlier round. */
+  pr?: string | null;
   /** Push, and leave the pull request alone: never look for one or open one. */
   pushOnly?: boolean;
   /** Called when Stop comes too late from here on. */
@@ -307,7 +307,7 @@ export async function publishBranch(o: PublishOptions): Promise<PublishResult> {
 
   if (o.signal?.aborted) return { outcome: "stopped", prUrl: null, messages };
   // With a pull request open, the push itself changes it.
-  if (o.prOpen) o.tooLate?.();
+  if (o.pr) o.tooLate?.();
   // An explicit refspec: only ever refs/heads/rt/..., never the base branch.
   const push = await git(["push", "--porcelain", "origin", `HEAD:refs/heads/${o.branch}`], { cwd: o.worktree, timeoutMs: 2 * 60_000 });
   if (push.code !== 0) return { outcome: "failed", prUrl: null, messages: [...messages, `Couldn't push ${o.branch}: ${pushRefused(push)}`] };
@@ -316,14 +316,14 @@ export async function publishBranch(o: PublishOptions): Promise<PublishResult> {
   // --porcelain marks a ref that was already up to date with "=" (the same in every language): nothing was pushed.
   const pushedNothing = /^=\t/m.test(push.stdout);
   messages.push(pushedNothing ? `${o.branch} on GitHub already had these commits, so nothing new was pushed.` : `Pushed ${o.branch}.`);
-  if (o.signal?.aborted && !o.prOpen) return { outcome: "stopped", prUrl: null, messages };
+  if (o.signal?.aborted && !o.pr) return { outcome: "stopped", prUrl: null, messages };
   if (o.pushOnly) return { outcome: "pushed", prUrl: null, messages };
 
   const opened = await openPullRequest({ ...o, requests: path.join(o.worktree, RT_DIR), pushedNothing });
   return { ...opened, messages: [...messages, ...opened.messages] };
 }
 
-export type OpenPrOptions = Pick<PublishOptions, "worktree" | "branch" | "baseBranch" | "githubRepo" | "title" | "body" | "gh" | "signal" | "tooLate" | "opened"> & {
+export type OpenPrOptions = Pick<PublishOptions, "pr" | "worktree" | "branch" | "baseBranch" | "githubRepo" | "title" | "body" | "gh" | "signal" | "tooLate" | "opened"> & {
   /** The folder request bodies are written to. */
   requests: string;
   pushedNothing?: boolean;
@@ -341,7 +341,10 @@ export async function openPullRequest(o: OpenPrOptions): Promise<PublishResult> 
   const [owner] = o.githubRepo.split("/");
   const open = await o.gh(["api", `repos/${o.githubRepo}/pulls?state=open&head=${owner}:${o.branch}`], o.worktree);
   if (open.code === null && open.error === "gh isn't installed") return noPr("The GitHub CLI isn't installed, so Roundtable didn't open a pull request.");
-  const existing = open.code === 0 ? parseJson(open.stdout) : null;
+  const listed = open.code === 0 ? parseJson(open.stdout) : null;
+  // The list can fail, or be a moment behind: the task knows its own pull request by its number.
+  const own = Array.isArray(listed) && listed.length > 0 ? null : await ownOpenPr(o);
+  const existing = own ? [own] : listed;
   // Without that answer a second one could be opened for the same branch.
   if (!Array.isArray(existing)) return noPr(`Couldn't ask GitHub whether there is a pull request already: ${ghSaid(open)}. ${later}`);
   if (existing.length > 0) {
@@ -388,6 +391,15 @@ async function updateText(o: OpenPrOptions, pr: Json): Promise<string[]> {
   const file = bodyFile(o.requests, "PR.json", change);
   const r = await o.gh(["api", "-X", "PATCH", `repos/${o.githubRepo}/pulls/${pr.number}`, "--input", file], o.worktree);
   return r.code === 0 ? [] : [`Couldn't bring its text up to date: ${ghSaid(r)}.`];
+}
+
+/** The task's pull request from an earlier round, when it is still open. */
+async function ownOpenPr(o: OpenPrOptions): Promise<Json | null> {
+  const known = o.pr ? parsePrUrl(o.pr) : null;
+  if (!known || !o.gh) return null;
+  const r = await o.gh(["api", `repos/${known.repo}/pulls/${known.number}`], o.worktree);
+  const pr = r.code === 0 ? (parseJson(r.stdout) as Json | null) : null;
+  return pr?.state === "open" && typeof pr.html_url === "string" ? pr : null;
 }
 
 /** The newest pull request of a branch, open or not. Undefined = there is none, null = gh couldn't tell. */

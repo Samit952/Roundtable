@@ -100,9 +100,9 @@ export function limitEvidence(seat: SeatId, result: { ok: boolean; text: string 
 }
 
 /** The note for a finished run whose reply had no "For the team" block. */
-export function fallbackNote(title: string, branch: string, files: string[]): string {
+export function fallbackNote(title: string, branch: string, files: string[], unlisted = 0): string {
   const shown = files.slice(0, 8).map((f) => `\`${f}\``).join(", ");
-  const more = files.length > 8 ? `, and ${files.length - 8} more` : "";
+  const more = files.length > 8 ? `, and ${files.length - 8 + unlisted} more` : "";
   const changed = files.length === 0 ? "It changed no files." : `It changed ${shown}${more}.`;
   return `Finished "${title}" on \`${branch}\` (no "For the team" note). ${changed}`;
 }
@@ -800,7 +800,7 @@ export class RunManager {
     const hidden = await noteLeftOut(wt.path, ignoredBefore);
     if (hidden.length > 0) this.log(entry, { kind: "status", text: `Not in the commit, because .gitignore skips ${hidden.length === 1 ? "it" : "them"}: ${fileList(hidden)}. If the project needs ${hidden.length === 1 ? "it" : "them"}, send feedback to move ${hidden.length === 1 ? "it" : "them"} or to change .gitignore.` });
     const finished = exitCode === 0 && result?.ok === true;
-    const files = await this.recordChanges(entry, wt.path, wt.branch, wt.startPoint, refusedNow !== null);
+    const { files, more } = await this.recordChanges(entry, wt.path, wt.branch, wt.startPoint, refusedNow !== null);
     await this.recordStats(entry, wt.path, wt.startPoint, result, ended.elapsedMs);
     if (entry.stopped) {
       // Stop came while the work was being saved: it is kept, and nothing is checked or sent on.
@@ -817,7 +817,7 @@ export class RunManager {
     // The shared note (A9): the seat's own "For the team" block, or, when a run that
     // finished left none, a plain one built from what it changed, so the others still hear about it.
     const said = extractForTheTeam(result?.text || lastText || "");
-    const note = said ?? (finished ? fallbackNote(task.title, wt.branch, files.map((f) => f.path)) : null);
+    const note = said ?? (finished ? fallbackNote(task.title, wt.branch, files.map((f) => f.path), more) : null);
     if (note && getRun(this.db, runId)?.note) {
       // Saved before a restart cut this off.
     } else if (note) {
@@ -926,7 +926,7 @@ export class RunManager {
     const base = runBaseSha(this.db, held.id);
     const head = await headSha(worktree);
     const table = tableFor(this.db, task);
-    if (base && head && table) setRunChanges(this.db, held.id, { headSha: head, files: await changedFiles(worktree, base, head, await baseRef(worktree, table.baseBranch)) });
+    if (base && head && table) setRunChanges(this.db, held.id, { headSha: head, ...(await changedFiles(worktree, base, head, await baseRef(worktree, table.baseBranch))) });
   }
 
   /**
@@ -1030,16 +1030,17 @@ export class RunManager {
   }
 
   /** Saves which files the run changed, and logs the commit count. */
-  private async recordChanges(entry: Active, worktree: string, branch: string, startPoint: string, uncommitted = false): Promise<ChangedFile[]> {
+  private async recordChanges(entry: Active, worktree: string, branch: string, startPoint: string, uncommitted = false): Promise<{ files: ChangedFile[]; more: number }> {
     const head = await headSha(worktree);
     const base = runBaseSha(this.db, entry.runId);
-    const files = base && head ? await changedFiles(worktree, base, uncommitted ? null : head, startPoint) : [];
-    setRunChanges(this.db, entry.runId, { headSha: head, files });
+    const changes = base && head ? await changedFiles(worktree, base, uncommitted ? null : head, startPoint) : { files: [], more: 0 };
+    setRunChanges(this.db, entry.runId, { headSha: head, ...changes });
+    const total = changes.files.length + changes.more;
     const ahead = await commitsAhead(worktree, startPoint);
     const commits = ahead === null ? "" : ` ${branch} has ${ahead === 0 ? "no new commits" : ahead === 1 ? "1 new commit" : `${ahead} new commits`}.`;
-    const changed = files.length === 0 ? "This run changed no files." : `This run changed ${files.length === 1 ? "1 file" : `${files.length} files`}.`;
+    const changed = total === 0 ? "This run changed no files." : `This run changed ${total === 1 ? "1 file" : `${total} files`}.`;
     this.log(entry, { kind: "status", text: `${changed}${commits}` });
-    return files;
+    return changes;
   }
 
   /** Runs the seat's program to its end, ends what it left running, and waits until all it said is saved. */
