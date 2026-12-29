@@ -43,7 +43,10 @@ const fakeGh: GhRunner = async (args) => {
     const n = nextNumber++;
     return ok({ number: n, html_url: `https://github.com/o/r/issues/${n}` });
   }
-  if (endpoint.startsWith("repos/o/r/issues?")) return ok(openIssues);
+  if (endpoint.startsWith("repos/o/r/issues?")) {
+    const [size, page] = [/per_page=(\d+)/, /[?&]page=(\d+)/].map((r) => Number(r.exec(endpoint)?.[1] ?? 1)) as [number, number];
+    return ok(openIssues.slice((page - 1) * size, page * size));
+  }
   return ok({});
 };
 
@@ -183,7 +186,7 @@ describe("the sync", () => {
       { number: 6, html_url: "https://github.com/o/r/issues/6", title: "Tidy CSS", body: "", labels: [{ name: "roundtable" }], author_association: "COLLABORATOR" },
       { number: 7, html_url: "https://github.com/o/r/issues/7", title: "Stranger", body: "", labels: [{ name: "roundtable" }], author_association: "NONE" },
       { number: 8, html_url: "https://github.com/o/r/pull/8", title: "A PR", body: "", labels: [], author_association: "OWNER", pull_request: {} },
-      { number: 9, html_url: "https://github.com/o/r/issues/9", title: "Ours", body: `x\n${MADE_BY}.`, labels: [], author_association: "OWNER" },
+      { number: 9, html_url: "https://github.com/o/r/issues/9", title: "Ours", body: `x\n${MADE_BY}. This issue closes by itself when the task is done.`, labels: [], author_association: "OWNER" },
     ];
     await sync.sync(tableId);
     const tasks = listTasks(db, tableId);
@@ -232,7 +235,7 @@ describe("one issue GitHub says no to", () => {
     await sync.sync(tableId);
     done(a.id);
     done(b.id);
-    refuse = [[/issues\/40\//, "This issue was deleted (HTTP 410)"], [/issues\/41\//, "Not Found (HTTP 404)"]];
+    refuse = [[/issues\/40\b/, "This issue was deleted (HTTP 410)"], [/issues\/41\b/, "Not Found (HTTP 404)"]];
     openIssues = [issue(50, "New from the phone")];
     await sync.sync(tableId);
     expect(listTasks(db, tableId).map((t) => t.title)).toContain("New from the phone");
@@ -267,7 +270,7 @@ describe("one issue GitHub says no to", () => {
     refuse = [];
     await sync.sync(tableId);
     done(listTasks(db, tableId)[0]!.id);
-    refuse = [[/issues\/4\d\/|r $/, "Not Found (HTTP 404)"]];
+    refuse = [[/issues\/4\d\b|r $/, "Not Found (HTTP 404)"]];
     await sync.sync(tableId);
     expect(getTable(db, tableId)?.issuesError).toContain("couldn't be closed");
   });
@@ -287,6 +290,63 @@ describe("an issue two Roundtables can see", () => {
     openIssues = [issue(5, "Dark mode", ["seat:claude"])];
     await sync.syncAll();
     expect([listTasks(db, tableId).length, listTasks(db, copy).length]).toEqual([1, 0]);
+  });
+});
+
+describe("an issue that is there already", () => {
+  const made = () => calls.filter((c) => c.args.includes("POST") && c.args.includes("repos/o/r/issues"));
+
+  it("is linked when GitHub made it but its answer never came", async () => {
+    const t = task();
+    refuse = [[/POST repos\/o\/r\/issues /, "timeout"]];
+    await sync.sync(tableId);
+    expect(getTask(db, t.id)?.issueUrl).toBeNull();
+    openIssues = [{ ...issue(40, "Fix the header"), body: String(made()[0]?.body?.body) }];
+    refuse = [];
+    calls = [];
+    await sync.sync(tableId);
+    expect(made()).toHaveLength(0);
+    expect(getTask(db, t.id)?.issueUrl).toBe("https://github.com/o/r/issues/40");
+    // The same task number on another computer is another task.
+    db.prepare("DELETE FROM issue_links").run();
+    db.prepare("UPDATE tasks SET issue_url = NULL, created_at = '2099-01-01T00:00:00.000Z'").run();
+    await sync.sync(tableId);
+    expect(made()).toHaveLength(1);
+    expect(listTasks(db, tableId)).toHaveLength(1);
+  });
+
+  it("opens none when GitHub's list can't be read", async () => {
+    task();
+    refuse = [[/GET repos\/o\/r\/issues\?/, "HTTP 502"]];
+    await sync.sync(tableId);
+    expect(made()).toHaveLength(0);
+    expect(getTable(db, tableId)?.issuesError).toContain("HTTP 502");
+  });
+});
+
+describe("the list of labeled issues", () => {
+  it("is read to its end", async () => {
+    openIssues = [...Array.from({ length: 120 }, (_, i) => ({ ...issue(200 - i, "A pull request"), pull_request: {} })), issue(5, "An old one")];
+    await sync.sync(tableId);
+    expect(listTasks(db, tableId).map((t) => t.title)).toEqual(["An old one"]);
+  });
+
+  it("is a problem when it isn't a list", async () => {
+    const cut: GhRunner = async (args, cwd) => ((args[1] ?? "").includes("issues?") ? { code: 0, stdout: '[{"number": 5, "title": "Cut o', stderr: "", timedOut: false } : ((await fakeGh?.(args, cwd)) as RunResult));
+    const cutSync = new IssueSync(db, bus, { gh: cut, dataDir: dir, intervalMs: 0, log: () => undefined });
+    await cutSync.sync(tableId);
+    expect(getTable(db, tableId)?.issuesError).toBe("GitHub's list of issues couldn't be read");
+  });
+
+  it("takes in an issue that quotes Roundtable's line, and none that a Roundtable opened", async () => {
+    const other = createTask(db, { tableId, title: "Elsewhere", details: "", seat: null, acceptance: [], dependsOn: [] });
+    const ours = issueBody(other);
+    deleteTask(db, other.id);
+    const older = ours.split("\n").slice(0, -1).join("\n");
+    openIssues = [issue(5, "Quotes it", [], `The page says "${MADE_BY}" twice.\n\n> ${MADE_BY}.`), issue(6, "Ours", [], `${ours}\n\nMore words.`), issue(7, "Ours, older", [], older)];
+    expect(older).toContain(MADE_BY);
+    await sync.sync(tableId);
+    expect(listTasks(db, tableId).map((t) => t.title)).toEqual(["Quotes it"]);
   });
 });
 

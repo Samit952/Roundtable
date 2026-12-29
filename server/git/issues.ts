@@ -17,8 +17,17 @@ import { githubText } from "./github-text.js";
 import type { GhRunner } from "./github.js";
 
 export const ROUNDTABLE_LABEL = "roundtable";
-/** The line Roundtable puts in the issues it opens, so it never imports them back. */
 export const MADE_BY = "Made with Roundtable";
+/** The last line of an issue Roundtable opened. Issues from before the hidden mark have only this. */
+const FOOTER = `${MADE_BY}. This issue closes by itself when the task is done.`;
+/** Hidden in the issues Roundtable opens, so it never imports them back. */
+const MARK = /^<!-- roundtable:task [\w-]+ -->\s*$/m;
+
+/** Task numbers start over on every computer, so the mark also says when the task was made. */
+const markOf = (task: TaskInfo) => `<!-- roundtable:task ${task.id}-${task.createdAt.replace(/\D/g, "")} -->`;
+
+/** Did a Roundtable open this issue? Words that only quote one don't count. */
+const isOurs = (body: string) => MARK.test(body) || body.split(/\r?\n/).some((l) => l.trim() === FOOTER);
 /** On an issue some Roundtable took, so another one (a second computer, a second copy of the project) leaves it alone. */
 export const TAKEN_LABEL = "roundtable:taken";
 const LABELS: Record<string, { color: string; description: string }> = {
@@ -96,7 +105,7 @@ export function seatFromLabels(labels: unknown): SeatId | null {
 export function issueBody(task: TaskInfo): string {
   const parts = [githubText(redactSecrets(task.details.trim())) || "_No details._"];
   if (task.acceptance.length > 0) parts.push("**Done when**\n" + task.acceptance.map((a) => `- [ ] ${githubText(redactSecrets(a))}`).join("\n"));
-  parts.push(`---\n${MADE_BY}. This issue closes by itself when the task is done.`);
+  parts.push(`---\n${FOOTER}\n${markOf(task)}`);
   return parts.join("\n\n");
 }
 
@@ -222,6 +231,28 @@ export class IssueSync {
     this.labelsReady.add(repo);
   }
 
+  /** Every labeled issue that matches, page by page. Never a part of the list: that would read as "the others are gone". */
+  private async labeled(table: TableInfo, filter: string): Promise<Json[]> {
+    const all = new Map<unknown, Json>();
+    for (let page = 1; ; page++) {
+      const list = await this.gh_(table, ["api", `repos/${table.githubRepo}/issues?labels=${ROUNDTABLE_LABEL}&${filter}&per_page=100${page > 1 ? `&page=${page}` : ""}`]);
+      if (!Array.isArray(list)) throw new Error("GitHub's list of issues couldn't be read");
+      for (const item of list as Json[]) if (!all.has(item.number)) all.set(item.number, item);
+      if (list.length < 100) return [...all.values()];
+    }
+  }
+
+  /** Issues that are there although the answer never came: a slow line, or Roundtable was closed at that moment. */
+  private async alreadyOpened(table: TableInfo, todo: TaskInfo[]): Promise<(task: TaskInfo) => { number: number; url: string } | null> {
+    // A day earlier, because this computer's clock can be off.
+    const since = new Date(Math.min(...todo.map((t) => Date.parse(t.createdAt))) - 24 * 60 * 60_000).toISOString();
+    const list = await this.labeled(table, `state=all&since=${since}`);
+    return (task) => {
+      const found = list.find((i) => typeof i.body === "string" && i.body.includes(markOf(task)) && !i.pull_request);
+      return found && typeof found.number === "number" && typeof found.html_url === "string" ? { number: found.number, url: found.html_url } : null;
+    };
+  }
+
   private async openIssues(table: TableInfo, skipped: Skipped): Promise<boolean> {
     const since = (this.db.prepare("SELECT issues_since FROM tables WHERE id = ?").get(table.id) as { issues_since: string | null }).issues_since;
     if (!since) {
@@ -230,10 +261,18 @@ export class IssueSync {
       return false;
     }
     const todo = listTasks(this.db, table.id).filter((t) => !t.issueUrl && !t.chairFills && t.state !== "done" && t.createdAt >= since);
+    if (todo.length === 0) return false;
+    const there = await this.alreadyOpened(table, todo);
     let opened = 0;
     let refused = 0;
     for (const task of todo) {
       if (opened >= MAX_NEW_PER_PASS || refused >= MAX_NEW_PER_PASS) break;
+      const known = there(task);
+      if (known) {
+        this.link(table.id, task.id, known.number, known.url, { imported: false, seat: task.seat });
+        opened++;
+        continue;
+      }
       const labels = [ROUNDTABLE_LABEL, ...(task.seat ? [`seat:${task.seat}`] : [])];
       try {
         const got = (await this.ghBody(table, "POST", `repos/${table.githubRepo}/issues`, { title: githubText(task.title.slice(0, 250)), body: issueBody(task), labels })) as Json | null;
@@ -280,11 +319,11 @@ export class IssueSync {
   }
 
   private async importIssues(table: TableInfo, skipped: Skipped): Promise<boolean> {
-    const list = await this.gh_(table, ["api", `repos/${table.githubRepo}/issues?labels=${ROUNDTABLE_LABEL}&state=open&per_page=50`]);
-    if (!Array.isArray(list)) return false;
+    const list = await this.labeled(table, "state=open");
     const known = new Map((this.db.prepare("SELECT number, task_id, seat_label FROM issue_links WHERE table_id = ?").all(table.id) as { number: number; task_id: number | null; seat_label: string | null }[]).map((r) => [r.number, r]));
     let changed = false;
-    for (const item of list as Json[]) {
+    let strangers = 0;
+    for (const item of list) {
       const number = typeof item.number === "number" ? item.number : null;
       const url = typeof item.html_url === "string" ? item.html_url : null;
       if (number === null || !url || item.pull_request) continue;
@@ -302,8 +341,11 @@ export class IssueSync {
         continue;
       }
       const body = typeof item.body === "string" ? item.body : "";
-      if (body.includes(MADE_BY)) continue; // one of ours whose link got lost
-      if (!TRUSTED.has(String(item.author_association))) continue;
+      if (isOurs(body)) continue;
+      if (!TRUSTED.has(String(item.author_association))) {
+        strangers++;
+        continue;
+      }
       if (labelNames(item.labels).some((n) => n.toLowerCase() === TAKEN_LABEL) || this.knownElsewhere(table.id, url)) continue;
       try {
         await this.ghBody(table, "POST", `repos/${table.githubRepo}/issues/${number}/labels`, { labels: [TAKEN_LABEL] });
@@ -315,10 +357,12 @@ export class IssueSync {
       const text = redactSecrets(body.trim());
       const cut = text.length > MAX_BODY ? "\n\n[The issue goes on. A task can't hold more, so read the rest on GitHub.]" : "";
       const details = `${text.slice(0, MAX_BODY)}${cut}\n\nFrom GitHub issue #${number}.`.trim();
-      const task = createTask(this.db, { tableId: table.id, title, details, seat: enabled ? seat : null, acceptance: [], dependsOn: [] });
-      // With a seat label it starts by itself, like an "@seat" quick task.
-      if (enabled) updateTask(this.db, task.id, { queued: true });
-      this.link(table.id, task.id, number, url, { imported: true, seat });
+      this.db.transaction(() => {
+        const task = createTask(this.db, { tableId: table.id, title, details, seat: enabled ? seat : null, acceptance: [], dependsOn: [] });
+        // With a seat label it starts by itself, like an "@seat" quick task.
+        if (enabled) updateTask(this.db, task.id, { queued: true });
+        this.link(table.id, task.id, number, url, { imported: true, seat });
+      })();
       changed = true;
     }
     return changed;
