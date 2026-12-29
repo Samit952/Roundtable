@@ -268,7 +268,7 @@ Design notes: limits and alert levels are per seat for the whole app (`seat_limi
 2. Roundtable never reads, copies, logs or sends any AI login token. It only starts the official `claude`, `agy` and `codex` programs, unmodified.
 3. Roundtable never pushes to the base branch (only `rt/...` branches), a seat's git has no working push address and doesn't run `git stash` (`server/seats/git-env.ts`; the stash is shared with the user's own folder), and merges a PR only when the table's Auto-merge is on, after the recheck in A12. Off by default.
 4. AIs work in worktrees, never in the user's own folder.
-5. Permissions are scoped by default. Claude: `--permission-mode acceptEdits` plus an `--allowedTools` list (editing, reading, and Bash limited to git, npm, node and the check command). agy: `permissions.allow` rules. "Skip all permission prompts" is an opt-in per table, with a clear warning.
+5. Permissions are scoped by default. Claude: `--permission-mode acceptEdits` plus an `--allowedTools` list (`Read(./**)` and `Edit(./**)`, so only inside the worktree: a bare `Edit` allows every folder; and Bash limited to git, npm, node and the check command) and a `--disallowedTools` list (`git push`, `git stash`). agy: `permissions.allow` rules. "Skip all permission prompts" is an opt-in per table, with a clear warning.
 6. `.env*` files and anything matching secret patterns are never put into prompts or notes, and a branch that holds one is not pushed unless you say so (A12).
 7. One account per person: Roundtable never switches between several accounts of the same AI to stretch limits (the Antigravity terms forbid that kind of pooling, and it's a bad look anyway).
 

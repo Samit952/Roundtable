@@ -26,9 +26,18 @@ describe("claude arguments", () => {
     const args = claudeArgs({ checkCommand: "npm.cmd run check" });
     expect(args.slice(0, 2)).toEqual(["-p", FIXED_PROMPT]);
     const tools = args.slice(args.indexOf("--allowedTools") + 1);
-    expect(tools).toEqual(expect.arrayContaining(["Read", "Edit", "Bash(git:*)", "Bash(npm.cmd run check)"]));
+    expect(tools).toEqual(expect.arrayContaining(["Read(./**)", "Edit(./**)", "Bash(git:*)", "Bash(npm.cmd run check)"]));
     expect(tools.every((t) => !t.startsWith("--"))).toBe(true);
     expect(args).not.toContain("--dangerously-skip-permissions");
+  });
+
+  it("allows file tools only with a path inside the worktree, and denies push and stash", () => {
+    const args = claudeArgs({ checkCommand: "npm test" });
+    const allowed = args.slice(args.indexOf("--allowedTools") + 1);
+    // A bare name allows every folder, and rules like Write(path) or Grep(path) match nothing.
+    expect(allowed.filter((t) => !t.startsWith("Bash("))).toEqual(["Read(./**)", "Edit(./**)"]);
+    const denied = args.slice(args.indexOf("--disallowedTools") + 1, args.indexOf("--allowedTools"));
+    expect(denied).toEqual(expect.arrayContaining(["Bash(git push:*)", "Bash(git stash:*)"]));
   });
 
   it("leaves out a check command it can't allow safely", () => {

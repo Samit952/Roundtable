@@ -16,8 +16,11 @@ export function findClaude(): SeatCommand | null {
 /**
  * A14 rule 5: editing, reading, and Bash limited to git, npm, node and the
  * table's check command. Everything else (PowerShell, web access, ...) is denied.
+ * The file rules carry a path, so they stay inside the worktree the seat starts in:
+ * a bare `Edit` or `Read` allows every folder (code.claude.com/docs/en/permissions).
+ * `Edit` rules cover every tool that writes files. Glob and Grep need no rule in the worktree.
  */
-export const CLAUDE_ALLOWED_TOOLS = ["Read", "Edit", "Write", "Glob", "Grep", "Bash(git:*)", "Bash(npm:*)", "Bash(npm.cmd:*)", "Bash(node:*)"];
+export const CLAUDE_ALLOWED_TOOLS = ["Read(./**)", "Edit(./**)", "Bash(git:*)", "Bash(npm:*)", "Bash(npm.cmd:*)", "Bash(node:*)"];
 
 /** Denied even though git is allowed: Roundtable and the user push, and the stash is shared with the user's own folder (see git-env.ts). */
 export const CLAUDE_DENIED_TOOLS = ["Bash(git push:*)", "Bash(git send-pack:*)", "Bash(git stash:*)"];
