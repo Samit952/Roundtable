@@ -178,7 +178,7 @@
   .tag-chair { display: inline-flex; align-items: center; min-height: 22px; padding: 0 var(--space-xs); border: var(--rule-hair) dashed var(--color-rule-2); border-radius: 4px; font-size: var(--text-xs); color: var(--color-muted); white-space: nowrap; }
   .flow-node__tag { line-height: 1; }
   .field__label--big { font-size: var(--text-md); color: var(--color-ink); }
-  .textarea--big { min-height: 6lh; font-size: var(--text-md); }
+  .input.textarea.textarea--big { min-height: 6lh; font-size: var(--text-md); }
   .more-toggle { justify-self: start; font-size: var(--text-sm); color: var(--color-ink-2); }
   .task-form__more { display: grid; gap: var(--space-md); padding-left: var(--space-md); border-left: var(--rule-hair) solid var(--color-rule); }
   .task-form__more[hidden] { display: none; }
@@ -214,7 +214,8 @@
   .btn--danger:hover { background: var(--color-bad-soft); border-color: var(--color-bad); }
 
   .task-form { display: grid; gap: var(--space-md); }
-  .textarea { padding: var(--space-xs) var(--space-sm); line-height: 1.5; resize: vertical; min-height: 5lh; }
+  /* .input (index.css) comes later in the same layer, so these name both classes. */
+  .input.textarea { padding: var(--space-xs) var(--space-sm); line-height: 1.5; resize: vertical; min-height: 5lh; }
   .select { cursor: pointer; }
   .deps { border: 0; padding: 0; margin: 0; }
   .deps__list { list-style: none; margin: 0; padding: 0; display: grid; max-height: 14rem; overflow-y: auto; }
@@ -263,8 +264,6 @@
   .plan-task__fields { border: 0; margin: 0; padding: 0; min-width: 0; display: grid; gap: var(--space-sm); }
   .plan-task__legend { padding: 0; margin-bottom: var(--space-xs); font-size: var(--text-sm); font-weight: 500; color: var(--color-ink-2); }
   .plan-task__was { font-size: var(--text-sm); color: var(--color-muted); overflow-wrap: anywhere; }
-  /* .input (index.css) comes later in the same layer, so these need the extra class. */
-  .plan-task .textarea { min-height: 5lh; }
   .plan-task .plan-task__done { min-height: 4lh; }
   .plan-task__remove { justify-self: start; }
   .plan-edit__foot { display: grid; gap: var(--space-sm); }
