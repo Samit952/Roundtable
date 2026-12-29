@@ -44,7 +44,8 @@ describe("limit messages", () => {
   });
 
   it("reads when the seat comes back", () => {
-    expect(limitResetFromText("Claude AI usage limit reached|1765555200", NOW)).toBe(new Date(1765555200 * 1000).toISOString());
+    const stamp = Math.floor(new Date(later(3)).getTime() / 1000);
+    expect(limitResetFromText(`Claude AI usage limit reached|${stamp}`, NOW)).toBe(later(3));
     expect(limitResetFromText("Rate limited. Try again in 3 hours.", NOW)).toBe(later(3));
     expect(limitResetFromText("quota exceeded, retry in 30 minutes", NOW)).toBe(later(0.5));
     expect(limitResetFromText("Limit resets at 2026-12-13T01:00:00Z", NOW)).toBe("2026-12-13T01:00:00.000Z");
@@ -54,6 +55,110 @@ describe("limit messages", () => {
     const d = new Date(at as string);
     expect(d.getHours()).toBe(16);
     expect(d.getTime()).toBeGreaterThan(NOW.getTime());
+  });
+});
+
+describe("limit messages, one by one", () => {
+  it.each([
+    // Claude Code
+    "You've hit your session limit · resets 3:45pm",
+    "You've hit your session limit",
+    "You\u2019ve hit your weekly limit · resets Mon 12:00am",
+    "You've hit your Opus limit · resets 3:45pm",
+    "You've hit your Sonnet limit",
+    "You've hit your monthly spend limit",
+    "You've hit your individual spend limit · resets Jan 1 at 12am",
+    "You've reached your organization's monthly usage limit",
+    "You've hit your limit · resets 4pm",
+    "Claude usage limit reached. Your limit will reset at 3pm (America/New_York).",
+    "Claude AI usage limit reached|1765555200",
+    "5-hour limit reached ∙ resets 3pm",
+    "Weekly limit reached ∙ resets Mon 12:00am",
+    "You're out of extra usage · resets 3pm",
+    "Credit balance is too low",
+    "Request rejected (429)",
+    "API Error: 429 {\"type\":\"error\",\"error\":{\"type\":\"rate_limit_error\"}}",
+    "This request would exceed your account's rate limit. Please try again later.",
+    // Codex CLI
+    "You've hit your usage limit. Upgrade to Plus to continue using Codex, or try again at 3:05 PM.",
+    "You've hit your usage limit for gpt-6.3-astra. Try again at Jan 2nd, 2027 9:12 AM.",
+    "exceeded retry limit, last status: 429 Too Many Requests",
+    "unexpected status 429 Too Many Requests: slow down, url: https://chatgpt.com/backend-api/codex/responses",
+    "Rate limit reached for gpt-6.2-sol on tokens per min (TPM). Please try again in 1.242s.",
+    "Quota exceeded. Check your plan and billing details.",
+    "You exceeded your current quota, please check your plan and billing details.",
+    "insufficient_quota",
+    "Your workspace is out of credits. Ask your workspace owner to refill.",
+    // Antigravity CLI
+    "Individual quota reached. Resets in 45m.",
+    "You have exhausted your capacity on this model. Your quota will reset after 21h17m41s.",
+    "RESOURCE_EXHAUSTED: Quota exceeded for quota metric",
+  ])("is a limit: %s", (text) => expect(isLimitText(text)).toBe(true));
+
+  it.each([
+    "API Error: Server is temporarily limiting requests (not your usage limit) · Rate limited",
+    "Context limit reached · /compact or /clear to continue",
+    "Prompt is too long",
+    "API Error: 529 Overloaded",
+    "Reached the turn limit (30 turns)",
+    "File size limit reached",
+    "Output token limit reached",
+    "429 RESOURCE_EXHAUSTED: No capacity available for model gemini-4-neon on the server",
+    "npm error code E429\nnpm error 429 Too Many Requests - GET https://registry.npmjs.org/left-pad",
+    "FAIL src/rate-limit.test.ts > allows 100 requests",
+    "I was still adding the rate limit middleware.",
+    "warning: github rate limit is low",
+    "EDQUOT: disk quota exceeded, write",
+    "Error: Build failed at app.ts line 429",
+    "The page shows how much usage is left before the weekly reset",
+    "TypeError: x is undefined",
+  ])("isn't a limit: %s", (text) => expect(isLimitText(text)).toBe(false));
+});
+
+describe("when a limit message says the seat is back", () => {
+  // Tuesday, 1 PM on this computer's own clock.
+  const now = new Date(2026, 11, 29, 13, 0, 0);
+  const local = (day: number, hour: number, minute = 0, month = 11, year = 2026) => new Date(year, month, day, hour, minute).toISOString();
+  const after = (ms: number) => new Date(now.getTime() + ms).toISOString();
+  const H = 3_600_000;
+
+  it.each<[string, string | null]>([
+    ["You've hit your session limit · resets 3:45pm", local(29, 15, 45)],
+    ["Session limit reached · resets 4pm", local(29, 16)],
+    ["You've hit your session limit · resets 9am", local(30, 9)],
+    ["limit reached, resets at 16:00", local(29, 16)],
+    ["You've hit your weekly limit · resets Mon 4pm", local(4, 16, 0, 0, 2027)],
+    ["You've hit your weekly limit · resets Tue 12:00am", local(5, 0, 0, 0, 2027)],
+    ["You've hit your weekly limit · resets Thursday at 9:30 a.m.", local(31, 9, 30)],
+    ["Claude usage limit reached. Your limit resets Dec 31 at 4pm", local(31, 16)],
+    ["Your limit resets Jan 3, 10am", local(3, 10, 0, 0, 2027)],
+    ["limit resets tomorrow at 9am", local(30, 9)],
+    ["You've hit your usage limit. Upgrade to Plus, or try again at 4:05 PM.", local(29, 16, 5)],
+    ["You've hit your usage limit. Try again at Jan 2nd, 2027 9:12 AM.", local(2, 9, 12, 0, 2027)],
+    ["rate limit: try again in 1h30m", after(1.5 * H)],
+    ["usage limit reached, try again in 2 days 3 hours", after(51 * H)],
+    ["You've hit your usage limit. Try again in 3 days 2 hours 5 minutes.", after(74 * H + 5 * 60_000)],
+    ["Your quota will reset after 21h17m41s.", after(((21 * 60 + 17) * 60 + 41) * 1000)],
+    ["429 Too Many Requests, retry after 30 seconds", after(30_000)],
+    ["Please try again in 1.242s.", after(1242)],
+    ["Please try again in 620ms.", after(620)],
+    ["Individual quota reached. Resets in 45m.", after(0.75 * H)],
+    ["limit resets 2026-12-31T21:00:00Z", "2026-12-31T21:00:00.000Z"],
+    // A time zone in brackets is the message's, whatever this computer's is.
+    ["You've hit your limit · resets 4pm (UTC)", new Date(Date.UTC(2026, 11, 29, 16) > now.getTime() ? Date.UTC(2026, 11, 29, 16) : Date.UTC(2026, 11, 30, 16)).toISOString()],
+    ["You've hit your limit · resets Jan 1 at 4pm (America/Los_Angeles)", "2027-01-02T00:00:00.000Z"],
+    // Nothing usable said.
+    ["usage limit reached, try again in a few minutes", null],
+    ["usage limit reached", null],
+    ["You've hit your weekly limit. See line 12:45 of the log", null],
+    [`Claude AI usage limit reached|${Math.floor(now.getTime() / 1000) - 7200}`, null],
+    ["limit resets 2026-12-01T21:00:00Z", null],
+  ])("%s", (text, want) => expect(limitResetFromText(text, now)).toBe(want));
+
+  it("reads a reset that has just gone by as a few minutes from now, not as tomorrow", () => {
+    const soon = after(10 * 60_000);
+    expect(limitResetFromText("You've hit your limit · resets 12:58pm", now)).toBe(soon);
+    expect(limitResetFromText(`Claude AI usage limit reached|${Math.floor(now.getTime() / 1000) - 60}`, now)).toBe(soon);
   });
 });
 

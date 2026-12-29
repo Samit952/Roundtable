@@ -3,7 +3,6 @@
 // moved task, and which alert levels are due.
 import { SEAT_IDS, SEAT_INFO, type SeatId, type SeatOut, type SeatUsage, type UsageWindow } from "../../shared/types.js";
 import type { SavedOut } from "../db/limits.js";
-import { toIso } from "./readings.js";
 
 const WINDOW_NAMES = { fiveHour: "5-hour", weekly: "weekly" } as const;
 
@@ -25,48 +24,50 @@ export function seatOut(usage: SeatUsage | null, saved: SavedOut | undefined, no
   return { until: last.w.resetsAt, reason: `${name[0]?.toUpperCase()}${name.slice(1)} usage at 100%`, manual: false };
 }
 
-/** Words that mean a seat ran out of usage (Claude Code, agy, Codex messages). */
-const LIMIT_WORDS =
-  /usage limit|rate[ _-]?limit|limit reached|hit your limit|reached your limit|out of (?:usage|credits|quota)|quota (?:exceeded|exhausted)|resource[ _]?exhausted|too many requests|(?:status|code|error|http)\W{0,3}429\b|\b429\b(?=.{0,40}(?:too many|rate|quota|limit))|insufficient[ _]quota/i;
+/** What can stand before "limit" when a CLI means the plan's own limit ("context limit" and "turn limit" are something else). */
+const PLAN_LIMIT = "(?:usage|rate|session|daily|weekly|monthly|hourly|(?:5|five)[- ]hours?|(?:7|seven)[- ]days?|spend(?:ing)?|individual|organi[sz]ation(?:'s)?|workspace|team|account(?:'s)?|plan(?:'s)?|request|claude(?:'s)?|opus|sonnet|haiku|fable|codex|gemini|antigravity|pro|max|plus|free|extra|current|model|ai)";
+
+/**
+ * How each CLI says that the plan or account has nothing left. Kept close to their real
+ * messages, because a match holds every task of that seat:
+ *   Claude Code  "You've hit your session limit", "Claude AI usage limit reached|<time>", "5-hour limit
+ *                reached - resets 3pm", "You're out of extra usage", "Credit balance is too low",
+ *                "Request rejected (429)", "This request would exceed your account's rate limit"
+ *   Codex CLI    "You've hit your usage limit", "exceeded retry limit, last status: 429 Too Many Requests",
+ *                "Rate limit reached for gpt-...", "Quota exceeded", "insufficient_quota"
+ *   agy          "RESOURCE_EXHAUSTED", "Individual quota reached", "You have exhausted your capacity on this
+ *                model. Your quota will reset after ..."
+ */
+const LIMIT_MESSAGES: RegExp[] = [
+  new RegExp(`\\b(?:hit|reached|exceeded|exceeds?|used up|exhausted) your (?:${PLAN_LIMIT} ){0,4}(?:limits?|quota|spend cap|credits|capacity on this model)\\b`, "i"),
+  new RegExp(`\\b${PLAN_LIMIT}[ _]limits?[ _](?:has been |have been |was |is )?(?:reached|exceeded|hit)\\b`, "i"),
+  new RegExp(`\\b${PLAN_LIMIT}[ _]limits?\\b[^.\\n]{0,40}\\b(?:try again|retry (?:in|at|after)|resets?)\\b`, "i"),
+  /\blimit reached\s*(?:\|\s*\d{10}|[^\w\n]{1,3}\s*resets?\b)/i,
+  /\brate_limit_error\b|\busage_not_included\b/i,
+  /\b(?:you(?:'|\u2019)re|you are|(?:workspace|organi[sz]ation|account|plan|seat) is|have run|ran) out of (?:extra |included )?(?:usage|credits?|quota)\b/i,
+  /(?<!\b(?:disk|storage|space) )\bquota (?:has been |was |is )?(?:exceeded|exhausted|reached)\b|\bquota will reset\b/i,
+  /\bresource[ _]?exhausted\b|\binsufficient[ _]quota\b/i,
+  /\bcredit balance is too low\b/i,
+  /\brequest rejected \(429\)|(?:\bapi error|\bstatus(?: code)?|\bcode|\berror|\bhttp(?:\/[\d.]+)?)\W{0,3}429\b|\b429\W{1,3}(?:too many requests|rate limit)/i,
+  /\berror\W{1,3}too many requests\b/i,
+];
+
+/** Said about something other than the plan's limit: taken out before looking. */
+const NOT_THE_LIMIT: RegExp[] = [
+  /\bnot (?:your|a|the) usage limit\b/gi,
+  // Google's servers are full, not your quota.
+  /\b(?:429\W+)?resource[ _]?exhausted\b[^\n]{0,80}\bno capacity available\b/gi,
+  // A 429 from somewhere else (npm's registry, GitHub), as tools print it: with the address next to it.
+  /\b429\b[^\n]{0,60}?https?:\/\/(?![\w.-]*(?:anthropic|claude|openai|chatgpt|googleapis|google|antigravity)\.(?:com|ai|google|dev))\S+/gi,
+];
 
 /** Does a run's error text read as "out of usage"? */
 export function isLimitText(text: string): boolean {
-  return LIMIT_WORDS.test(text);
+  const said = NOT_THE_LIMIT.reduce((t, re) => t.replace(re, " "), text.replace(/\u2019/g, "'"));
+  return LIMIT_MESSAGES.some((re) => re.test(said));
 }
 
-/**
- * When a limit message says the seat comes back, or null when it doesn't say.
- * Reads Claude Code's "limit reached|<unix seconds>", "try again in 3 hours",
- * "resets at 4pm", and plain ISO times.
- */
-export function limitResetFromText(text: string, now: Date): string | null {
-  const stamp = /\|\s*(\d{10}|\d{13})\b/.exec(text);
-  if (stamp?.[1]) return toIso(Number(stamp[1]));
-
-  const inN = /(?:try again|retry|resets?|available(?: again)?|back)\s+in\s+(?:about\s+)?(\d+(?:\.\d+)?)\s*(seconds?|secs?|s|minutes?|mins?|m|hours?|hrs?|h|days?|d)\b/i.exec(text);
-  if (inN?.[1] && inN[2]) {
-    const unit = inN[2].toLowerCase();
-    const ms = unit.startsWith("s") ? 1000 : unit.startsWith("m") ? 60_000 : unit.startsWith("h") ? 3_600_000 : 86_400_000;
-    return new Date(now.getTime() + Number(inN[1]) * ms).toISOString();
-  }
-
-  const iso = /\b(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?(?:Z|[+-]\d{2}:?\d{2})?)/.exec(text);
-  if (iso?.[1]) {
-    const t = toIso(iso[1]);
-    if (t && new Date(t).getTime() > now.getTime()) return t;
-  }
-
-  const at = /resets?\s+(?:at\s+)?(\d{1,2})(?::(\d{2}))?\s*(am|pm)\b/i.exec(text);
-  if (at?.[1] && at[3]) {
-    let hour = Number(at[1]) % 12;
-    if (at[3].toLowerCase() === "pm") hour += 12;
-    const d = new Date(now);
-    d.setHours(hour, Number(at[2] ?? 0), 0, 0);
-    if (d.getTime() <= now.getTime()) d.setDate(d.getDate() + 1);
-    return d.toISOString();
-  }
-  return null;
-}
+export { limitResetFromText } from "./limit-time.js";
 
 /** The seat a moved task goes to: turned on, not out, under "stop at", with the most room; ties in A5 order. */
 export function pickMoveSeat(
