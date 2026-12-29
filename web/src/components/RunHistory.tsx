@@ -107,7 +107,8 @@ function RunDetail({ run, number, open }: { run: RunInfo; number: number; open: 
 export function RunHistory({ taskId, hasRuns }: { taskId: number; hasRuns: boolean }) {
   const runs = useTaskRuns(taskId, hasRuns);
   if (!hasRuns) return <p className="drawer__empty">Nothing has run yet. Press Start and the live log shows here.</p>;
-  if (runs.error) {
+  // The runs that are here already stay on the screen when a refresh fails.
+  if (runs.error && !runs.data) {
     return (
       <p className="inline-error" role="alert">
         {runs.error instanceof Error ? runs.error.message : "Couldn't load the runs"}

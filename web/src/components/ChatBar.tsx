@@ -166,7 +166,7 @@ function ChatBarReady({ table, inputRef }: { table: TableInfo; inputRef: RefObje
 
       {threadOpen && (
         <div id="chair-thread" ref={threadBox} className="scroll-quiet anim-fade-up mb-2 max-h-56 space-y-2 overflow-y-auto rounded-lg border border-line bg-surface p-3" aria-live="polite">
-          {chat.error ? (
+          {chat.error && !chat.data ? (
             <p className="text-sm text-danger" role="alert">
               {errorText(chat.error)}
             </p>

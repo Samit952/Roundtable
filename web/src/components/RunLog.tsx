@@ -101,33 +101,35 @@ export function RunLog({ runId, running, label, className }: { runId: number; ru
     if (el && stick.current) el.scrollTop = el.scrollHeight;
   }, [count]);
 
-  if (log.error) {
-    return (
-      <p className="px-3 py-2 text-sm text-danger" role="alert">
-        {log.error instanceof Error ? log.error.message : "Couldn't load the log"}
-      </p>
-    );
-  }
+  const problem = log.error && (
+    <p className="px-3 py-2 text-sm text-danger" role="alert">
+      {log.error instanceof Error ? log.error.message : "Couldn't load the log"}
+    </p>
+  );
+  if (problem && !log.data) return problem;
   if (!log.data) return <p className="px-3 py-2 text-sm text-ink-3">Loading the log.</p>;
 
   return (
-    <ol
-      ref={box}
-      className={cx("scroll-quiet m-0 list-none overflow-y-auto px-3 py-2 font-mono text-xs", className ?? "max-h-96")}
-      aria-label={label}
-      aria-live="polite"
-      tabIndex={0}
-      onScroll={(ev) => {
-        const el = ev.currentTarget;
-        stick.current = el.scrollHeight - el.scrollTop - el.clientHeight < 24;
-      }}
-    >
-      {log.data.length === 0 && !running && <li className="py-2 font-sans text-sm text-ink-3">Nothing in this log yet.</li>}
-      {log.data.map((e) => (
-        <Line key={e.id} e={e} />
-      ))}
-      {running && <li className="anim-pulse py-0.5 text-ink-3">Working…</li>}
-    </ol>
+    <>
+      <ol
+        ref={box}
+        className={cx("scroll-quiet m-0 list-none overflow-y-auto px-3 py-2 font-mono text-xs", className ?? "max-h-96")}
+        aria-label={label}
+        aria-live="polite"
+        tabIndex={0}
+        onScroll={(ev) => {
+          const el = ev.currentTarget;
+          stick.current = el.scrollHeight - el.scrollTop - el.clientHeight < 24;
+        }}
+      >
+        {log.data.length === 0 && !running && <li className="py-2 font-sans text-sm text-ink-3">Nothing in this log yet.</li>}
+        {log.data.map((e) => (
+          <Line key={e.id} e={e} />
+        ))}
+        {running && <li className="anim-pulse py-0.5 text-ink-3">Working…</li>}
+      </ol>
+      {problem}
+    </>
   );
 }
 

@@ -86,7 +86,8 @@ export function TablePage({ id, task, tab, plan }: { id: number; task: TaskRoute
     return () => window.removeEventListener("keydown", onKey);
   }, [anyDialog, openNew]);
 
-  if (table.error) {
+  // With the board on the screen a failed refresh is only a notice: the board stays, and what you typed with it.
+  if (table.error && !table.data) {
     return (
       <Shell>
         <div className="mx-auto max-w-xl p-6">
@@ -126,7 +127,6 @@ export function TablePage({ id, task, tab, plan }: { id: number; task: TaskRoute
       </a>
       <TopBar table={table.data} tables={tables.data} tasks={tasks.data} live={live} onSettings={() => setSettingsOpen(true)} onHelp={() => setHelpOpen(true)} />
       <FolderGone table={table.data} />
-
       {wide ? (
         <div className="grid min-h-0 flex-1 grid-cols-[290px_minmax(0,1fr)_310px] xl:grid-cols-[320px_minmax(0,1fr)_340px]">
           <div className="min-h-0 border-r border-line" data-tour="tasks">
