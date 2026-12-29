@@ -324,6 +324,23 @@ export class ClaudeStreamParser {
 const TEAM_MAX_LINES = 10;
 const TEAM_MAX_CHARS = 1500;
 
+/** "For the team", alone or with more after a colon, dash or bracket: "For the team (notes)". Not "For the team page". */
+const TEAM_WORDS = /^[^\p{L}]*for the team(?: notes?)?\s*(?![\p{L}\p{N}\s])(.*)$/iu;
+
+/** The heading of a "For the team" block: its level, and the note's first words when they are on the same line. */
+function teamHeading(line: string, depth: number, title: string): { level: number; first: string } | null {
+  const after = (rest: string) => /^\s*(?::|[-\u2013\u2014](?=\s)|\.(?=\s))\s*(.*)$/.exec(rest)?.[1] ?? "";
+  if (depth > 0) {
+    const m = TEAM_WORDS.exec(title.replace(/[*_`]/g, "").trim());
+    return m ? { level: depth, first: after(m[1] ?? "") } : null;
+  }
+  // Without a #: the words in bold, or with a colon. Any heading ends such a block.
+  const bold = /^\s{0,3}(\*\*|__)(.+?)\1\s*:?\s*(.*)$/.exec(line);
+  if (bold && TEAM_WORDS.test(bold[2] ?? "")) return { level: 6, first: bold[3] ?? "" };
+  const plain = /^\s{0,3}for the team(?: notes?)?\s*:\s*(.*)$/i.exec(line);
+  return plain ? { level: 6, first: plain[1] ?? "" } : null;
+}
+
 /**
  * Finds the seat's "## For the team" block (A9) and returns its body, or null.
  * The block runs until the next heading of the same or a higher level. Headings
@@ -337,7 +354,7 @@ export function extractForTheTeam(text: string): string | null {
   let current: string[] | null = null;
 
   for (const line of lines) {
-    const fenceMatch = /^\s{0,3}(`{3,}|~{3,})/.exec(line);
+    const fenceMatch = /^\s{0,3}(`{3,}(?=[^`]*$)|~{3,})/.exec(line);
     if (fenceMatch?.[1]) {
       const mark = fenceMatch[1][0] ?? "`";
       if (fence === null) fence = mark;
@@ -346,14 +363,15 @@ export function extractForTheTeam(text: string): string | null {
       continue;
     }
     const heading = fence === null ? /^\s{0,3}(#{1,6})\s+(.*?)\s*#*\s*$/.exec(line) : null;
-    if (heading?.[1]) {
-      const depth = heading[1].length;
-      if (/^for the team:?$/i.test((heading[2] ?? "").replace(/[*_]/g, "").trim())) {
-        if (current) found = current;
-        current = [];
-        level = depth;
-        continue;
-      }
+    const depth = heading?.[1]?.length ?? 0;
+    const team = fence === null ? teamHeading(line, depth, heading?.[2] ?? "") : null;
+    if (team && (depth > 0 || !current)) {
+      if (current) found = current;
+      current = team.first ? [team.first] : [];
+      level = team.level;
+      continue;
+    }
+    if (depth > 0) {
       if (current && depth <= level) {
         found = current;
         current = null;

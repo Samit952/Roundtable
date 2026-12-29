@@ -213,6 +213,29 @@ describe("ClaudeStreamParser edge cases", () => {
 });
 
 describe("extractForTheTeam", () => {
+  it.each([
+    "**For the team**\nX moved.",
+    "**For the team** X moved.",
+    "**For the team:** X moved.",
+    "For the team:\nX moved.",
+    "For the team: X moved.",
+    "## For the team (notes)\nX moved.",
+    "## For the team.\nX moved.",
+    "## 5. For the team\nX moved.",
+    "### \u{1F4E3} For the team\nX moved.",
+    "## For the team: X moved.",
+    "```npm test``` passed.\n\n## For the team\nX moved.",
+  ])("finds the note under a heading that is close: %j", (text) => {
+    expect(extractForTheTeam(`Did it.\n\n${text}\n\n## Next steps\nnot in`)).toBe("X moved.");
+  });
+
+  it("doesn't take other words for the heading", () => {
+    expect(extractForTheTeam("## For the team page\nAdded a photo.")).toBeNull();
+    expect(extractForTheTeam("I made it good for the team: fast.\nFor the team it is easier.")).toBeNull();
+    expect(extractForTheTeam("**For the team page** I added a photo.")).toBeNull();
+    expect(extractForTheTeam("## For the team\n- A\n**For the team:** B")).toBe("- A\n**For the team:** B");
+  });
+
   it("takes the block at the end", () => {
     expect(extractForTheTeam("Did it.\n\n## For the team\n- Added a footer\n- Uses the new icon\n")).toBe("- Added a footer\n- Uses the new icon");
   });
