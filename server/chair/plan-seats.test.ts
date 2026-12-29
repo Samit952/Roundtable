@@ -8,7 +8,7 @@ import type { CheckStatus, Plan, SeatId, SeatUsage } from "../../shared/types.js
 import { openDb } from "../db/index.js";
 import { getPlan, latestMessages } from "../db/plans.js";
 import { createTable, getTable, updateTable } from "../db/tables.js";
-import { listTasks } from "../db/tasks.js";
+import { createTask, getTask, listTasks, updateTask } from "../db/tasks.js";
 import { EventBus } from "../events.js";
 import { SetupWatch } from "../seats/setup.js";
 import { LimitService } from "../usage/limits.js";
@@ -143,5 +143,42 @@ describe("an AI whose role rules a task out", () => {
     expect((await plan())?.seat).toBe("agy");
     answer = { seat: "agy", not_for: "everyone" };
     expect((await plan())?.seat).toBe("agy");
+  });
+});
+
+describe("filling in a one-line task", () => {
+  const oneLine = (own: Parameters<typeof updateTask>[2]) => {
+    const t = createTask(db, { tableId, title: "Rework the cart", details: "", seat: null, acceptance: [], dependsOn: [], chairFills: true });
+    updateTask(db, t.id, own);
+    return t.id;
+  };
+  const fill = async (id: number) => {
+    answer = { id, kind: "docs", difficulty: "easy", model: "haiku", effort: "low" };
+    const { plan } = chair.fill(tableId, [id]);
+    await chair.whenDone(plan.id);
+    const ready = getPlan(db, plan.id);
+    if (ready?.kind !== "fill" || !ready.draft) throw new Error(ready?.error ?? "no plan");
+    return { id: plan.id, task: ready.draft.tasks[0] };
+  };
+
+  it("keeps the model, effort, kind and difficulty you set, and shows them in the review", async () => {
+    const id = oneLine({ seat: "claude", model: "opus", effort: "high", difficulty: "hard" });
+    const plan = await fill(id);
+    expect(plan.task).toMatchObject({ seat: "claude", model: "opus", effort: "high", difficulty: "hard", kind: "docs", route: { model: "opus", effort: "high" } });
+    chair.approve(plan.id);
+    expect(getTask(db, id)).toMatchObject({ seat: "claude", model: "opus", effort: "high", difficulty: "hard", kind: "docs", chairFills: false });
+  });
+
+  it("leaves what you didn't set to Roundtable, never to the Chair", async () => {
+    const id = oneLine({});
+    const plan = await fill(id);
+    expect(plan.task?.model ?? null).toBeNull();
+    chair.approve(plan.id);
+    expect(getTask(db, id)).toMatchObject({ model: null, effort: null, difficulty: "easy", kind: "docs" });
+  });
+
+  it("picks an AI that has the model you set when you picked none", async () => {
+    answer = {};
+    expect((await fill(oneLine({ model: "gpt-6.3-astra" }))).task).toMatchObject({ seat: "codex", model: "gpt-6.3-astra" });
   });
 });
