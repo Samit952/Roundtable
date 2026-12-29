@@ -8,11 +8,12 @@ const WINDOW_NAMES = { fiveHour: "5-hour", weekly: "weekly" } as const;
 
 /**
  * Is a seat out of usage now? Yes when you or a run said so and that time hasn't
- * passed, or when a meter shows 100% in a window that hasn't reset.
+ * passed, or when a meter shows 100% in a window that hasn't reset. A full meter doesn't
+ * count while runs go on with paid extra usage.
  */
 export function seatOut(usage: SeatUsage | null, saved: SavedOut | undefined, now: Date): SeatOut | null {
   if (saved && new Date(saved.until).getTime() > now.getTime()) return { until: saved.until, reason: saved.reason, manual: true };
-  if (!usage) return null;
+  if (!usage || usage.extra) return null;
   const full = (["fiveHour", "weekly"] as const).flatMap((k) => {
     const w = usage[k];
     return w && !w.reset && w.pct >= 100 ? [{ k, w }] : [];

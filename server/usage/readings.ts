@@ -57,7 +57,9 @@ export function claudeUsage(info: unknown, readAt: string, now: Date = new Date(
   const fiveHour = one("five_hour");
   const weekly = one("seven_day");
   if (!fiveHour && !weekly) return null;
-  return { fiveHour, weekly, readAt, source: "Claude Code's last run" };
+  // "allowed" and past the limit: Anthropic lets runs go on and bills them as extra usage.
+  const extra = info.isUsingOverage === true && typeof info.status === "string" && info.status.startsWith("allowed");
+  return { fiveHour, weekly, readAt, source: "Claude Code's last run", ...(extra ? { extra } : {}) };
 }
 
 type Bucket = { window: "fiveHour" | "weekly"; used: number; resetsAt: string | null };

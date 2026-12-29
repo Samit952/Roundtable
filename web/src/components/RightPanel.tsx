@@ -243,6 +243,7 @@ function UsageMeters({ seat, reading, alertAt, stopAt }: { seat: SeatConfig["sea
     <>
       <Meter label="5-hour" pct={pct(reading?.fiveHour ?? null)} sub={windowSub(reading?.fiveHour ?? null)} alertAt={alertAt} stopAt={stopAt} emptyText={empty} />
       <Meter label="Weekly" pct={pct(reading?.weekly ?? null)} sub={windowSub(reading?.weekly ?? null)} alertAt={alertAt} stopAt={stopAt} emptyText={empty} />
+      {reading?.extra && <p className="text-xs text-ink-2">Your plan's limit is used up. Runs go on with your paid extra usage.</p>}
       {reading && <p className="text-xs text-ink-3">Read {ago(reading.readAt)}</p>}
     </>
   );

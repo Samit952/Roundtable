@@ -11,7 +11,7 @@ import type { EventBus } from "../events.js";
 import { runProgram, which } from "../system/which.js";
 import { seatOut, sinceBack } from "./limit-rules.js";
 import { codexSessionsDir, findCodexRollout, readCodexTokenLines } from "./codex-sessions.js";
-import { agyUsage, claudeStatusUsage, claudeUsage, codexUsage } from "./readings.js";
+import { agyUsage, claudeStatusUsage, claudeUsage, codexUsage, highestUse } from "./readings.js";
 
 /** Assign nothing new to a seat at or above this % (A10 default; Settings can change it). */
 export const STOP_AT = DEFAULT_STOP_AT;
@@ -109,7 +109,9 @@ export class UsageService {
     const fromStatus = this.claudeFromStatusLine(now);
     if (!fromStatus) return fromRun;
     if (!fromRun) return fromStatus;
-    return fromStatus.readAt > fromRun.readAt ? fromStatus : fromRun;
+    if (fromStatus.readAt <= fromRun.readAt) return fromRun;
+    // Only a run says that extra usage is on; it holds until the full window resets.
+    return fromRun.extra && (highestUse(fromRun) ?? 0) >= 100 ? { ...fromStatus, extra: true } : fromStatus;
   }
 
   /** What the status-line bridge saved last, if it is on. */

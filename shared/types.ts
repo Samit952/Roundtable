@@ -542,6 +542,8 @@ export type SeatUsage = {
   readAt: string;
   /** Where they came from, in plain words ("Claude Code's last run", "agy usage"). */
   source: string;
+  /** The plan's limit is used up, but paid extra usage is on (Claude Code): runs still work. */
+  extra?: boolean;
   /** The catalog models this account can use, when the CLI lists them (agy usage names its model groups). */
   models?: string[];
 };

@@ -216,7 +216,7 @@ How it's built (Step 9): the check runs in the background with its steps in the 
 
 | Seat | What the meter shows | Where the number comes from |
 |---|---|---|
-| Claude Code | 5-hour % and weekly %, with reset times | Claude Code's own `rate_limits` data (see Step 10 for how to read it). Backup: limit-reached messages in run output, which include the reset time. |
+| Claude Code | 5-hour % and weekly %, with reset times | Claude Code's own `rate_limits` data (see Step 10 for how to read it). Backup: limit-reached messages in run output, which include the reset time. A line that says `allowed` with `isUsingOverage` means paid extra usage is on: 100% then doesn't count as out. |
 | Antigravity CLI | 5-hour % and weekly %, the fullest model group of each | `agy usage --json` (no AI usage, about 2 s), read at start and at most every 5 minutes while the page asks (Part D Q2). |
 | Codex CLI | 5-hour and weekly bars from its last run, plus runs today | `codex exec --json` prints no limits, but Codex writes a `token_count` line with `rate_limits` (`primary`/`secondary`: `used_percent`, `window_minutes`, `resets_at` in unix seconds) into each session file, `%USERPROFILE%\.codex\sessions\YYYY\MM\DD\rollout-<time>-<thread id>.jsonl` (or `CODEX_HOME`). Roundtable reads only its own runs' files (by thread id), only their last 512 KB, and only those lines; never `auth.json`. An API-key login has no plan limits, so it shows runs today only. A limit error also shows in the run's log. |
 

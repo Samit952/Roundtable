@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { seatOut } from "./limit-rules.js";
 import { agyUsage, claudeUsage, highestUse, toIso } from "./readings.js";
 
 const now = new Date("2026-12-10T04:00:00Z");
@@ -22,6 +23,16 @@ describe("Claude Code's usage", () => {
     const later = new Date((1796887200 + 60) * 1000);
     expect(claudeUsage(info, "", later)?.fiveHour).toMatchObject({ pct: 34, reset: true });
     expect(highestUse(claudeUsage(info, "", later))).toBe(24);
+  });
+
+  it("says when runs go on with paid extra usage", () => {
+    const over = { ...info, status: "allowed", isUsingOverage: true, unifiedWindows: { five_hour: { utilization: 1.04, resetsAt: 1796887200, status: "rejected" } } };
+    const u = claudeUsage(over, "", now);
+    expect(u).toMatchObject({ fiveHour: { pct: 100 }, extra: true });
+    expect(seatOut(u, undefined, now)).toBeNull();
+    // A limit you or a run reported still counts, and so does a full window without extra usage.
+    expect(seatOut(u, { until: "2026-12-10T05:00:00.000Z", reason: "You said so", manual: true }, now)).not.toBeNull();
+    for (const no of [{ ...over, status: "rejected" }, { ...over, isUsingOverage: false }]) expect(seatOut(claudeUsage(no, "", now), undefined, now)).toMatchObject({ reason: "5-hour usage at 100%" });
   });
 
   it("gives nothing for a line without windows", () => {
