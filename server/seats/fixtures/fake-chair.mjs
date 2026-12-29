@@ -1,8 +1,9 @@
-// Stands in for `claude -p --output-format json` as the Chair, so planning can
+// Stands in for `claude -p --output-format stream-json --verbose` as the Chair, so planning can
 // be tested without spending usage. Usage: node fake-chair.mjs <answers.json> ...claude args
 // answers.json is a list; call n gets answers[n] (the last one repeats):
 //   { "result": "<text>" }                  a good run whose final text is <text>
 //   { "result": "...", "is_error": true }   claude reports an error
+//   { ..., "rate_limit": {...} }            prints this usage line before the result
 //   { "exit": 1, "stderr": "..." }          dies without an answer
 //   { "hang": true }                        waits to be killed
 // Each call's stdin and args are saved next to answers.json as call-<n>.json.
@@ -30,6 +31,9 @@ process.stdin.on("end", () => {
     process.exit(a.exit);
   }
   const isError = a.is_error === true;
+  const line = (o) => process.stdout.write(`${JSON.stringify(o)}\n`);
+  line({ type: "system", subtype: "init", session_id: "fake" });
+  if (a.rate_limit) line({ type: "rate_limit_event", rate_limit_info: a.rate_limit });
   process.stdout.write(
     JSON.stringify({
       type: "result",

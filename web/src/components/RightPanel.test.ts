@@ -4,7 +4,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 import { SEAT_INFO, type SeatOut, type TableInfo } from "../../../shared/types.ts";
 import type { SeatProblem } from "../../../shared/usable.ts";
-import { LimitRow, SeatCard } from "./RightPanel.tsx";
+import { LimitRow, SeatCard, todayText } from "./RightPanel.tsx";
 
 describe("the card of an AI that isn't signed in", () => {
   const card = (problem: SeatProblem | null, chairSeat = "codex") =>
@@ -18,6 +18,7 @@ describe("the card of an AI that isn't signed in", () => {
           tasks: [],
           problem,
           runsToday: 0,
+          chairToday: 0,
           reading: null,
           out: null,
           alertAt: 75,
@@ -37,6 +38,15 @@ describe("the card of an AI that isn't signed in", () => {
 
   it("says what the table can't do without it when it is the Chair", () => {
     expect(card({ why: "signed-out", text: "" }, "claude")).toContain("It can&#x27;t plan or check");
+  });
+});
+
+describe("todayText", () => {
+  it("counts the Chair's calls next to the runs", () => {
+    expect(todayText(undefined, 0)).toBe("Counting runs");
+    expect(todayText(1, 0)).toBe("1 run today");
+    expect(todayText(0, 1)).toBe("0 runs and 1 Chair call today");
+    expect(todayText(4, 12)).toBe("4 runs and 12 Chair calls today");
   });
 });
 

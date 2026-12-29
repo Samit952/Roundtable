@@ -101,6 +101,7 @@ function Seats({ table, tasks, onSelect }: { table: TableInfo; tasks: TaskInfo[]
               tasks={tasks}
               problem={seatProblem(s.seat, { seats: [{ seat: s.seat, enabled: true }] }, usage.data)}
               runsToday={usage.data?.runsToday[s.seat]}
+              chairToday={usage.data?.chairToday[s.seat] ?? 0}
               reading={usage.data ? usage.data.seats[s.seat] : undefined}
               out={usage.data?.out[s.seat] ?? null}
               alertAt={usage.data?.alertLevels[s.seat][0] ?? 75}
@@ -114,12 +115,20 @@ function Seats({ table, tasks, onSelect }: { table: TableInfo; tasks: TaskInfo[]
   );
 }
 
+/** "4 runs today", "4 runs and 12 Chair calls today". */
+export function todayText(runs: number | undefined, chair: number): string {
+  if (runs === undefined) return "Counting runs";
+  const calls = chair > 0 ? ` and ${chair} Chair ${chair === 1 ? "call" : "calls"}` : "";
+  return `${runs} ${runs === 1 ? "run" : "runs"}${calls} today`;
+}
+
 export function SeatCard({
   table,
   config: s,
   tasks,
   problem,
   runsToday,
+  chairToday,
   reading,
   out,
   alertAt,
@@ -132,6 +141,8 @@ export function SeatCard({
   /** What is in the way of using it besides the table's switch. Not installed or signed in: it gets no tasks. */
   problem: SeatProblem | null;
   runsToday: number | undefined;
+  /** Calls to it as the Chair today. */
+  chairToday: number;
   /** undefined while loading, null when the seat hasn't reported usage. */
   reading: SeatUsage | null | undefined;
   out: SeatOut | null;
@@ -196,7 +207,8 @@ export function SeatCard({
       {s.enabled && !missing && !signedOut && (
         <div className="mt-3 space-y-2.5 pl-[19px]">
           <UsageMeters seat={s.seat} reading={reading} alertAt={alertAt} stopAt={stopAt} />
-          <p className="tabular text-xs text-ink-3">{runsToday === undefined ? "Counting runs" : `${runsToday} ${runsToday === 1 ? "run" : "runs"} today`}</p>
+          <p className="tabular text-xs text-ink-3">{todayText(runsToday, chairToday)}</p>
+          {s.seat === "codex" && chairToday > 0 && <p className="text-xs text-ink-3">Codex doesn't say how much its Chair calls use, so it can run out sooner than it looks.</p>}
           <LimitRow seat={s.seat} out={out} />
           {busy && (
             <button type="button" className="block text-left text-xs text-ink-2 hover:text-ink hover:underline" onClick={() => onSelect(busy.id)}>

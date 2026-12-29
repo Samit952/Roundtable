@@ -28,7 +28,8 @@ export type ChairCallInput = {
   signal?: AbortSignal;
 };
 
-export type ChairAnswer = { ok: true; text: string } | { ok: false; error: string };
+/** `rateLimit`: the usage line that came with the answer (Claude Code). `notStarted`: the program isn't there, so nothing was asked. */
+export type ChairAnswer = { ok: true; text: string; rateLimit?: unknown } | { ok: false; error: string; rateLimit?: unknown; notStarted?: true };
 
 /** Asks the Chair once. Tests swap in a fake. */
 export type ChairCall = (call: ChairCallInput) => Promise<ChairAnswer>;
@@ -39,17 +40,31 @@ const MAX_STDERR = 20_000;
 type Json = Record<string, unknown>;
 const isObj = (v: unknown): v is Json => typeof v === "object" && v !== null && !Array.isArray(v);
 
-/** Reads `claude -p --output-format json` output: one result object. */
+/** The JSON values in some output: one per line, or one for all of it (an object, or a list of events). */
+function jsonValues(stdout: string): unknown[] {
+  const parse = (text: string): unknown[] => {
+    try {
+      const v = JSON.parse(text) as unknown;
+      return Array.isArray(v) ? v : [v];
+    } catch {
+      return [];
+    }
+  };
+  const whole = parse(stdout.trim());
+  return whole.length > 0 ? whole : stdout.split(/\r?\n/).flatMap((l) => (l.trim() ? parse(l) : []));
+}
+
+/** Reads `claude -p --output-format stream-json` output: its last result, and its last usage line. The other lines are never kept. */
 export function readClaudeJson(stdout: string): ChairAnswer {
-  let out: unknown;
-  try {
-    out = JSON.parse(stdout.trim());
-  } catch {
-    return { ok: false, error: "Claude Code's answer wasn't the JSON Roundtable expected." };
-  }
-  // Older versions with --verbose print a list of events; the result is the last.
-  if (Array.isArray(out)) out = [...(out as unknown[])].reverse().find((e) => isObj(e) && e.type === "result");
-  if (!isObj(out)) return { ok: false, error: "Claude Code's answer had no result in it." };
+  const events = jsonValues(stdout).filter(isObj);
+  if (events.length === 0) return { ok: false, error: "Claude Code's answer wasn't the JSON Roundtable expected." };
+  const limit = events.findLast((e) => e.type === "rate_limit_event")?.rate_limit_info;
+  const answer = readResult(events.findLast((e) => e.type === "result"));
+  return limit === undefined ? answer : { ...answer, rateLimit: limit };
+}
+
+function readResult(out: Json | undefined): ChairAnswer {
+  if (!out) return { ok: false, error: "Claude Code's answer had no result in it." };
   const text = typeof out.result === "string" ? out.result : "";
   const subtype = typeof out.subtype === "string" ? out.subtype : "unknown";
   if (out.is_error === true || subtype !== "success") {
@@ -109,7 +124,7 @@ function runChair(p: Program, cwd: string, timeoutMs: number, signal: AbortSigna
         const answer = p.read(stdout);
         if (answer.ok || !stderr.trim()) return finish(answer);
         const line = stderr.split(/\r?\n/).find((l) => l.trim()) ?? "";
-        return finish({ ok: false, error: `${answer.error}${line ? ` ${clip(redactSecrets(line.trim()), 300)}` : ""}` });
+        return finish({ ...answer, error: `${answer.error}${line ? ` ${clip(redactSecrets(line.trim()), 300)}` : ""}` });
       }
       const firstLine = stderr.split(/\r?\n/).find((l) => l.trim()) ?? "";
       finish({
@@ -131,7 +146,7 @@ function runChair(p: Program, cwd: string, timeoutMs: number, signal: AbortSigna
 export function claudeChairCall(findClaude: () => SeatCommand | null): ChairCall {
   return async ({ input, model, effort, cwd, timeoutMs, signal }) => {
     const cmd = findClaude();
-    if (!cmd) return { ok: false, error: "Claude Code isn't installed, or Roundtable can't find it. Check the setup list on the welcome page." };
+    if (!cmd) return { ok: false, notStarted: true, error: "Claude Code isn't installed, or Roundtable can't find it. Check the setup list on the welcome page." };
     return runChair(
       { name: "Claude Code", start: () => spawnClaude(cmd, chairArgs(CHAIR_PROMPT, model, effort ?? null), cwd, { stdin: true }), stdin: input, read: readClaudeJson },
       cwd,
@@ -161,7 +176,7 @@ export function readCodexJson(stdout: string): ChairAnswer {
 export function codexChairCall(findCodex: () => SeatCommand | null): ChairCall {
   return async ({ input, model, effort, cwd, timeoutMs, signal }) => {
     const cmd = findCodex();
-    if (!cmd) return { ok: false, error: "Codex CLI isn't installed, or Roundtable can't find it. Check the setup list on the welcome page." };
+    if (!cmd) return { ok: false, notStarted: true, error: "Codex CLI isn't installed, or Roundtable can't find it. Check the setup list on the welcome page." };
     const ask = (m: string | null, e: Effort | null) =>
       runChair(
         { name: "Codex CLI", start: () => spawnCodex(cmd, chairCodexArgs(m, e), cwd, { stdin: true }), stdin: `${CHAIR_PROMPT}\n\n${input}`, read: readCodexJson },

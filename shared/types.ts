@@ -557,6 +557,8 @@ export type SeatSetup = Pick<CheckItem, "status" | "fix" | "fixIsCommand">;
  */
 export type UsageResponse = {
   runsToday: Record<SeatId, number>;
+  /** Calls to the Chair today (planning, checking), by the AI that answered. */
+  chairToday: Record<SeatId, number>;
   seats: Record<SeatId, SeatUsage | null>;
   /** Seats out of usage right now (A10), and until when. null = it has usage. */
   out: Record<SeatId, SeatOut | null>;

@@ -104,8 +104,10 @@ export function chairArgs(prompt: string, model: string, effort: Effort | null =
     "--model",
     model,
     ...(effort && isEffort(effort) ? ["--effort", effort] : []),
+    // The stream, for the usage line it holds next to the answer. In -p mode it needs --verbose.
     "--output-format",
-    "json",
+    "stream-json",
+    "--verbose",
     "--tools",
     "",
     "--no-session-persistence",

@@ -6,7 +6,7 @@ import type { Database } from "better-sqlite3";
 import { SEAT_IDS, type SeatId, type SeatOut, type SeatSetup, type SeatUsage, type UsageResponse } from "../../shared/types.js";
 import type { SetupWatch } from "../seats/setup.js";
 import { DEFAULT_STOP_AT, getUsageSettings, savedOuts, seatsBack } from "../db/limits.js";
-import { runsToday } from "../db/usage.js";
+import { chairCallsToday, chairRateLimit, runsToday } from "../db/usage.js";
 import type { EventBus } from "../events.js";
 import { runProgram, which } from "../system/which.js";
 import { seatOut, sinceBack } from "./limit-rules.js";
@@ -124,8 +124,16 @@ export class UsageService {
     }
   }
 
-  /** Claude Code's newest rate-limit event, from any table. */
+  /** Claude Code's newest usage line: its last run's, from any table, or its last Chair call's. */
   private claudeFromRuns(now: Date): SeatUsage | null {
+    const run = this.claudeFromEvents(now);
+    const call = chairRateLimit(this.db, "claude");
+    if (!call || (run && run.readAt >= call.ts)) return run;
+    const usage = claudeUsage(call.info, call.ts, now);
+    return usage ? { ...usage, source: "Claude Code's last Chair call" } : run;
+  }
+
+  private claudeFromEvents(now: Date): SeatUsage | null {
     const row = this.db
       .prepare(
         `SELECT e.data, e.ts FROM run_events e JOIN runs r ON r.id = e.run_id
@@ -176,7 +184,7 @@ export class UsageService {
     const saved = savedOuts(this.db);
     const out = Object.fromEntries(SEAT_IDS.map((s) => [s, seatOut(seats[s], saved[s], now)])) as Record<SeatId, SeatOut | null>;
     const setup = this.setup?.read() ?? (Object.fromEntries(SEAT_IDS.map((s) => [s, { status: "unknown" }])) as Record<SeatId, SeatSetup>);
-    return { runsToday: runsToday(this.db, now), seats, out, setup, stopAt: settings.stopAt, alertLevels: settings.alertLevels };
+    return { runsToday: runsToday(this.db, now), chairToday: chairCallsToday(this.db, now), seats, out, setup, stopAt: settings.stopAt, alertLevels: settings.alertLevels };
   }
 
   /** Looks again whether a seat is installed and signed in (you may have just fixed that). */

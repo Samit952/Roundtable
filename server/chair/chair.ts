@@ -36,6 +36,7 @@ import { classifyTask } from "../routing/classify.js";
 import { routeContext } from "../routing/context.js";
 import { routePlan } from "../routing/router.js";
 import { redactSecrets } from "../secrets.js";
+import { countedCall } from "./counted.js";
 import { fillPrompt, planPrompt, type ChairContext, type Retry } from "./prompts.js";
 import { seatChairCall, type ChairCall } from "./runner.js";
 import { checkFill, checkPlan, readFillAnswer, readPlanAnswer, type Checked } from "./schemas.js";
@@ -79,7 +80,7 @@ export class Chair {
     private readonly bus: EventBus,
     private readonly opts: ChairOptions,
   ) {
-    this.call = opts.call ?? seatChairCall({ claude: findClaude, codex: findCodex });
+    this.call = countedCall(db, bus, opts.call ?? seatChairCall({ claude: findClaude, codex: findCodex }));
   }
 
   /** Resolves when the plan's background work has ended (tests). */

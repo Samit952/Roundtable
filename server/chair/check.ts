@@ -35,6 +35,7 @@ import { fileOwners } from "../runs/context.js";
 import { CONFLICT_FEEDBACK, MAX_CONFLICT_FIXES, conflictFeedback, conflictTries } from "../runs/conflicts.js";
 import { WAIT_FEEDBACK, notesForChair } from "../runs/notes.js";
 import { extractWaitingOnFiles, roundOf, type FileWait } from "../runs/task-files.js";
+import { countedCall } from "./counted.js";
 import { checkPrompt, type CheckRequest, type Retry } from "./prompts.js";
 import { seatChairCall, type ChairCall } from "./runner.js";
 import { CHAIR_SEAT_IDS } from "../../shared/models.js";
@@ -193,7 +194,7 @@ export class CheckLoop {
     private readonly opts: CheckLoopOptions,
   ) {
     this.saver = saverFor(db);
-    this.call = opts.call ?? seatChairCall({ claude: findClaude, codex: findCodex });
+    this.call = countedCall(db, bus, opts.call ?? seatChairCall({ claude: findClaude, codex: findCodex }));
     this.gh = opts.gh === undefined ? realGh() : opts.gh;
   }
 
