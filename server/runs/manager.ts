@@ -8,6 +8,7 @@ import {
   SEAT_INFO,
   STARTABLE_STATES,
   STATE_LABELS,
+  seatLabel,
   type AnySeatId,
   type ChangedFile,
   type RunEventData,
@@ -36,6 +37,7 @@ import {
   runningRuns,
   setCommitError,
   setRunPid,
+  setRunStopping,
   runBaseSha,
   setRunChanges,
   setRunModel,
@@ -72,6 +74,8 @@ import { watchEnd, type Ending } from "../system/ending.js";
 import { buildContext } from "./context.js";
 import { heldRound, noteKind, notesForRun, notesText } from "./notes.js";
 import { taskMarkdown } from "./task-files.js";
+import { endOldPrograms, runMark } from "./old-programs.js";
+import { RUN_MARK, type Proc } from "../system/processes.js";
 import { resumeDecision, type ResumeDecision, type ResumeReason } from "./resume.js";
 
 /**
@@ -136,16 +140,27 @@ export type RunManagerOptions = {
   publishDelayMs?: number;
   /** After a wake, how long a run may stay silent before it counts as stuck (ms, A13). */
   stallMs?: number;
+  /** Lists the programs running on this computer. Tests pass a list of their own. */
+  listProcesses?: () => Proc[] | null;
 };
 
 /** Why a run picks up where an earlier one was cut off (A13). */
 export type Interruption = "restart" | "wake";
 
 /** A run that was cut off when Roundtable last stopped (see recover()). */
-export type RecoveredRun = { taskId: number; tableId: number; runId: number; seat: AnySeatId };
+export type RecoveredRun = {
+  taskId: number;
+  tableId: number;
+  runId: number;
+  seat: AnySeatId;
+  /** Why it isn't picked up by itself: the old program may still work in its folder. */
+  blocked?: string;
+};
 
 /** Starts a task again after an interruption. The server passes the starter, so the usage limits still apply. */
 export type Resumer = (taskId: number, why: Interruption) => void;
+
+const STOPPED_TEXT = "Stopped. The worktree keeps what was done so far; starting again works in the same folder.";
 
 /** After a wake, a run silent this long is stuck: its program is restarted with resume. */
 const DEFAULT_STALL_MS = 3 * 60 * 1000;
@@ -404,6 +419,7 @@ export class RunManager {
     if (!entry) return false;
     if (!entry.stopped) {
       entry.stopped = true;
+      this.saver.save(() => setRunStopping(this.db, entry.runId));
       this.log(entry, { kind: "status", text: "Stopping." });
       entry.ending?.stop();
     }
@@ -411,19 +427,31 @@ export class RunManager {
   }
 
   /**
-   * On startup: runs still marked running lost their process when Roundtable
-   * stopped. Mark them interrupted and their tasks Failed, and return them, so
-   * resumeAfterRestart() can pick them back up once everything is wired.
+   * On startup: runs still marked running were cut off when Roundtable stopped. An AI
+   * that still works on one is ended. They are marked interrupted and their tasks Failed,
+   * and returned, so resumeAfterRestart() can pick them back up once everything is wired.
+   * One you had stopped is only marked stopped.
    */
   recover(): RecoveredRun[] {
     const stale = runningRuns(this.db);
-    const text = "Roundtable stopped while this was running. The worktree keeps the work so far.";
+    const old = endOldPrograms(stale, this.opts.listProcesses);
+    const recovered: RecoveredRun[] = [];
     for (const run of stale) {
-      endRun(this.db, run.id, { status: "interrupted", error: text });
-      addRunEvent(this.db, run.id, { kind: "error", text });
+      const left = old.get(run.id);
+      if (left === "ended") addRunEvent(this.db, run.id, { kind: "status", text: `${seatLabel(run.seat)} was still working from before Roundtable stopped. Roundtable ended it.` });
+      if (run.stopping) {
+        endRun(this.db, run.id, { status: "stopped" });
+        addRunEvent(this.db, run.id, { kind: "status", text: STOPPED_TEXT });
+      } else {
+        const text = "Roundtable stopped while this was running. The worktree keeps the work so far.";
+        endRun(this.db, run.id, { status: "interrupted", error: text });
+        addRunEvent(this.db, run.id, { kind: "error", text });
+        const blocked = left === "unknown" ? `the program from before may still be working in the task's folder (process ${run.pid ?? "unknown"}), and Roundtable couldn't end it. End it yourself, or restart the computer` : null;
+        recovered.push({ taskId: run.taskId, tableId: run.tableId, runId: run.id, seat: run.seat, ...(blocked ? { blocked } : {}) });
+      }
       moveTaskIf(this.db, run.taskId, "working", "failed");
     }
-    return stale.map((r) => ({ taskId: r.taskId, tableId: r.tableId, runId: r.id, seat: r.seat }));
+    return recovered;
   }
 
   /**
@@ -433,7 +461,7 @@ export class RunManager {
   resumeAfterRestart(recovered: RecoveredRun[]): number {
     let started = 0;
     for (const r of recovered) {
-      const decision = this.resumable(r.taskId, "restart");
+      const decision: ResumeDecision = r.blocked ? { resume: false, why: r.blocked } : this.resumable(r.taskId, "restart");
       if (!decision.resume) {
         this.note(r, `Not picking it back up: ${decision.why}. Start the task again to carry on.`);
         continue;
@@ -551,7 +579,7 @@ export class RunManager {
 
       const cmd = driver.find();
       if (!cmd) throw new Error(`${driver.name} isn't installed, or Roundtable can't find it. Check the setup list on the welcome page.`);
-      const settings = { ...this.tableSettings(tableId), env: await seatGitEnv(wt.path) };
+      const settings = { ...this.tableSettings(tableId), env: { ...(await seatGitEnv(wt.path)), [RUN_MARK]: runMark(runId, wt.path) } };
       await noteStash(wt.path, writeRoundtableFile);
       driver.prepare(wt.path, { checkCommand: settings.checkCommand });
       if (resumeId) {
@@ -623,16 +651,19 @@ export class RunManager {
       const hidden = await noteLeftOut(wt.path, ignoredBefore);
       if (hidden.length > 0) this.log(entry, { kind: "status", text: `Not in the commit, because .gitignore skips ${hidden.length === 1 ? "it" : "them"}: ${fileList(hidden)}. If the project needs ${hidden.length === 1 ? "it" : "them"}, send feedback to move ${hidden.length === 1 ? "it" : "them"} or to change .gitignore.` });
       const finished = exitCode === 0 && result?.ok === true;
+      const files = await this.recordChanges(entry, wt.path, wt.branch, wt.startPoint, refusedNow !== null);
+      await this.recordStats(entry, wt.path, wt.startPoint, result, Date.now() - startedAt);
+      if (entry.stopped) {
+        // Stop came while the work was being saved: it is kept, and nothing is checked or sent on.
+        if (refusedNow !== null) setCommitError(this.db, runId, refusedNow);
+        return this.endStopped(entry);
+      }
       // A run that broke off (out of usage, a crash) says nothing about the conflict: it fails like any other, below.
       if (finished && (mergeLeft.length > 0 || committedLeft.length > 0)) {
-        await this.recordChanges(entry, wt.path, wt.branch, wt.startPoint);
-        await this.recordStats(entry, wt.path, wt.startPoint, result, Date.now() - startedAt);
         const left = (!commit.committed && commit.reason === "failed" && commit.unsettled) || unsettledText({ markers: committedLeft, undecided: [] }) || "";
         this.conflictLeft(entry, task, driver.name, left, mergeLeft.length > 0, exitCode, result.text);
         return;
       }
-      const files = await this.recordChanges(entry, wt.path, wt.branch, wt.startPoint, refusedNow !== null);
-      await this.recordStats(entry, wt.path, wt.startPoint, result, Date.now() - startedAt);
 
       // The shared note (A9): the seat's own "For the team" block, or, when a run that
       // finished left none, a plain one built from what it changed, so the others still hear about it.
@@ -893,7 +924,10 @@ export class RunManager {
       entry.child = child;
       entry.lastOutputAt = Date.now();
       const { pid } = child;
-      if (pid !== undefined) this.saver.save(() => setRunPid(this.db, entry.runId, pid));
+      if (pid !== undefined) {
+        const at = new Date().toISOString();
+        this.saver.save(() => setRunPid(this.db, entry.runId, pid, at));
+      }
       const take = (events: RunEventData[]) => {
         entry.lastOutputAt = Date.now();
         for (const e of events) {
@@ -934,6 +968,7 @@ export class RunManager {
         take(parser.end());
         takeErr(errLines.end());
         this.saver.save(() => setRunPid(this.db, entry.runId, null));
+        entry.child = null;
         if (leftBehind && !entry.stopped && !entry.wakeStalled) this.log(entry, { kind: "status", text: `A program ${driver.name} started was still running. Roundtable ended it and goes on.` });
         if (!settled) {
           settled = true;
@@ -955,7 +990,7 @@ export class RunManager {
       endRun(this.db, entry.runId, { status: "stopped" });
       moveTaskIf(this.db, entry.taskId, "working", "failed");
     });
-    this.log(entry, { kind: "status", text: "Stopped. The worktree keeps what was done so far; starting again works in the same folder." });
+    this.log(entry, { kind: "status", text: STOPPED_TEXT });
   }
 
   /** The session id of the task's latest earlier run by this seat (to resume it). */

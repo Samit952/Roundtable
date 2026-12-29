@@ -44,6 +44,10 @@ export function makeStarter(runs: RunManager, checks?: CheckHooks, limits?: Limi
     },
     nextRound: (taskId, opts) => go(taskId, undefined, opts),
     ready: async (taskId, pickedSeat) => limits?.ready?.(taskId, pickedSeat),
-    stop: (taskId) => runs.stop(taskId) || (checks?.stop(taskId) ?? false),
+    stop: (taskId) => {
+      // Both: a run that just ended hands its task to the check.
+      const run = runs.stop(taskId);
+      return (checks?.stop(taskId) ?? false) || run;
+    },
   };
 }

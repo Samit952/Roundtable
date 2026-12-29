@@ -49,7 +49,8 @@ export function killTree(pid: number): void {
     spawnSync("taskkill", ["/pid", String(pid), "/T", "/F"], { stdio: "ignore", windowsHide: true });
     return;
   }
-  if (groups.has(pid)) kill(-pid);
+  // One that an earlier Roundtable started leads a group too. A number that leads none is no group's.
+  kill(-pid);
   kill(pid);
 }
 
@@ -67,16 +68,20 @@ export function leftoversScript(pid: number, from: number, to: number): string {
   ].join("\n");
 }
 
+/** The PowerShell that comes with Windows, by its full path. */
+export function powershell(): string {
+  const root = process.env.SystemRoot ?? process.env.windir;
+  return root ? path.win32.join(root, "System32", "WindowsPowerShell", "v1.0", "powershell.exe") : "powershell.exe";
+}
+
 function endLeftovers(pid: number, from: number, to: number): void {
   if (!isWin) {
     // The group's number stays taken as long as one of its processes lives.
     if (groups.has(pid)) kill(-pid);
     return;
   }
-  const root = process.env.SystemRoot ?? process.env.windir;
-  const powershell = root ? path.win32.join(root, "System32", "WindowsPowerShell", "v1.0", "powershell.exe") : "powershell.exe";
   const script = Buffer.from(leftoversScript(pid, from, to), "utf16le").toString("base64");
-  const helper = spawn(powershell, ["-NoLogo", "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-EncodedCommand", script], { stdio: "ignore", windowsHide: true });
+  const helper = spawn(powershell(), ["-NoLogo", "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-EncodedCommand", script], { stdio: "ignore", windowsHide: true });
   helper.on("error", () => undefined);
   helper.unref();
 }

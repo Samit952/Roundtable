@@ -112,8 +112,14 @@ export function listRuns(db: Database, taskId: number): RunInfo[] {
   return (db.prepare(`${SELECT_RUN} WHERE r.task_id = ? ORDER BY r.id DESC`).all(taskId) as RunRow[]).map(toRun);
 }
 
-export function setRunPid(db: Database, id: number, pid: number | null): void {
-  db.prepare("UPDATE runs SET pid = ? WHERE id = ?").run(pid, id);
+/** The program doing the run now, and when it was started; null once it has ended. */
+export function setRunPid(db: Database, id: number, pid: number | null, at = new Date().toISOString()): void {
+  db.prepare("UPDATE runs SET pid = ?, pid_at = ? WHERE id = ?").run(pid, pid === null ? null : at, id);
+}
+
+/** You pressed Stop. Saved at once: Roundtable may be closed before the run has ended. */
+export function setRunStopping(db: Database, id: number): void {
+  db.prepare("UPDATE runs SET stopping = 1 WHERE id = ?").run(id);
 }
 
 export function setRunSession(db: Database, id: number, sessionId: string): void {
@@ -192,12 +198,15 @@ export function uncommittedRun(db: Database, taskId: number): RunInfo | null {
   return row ? toRun(row) : null;
 }
 
-/** Runs still marked running (after a crash or restart, their processes are gone). */
-export function runningRuns(db: Database): (RunInfo & { tableId: number })[] {
+/** A run still marked running when Roundtable starts: it was cut off. */
+export type CutOffRun = RunInfo & { tableId: number; pid: number | null; pidAt: string | null; stopping: boolean };
+
+/** Runs still marked running. After a crash or restart nobody follows them, but a program may still be there. */
+export function runningRuns(db: Database): CutOffRun[] {
   const rows = db
     .prepare(`SELECT r.*, NULL AS note, t.table_id FROM runs r JOIN tasks t ON t.id = r.task_id WHERE r.status = 'running' AND r.seat IN ${AUTOMATIC_SEATS_SQL}`)
-    .all() as (RunRow & { table_id: number })[];
-  return rows.map((r) => ({ ...toRun(r), tableId: r.table_id }));
+    .all() as (RunRow & { table_id: number; pid_at: string | null; stopping: number })[];
+  return rows.map((r) => ({ ...toRun(r), tableId: r.table_id, pid: r.pid, pidAt: r.pid_at, stopping: r.stopping === 1 }));
 }
 
 // ---- Events ----
