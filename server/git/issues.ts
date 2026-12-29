@@ -254,7 +254,7 @@ export class IssueSync {
       // Opened when the project was at another address: this number is another issue here.
       if (!row.url.toLowerCase().startsWith(`https://github.com/${table.githubRepo}/`.toLowerCase())) continue;
       const task = listTasks(this.db, table.id).find((t) => t.id === row.task_id);
-      const text = task?.prUrl ? `Done in ${task.prUrl}` : "Done in Roundtable.";
+      const text = !task?.prUrl ? "Done in Roundtable." : task.prState === "merged" ? `Done in ${task.prUrl}` : `Marked done in Roundtable. Its pull request: ${task.prUrl}`;
       try {
         await this.ghBody(table, "POST", `repos/${table.githubRepo}/issues/${row.number}/comments`, { body: text });
         await this.ghBody(table, "PATCH", `repos/${table.githubRepo}/issues/${row.number}`, { state: "closed", state_reason: "completed" });

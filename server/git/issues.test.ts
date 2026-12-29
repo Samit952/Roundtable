@@ -145,7 +145,7 @@ describe("the sync", () => {
   it("closes the issue with the PR link when the task is done", async () => {
     const t = task();
     await sync.sync(tableId);
-    db.prepare("UPDATE tasks SET state = 'done', pr_url = 'https://github.com/o/r/pull/7' WHERE id = ?").run(t.id);
+    db.prepare("UPDATE tasks SET state = 'done', pr_url = 'https://github.com/o/r/pull/7', pr_state = 'merged' WHERE id = ?").run(t.id);
     calls = [];
     await sync.sync(tableId, { importIssues: false });
     expect(calls.map((c) => [c.args[2], c.args[3], c.body])).toEqual([
@@ -155,6 +155,15 @@ describe("the sync", () => {
     calls = [];
     await sync.sync(tableId, { importIssues: false });
     expect(calls).toHaveLength(0);
+  });
+
+  it("says 'Done in' a pull request only when that was merged", async () => {
+    const t = task();
+    await sync.sync(tableId);
+    db.prepare("UPDATE tasks SET state = 'done', pr_url = 'https://github.com/o/r/pull/7', pr_state = 'closed' WHERE id = ?").run(t.id);
+    calls = [];
+    await sync.sync(tableId, { importIssues: false });
+    expect(calls[0]?.body).toEqual({ body: "Marked done in Roundtable. Its pull request: https://github.com/o/r/pull/7" });
   });
 
   it("imports labeled issues from people with a say in the repo, queued when they name a seat", async () => {

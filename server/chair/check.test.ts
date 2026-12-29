@@ -445,7 +445,7 @@ describe("the check loop", () => {
 
     // The owner merges: the waiter gets the base merged in and is queued, with what it set aside in TASK.md's feedback.
     git(origin, "update-ref", "refs/heads/main", `refs/heads/${getTask(db, owner.id)?.branch}`);
-    db.prepare("UPDATE tasks SET state = 'done' WHERE id = ?").run(owner.id);
+    db.prepare("UPDATE tasks SET state = 'done', pr_state = 'merged' WHERE id = ?").run(owner.id);
     await checks.tick();
     const released = getTask(db, waiter.id);
     expect(released).toMatchObject({ state: "todo", queued: true });

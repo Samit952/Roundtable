@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { CheckInfo, PrState, TableInfo, TaskInfo } from "../../../shared/types.ts";
 import { buildTaskFlow } from "../components/flow/buildFlow.ts";
-import { finishedText, mergeCommand, reviewText } from "./finished.ts";
+import { doneText, finishedText, mergeCommand, reviewText } from "./finished.ts";
 
 const table = { baseBranch: "main", githubRepo: null } as TableInfo;
 const task = (t: Partial<TaskInfo>) => ({ id: 2, title: "T", seat: "claude", state: "review", round: 1, dependsOn: [], planId: null, prUrl: null, branch: "rt/2-footer", result: "local", ...t }) as TaskInfo;
@@ -66,6 +66,13 @@ describe("the state of a task's pull request", () => {
     expect(at("conflicts")).toMatchObject({ ready: false, title: "PR #5 conflicts with main." });
     expect(at("checks_failed")).toMatchObject({ ready: false, title: "GitHub's checks failed on PR #5." });
     expect(at("blocked").ready).toBe(false);
+  });
+
+  it("is called merged on a Done task only when GitHub said so", () => {
+    expect(doneText(pr("merged"), "main").title).toBe("Merged. PR #5 is in main.");
+    expect(doneText(pr("open"), "main")).toEqual({ title: "You marked it done. PR #5 isn't merged.", text: "Its changes aren't in main until you merge it on GitHub." });
+    expect(doneText(pr("closed"), "main").title).toBe("Done. PR #5 was closed without merging.");
+    expect(doneText(pr(null), "main").title).toBe("Done");
   });
 
   it("shows on the map", () => {

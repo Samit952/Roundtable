@@ -647,6 +647,30 @@ describe("what the page is told about a pull request on GitHub", () => {
   });
 });
 
+describe("a task you moved to Done yourself", () => {
+  const WAITS = 'if (id === 2 && round === 1) say("Rest done.\\n\\n## Waiting on files\\n- file-1.txt: a line for me"); else { fs.writeFileSync(`file-${id}.txt`, "x\\n"); fs.writeFileSync(path.join(process.cwd(), "..", `told-${id}.md`), task); say(end); }';
+
+  it("isn't called merged, and a task that waited for it is told that the work may be missing", async () => {
+    const w = await world({ seat: WAITS });
+    const owner = w.add("Owns the file");
+    await w.work(owner);
+    const waiter = w.add("Needs the file");
+    expect(await w.work(waiter)).toMatchObject({ state: "todo", dependsOn: [owner] });
+
+    await w.api("PATCH", `/tasks/${owner}`, { state: "done" });
+    await w.look([owner]);
+    expect(w.log(waiter)).toMatch(/What it waited for is done, but main has no new change in file-1\.txt/);
+    expect(listChecks(w.db, waiter)[0]?.feedback).toMatch(/Task 1 is done, but main has no new change in these files[\s\S]*- file-1\.txt: a line for me/);
+    expect(w.get(owner)).toMatchObject({ state: "done", prState: "open" });
+
+    // Merged on GitHub after all: the card follows.
+    w.gh.merge(5);
+    w.checks["lookedAt"].clear();
+    await w.look([owner]);
+    expect(w.get(owner)).toMatchObject({ state: "done", prState: "merged" });
+  });
+});
+
 describe("a pull request merged on GitHub while its task is somewhere else than Review", () => {
   const failsRound2 = (_: string, n: number) => (n === 2 ? { pass: false, problems: ["Not blue"], feedback_for_seat: "Make it blue." } : { pass: true, problems: [], feedback_for_seat: "" });
 
