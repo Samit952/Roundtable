@@ -22,10 +22,10 @@ describe("the Changes tab", () => {
 });
 
 describe("the pull request in the Changes tab", () => {
-  const changes = (t: Partial<TaskInfo>) =>
+  const changes = (t: Partial<TaskInfo>, table: Partial<TableInfo> = { issuesSync: true }) =>
     renderToStaticMarkup(
       <QueryClientProvider client={new QueryClient()}>
-        <Changes table={{} as TableInfo} task={{ id: 4, runId: null, prUrl: "https://github.com/me/x/pull/5", issueUrl: "https://github.com/me/x/issues/3", prState: null, ...t } as TaskInfo} />
+        <Changes table={table as TableInfo} task={{ id: 4, runId: null, prUrl: "https://github.com/me/x/pull/5", issueUrl: "https://github.com/me/x/issues/3", prState: null, ...t } as TaskInfo} />
       </QueryClientProvider>,
     ).replace(/<!-- -->|<[^>]+>/g, "");
 
@@ -35,6 +35,11 @@ describe("the pull request in the Changes tab", () => {
     const old = changes({ state: "done" });
     expect(old).toContain("Pull request #5 is on GitHub.");
     expect(old).toContain("Issue #3 is on GitHub.");
+  });
+
+  it("promises to close the issue only while the sync does that", () => {
+    expect(changes({ state: "review" })).toContain("Issue #3 on GitHub closes when this task is done.");
+    expect(changes({ state: "review" }, { issuesSync: false })).toContain("Issue #3 is on GitHub. Issues sync is off, so it stays open until you close it there.");
   });
 });
 

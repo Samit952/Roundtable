@@ -691,7 +691,7 @@ export function Changes({ table, task: t }: { table: TableInfo; task: TaskInfo }
             {issueNumber(t.issueUrl) !== null
               ? `Issue #${issueNumber(t.issueUrl)}`
               : "The issue"}{" "}
-            {t.state === "done" ? "is on GitHub." : "on GitHub closes when this task is done."}
+            {t.state === "done" ? "is on GitHub." : table.issuesSync ? "on GitHub closes when this task is done." : "is on GitHub. Issues sync is off, so it stays open until you close it there."}
           </span>
           <LinkButton
             size="sm"
