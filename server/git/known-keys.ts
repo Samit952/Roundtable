@@ -35,11 +35,17 @@ const KINDS: KeyKind[] = [
   { what: "a Stripe key", re: /\b[rs]k_live_[A-Za-z0-9]{16,}/g },
   { what: "a SendGrid key", re: /\bSG\.[A-Za-z0-9_-]{16,}\.[A-Za-z0-9_-]{32,}/g },
   { what: "a Hugging Face token", re: /\bhf_[A-Za-z0-9]{30,}/g },
+  {
+    what: "a secret key",
+    // Vendors with a prefix of their own: PyPI, RubyGems, Docker, Shopify, Square, Groq, xAI, Perplexity,
+    // Supabase, DigitalOcean, Linear, Notion, Databricks, Figma, Atlassian, New Relic, Sentry, Postman, age.
+    re: /\b(?:pypi-[\w-]{40,}|rubygems_[0-9a-f]{40,}|dckr_[a-z]{3,4}_[\w-]{20,}|shp(?:at|ca|pa|ss|ua)_[0-9a-fA-F]{32,}|sq0[a-z]{3}-[\w-]{20,}|gsk_[A-Za-z0-9]{40,}|xai-[A-Za-z0-9]{40,}|pplx-[A-Za-z0-9]{40,}|sb_secret_[\w-]{20,}|sbp_[0-9a-f]{40}|do[opr]_v1_[0-9a-f]{40,}|lin_(?:api|oauth)_[A-Za-z0-9]{30,}|ntn_[A-Za-z0-9]{40,}|dapi[0-9a-f]{32}|figd_[\w-]{30,}|ATATT3[\w=-]{50,}|NRAK-[A-Z0-9]{20,}|sntry[su]_[\w=+/-]{30,}|PMAK-[0-9a-f-]{40,}|AGE-SECRET-KEY-1[0-9A-Z]{40,})/g,
+  },
   { what: "a sign-in token", re: /\beyJ[A-Za-z0-9_-]{10,}\.eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{16,}/g, ok: (s) => liveToken(s) },
 ];
 
 /** One quick look, so long files cost little. */
-const MAYBE = /sk-|gh[pousr]_|github_pat_|glpat-|npm_|AKIA|ASIA|AIza|GOCSPX-|xox[abeoprs]-|hooks\.slack|k_live_|SG\.|hf_|eyJ|PRIVATE KEY-----/;
+const MAYBE = /sk-|gh[pousr]_|github_pat_|glpat-|npm_|AKIA|ASIA|AIza|GOCSPX-|xox[abeoprs]-|hooks\.slack|k_live_|SG\.|hf_|eyJ|PRIVATE KEY-----|pypi-|rubygems_|dckr_|shp(?:at|ca|pa|ss|ua)_|sq0|gsk_|xai-|pplx-|sb_secret_|sbp_|do[opr]_v1_|lin_|ntn_|dapi|figd_|ATATT3|NRAK-|sntry|PMAK-|AGE-SECRET/;
 
 export type KnownKey = { what: string; match: string };
 

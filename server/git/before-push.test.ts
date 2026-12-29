@@ -20,7 +20,7 @@ describe("known keys", () => {
   it("knows a key by its shape", () => {
     const b64 = (v: object) => Buffer.from(JSON.stringify(v)).toString("base64url");
     const jwt = (claims: object) => [b64({ alg: "HS256", typ: "JWT" }), b64(claims), "c2lnbmF0dXJlc2lnbmF0dXJl"].join(".");
-    const keys = [KEY, `ghp_${"a1B2".repeat(9)}`, `AKIA${"Q7DR2MZK9LPX4VTB"}`, `sk_live_${"a1B2c3".repeat(4)}`, `glpat-${"a1B2c".repeat(4)}`, `sk-proj-${"a1B2c3".repeat(8)}`, jwt({ role: "service_role" })];
+    const keys = [KEY, `ghp_${"a1B2".repeat(9)}`, `AKIA${"Q7DR2MZK9LPX4VTB"}`, `sk_live_${"a1B2c3".repeat(4)}`, `glpat-${"a1B2c".repeat(4)}`, `sk-proj-${"a1B2c3".repeat(8)}`, jwt({ role: "service_role" }), `sb_secret_${"a1B2c3".repeat(5)}`, `dop_v1_${"0a1b2c3d".repeat(8)}`];
     for (const k of keys) expect(knownKeys(`const x = "${k}";`), k.slice(0, 8)).toHaveLength(1);
     expect(knownKeys(`token: "${jwt({ role: "anon" })}"`)).toEqual([]);
     expect(knownKeys(`token: "${jwt({ sub: "1", exp: 1_000_000_000 })}"`)).toEqual([]);
