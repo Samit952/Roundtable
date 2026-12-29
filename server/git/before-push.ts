@@ -168,7 +168,8 @@ const conflictMarkers: Look = async ({ worktree, tip, base }) => {
     else if (line === 0 && text.startsWith("+++ ")) file = headerPath(text.slice(4));
     else if (text.startsWith("+")) {
       line++;
-      if (/^\+(<{7}|>{7})([ \r]|$)/.test(text) && !at.has(file)) at.set(file, line);
+      // Eight signs in a file that both sides renamed.
+      if (/^\+(<{7,8}|>{7,8})([ \r]|$)/.test(text) && !at.has(file)) at.set(file, line);
     }
   };
   const args = [...PLAIN_PATCH, "diff", "-U0", "--no-color", "--no-ext-diff", "--no-textconv", "--no-renames", "--submodule=short", `${base}...${tip}`, "--"];

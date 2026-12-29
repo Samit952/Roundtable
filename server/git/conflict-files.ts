@@ -47,8 +47,10 @@ function fileText(worktree: string, file: string): string {
   }
 }
 
-const lines = (text: string) => text.split("\n").map((l) => l.trimEnd());
-const MARKER = /^(<{7}|>{7})( |$)|^\|{7} /;
+/** A UTF-16 file reads the same without its zero bytes. */
+const lines = (text: string) => text.replace(/\0/g, "").split("\n").map((l) => l.trimEnd());
+/** Seven signs, or more: in a file that both sides renamed, or when .gitattributes asks for longer ones (conflict-marker-size). */
+const MARKER = /^(<{7,}|>{7,})( |$)|^\|{7,} /;
 const count = (all: string[], line: string) => all.filter((l) => l === line).length;
 
 /**
@@ -57,8 +59,8 @@ const count = (all: string[], line: string) => all.filter((l) => l === line).len
  * counts as one when a side has it under the same line, or has as many of them.
  */
 export function holdsMarkers(text: string, sides: string[], titles: string[] = []): boolean {
-  if (!/^([<>|=])\1{6}/m.test(text)) return false;
   const own = lines(text);
+  if (!own.some((l) => /^([<>|=])\1{6}/.test(l))) return false;
   const known = sides.map(lines);
   if (own.some((l) => MARKER.test(l) && count(own, l) > Math.max(0, ...known.map((s) => count(s, l))))) return true;
   const under = (all: string[]) => all.flatMap((l, i) => (l === "=======" ? [all[i - 1] ?? ""] : []));
@@ -152,6 +154,7 @@ export async function noteConflicts(worktree: string, from: string): Promise<Con
     if (!both || (!holdsMarkers(fileText(worktree, file), []) && !(await resolved(worktree, file, stages)))) {
       const copied = both && (await git(["checkout-index", "--stage=3", `--prefix=${THEIRS}/`, "--", file], { cwd: worktree })).code === 0;
       how = describe(stages, from, copied ? `${THEIRS}/${file}` : null);
+      if (holdsMarkers(fileText(worktree, file), [])) how += " Both sides' lines are in it, with conflict markers around them: keep what both are for and take the marker lines out.";
       await fetchTheirs(path.join(worktree, file), stages);
     }
     files.push({ path: file, how, was: await fingerprint(worktree, file) });

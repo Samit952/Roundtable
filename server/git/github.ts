@@ -89,7 +89,13 @@ export async function mergeBaseIntoBranch(worktree: string, baseBranch: string, 
   const fetched = online ? await fetchBranch(worktree, baseBranch) : null;
   if (fetched && fetched.code !== 0) return { outcome: "failed", files: [], message: `couldn't fetch ${baseBranch}: ${gitSaid(fetched)}`, offline: true };
   const joined = online && mergedHead && !(await containsCommit(worktree, "HEAD", from)) ? await baseAfterMergedPr(worktree, baseBranch, mergedHead) : null;
-  const merge = await takeSubmodulesAlong(worktree, () => git([...MERGE_SETTINGS, ...(joined ? ["merge", "-m", `Merge origin/${baseBranch}`, "--no-ff", joined] : ["merge", "--no-edit", "--no-ff", ...(online ? [] : ["-m", `Merge ${baseBranch}`]), from])], { cwd: worktree, timeoutMs: 2 * 60_000 }));
+  const mergeIt = (...settings: string[]) => takeSubmodulesAlong(worktree, () => git([...MERGE_SETTINGS, ...settings, ...(joined ? ["merge", "-m", `Merge origin/${baseBranch}`, "--no-ff", joined] : ["merge", "--no-edit", "--no-ff", ...(online ? [] : ["-m", `Merge ${baseBranch}`]), from])], { cwd: worktree, timeoutMs: 2 * 60_000 }));
+  let merge = await mergeIt();
+  if (merge.code !== 0 && /CONFLICT/.test(merge.stdout) && (await unmergedFiles(worktree)).length === 0) {
+    // One side split a folder in two and git can't tell which half a new file belongs in: it stays where it was made.
+    await abortMerge(worktree);
+    merge = await mergeIt("-c", "merge.directoryRenames=false");
+  }
   if (merge.code === 0) return { outcome: "merged", files: [], message: `Merged origin/${baseBranch}.` };
   if ((await unmergedFiles(worktree)).length === 0) {
     await abortMerge(worktree);

@@ -208,6 +208,35 @@ describe("a conflict without marker lines", () => {
   });
 });
 
+describe("marker lines that look different", () => {
+  it.each([
+    ["in a file that both sides renamed", { "a.txt": "1\n2\n3\n4\n5\n6\n" }, `sh("mv", "a.txt", "mine.txt"); put("mine.txt", "mine\\n2\\n3\\n4\\n5\\n6\\n");`, "a.txt", "theirs.txt", "mine.txt"],
+    ["in a project that has longer ones", { ".gitattributes": "*.txt conflict-marker-size=12\n", "a.txt": "1\n" }, `put("a.txt", "mine\\n");`, "a.txt", "a.txt", "a.txt"],
+    ["in a UTF-16 file", { ".gitattributes": "*.txt text working-tree-encoding=UTF-16LE\n" }, `fs.writeFileSync("a.txt", Buffer.from("mine\\n", "utf16le"));`, null, "a.txt", "a.txt"],
+  ])("stop the merge while one is left: %s", async (name, files, js, from, to, file) => {
+    const utf16 = name.includes("UTF-16");
+    const t = await conflicting(files as unknown as Record<string, string>, js, (put, g) => {
+      if (from && from !== to) g("mv", from, to);
+      if (utf16) writeFileSync(path.join(w.repo, to), Buffer.from("theirs\n", "utf16le"));
+      else put(to, from === to ? "theirs\n" : "theirs\n2\n3\n4\n5\n6\n");
+    });
+    await look(t, `put(".roundtable/DECIDED.md", "- a.txt, mine.txt, theirs.txt: looked at.\\n"); fs.writeFileSync(${JSON.stringify(path.join(w.root, "task.md"))}, task);`);
+    expect(w.log(t.id)).toContain(`conflict markers are still in ${file}`);
+    expect(readFileSync(path.join(w.root, "task.md"), "utf8")).toMatch(new RegExp(`- ${file}(?:\\n|: .*take the marker lines out)`));
+    expect(hasMain(t)).toBe(false);
+  });
+});
+
+describe("a new file in a folder that the task split in two", () => {
+  it("stays where main made it, and stops nothing", async () => {
+    const text = (n: number) => `${n}\n`.repeat(20);
+    const t = await conflicting({ "d/1": text(1), "d/2": text(2) }, `sh("mv", "d/1", "one"); fs.mkdirSync("e"); fs.mkdirSync("f"); sh("mv", "one", "e/1"); sh("mv", "d/2", "f/2");`, (put) => put("d/new", "new\n"));
+    expect(await look(t, "")).toMatchObject({ state: "review", round: 1 });
+    expect(hasMain(t)).toBe(true);
+    expect(onGitHub(t, "d/new")).toBe("new");
+  });
+});
+
 describe("a conflict your git remembers a fix for", () => {
   it("still goes to the seat, with that fix in the file", async () => {
     const t = await conflicting({ "a.txt": "one\n" }, `put("a.txt", "mine\\n");`, (put) => put("a.txt", "theirs\n"));

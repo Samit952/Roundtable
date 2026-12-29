@@ -190,6 +190,7 @@ describe("a task whose files still hold conflict markers", () => {
     const b = w.task("Explain conflicts");
     const held = await w.run(b.id, `put("conflicts.md", "${MARKED}");`);
     expect(held.state).toBe("needs_you");
+    expect(await w.run(w.task("Rename it").id, `put("renamed.md", "<<<<<<<< HEAD:a.md\\na\\n========\\nb\\n>>>>>>>> main:b.md\\n");`)).toMatchObject({ state: "needs_you" });
     expect(await w.checks.approve(b.id, held.pushHold?.key)).toMatchObject({ state: "review", pushHold: null });
   });
 });
