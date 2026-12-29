@@ -106,7 +106,7 @@ export const api = {
   sendFeedback: (id: number, text: string) => slow(() => request<TaskInfo>("POST", `/tasks/${id}/feedback`, { text })),
   taskRuns: (taskId: number) => request<TaskRunsResponse>("GET", `/tasks/${taskId}/runs`).then((r): RunInfo[] => r.runs),
   taskChanges: (taskId: number) => request<TaskChanges>("GET", `/tasks/${taskId}/changes`),
-  notes: (tableId: number) => request<NotesResponse>("GET", `/notes?tableId=${tableId}`).then((r): NoteInfo[] => r.notes),
+  notes: (tableId: number, all: boolean) => request<NotesResponse>("GET", `/notes?tableId=${tableId}${all ? "&all=1" : ""}`),
   addNote: (tableId: number, text: string) => request<NoteInfo>("POST", "/notes", { tableId, text } satisfies CreateNoteRequest),
   deleteNote: (id: number) => request<{ ok: true }>("DELETE", `/notes/${id}`),
   writeAgents: (tableId: number) => request<AgentsResponse>("POST", `/tables/${tableId}/agents-md`),

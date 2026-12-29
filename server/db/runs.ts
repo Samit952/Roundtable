@@ -353,7 +353,11 @@ function notesOf(db: Database, tableId: number, limit: number): NoteRow[] {
     .all(tableId, tableId, limit) as NoteRow[];
 }
 
-/** The notes feed: newest first. */
+export function countNotes(db: Database, tableId: number): number {
+  return (db.prepare("SELECT COUNT(*) AS n FROM notes WHERE table_id = ?").get(tableId) as { n: number }).n;
+}
+
+/** The notes feed: newest first. `limit` is for the seats' notes; -1 gives them all. */
 export function listNotes(db: Database, tableId: number, limit = 50): NoteInfo[] {
   return notesOf(db, tableId, limit).reverse().map(toNote);
 }

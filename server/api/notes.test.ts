@@ -56,6 +56,15 @@ describe("notes the user writes", () => {
     expect(latestNotes(db, tableId).at(-1)?.text).not.toContain("abcdef123456");
   });
 
+  it("gives every note when asked, and always says how many there are", async () => {
+    const id = createTable(db, { root: path.join(root, "Busy"), githubRepo: null, baseBranch: "main" }, "Busy").table.id;
+    for (let i = 1; i <= 61; i++) addNote(db, { tableId: id, taskId: null, seat: "claude", text: `Note ${i}` });
+    const latest = (await call<NotesResponse>("GET", `/notes?tableId=${id}`)).json;
+    expect([latest.notes.length, latest.total]).toEqual([50, 61]);
+    const all = (await call<NotesResponse>("GET", `/notes?tableId=${id}&all=1`)).json;
+    expect([all.notes.length, all.total, all.notes.at(-1)?.text]).toEqual([61, 61, "Note 1"]);
+  });
+
   it("refuses an empty or long note, and an unknown table", async () => {
     expect((await call("POST", "/notes", { tableId, text: "   " })).status).toBe(400);
     expect((await call("POST", "/notes", { tableId })).status).toBe(400);

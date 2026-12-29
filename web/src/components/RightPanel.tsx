@@ -354,10 +354,10 @@ function agentsText(r: AgentsResponse): string {
 }
 
 /** The shared notes (A9): what each seat told the team, and notes you write yourself. */
-function Notes({ table }: { table: TableInfo }) {
+export function Notes({ table }: { table: TableInfo }) {
   const qc = useQueryClient();
-  const notes = useQuery({ queryKey: keys.notes(table.id), queryFn: () => api.notes(table.id) });
   const [all, setAll] = useState(false);
+  const notes = useQuery({ queryKey: [...keys.notes(table.id), all], queryFn: () => api.notes(table.id, all), placeholderData: (before, query) => (query?.queryKey[1] === table.id ? before : undefined) });
   const key = `note:${table.id}`;
   const draft = useTextDraft(key);
   const words = draft.text.trim();
@@ -373,7 +373,8 @@ function Notes({ table }: { table: TableInfo }) {
   };
   const remove = useMutation({ mutationFn: (id: number) => api.deleteNote(id), onSettled: refresh });
   const agents = useMutation({ mutationFn: () => api.writeAgents(table.id) });
-  const list = notes.data ?? [];
+  const list = notes.data?.notes ?? [];
+  const total = notes.data?.total ?? 0;
   const shown = all ? list : list.slice(0, NOTES_SHOWN);
 
   return (
@@ -456,9 +457,9 @@ function Notes({ table }: { table: TableInfo }) {
           </li>
         ))}
       </ul>
-      {list.length > NOTES_SHOWN && (
+      {total > NOTES_SHOWN && (
         <button type="button" onClick={() => setAll((a) => !a)} aria-expanded={all} className="rounded px-2 text-sm text-ink-2 underline-offset-2 hover:underline">
-          {all ? "Show fewer" : `Show all ${list.length}`}
+          {all ? "Show fewer" : `Show all ${total}`}
         </button>
       )}
       {remove.error && <InlineError>{errorText(remove.error)}</InlineError>}

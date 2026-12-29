@@ -4,7 +4,8 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 import { SEAT_INFO, type SeatOut, type SeatUsage, type TableInfo } from "../../../shared/types.ts";
 import type { SeatProblem } from "../../../shared/usable.ts";
-import { LimitRow, SeatCard, todayText } from "./RightPanel.tsx";
+import { keys } from "../useTableEvents.ts";
+import { LimitRow, Notes, SeatCard, todayText } from "./RightPanel.tsx";
 
 describe("the card of an AI", () => {
   const card = (problem: SeatProblem | null, chairSeat = "codex", reading: SeatUsage | null = null, alertAt = 75) =>
@@ -62,5 +63,16 @@ describe("a seat that is out of usage", () => {
   it("offers It's back, whether you, a run or a full meter says it is out", () => {
     expect(row({ until: "2027-01-04T21:00:00.000Z", reason: "You said it hit its limit", manual: true })).toContain("It&#x27;s back");
     expect(row({ until: "2027-01-04T21:00:00.000Z", reason: "Weekly usage at 100%", manual: false })).toContain("It&#x27;s back");
+  });
+});
+
+describe("the notes", () => {
+  it("offers all of them by their real number", () => {
+    const client = new QueryClient();
+    const notes = Array.from({ length: 50 }, (_, i) => ({ id: 61 - i, tableId: 1, taskId: null, runId: null, seat: "claude", text: `Note ${61 - i}`, createdAt: "" }));
+    client.setQueryData([...keys.notes(1), false], { notes, total: 61 });
+    const html = renderToStaticMarkup(createElement(QueryClientProvider, { client }, createElement(Notes, { table: { id: 1 } as TableInfo })));
+    expect(html).toContain("Show all 61");
+    expect(html.match(/Note \d+</g)).toHaveLength(5);
   });
 });

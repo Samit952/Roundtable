@@ -3,7 +3,7 @@ import type { Database } from "better-sqlite3";
 import { Hono } from "hono";
 import { z } from "zod";
 import type { AgentsResponse, NoteInfo, NotesResponse } from "../../shared/types.js";
-import { addNote, deleteNote, latestNotes, listNotes } from "../db/runs.js";
+import { addNote, countNotes, deleteNote, latestNotes, listNotes } from "../db/runs.js";
 import { getTable } from "../db/tables.js";
 import type { EventBus } from "../events.js";
 import { writeAgents } from "../git/agents-md.js";
@@ -21,12 +21,12 @@ const noteBody = z.object({ tableId: z.number().int().positive(), text: z.string
 export function notesApi(db: Database, bus: EventBus): Hono {
   const api = new Hono();
 
-  // Newest first.
+  // Newest first. ?all=1 gives every note, also the seats' old ones.
   api.get("/notes", (c) => {
     const tableId = id.safeParse(c.req.query("tableId"));
     if (!tableId.success) return c.json({ error: "Say which table: ?tableId=" }, 400);
     if (!getTable(db, tableId.data)) return c.json({ error: "No such table" }, 404);
-    return c.json<NotesResponse>({ notes: listNotes(db, tableId.data) });
+    return c.json<NotesResponse>({ notes: listNotes(db, tableId.data, c.req.query("all") === "1" ? -1 : undefined), total: countNotes(db, tableId.data) });
   });
 
   // A note from the user. Every seat reads it in CONTEXT.md from its next run on.

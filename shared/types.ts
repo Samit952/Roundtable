@@ -568,7 +568,8 @@ export type NoteInfo = {
   createdAt: string;
 };
 
-export type NotesResponse = { notes: NoteInfo[] };
+/** `total`: how many notes the table has. Without ?all=1, `notes` holds all of yours and the seats' latest. */
+export type NotesResponse = { notes: NoteInfo[]; total: number };
 
 /** POST /notes: a note from the user (seat null). Secrets are hidden before it is saved. */
 export type CreateNoteRequest = { tableId: number; text: string };
