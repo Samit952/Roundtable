@@ -14,6 +14,7 @@ import { addRunEvent, checkCutOff, checksWaiting, getRun, setCheckLater, setRunS
 import { getTable, listTables, tableFor } from "../db/tables.js";
 import { isGenerated } from "../../shared/generated.js";
 import { getTask, listTasks, wouldCycle } from "../db/tasks.js";
+import { LastSaid } from "../db/said.js";
 import { saverFor, savingProblem, type Saver } from "../db/saver.js";
 import type { EventBus } from "../events.js";
 import { abortMerge, commitsNotIn, containsCommit, fetchBase, fetchPrHead, filesOnBase, onlyBaseMerges, resetTracked, sameFiles } from "../git/base.js";
@@ -265,11 +266,14 @@ export class CheckLoop {
   private readonly gh: GhRunner;
   private readonly runner: CheckRunner;
   private readonly active = new Map<number, Busy>();
-  private readonly closedSeen = new Set<number>();
+  /** The closed pull request the log told about, per task. */
+  private readonly closedSaid: LastSaid;
   /** The last auto-merge line logged per task, so each reason is said once. */
-  private readonly autoMergeSaid = new Map<number, string>();
+  private readonly autoMergeSaid: LastSaid;
   /** The last conflict line logged per task, so each is said once. */
-  private readonly conflictSaid = new Map<number, string>();
+  private readonly conflictSaid: LastSaid;
+  /** Why auto-merge gave up on a commit, or why a push of the base branch was refused, per task. */
+  private readonly gaveUpSaid: LastSaid;
   /** Per table: the pull request that has the latest base in it and only waits for GitHub, so the others don't start over each time. */
   private readonly turns = new Map<number, { taskId: number; at: number }>();
   /** How often the base was brought in for one passed check (by check id). */
@@ -291,9 +295,9 @@ export class CheckLoop {
   /** When the pull request of a task outside Review was last looked at. */
   private readonly lookedAt = new Map<number, number>();
   /** Tasks whose log says that their pull request was merged without their newest work (by task, the PR's link). */
-  private readonly mergedSaid = new Map<number, string>();
+  private readonly mergedSaid: LastSaid;
   /** Why a waiting task isn't started yet, so it is said once. */
-  private readonly waitSaid = new Map<number, string>();
+  private readonly waitSaid: LastSaid;
   private ticking: Promise<number> | null = null;
   private timer: NodeJS.Timeout | null = null;
   private starter: Starter | null = null;
@@ -311,6 +315,12 @@ export class CheckLoop {
     private readonly opts: CheckLoopOptions,
   ) {
     this.saver = saverFor(db);
+    this.closedSaid = new LastSaid(db, "closed");
+    this.autoMergeSaid = new LastSaid(db, "auto-merge");
+    this.conflictSaid = new LastSaid(db, "conflict");
+    this.gaveUpSaid = new LastSaid(db, "gave up");
+    this.mergedSaid = new LastSaid(db, "merged");
+    this.waitSaid = new LastSaid(db, "wait");
     this.call = countedCall(db, bus, opts.call ?? seatChairCall({ claude: findClaude, codex: findCodex }));
     this.gh = opts.gh === undefined ? realGh() : opts.gh;
     this.runner = new CheckRunner({ dataDir: opts.dataDir, ...(opts.commandTimeoutMs ? { timeoutMs: opts.commandTimeoutMs } : {}) });
@@ -683,12 +693,10 @@ export class CheckLoop {
     }
     if (pr.state === "merged") return this.foundMerged(table, task, pr);
     if (pr.state === "closed") {
-      if (!this.closedSeen.has(task.id)) {
-        this.closedSeen.add(task.id);
-        this.note(task, `The pull request was closed without merging. ${task.state === "review" ? "Send feedback to try again, or move the task on by hand." : "Roundtable opens a new one when this task's next round is approved."}`);
-      }
+      if (this.closedSaid.first(task.id, task.prUrl ?? "")) this.note(task, `The pull request was closed without merging. ${task.state === "review" ? "Send feedback to try again, or move the task on by hand." : "Roundtable opens a new one when this task's next round is approved."}`);
       return false;
     }
+    this.closedSaid.delete(task.id);
     if (task.state !== "review") return false;
     if (pr.headSha && this.headSeen.get(task.id)?.sha !== pr.headSha) this.headSeen.set(task.id, { sha: pr.headSha, at: Date.now() });
     if (pr.mergeableState === "dirty" || pr.mergeableState === "behind") await this.fixConflict(pr.baseRef ? { ...table, baseBranch: pr.baseRef } : table, task, pr.mergeableState);
@@ -831,8 +839,7 @@ export class CheckLoop {
     if (left.any) {
       const ended = listRuns(this.db, task.id)[0]?.endedAt;
       if (task.state !== "review" && ended && pr.mergedAt && Date.parse(pr.mergedAt) < Date.parse(ended)) {
-        if (this.mergedSaid.get(task.id) !== task.prUrl) {
-          this.mergedSaid.set(task.id, task.prUrl ?? "");
+        if (this.mergedSaid.first(task.id, task.prUrl ?? "")) {
           const next = task.state === "needs_you" ? "Approve opens a new pull request with it, feedback starts another round" : "Starting the task again goes on with it";
           this.note(task, `Pull request ${prName(task)} was merged on GitHub before this round ended, so the newer work isn't in it. ${next}. If you don't need it, mark the task done.`);
         }
@@ -933,9 +940,7 @@ export class CheckLoop {
    */
   private async autoMerge(table: TableInfo, task: TaskInfo, pr: PrDetails): Promise<boolean> {
     const say = (text: string) => {
-      if (this.autoMergeSaid.get(task.id) === text) return;
-      this.autoMergeSaid.set(task.id, text);
-      this.note(task, text);
+      if (this.autoMergeSaid.first(task.id, text)) this.note(task, text);
     };
     /** Said once, and the others at this table don't wait for this one any longer. */
     const leave = (text: string) => {
@@ -1059,8 +1064,10 @@ export class CheckLoop {
       this.mergeTries.set(task.id, { sha: head, tries: result.final ? MAX_MERGE_TRIES : tries });
       if (!result.final && tries < MAX_MERGE_TRIES) return;
       const text = `Auto-merge stops here for this commit, so it waits for you to merge. ${result.message}`;
-      this.bus.publish({ type: "waits", tableId: table.id, taskId: task.id, text });
-      this.note(task, text);
+      if (this.gaveUpSaid.first(task.id, `${head} ${text}`)) {
+        this.bus.publish({ type: "waits", tableId: table.id, taskId: task.id, text });
+        this.note(task, text);
+      }
       this.showPrState(task, "blocked");
     });
     return merged;
@@ -1200,7 +1207,7 @@ export class CheckLoop {
       // Said once and left there: another try at every look would run the check command again and again.
       if (check) this.stopped.set(task.id, check.id);
       const text = `Roundtable merged ${table.baseBranch} into the branch, but couldn't push it, so the pull request is as it was. ${result.messages.join(" ")} It waits for you: fix that and send feedback, or merge it on GitHub.`;
-      this.bus.publish({ type: "waits", tableId: table.id, taskId: task.id, text });
+      if (this.gaveUpSaid.first(task.id, `${taken.before} ${text}`)) this.bus.publish({ type: "waits", tableId: table.id, taskId: task.id, text });
       return { outcome: "failed", text };
     }
     // Only what was tested counts as checked: a push that had to take in other commits doesn't.
@@ -1220,9 +1227,7 @@ export class CheckLoop {
    */
   private async fixConflict(table: TableInfo, task: TaskInfo, state: "dirty" | "behind"): Promise<void> {
     const say = (text: string) => {
-      if (this.conflictSaid.get(task.id) === text) return;
-      this.conflictSaid.set(task.id, text);
-      this.note(task, text);
+      if (this.conflictSaid.first(task.id, text)) this.note(task, text);
     };
     const what = state === "dirty" ? `the pull request conflicts with ${table.baseBranch}` : `the pull request has to be updated with ${table.baseBranch} first`;
     const wt = taskWorktree(this.db, task.id);
@@ -1417,8 +1422,7 @@ export class CheckLoop {
           const merge = await this.runs.withTableLock(table.id, () => mergeBaseIntoBranch(wt, base, mergedHead));
           if (merge.outcome === "failed" && merge.offline) {
             // Without that work the seat would only build on the old files.
-            if (this.waitSaid.get(t.id) !== merge.message) this.note(t, `What it waited for is done, but Roundtable couldn't get it from GitHub: ${merge.message}. It tries again by itself. Press Start to go on without it.`);
-            this.waitSaid.set(t.id, merge.message);
+            if (this.waitSaid.first(t.id, merge.message)) this.note(t, `What it waited for is done, but Roundtable couldn't get it from GitHub: ${merge.message}. It tries again by itself. Press Start to go on without it.`);
             return;
           }
           this.waitSaid.delete(t.id);
@@ -1452,9 +1456,7 @@ export class CheckLoop {
     const fixed = this.db.prepare("SELECT 1 FROM checks WHERE task_id = ? AND feedback LIKE ? LIMIT 1").get(task.id, `${CONFLICT_FEEDBACK}%`);
     if (!fixed) return;
     const text = "No conflicts now: GitHub says the pull request merges cleanly. Merge it on GitHub (or turn on Auto-merge for this table).";
-    if (this.conflictSaid.get(task.id) === text) return;
-    this.conflictSaid.set(task.id, text);
-    this.note(task, text);
+    if (this.conflictSaid.first(task.id, text)) this.note(task, text);
   }
 
   // ---- internals ----
@@ -1857,8 +1859,7 @@ export class CheckLoop {
   /** Forgets the task's pull request, and what was said about it. */
   private dropPr(taskId: number): void {
     setPr(this.db, taskId, null, null);
-    for (const said of [this.autoMergeSaid, this.conflictSaid, this.mergedSaid]) said.delete(taskId);
-    this.closedSeen.delete(taskId);
+    for (const said of [this.autoMergeSaid, this.conflictSaid, this.mergedSaid, this.closedSaid, this.gaveUpSaid]) said.delete(taskId);
   }
 
   /**

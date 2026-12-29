@@ -2,9 +2,11 @@
 import { readFileSync, rmSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { createCheck } from "../db/checks.js";
 import { createRun, endRun } from "../db/runs.js";
 import { updateTask } from "../db/tasks.js";
 import { git, world } from "../world.kit.js";
+import { CheckLoop, MAX_CONFLICT_FIXES, conflictFeedback } from "./check.js";
 
 vi.setConfig({ testTimeout: 60_000 });
 
@@ -216,6 +218,41 @@ describe("a pull request Roundtable was closed on", () => {
   });
 });
 
+describe("news about a pull request", () => {
+  it("comes once, also after a restart, and again when it is closed a second time", async () => {
+    w = world();
+    const t = w.task("Footer");
+    await w.run(t.id, `put("footer.html", "1");`);
+    for (let i = 0; i < MAX_CONFLICT_FIXES; i++) createCheck(w.db, { taskId: t.id, runId: w.get(t.id).runId, round: 1, checker: "chair", pass: false, feedback: conflictFeedback("main", ["footer.html"]) });
+    w.db.prepare("UPDATE checks SET told_run_id = 0 WHERE pass = 0").run();
+    w.github.mergeable = "dirty";
+    const alerts: string[] = [];
+    w.bus.subscribe((e) => void (e.type === "waits" && alerts.push(e.text)));
+    let loop = w.checks;
+    const restart = () => {
+      loop = new CheckLoop(w!.db, w!.bus, w!.runs, { dataDir: w!.dataDir, call: w!.call, gh: w!.gh, ciWaitMs: 0 });
+      loop.attach(w!.starter);
+      return loop.tick();
+    };
+    await loop.tick();
+    await restart();
+    await restart();
+    expect(alerts).toHaveLength(1);
+
+    const closed = () => w!.log(t.id).split("closed without merging").length - 1;
+    const pr = w.prs[0]!;
+    pr.state = "closed";
+    await loop.tick();
+    await restart();
+    expect(closed()).toBe(1);
+    pr.state = "open";
+    await loop.tick();
+    pr.state = "closed";
+    await loop.tick();
+    expect(closed()).toBe(2);
+  });
+});
+
 describe("bringing the base branch into an open pull request", () => {
   /** A pull request that is behind main. */
   const behind = async () => {
@@ -290,6 +327,7 @@ describe("bringing the base branch into an open pull request", () => {
     expect(w.log(id).match(/GitHub may need a moment to notice/g)).toHaveLength(1);
     expect(told).toHaveLength(1);
     expect(told[0]).toMatch(/GitHub still wants the pull request updated with main first, although it has the latest main/);
+    expect(w.log(id)).toMatch(/GitHub said the pull request has to be updated with main first\./);
   });
 });
 
@@ -327,5 +365,4 @@ describe("auto-merge in a repo with its own rules", () => {
     expect(told).toEqual([expect.stringMatching(/waits for you to merge\. GitHub didn't merge it: gh: Merges must go through the merge queue/)]);
     expect(w.get(id)).toMatchObject({ state: "review", prState: "blocked" });
   });
-    expect(w.log(id)).toMatch(/GitHub said the pull request has to be updated with main first\./);
 });

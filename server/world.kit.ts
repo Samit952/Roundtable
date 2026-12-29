@@ -126,7 +126,7 @@ export function world(o: { checkCommand?: string; files?: Record<string, string>
     }
   };
   return {
-    root, repo, origin, dataDir, db, bus, runs, checks, found, setup, limits, starter, tableId, asked, answers, chair, call, prs, github, seat, get, settle,
+    root, repo, origin, dataDir, db, bus, runs, checks, found, setup, limits, starter, tableId, asked, answers, chair, call, gh, prs, github, seat, get, settle,
     task: (title: string) => createTask(db, { tableId, title, details: "", seat: "claude", acceptance: [], dependsOn: [] }),
     /** Runs a task to its next stop with this seat script. */
     run: (id: number, js: string) => (seat(js), starter.start(id), settle(id)),
