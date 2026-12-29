@@ -1,7 +1,7 @@
 // The stash is one list for the whole project: your own folder and every task
 // share it. A seat's git doesn't run `git stash` (seats/git-env.ts), and this is
-// the second look: when an entry left the list during a run and its files changed
-// in the task's copy, that work is probably yours, so it is not committed.
+// the second look: when an entry left the list during a run and its content is in
+// the task's copy, that work is probably yours, so it is not committed.
 import { existsSync, readFileSync, rmSync } from "node:fs";
 import path from "node:path";
 import { git } from "./repo.js";
@@ -60,6 +60,31 @@ async function contentId(worktree: string, file: string): Promise<string | null>
   return (await lines(worktree, ["hash-object", "--", file], "\n"))[0] ?? null;
 }
 
+/** The lines of one version of a file, without blanks around them; none when there is no such file. */
+async function lineSet(worktree: string, blob: string): Promise<Set<string>> {
+  const r = await git(["cat-file", "blob", blob], { cwd: worktree, timeoutMs: 60_000, maxOutput: 5_000_000 });
+  return new Set(r.code === 0 ? r.stdout.split("\n").map((l) => l.trim()).filter(Boolean) : []);
+}
+
+/**
+ * Does this copy hold an entry's work? You can take an entry out of the stash yourself
+ * while a seat changes the same files, so the same file name says nothing. It holds it when
+ * a file has the entry's content, or most of the lines that the entry added to it.
+ */
+async function heldHere(worktree: string, sha: string, base: string | null, here: string[], held: Map<string, string | null>): Promise<boolean> {
+  for (const file of here) {
+    const want = held.get(file) ?? null;
+    if ((await contentId(worktree, file)) === want) return true;
+    if (want === null || !existsSync(path.join(worktree, file))) continue;
+    const before = await lineSet(worktree, `${sha}^1:${file}`);
+    const start = base ? await lineSet(worktree, `${base}:${file}`) : before;
+    const added = [...(await lineSet(worktree, want))].filter((l) => !before.has(l) && !start.has(l));
+    const now = new Set(readFileSync(path.join(worktree, file), "utf8").split("\n").map((l) => l.trim()));
+    if (added.length > 0 && added.filter((l) => now.has(l)).length * 2 >= added.length) return true;
+  }
+  return false;
+}
+
 /** Before a seat starts: remembers what is in the stash. A list left by a run that was cut off is kept. */
 export async function noteStash(worktree: string, write: (worktree: string, name: string, content: string) => unknown): Promise<void> {
   const note = read(worktree);
@@ -88,7 +113,7 @@ export async function stashProblem(worktree: string, write: (worktree: string, n
       for (const entry of gone) {
         const held = await stashFiles(worktree, entry.sha);
         const here = [...held.keys()].filter((f) => changed.has(f));
-        if (here.length === 0) continue;
+        if (here.length === 0 || !(await heldHere(worktree, entry.sha, note.base, here, held))) continue;
         const files: Record<string, string | null> = {};
         for (const f of here.slice(0, 50)) files[f] = await contentId(worktree, f);
         const same = here.length === held.size && here.length <= 50 && here.every((f) => files[f] === held.get(f));

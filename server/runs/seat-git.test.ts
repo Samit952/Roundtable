@@ -44,7 +44,7 @@ beforeAll(() => {
     `import { spawnSync } from "node:child_process"; import { writeFileSync } from "node:fs";
 for (const line of JSON.parse(process.argv[2])) {
   if (line === "old git") delete process.env.GIT_CONFIG_PARAMETERS;
-  else if (line.startsWith("write ")) writeFileSync(line.split(" ")[1], line.split(" ").slice(2).join(" ") + "\\n");
+  else if (line.startsWith("write ")) writeFileSync(line.split(" ")[1], line.split(" ").slice(2).join(" ").replaceAll("\\\\n", "\\n") + "\\n");
   else spawnSync("git", line.split(" "), { stdio: "inherit" });
 }
 console.log(JSON.stringify({ type: "result", subtype: "success", is_error: false, result: "Done.", num_turns: 1 }));`,
@@ -131,6 +131,21 @@ describe("a seat that uses git stash", () => {
     putAside();
     const { worktree } = await run(["write other.txt x", "old git", "stash drop"]);
     expect(ahead(worktree)).toBe("other.txt");
+  });
+
+  it("goes on when you took your entry back yourself, while the seat changed the same file", async () => {
+    putAside();
+    const { task, worktree } = await run(["write app.txt the seat's own work", "old git", "add -A", "commit -qm mine", "stash drop"]);
+    expect(task?.state).toBe("needs_you");
+    expect(ahead(worktree)).toBe("app.txt");
+    expect(existsSync(path.join(worktree, ".roundtable", "stash.json"))).toBe(false);
+  });
+
+  it("notices the entry's lines among the seat's own", async () => {
+    putAside();
+    const { log, worktree } = await run(["old git", "stash drop", "write app.txt half finished\\nand more"]);
+    expect(log).toContain("Nothing was committed, checked or pushed.");
+    expect(ahead(worktree)).toBe("");
   });
 
   it("gives the command to get the entry back when the files were changed further", async () => {
