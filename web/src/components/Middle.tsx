@@ -326,7 +326,7 @@ function PlanHeader({ table, plan }: { table: TableInfo; plan: PlanInfo }) {
             {((edits ? editedPlan(plan, edits) : plan.draft)?.tasks ?? []).map((pt, i) => (
               <li key={i} className="flex flex-wrap items-center gap-2 text-sm">
                 <span className="tabular text-ink-3">{i + 1}.</span>
-                <span dir="auto" className="font-medium">{pt.title}</span>
+                <span dir="auto" className="min-w-0 font-medium [overflow-wrap:anywhere]">{pt.title}</span>
                 <SeatBadge seat={pt.seat} />
                 {"depends_on" in pt && pt.depends_on.length > 0 && <span className="text-xs text-ink-3">waits for {pt.depends_on.length === 1 ? "another task" : `${pt.depends_on.length} tasks`}</span>}
               </li>
