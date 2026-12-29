@@ -9,7 +9,7 @@ import { runProgram, which, type RunResult } from "../system/which.js";
 import { baseAfterMergedPr, containsCommit } from "./base.js";
 import { beforePush, unquotePath } from "./before-push.js";
 import { mergeOwnBranch, pushRefused } from "./remote-branch.js";
-import { git } from "./repo.js";
+import { git, remoteAddress } from "./repo.js";
 import { RT_DIR, filesWithConflictMarkers, uncommittedFiles } from "./worktrees.js";
 
 /** Runs `gh` with these arguments. Tests swap in a fake. Null = gh isn't installed. */
@@ -199,12 +199,12 @@ export async function publishBranch(o: PublishOptions): Promise<PublishResult> {
   const messages: string[] = [];
   if (!isRtBranch(o.branch, o.baseBranch)) return { outcome: "failed", prUrl: null, messages: [`Roundtable only pushes its own rt/ branches, not "${o.branch}".`] };
 
-  const remote = await git(["remote", "get-url", "origin"], { cwd: o.worktree });
+  const remote = await remoteAddress(o.worktree);
   const ref = await baseRef(o.worktree, o.baseBranch);
   const ahead = await commitsAheadOf(o.worktree, ref);
   if (ahead === 0) return { outcome: "nothing", prUrl: null, messages: [`${o.branch} has no commits beyond ${ref}, so there is nothing to merge and no pull request.`] };
-  if (remote.code !== 0) {
-    return { outcome: "local", prUrl: null, messages: [`This project has no remote, so nothing was pushed. Merge ${o.branch} into ${o.baseBranch} yourself when you're happy.`] };
+  if (remote.url === null) {
+    return { outcome: "local", prUrl: null, messages: [`${remote.several ? "This project has several remotes and none of them is called origin" : "This project has no remote"}, so nothing was pushed. Merge ${o.branch} into ${o.baseBranch} yourself when you're happy.`] };
   }
 
   const own = await mergeOwnBranch(o.worktree, o.branch, ref);
@@ -267,7 +267,7 @@ export async function publishBranch(o: PublishOptions): Promise<PublishResult> {
 
 /** "owner/name" and the number from a PR link. */
 export function parsePrUrl(url: string): { repo: string; number: number } | null {
-  const m = /^https:\/\/github\.com\/([A-Za-z0-9-]+\/[A-Za-z0-9._-]+)\/pull\/(\d+)\/?$/.exec(url.trim());
+  const m = /^https:\/\/github\.com\/([A-Za-z0-9_-]+\/[A-Za-z0-9._-]+)\/pull\/(\d+)\/?$/.exec(url.trim());
   return m?.[1] && m[2] ? { repo: m[1], number: Number(m[2]) } : null;
 }
 

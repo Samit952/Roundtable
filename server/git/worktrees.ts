@@ -6,7 +6,7 @@ import path from "node:path";
 import { isLocalEnvFile, redactSecrets } from "../secrets.js";
 import { dropEmptyLinks, untrackedRepos } from "./nested.js";
 import { mergeOwnBranch, wasPushed } from "./remote-branch.js";
-import { GitError, git, remoteDefaultBranch } from "./repo.js";
+import { GitError, git, remoteAddress, remoteDefaultBranch } from "./repo.js";
 import { stashProblem } from "./stash.js";
 
 const FETCH_TIMEOUT = 2 * 60_000;
@@ -123,8 +123,8 @@ export async function prepareWorktree(o: PrepareOptions): Promise<PreparedWorktr
   if (!existsSync(repo)) throw new GitError(`The project's folder isn't at ${repo} anymore. If you moved it, say where it is now at the top of the page`);
 
   // Fetch first so the branch starts from the latest base (A12).
-  const remote = await git(["remote", "get-url", "origin"], { cwd: repo });
-  if (remote.code === 0) {
+  const hasRemote = (await remoteAddress(repo)).url !== null;
+  if (hasRemote) {
     const f = await git(["fetch", "origin", o.baseBranch], { cwd: repo, timeoutMs: FETCH_TIMEOUT });
     if (f.code !== 0 && (await refExists(repo, `refs/remotes/origin/${o.baseBranch}`))) {
       const there = await git(["ls-remote", "--exit-code", "--heads", "origin", `refs/heads/${o.baseBranch}`], { cwd: repo });
@@ -133,7 +133,7 @@ export async function prepareWorktree(o: PrepareOptions): Promise<PreparedWorktr
     notes.push(f.code === 0 ? `Fetched ${o.baseBranch} from origin.` : `Couldn't fetch from origin (${lastLine(f)}). Using what's here.`);
   }
   let startPoint: string;
-  if (remote.code === 0 && (await refExists(repo, `refs/remotes/origin/${o.baseBranch}`))) startPoint = `origin/${o.baseBranch}`;
+  if (hasRemote && (await refExists(repo, `refs/remotes/origin/${o.baseBranch}`))) startPoint = `origin/${o.baseBranch}`;
   else if (await refExists(repo, `refs/heads/${o.baseBranch}`)) startPoint = o.baseBranch;
   else {
     const any = await git(["rev-list", "--all", "--max-count=1"], { cwd: repo });

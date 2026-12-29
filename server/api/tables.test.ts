@@ -7,6 +7,7 @@ import type { CheckItem, ConnectResponse, TableInfo, TablesResponse } from "../.
 import { createApp } from "../app.js";
 import { openDb } from "../db/index.js";
 import { listTables } from "../db/tables.js";
+import { parsePrUrl } from "../git/github.js";
 import { parseGithubRepo, githubRepoFromRemote } from "../git/repo.js";
 import { TOKEN_HEADER, allowedHosts, generateToken } from "../security.js";
 
@@ -68,6 +69,30 @@ describe("GitHub URL parsing", () => {
     expect(githubRepoFromRemote("https://github.com/a/b.git\n")).toBe("a/b");
     expect(githubRepoFromRemote("git@github.com:a/b.git")).toBe("a/b");
     expect(githubRepoFromRemote("https://gitlab.com/a/b.git")).toBeNull();
+  });
+
+  it("reads every form of address git takes for GitHub", () => {
+    for (const url of [
+      "https://you@github.com/me/demo.git",
+      "https://you:x@github.com/me/demo",
+      "http://github.com/me/demo.git",
+      "https://GitHub.com/me/demo.git/",
+      "https://www.github.com/me/demo",
+      "ssh://git@github.com/me/demo.git",
+      "ssh://git@ssh.github.com:443/me/demo.git",
+      "git@GitHub.com:me/demo.git",
+      "github.com:me/demo.git",
+      "git@github.com:/me/demo.git",
+      "git@github.com-work:me/demo.git",
+      "git://github.com/me/demo.git",
+    ]) {
+      expect(githubRepoFromRemote(url), url).toBe("me/demo");
+    }
+    expect(githubRepoFromRemote("https://github.com/me_corp/demo.git")).toBe("me_corp/demo");
+    expect(parsePrUrl("https://github.com/me_corp/demo/pull/7")).toEqual({ repo: "me_corp/demo", number: 7 });
+    for (const url of ["me/demo", "C:\\Code\\me\\demo", "C:/me/demo", "/srv/github.com/me/demo", "../github.com/me/demo", "https://notgithub.com/me/demo", "https://github.com.example.org/me/demo", "https://example.org/github.com/me/demo", "git@example.org:github.com/me/demo", "https://github.com/me", "https://github.com/me/demo/tree/main"]) {
+      expect(githubRepoFromRemote(url), url).toBeNull();
+    }
   });
 });
 

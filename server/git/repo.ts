@@ -1,5 +1,5 @@
 // Plain git operations for connecting a table (A12): is it a repo, init, clone.
-import { readdirSync, statSync } from "node:fs";
+import { existsSync, readdirSync, statSync } from "node:fs";
 import path from "node:path";
 import { runProgram, which, type RunResult } from "../system/which.js";
 
@@ -12,7 +12,9 @@ export function gitBinary(): string {
 }
 
 export async function git(args: string[], opts: { cwd?: string; timeoutMs?: number; maxOutput?: number } = {}): Promise<RunResult> {
-  return runProgram(gitBinary(), args, {
+  const dir = opts.cwd ?? (args[0] === "-C" ? args[1] : undefined);
+  const extra = dir && args.includes("origin") ? await asOrigin(dir) : [];
+  return runProgram(gitBinary(), [...extra, ...args], {
     timeoutMs: opts.timeoutMs ?? 15_000,
     ...(opts.cwd ? { cwd: opts.cwd } : {}),
     ...(opts.maxOutput ? { maxOutput: opts.maxOutput } : {}),
@@ -21,15 +23,17 @@ export async function git(args: string[], opts: { cwd?: string; timeoutMs?: numb
   });
 }
 
+/** Account and project names on GitHub. A company's managed accounts have a `_`. */
+const OWNER_REPO = "([A-Za-z0-9][A-Za-z0-9_-]{0,38})/([A-Za-z0-9._-]{1,100}?)";
+
 /** "owner/name" from a GitHub URL or shorthand, or null if it isn't one. */
 export function parseGithubRepo(input: string): { owner: string; repo: string } | null {
   const s = input.trim();
   if (s.startsWith("-")) return null;
-  const part = "([A-Za-z0-9](?:[A-Za-z0-9-]{0,38}))/([A-Za-z0-9._-]{1,100}?)";
   const patterns = [
-    new RegExp(`^https://(?:www\\.)?github\\.com/${part}(?:\\.git)?/?$`),
-    new RegExp(`^git@github\\.com:${part}(?:\\.git)?$`),
-    new RegExp(`^${part}$`),
+    new RegExp(`^https://(?:www\\.)?github\\.com/${OWNER_REPO}(?:\\.git)?/?$`, "i"),
+    new RegExp(`^git@github\\.com:${OWNER_REPO}(?:\\.git)?$`, "i"),
+    new RegExp(`^${OWNER_REPO}$`),
   ];
   for (const re of patterns) {
     const m = re.exec(s);
@@ -38,12 +42,50 @@ export function parseGithubRepo(input: string): { owner: string; repo: string } 
   return null;
 }
 
-/** The GitHub repo ("owner/name") an origin remote points at, if it's on github.com. */
+/**
+ * The GitHub repo ("owner/name") a remote's address points at, if it's on github.com. Git takes
+ * many forms: a user name, a port, ssh://, capitals, and "github.com-work" for a second account in ssh's settings.
+ */
 export function githubRepoFromRemote(remote: string): string | null {
-  const r = parseGithubRepo(remote.trim());
-  // Shorthand isn't a remote URL.
-  if (!r || !/github\.com/.test(remote)) return null;
-  return `${r.owner}/${r.repo}`;
+  const s = remote.trim();
+  const m = /^(?:https?|git|ssh|git\+ssh|ssh\+git):\/\/(?:[^@/\s]*@)?([^:/\s]+)(?::\d+)?\/+(.+)$/i.exec(s) ?? /^(?:[^@:/\s]+@)?([^:/\\\s]{2,}):\/?([^/].*)$/.exec(s);
+  if (!m?.[1] || !m[2] || !/^(?:(?:www|ssh)\.)?github\.com$|^github\.com-[\w.-]+$/i.test(m[1])) return null;
+  const r = parseGithubRepo(m[2].replace(/\/+$/, "").replace(/\.git$/i, ""));
+  return r ? `${r.owner}/${r.repo}` : null;
+}
+
+/** The remote Roundtable works with: origin, or the only one there is. */
+async function mainRemote(dir: string): Promise<{ name: string } | { name: null; several: boolean }> {
+  const r = await git(["remote"], { cwd: dir });
+  const names = r.stdout.split(/\r?\n/).filter(Boolean);
+  if (names.includes("origin")) return { name: "origin" };
+  return names.length === 1 && names[0] ? { name: names[0] } : { name: null, several: names.length > 1 };
+}
+
+/**
+ * Settings that let git itself know a project's only remote as "origin", whatever its name,
+ * for one command. Nothing is written to the project's own settings.
+ */
+async function asOrigin(dir: string): Promise<string[]> {
+  const { name } = await mainRemote(dir);
+  if (name === null || name === "origin") return [];
+  const r = await git(["config", "-z", "--get-regexp", "^remote\\."], { cwd: dir });
+  const out: string[] = [];
+  for (const entry of r.stdout.split("\0")) {
+    const at = entry.indexOf("\n");
+    // git writes the last part of a name in small letters, and keeps the middle as it is.
+    if (at < 0 || !entry.startsWith(`remote.${name}.`)) continue;
+    out.push("-c", `remote.origin.${entry.slice(name.length + 8, at)}=${entry.slice(at + 1).replaceAll(`refs/remotes/${name}/`, "refs/remotes/origin/")}`);
+  }
+  return out;
+}
+
+/** The address of the project's remote, or null. `several`: it has remotes, but none that is clearly the one. */
+export async function remoteAddress(dir: string): Promise<{ url: string } | { url: null; several: boolean }> {
+  const remote = await mainRemote(dir);
+  if (remote.name === null) return { url: null, several: remote.several };
+  const r = await git(["remote", "get-url", remote.name], { cwd: dir });
+  return r.code === 0 && r.stdout.trim() ? { url: r.stdout.trim() } : { url: null, several: false };
 }
 
 export type RepoInfo = {
@@ -61,10 +103,11 @@ export async function remoteDefaultBranch(root: string): Promise<string | null> 
   return r.code === 0 ? (/^ref: refs\/heads\/(\S+)\tHEAD$/m.exec(r.stdout)?.[1] ?? null) : null;
 }
 
-/** The GitHub repo the folder's `origin` points at now, or null (none, or not on GitHub). */
+/** The GitHub repo the folder's remote points at now, or null (none, or not on GitHub). */
 export async function currentGithubRepo(root: string): Promise<string | null> {
-  const r = await git(["-C", root, "remote", "get-url", "origin"]);
-  return r.code === 0 ? githubRepoFromRemote(r.stdout) : null;
+  if (!existsSync(root)) return null;
+  const { url } = await remoteAddress(root);
+  return url ? githubRepoFromRemote(url) : null;
 }
 
 /** The first of these branches that has commits here, on origin or locally. */
@@ -106,13 +149,13 @@ export async function inspectFolder(folder: string): Promise<{ kind: "repo"; inf
   const root = path.resolve(top.stdout.trim());
 
   const [remote, asked, originHead, current] = await Promise.all([
-    git(["-C", root, "remote", "get-url", "origin"]),
+    remoteAddress(root),
     remoteDefaultBranch(root),
     git(["-C", root, "symbolic-ref", "--short", "refs/remotes/origin/HEAD"]),
     // Works on an unborn branch too (right after git init).
     git(["-C", root, "symbolic-ref", "--short", "HEAD"]),
   ]);
-  const githubRepo = remote.code === 0 ? githubRepoFromRemote(remote.stdout) : null;
+  const githubRepo = remote.url ? githubRepoFromRemote(remote.url) : null;
   // What origin says, then git's saved copy of that, then the usual names. The open branch comes
   // last: it may be any piece of work, and every pull request would go into it.
   const saved = originHead.code === 0 && originHead.stdout.trim().startsWith("origin/") ? originHead.stdout.trim().slice("origin/".length) : null;
