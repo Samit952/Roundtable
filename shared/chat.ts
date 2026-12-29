@@ -13,7 +13,8 @@ export function titleFrom(text: string): string {
   let title = words.slice(0, TITLE_WORDS).join(" ");
   const cut = words.length > TITLE_WORDS;
   if (title.length > TITLE_MAX - 1) title = title.slice(0, TITLE_MAX - 1).trimEnd();
-  title = title.charAt(0).toUpperCase() + title.slice(1);
+  // Only a plain word gets a capital: useCart, index.html and my_file are names.
+  if (/^[a-z]+(?:['\u2019-][a-z]+)*(?![\w./\\(@:-]*[A-Z\d_./\\(@])/.test(title)) title = title.charAt(0).toUpperCase() + title.slice(1);
   return cut || title.length < words.join(" ").length ? `${title.replace(/[\s,;:.]+$/, "")}…` : title;
 }
 
@@ -32,10 +33,11 @@ export type ChatParse = { ok: true; seat: SeatId | null; text: string } | { ok: 
 /** "@claude fix the footer" goes straight to a seat; anything else goes to the Chair. */
 export function parseChat(input: string): ChatParse {
   const trimmed = input.trim();
-  const m = /^@([\w-]+)(?:\s+([\s\S]*))?$/.exec(trimmed);
+  // "@claude, fix it" and "@claude: fix it" too.
+  const m = /^@([\w-]+)(?:\s*[,:;]\s*|\.?\s+|$)([\s\S]*)$/.exec(trimmed);
   if (!m) return trimmed ? { ok: true, seat: null, text: trimmed } : { ok: false, error: "Type what you want done first." };
   const name = (m[1] ?? "").toLowerCase();
-  const seat = SEAT_ALIASES[name];
+  const seat = Object.hasOwn(SEAT_ALIASES, name) ? SEAT_ALIASES[name] : undefined;
   if (!seat) return { ok: false, error: `No seat called @${name}. Try @claude, @agy or @codex.` };
   const text = (m[2] ?? "").trim();
   if (!text) return { ok: false, error: `Say what @${name} should do.` };
