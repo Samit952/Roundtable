@@ -3,12 +3,12 @@
 // seat is back, and the usage alerts (each level once per window).
 import type { Database } from "better-sqlite3";
 import { modelLabel } from "../../shared/models.js";
-import { SEAT_INFO, type LimitRule, type SeatId, type SeatOut, type UsageAlert, type UsageSettings } from "../../shared/types.js";
+import { SEAT_INFO, STARTABLE_STATES, type LimitRule, type SeatId, type SeatOut, type TaskState, type UsageAlert, type UsageSettings } from "../../shared/types.js";
 import { activeAlerts, addAlert, clearLimitStops, countLimitStop, dismissAlert, dismissOutAlerts, getUsageSettings, saveUsageSettings, setSavedOut, setSeatBack } from "../db/limits.js";
 import { addRunError, getRun } from "../db/runs.js";
 import { getTable } from "../db/tables.js";
 import { getTask, listTasks } from "../db/tasks.js";
-import { needsSetup, problemText, seatProblem } from "../../shared/usable.js";
+import { cannotStart, needsSetup, problemText, seatProblem } from "../../shared/usable.js";
 import type { EventBus } from "../events.js";
 import { busySeats } from "../runs/busy.js";
 import { RunError } from "../runs/manager.js";
@@ -29,6 +29,9 @@ const UNKNOWN_RETURN_MS = 60 * 60_000;
 const MIN_OUT_MS = 5 * 60_000;
 
 const NOW = "strftime('%Y-%m-%dT%H:%M:%fZ', 'now')";
+
+/** The states a task may wait for a limit from: every one it can start from. */
+const LIMITED = STARTABLE_STATES.map((s) => `'${s}'`).join(", ");
 
 /** "3:40 PM", or "Tue 3:40 PM" when it isn't today. The server runs on your PC, so its clock is yours. */
 export function whenText(iso: string | null, now: Date = new Date()): string {
@@ -135,13 +138,19 @@ export class LimitService {
    * throws LimitWait after moving the task to Waiting for limit, or when the seat it
    * moved to is busy: then it stays queued and starts there once that seat is free.
    */
-  gate(taskId: number, pickedSeat?: SeatId, now: Date = new Date()): SeatId | undefined {
+  gate(taskId: number, pickedSeat?: SeatId, now: Date = new Date(), round?: number): SeatId | undefined {
     const task = getTask(this.db, taskId);
-    if (!task || (task.state !== "todo" && task.state !== "failed")) return pickedSeat;
+    if (!task || !(STARTABLE_STATES as readonly TaskState[]).includes(task.state)) return pickedSeat;
     const seat = task.seat ?? pickedSeat;
-    if (!seat) return pickedSeat;
-    const out = this.out(seat, now);
-    if (!out) return pickedSeat;
+    const table = getTable(this.db, task.tableId);
+    if (!seat || !table) return pickedSeat;
+    const snap = this.usage.snapshot(now);
+    const problem = seatProblem(seat, table, snap);
+    if (problem && cannotStart(seat, problem)) throw new RunError(problemText(problem), 409);
+    const out = snap.out[seat];
+    if (!out || problem?.why === "off") return pickedSeat;
+    // The round that waits: its feedback is saved with the task's checks (runs/notes.ts, heldRound).
+    if (round !== undefined) this.db.prepare("UPDATE tasks SET round = ? WHERE id = ?").run(round, taskId);
     const moved = this.applyRule(taskId, seat, now);
     if (moved) {
       if (!busySeats(listTasks(this.db, task.tableId)).has(moved)) return moved;
@@ -150,8 +159,23 @@ export class LimitService {
     throw new LimitWait(`${SEAT_INFO[seat].name} is out of usage until ${whenText(out.until, now)}. The task waits in Waiting for limit.`);
   }
 
+  /** Before you start or answer a task: throws with what to do when its seat isn't installed or signed in, after looking again. */
+  async ready(taskId: number, pickedSeat?: SeatId): Promise<void> {
+    const look = () => {
+      const task = getTask(this.db, taskId);
+      const table = task ? getTable(this.db, task.tableId) : null;
+      const seat = task?.seat ?? pickedSeat;
+      return table && seat ? { seat, problem: seatProblem(seat, table, this.usage.snapshot()) } : null;
+    };
+    const first = look();
+    if (!first || !cannotStart(first.seat, first.problem)) return;
+    await this.usage.lookAgain(first.seat);
+    const now = look();
+    if (now?.problem && cannotStart(now.seat, now.problem)) throw new RunError(problemText(now.problem), 409);
+  }
+
   /**
-   * Follows the limit rule for a task in To do or Failed whose seat is out.
+   * Follows the limit rule for a task that could start but whose seat is out.
    * Move it: the task gets another seat and is returned to start. Wait or Ask
    * me (or no seat to move to): the task goes to Waiting for limit, null.
    */
@@ -165,7 +189,7 @@ export class LimitService {
       }
     }
     // Like a start: the seat you picked is kept, and a one-line task stops waiting for the Chair.
-    this.db.prepare(`UPDATE tasks SET state = 'waiting_for_limit', seat = ?, chair_fills = 0, queued = 1, updated_at = ${NOW} WHERE id = ? AND state IN ('todo', 'failed')`).run(seat, taskId);
+    this.db.prepare(`UPDATE tasks SET state = 'waiting_for_limit', seat = ?, chair_fills = 0, queued = 1, updated_at = ${NOW} WHERE id = ? AND state IN (${LIMITED})`).run(seat, taskId);
     const task = getTask(this.db, taskId);
     if (task) this.bus.publish({ type: "tasks", tableId: task.tableId });
     return null;
@@ -187,7 +211,7 @@ export class LimitService {
     const dropped = model ? ` You chose ${modelLabel(from, model)} for ${SEAT_INFO[from].name}, so Roundtable picks the model there.` : "";
     const why = `Moved from ${SEAT_INFO[from].name} while it's out of usage.${dropped}`;
     this.db
-      .prepare(`UPDATE tasks SET seat = ?, chair_fills = 0, model = NULL, why_this_seat = ?, state = 'todo', queued = 1, updated_at = ${NOW} WHERE id = ? AND state IN ('todo', 'failed', 'waiting_for_limit')`)
+      .prepare(`UPDATE tasks SET seat = ?, chair_fills = 0, model = NULL, why_this_seat = ?, state = 'todo', queued = 1, updated_at = ${NOW} WHERE id = ? AND state IN (${LIMITED}, 'waiting_for_limit')`)
       .run(to, why, taskId);
     const task = getTask(this.db, taskId);
     if (task) this.bus.publish({ type: "tasks", tableId: task.tableId });
@@ -201,7 +225,7 @@ export class LimitService {
     const table = getTable(this.db, task.tableId);
     if (!table?.seats.find((s) => s.seat === seat)?.enabled) throw new RunError("That seat is turned off at this table", 400);
     const problem = seatProblem(seat, table, this.usage.snapshot(now));
-    if (needsSetup(problem)) throw new RunError(problemText(problem), 409);
+    if (problem && needsSetup(problem)) throw new RunError(problemText(problem), 409);
     if (seat === task.seat) throw new RunError("The task is already on that seat.", 400);
     if (this.out(seat, now)) throw new RunError(`${SEAT_INFO[seat].name} is out of usage too.`, 409);
     this.reassign(taskId, task.seat ?? seat, seat);

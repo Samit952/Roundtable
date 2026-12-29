@@ -79,6 +79,18 @@ export function notesForRun(rows: NoteRow[], fresh: boolean): NoteRow[] {
   });
 }
 
+/**
+ * A round that was asked for but hasn't begun, because its seat was out of usage: how it
+ * starts later. It resumes the session, and like the round it stands for it keeps the
+ * model and effort for your feedback or goes one step up after a failed check.
+ */
+export function heldRound(rows: NoteRow[], lastRunId: number | null): { resume?: boolean; keep?: boolean; escalate?: boolean } {
+  const asked = notesForRun(rows, false).filter((r) => r.runId !== null && r.runId === lastRunId);
+  if (asked.length === 0) return {};
+  const kinds = asked.map(noteKind);
+  return { resume: true, ...(kinds.includes("user") ? { keep: true } : kinds.includes("chair") ? { escalate: true } : {}) };
+}
+
 /** One note's own words, for TASK.md. */
 function noteText(c: NoteRow, keepConflict: boolean): string {
   const words = c.feedback?.trim() ?? "";

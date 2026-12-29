@@ -22,7 +22,8 @@ import { nestedFeedback, nestedRepos } from "../git/nested.js";
 import { mergeOwnBranch, wasPushed } from "../git/remote-branch.js";
 import { headSha, uncommittedFiles } from "../git/worktrees.js";
 import { refreshGithubRepo } from "../git/address.js";
-import { RunError, type RunManager } from "../runs/manager.js";
+import { RunError, type RunManager, type StartOptions } from "../runs/manager.js";
+import { LimitWait } from "../usage/limits.js";
 import type { Starter } from "../runs/starter.js";
 import { clip } from "../seats/claude-stream.js";
 import { findClaude } from "../seats/claude.js";
@@ -287,6 +288,7 @@ export class CheckLoop {
     const words = text.trim();
     if (!words) throw new RunError("Write what should change first", 400);
     if (words.length > 8000) throw new RunError("Keep the feedback under 8,000 characters", 400);
+    await this.starter?.ready(taskId);
     await this.giveWay(taskId);
     let task = this.guard(taskId);
     if (task.state === "done" && task.prUrl) throw new RunError("This task's pull request is merged, so it can't go back. Make a new task for what should change.", 409);
@@ -331,8 +333,14 @@ export class CheckLoop {
     createCheck(this.db, { taskId, runId: task.runId, round: Math.max(1, task.round), checker: "me", source: "user", pass: false, feedback: redactSecrets(full) });
     if (task.runId !== null) recordOutcome(this.db, task.runId, "user_rejected");
     this.db.prepare(`UPDATE tasks SET round = ?, updated_at = ${NOW} WHERE id = ?`).run(round, taskId);
-    const started = isAutomaticSeat(task.seat) ? this.runs.start(taskId, undefined, { resume: true, round, keep: true }) : this.starter.start(taskId);
-    return started.task;
+    try {
+      return this.starter.start(taskId, undefined, isAutomaticSeat(task.seat) ? { resume: true, round, keep: true } : undefined).task;
+    } catch (err) {
+      // The seat is out of usage: the task waits, with your feedback, and goes on by itself.
+      if (!(err instanceof LimitWait)) throw err;
+      this.note(task, err.message);
+      return getTask(this.db, taskId) ?? task;
+    }
   }
 
   /** On startup: a check cut off by a restart has nothing to finish it, so its task waits for the user. */
@@ -850,7 +858,7 @@ export class CheckLoop {
     try {
       this.starter.start(task.id, undefined, { resume: true, round });
     } catch (err) {
-      this.note(task, `Couldn't start the fix: ${err instanceof Error ? err.message : String(err)}`);
+      this.note(task, err instanceof LimitWait ? err.message : `Couldn't start the fix: ${err instanceof Error ? err.message : String(err)}`);
     }
     this.tasksChanged(table.id);
   }
@@ -998,12 +1006,7 @@ export class CheckLoop {
         return;
       }
       say(`Sending it back to ${seatLabel(run.seat)} for round ${round + 1}.`);
-      try {
-        this.runs.start(taskId, undefined, { resume: true, round: round + 1 });
-      } catch (err) {
-        moveTaskIf(this.db, taskId, "checking", "needs_you");
-        this.log(taskId, runId, { kind: "error", text: `Couldn't start round ${round + 1}: ${err instanceof Error ? err.message : String(err)}` });
-      }
+      this.nextRound(taskId, runId, { resume: true, round: round + 1 });
       return;
     }
 
@@ -1104,12 +1107,19 @@ export class CheckLoop {
       return;
     }
     say(`Sending the feedback back to ${seatLabel(run.seat)} for round ${round + 1}.`);
+    // escalate: the parts Roundtable picks go one step up (more effort, then a stronger model).
+    this.nextRound(taskId, runId, { resume: true, round: round + 1, escalate: true });
+  }
+
+  /** Sends a checked task back for another round. Its seat may be out of usage: then it waits, or another seat takes it over. */
+  private nextRound(taskId: number, runId: number, opts: StartOptions & { round: number }): void {
     try {
-      // escalate: the parts Roundtable picks go one step up (more effort, then a stronger model).
-      this.runs.start(taskId, undefined, { resume: true, round: round + 1, escalate: true });
+      if (this.starter) this.starter.nextRound(taskId, opts);
+      else this.runs.start(taskId, undefined, opts);
     } catch (err) {
+      if (err instanceof LimitWait) return this.log(taskId, runId, { kind: "status", text: err.message });
       moveTaskIf(this.db, taskId, "checking", "needs_you");
-      this.log(taskId, runId, { kind: "error", text: `Couldn't start round ${round + 1}: ${err instanceof Error ? err.message : String(err)}` });
+      this.log(taskId, runId, { kind: "error", text: `Couldn't start round ${opts.round}: ${err instanceof Error ? err.message : String(err)}` });
     }
   }
 

@@ -87,6 +87,7 @@ export function runsApi(db: Database, runs: Starter, checks?: CheckLoop): Hono {
     const body = startBody.safeParse(raw);
     if (!body.success) return c.json({ error: "That isn't a seat Roundtable knows" }, 400);
     try {
+      await runs.ready(taskId.data, body.data.seat);
       return c.json<StartTaskResponse>(runs.start(taskId.data, body.data.seat), 202);
     } catch (err) {
       if (err instanceof RunError) return c.json({ error: err.message }, err.status);

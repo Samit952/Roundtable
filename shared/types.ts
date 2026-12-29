@@ -92,7 +92,7 @@ export const STATE_ORDER: readonly TaskState[] = [
   "done",
 ];
 
-/** The moves a task may make, from the A7 diagram. Roundtable alone makes Review → Needs you (the check command fails with the latest base). */
+/** The moves a task may make, from the A7 diagram. Roundtable alone makes Review → Needs you (the check command fails with the latest base) and holds a later round in Waiting for limit. */
 export const TASK_TRANSITIONS: Record<TaskState, readonly TaskState[]> = {
   todo: ["working", "waiting_for_limit"],
   waiting_for_limit: ["todo"],

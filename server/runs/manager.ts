@@ -67,7 +67,7 @@ import { seatGitEnv } from "../seats/git-env.js";
 import { redactSecrets } from "../secrets.js";
 import { watchEnd, type Ending } from "../system/ending.js";
 import { buildContext } from "./context.js";
-import { noteKind, notesForRun, notesText } from "./notes.js";
+import { heldRound, noteKind, notesForRun, notesText } from "./notes.js";
 import { taskMarkdown } from "./task-files.js";
 import { resumeDecision, type ResumeDecision, type ResumeReason } from "./resume.js";
 
@@ -339,9 +339,10 @@ export class RunManager {
    * Starts a run. Checks and the move to Working happen at once; the worktree,
    * the process and the log follow in the background.
    */
-  start(taskId: number, pickedSeat?: SeatId, opts: StartOptions = {}): { task: TaskInfo; run: RunInfo } {
+  start(taskId: number, pickedSeat?: SeatId, asked: StartOptions = {}): { task: TaskInfo; run: RunInfo } {
     if (this.active.has(taskId)) throw new RunError("This task is already running", 409);
     const { task, seat } = checkStart(this.db, taskId, pickedSeat);
+    const opts = asked.resume === undefined && !asked.interrupted ? { ...asked, ...heldRound(noteRows(this.db, taskId), task.runId) } : asked;
 
     const round = opts.round ?? Math.max(1, task.round);
     const pick = this.pickModel(task, seat, opts);

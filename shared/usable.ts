@@ -44,8 +44,16 @@ export function problemText(p: SeatProblem): string {
 }
 
 /** A program that isn't there or isn't signed in: no run can work, now or later, until you do something. */
-export function needsSetup(p: SeatProblem | null): p is SeatProblem {
+export function needsSetup(p: SeatProblem | null | undefined): boolean {
   return p?.why === "missing" || p?.why === "signed-out";
+}
+
+/**
+ * Is there no point in starting this AI yourself either? Codex may try although it says it
+ * isn't signed in: it can also run with a key or a provider of its own, which that doesn't show.
+ */
+export function cannotStart(seat: SeatId, p: SeatProblem | null): boolean {
+  return needsSetup(p) && !(seat === "codex" && p?.why === "signed-out");
 }
 
 /**

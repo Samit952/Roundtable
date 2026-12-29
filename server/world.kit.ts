@@ -5,7 +5,7 @@ import { spawnSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import type { TaskInfo } from "../shared/types.js";
+import type { CheckItem, SeatId, TaskInfo } from "../shared/types.js";
 import { CheckLoop } from "./chair/check.js";
 import type { ChairCall } from "./chair/runner.js";
 import { openDb } from "./db/index.js";
@@ -16,6 +16,9 @@ import { EventBus } from "./events.js";
 import type { GhRunner } from "./git/github.js";
 import { RunManager } from "./runs/manager.js";
 import { makeStarter } from "./runs/starter.js";
+import { SetupWatch } from "./seats/setup.js";
+import { LimitService } from "./usage/limits.js";
+import { UsageService } from "./usage/service.js";
 
 export function git(cwd: string, ...args: string[]): string {
   const r = spawnSync("git", args, { cwd, encoding: "utf8" });
@@ -89,7 +92,12 @@ export function world(o: { checkCommand?: string; files?: Record<string, string>
     return Promise.resolve({ code: 1, stdout: "", stderr: "not here", timedOut: false });
   };
   const checks = new CheckLoop(db, bus, runs, { dataDir, call, gh });
-  const starter = makeStarter(runs, checks);
+  /** The setup list says every AI is fine, except what a test puts in `found`. */
+  const found: Partial<Record<SeatId, Partial<CheckItem>>> = {};
+  const setup = new SetupWatch((id) => Promise.resolve({ id, label: id, optional: false, status: "ok", detail: "", ...found[id] }));
+  const usage = new UsageService(db, bus, { readAgy: () => Promise.resolve(null), codexSessionsDir: null, setup });
+  const limits = new LimitService(db, bus, usage, { intervalMs: 0 });
+  const starter = makeStarter(runs, checks, limits);
   checks.attach(starter);
   const tableId = createTable(db, { root: repo, githubRepo: o.github === undefined ? "me/demo" : o.github, baseBranch: "main" }, "Demo Site").table.id;
   updateTable(db, tableId, { checkCommand: o.checkCommand ?? null, installFirst: false, maxRounds: o.maxRounds ?? 3 });
@@ -107,7 +115,7 @@ export function world(o: { checkCommand?: string; files?: Record<string, string>
     }
   };
   return {
-    root, repo, origin, dataDir, db, bus, runs, checks, starter, tableId, asked, answers, prs, github, seat, get, settle,
+    root, repo, origin, dataDir, db, bus, runs, checks, found, setup, limits, starter, tableId, asked, answers, prs, github, seat, get, settle,
     task: (title: string) => createTask(db, { tableId, title, details: "", seat: "claude", acceptance: [], dependsOn: [] }),
     /** Runs a task to its next stop with this seat script. */
     run: (id: number, js: string) => (seat(js), starter.start(id), settle(id)),
