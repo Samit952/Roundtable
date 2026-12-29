@@ -89,6 +89,11 @@ export function TablePage({ id, task, tab, plan }: { id: number; task: TaskRoute
       } else if (e.key === "?") {
         e.preventDefault();
         setHelpOpen(true);
+      } else if ((e.key === "ArrowDown" || e.key === "ArrowUp") && document.activeElement === document.body) {
+        // Nothing has the focus yet: start at the picked task, else the first. From there the list moves by itself.
+        const card = document.querySelector<HTMLElement>("[data-card][aria-current=true]") ?? document.querySelector<HTMLElement>("[data-card]:enabled");
+        card?.focus();
+        if (document.activeElement === card) e.preventDefault();
       }
     };
     window.addEventListener("keydown", onKey);

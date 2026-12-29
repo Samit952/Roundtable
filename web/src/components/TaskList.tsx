@@ -9,6 +9,7 @@ import { cx, errorText, prNumber, stateMeta, stateOrder, toneText } from "../lib
 import { newestFill } from "../lib/plans.ts";
 import { PR_WORDS, onBranch, prLine } from "../lib/finished.ts";
 import { youCheck } from "../lib/calls.ts";
+import { moveIn } from "../lib/focus.ts";
 import { useUsage } from "../lib/hooks.ts";
 import { heldBack } from "../lib/seats.ts";
 import { isPending } from "../taskMutations.ts";
@@ -102,12 +103,12 @@ export function TaskList({ table, tasks, error, selected, onSelect, onNew }: Pro
 
   // Up and Down move between cards, like a list.
   const onKey = (e: KeyboardEvent) => {
-    if (e.key !== "ArrowDown" && e.key !== "ArrowUp") return;
+    if (e.key !== "ArrowDown" && e.key !== "ArrowUp") return; // Home and End scroll
     const cards = [...(listRef.current?.querySelectorAll<HTMLButtonElement>("[data-card]") ?? [])];
     const i = cards.indexOf(document.activeElement as HTMLButtonElement);
     if (i < 0) return;
     e.preventDefault();
-    cards[Math.max(0, Math.min(cards.length - 1, i + (e.key === "ArrowDown" ? 1 : -1)))]?.focus();
+    cards[moveIn(e.key, i, cards.length, false) ?? i]?.focus();
   };
 
   return (
