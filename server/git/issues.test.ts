@@ -359,6 +359,16 @@ describe("the list of labeled issues", () => {
     await sync.sync(tableId);
     expect(listTasks(db, tableId).map((t) => t.title)).toEqual(["Quotes it"]);
   });
+
+  it("counts the ones from people outside the project", async () => {
+    openIssues = [{ ...issue(5, "Stranger"), author_association: "NONE" }, issue(6, "Mine")];
+    await sync.sync(tableId);
+    expect(listTasks(db, tableId).map((t) => t.title)).toEqual(["Mine"]);
+    expect(getTable(db, tableId)?.issuesSkipped).toBe(1);
+    openIssues = [];
+    await sync.sync(tableId);
+    expect(getTable(db, tableId)?.issuesSkipped).toBe(0);
+  });
 });
 
 describe("Sync now", () => {

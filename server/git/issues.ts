@@ -325,6 +325,7 @@ export class IssueSync {
         }
         gone = true;
       }
+      // Saved before the comment: everybody who follows the issue gets an e-mail for each one.
       this.db.prepare("UPDATE issue_links SET closed = 1 WHERE table_id = ? AND number = ?").run(table.id, row.number);
       if (gone) continue;
       try {
@@ -388,6 +389,10 @@ export class IssueSync {
         this.link(table.id, task.id, number, url, { imported: true, seat });
       })();
       changed = true;
+    }
+    if (strangers !== table.issuesSkipped) {
+      this.db.prepare("UPDATE tables SET issues_skipped = ? WHERE id = ?").run(strangers, table.id);
+      this.bus.publish({ type: "table", tableId: table.id });
     }
     return changed;
   }

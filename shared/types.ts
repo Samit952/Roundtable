@@ -215,6 +215,8 @@ export type TableInfo = {
   issuesSync: boolean;
   /** The last Issues sync problem, shown as a small warning. Null = working (or off). */
   issuesError: string | null;
+  /** Labeled issues that didn't become tasks, because somebody outside the project wrote them. */
+  issuesSkipped?: number;
   /** Why the pull requests can't be read on GitHub right now. Null = they can, or nobody looked yet. */
   githubError?: string | null;
   /** The project's folder isn't there anymore: moved, renamed or deleted. */

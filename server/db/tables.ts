@@ -26,6 +26,7 @@ type TableRow = {
   issues_sync: number;
   issues_error: string | null;
   github_error: string | null;
+  issues_skipped: number;
   created_at: string;
 };
 type SeatRow = { seat: string; role: string; enabled: number; model: string | null; effort: string | null };
@@ -70,6 +71,7 @@ function toInfo(db: Database, row: TableRow): TableInfo {
     limitFallback: asLimitRule(row.limit_fallback) ?? "ask",
     issuesSync: row.issues_sync === 1,
     issuesError: row.issues_error ?? null,
+    issuesSkipped: row.issues_skipped ?? 0,
     githubError: row.github_error ?? null,
     createdAt: row.created_at,
     seats: seatsFor(db, row.id),

@@ -1,7 +1,13 @@
 import { describe, expect, it } from "vitest";
-import { githubLines } from "./github-lines.ts";
+import { githubLines, skippedIssues } from "./github-lines.ts";
 
 describe("the lines about GitHub", () => {
+  it("say how many labeled issues were skipped, and why", () => {
+    expect(skippedIssues(0)).toBeNull();
+    expect(skippedIssues(1)).toMatch(/^1 labeled issue was skipped: only issues written by people in the project/);
+    expect(skippedIssues(2)).toMatch(/^2 labeled issues were skipped/);
+  });
+
   it("say that merges go unseen, and don't call that business as usual", () => {
     const signedOut = "The GitHub CLI is signed out. Run gh auth login in a terminal.";
     expect(githubLines({ githubError: null, issuesSync: true, issuesError: null })).toEqual([]);

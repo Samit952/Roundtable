@@ -3,6 +3,7 @@ import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { type ReactNode } from "react";
 import { CHAIR_SEATS, SEAT_INFO, type ChairSeat, type Checker, type LimitRule, type TableInfo, type TaskInfo, type UpdateTableRequest } from "../../../shared/types.ts";
 import { api } from "../api.ts";
+import { skippedIssues } from "../lib/github-lines.ts";
 import { newTaskKey, sendDraft, useDraft } from "../lib/drafts.ts";
 import { cx, errorText } from "../lib/meta.ts";
 import { newTask, type TaskEdits } from "../lib/taskEdits.ts";
@@ -338,6 +339,7 @@ function IssuesSyncRow({ table }: { table: TableInfo }) {
         </Button>
       </div>
       {sync.error ? <InlineError>{errorText(sync.error)}</InlineError> : table.issuesError && <InlineError>Issues sync didn't work last time: {table.issuesError}</InlineError>}
+      {skippedIssues(table.issuesSkipped ?? 0) && <p className="text-xs text-ink-3">{skippedIssues(table.issuesSkipped ?? 0)}</p>}
     </div>
   );
 }

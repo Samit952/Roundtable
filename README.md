@@ -81,7 +81,7 @@ A few words you'll see everywhere:
 - 💸 **Saves your usage.** Each task gets the cheapest AI, model and effort level that should still pass the check. If a check fails, it steps up the effort, then the model.
 - 📊 **Usage meters and alerts.** See how much of each AI's 5-hour and weekly limit is gone. Get a heads-up at 75% and 90%, and choose what happens when one runs out: wait, move the task to another AI, or ask you.
 - 📱 **Phone notifications** through the free ntfy app: a task is ready to merge, needs you, failed, or an AI is running low. [Set it up in 2 minutes](#get-notifications-on-your-phone).
-- 🐙 **GitHub built in.** Every finished task is a pull request. Label a GitHub issue `roundtable` and it becomes a task, and the issue closes itself when the work is merged.
+- 🐙 **GitHub built in.** Every finished task is a pull request. Give a GitHub issue from you or your team the label `roundtable` and it becomes a task, and the issue closes itself when the work is merged.
 - 😴 **Sleep-proof.** Close the laptop mid-task, or restart Roundtable. Work picks up where it left off.
 - 🧠 **Learns what works.** Every checked run is saved (which AI, which model, how hard the task was, pass or fail), and the next task is routed using it. You can download it as data, too: see [docs/ROUTING-DATA.md](docs/ROUTING-DATA.md).
 
@@ -360,7 +360,7 @@ Open them with the gear icon in the top bar.
 - **Base branch:** the branch tasks start from and pull requests go into. Roundtable takes your GitHub default, and you can pick another: tasks that already started keep theirs.
 - **Usage:** alert levels and what happens when an AI runs out.
 - **Phone notifications:** see [Get notifications on your phone](#get-notifications-on-your-phone).
-- **GitHub Issues:** off until you turn on sync. Then each new task gets an issue with its title and details, and issues you label `roundtable` become tasks. Add a `seat:claude`, `seat:codex` or `seat:agy` label to pick which AI takes the issue; the task then starts by itself. A taken issue gets the `roundtable:taken` label, so a second computer leaves it alone.
+- **GitHub Issues:** off until you turn on sync. Then each new task gets an issue with its title and details, and issues you label `roundtable` become tasks. Issues written by people outside the project are skipped, so a stranger can't give your AIs work; Settings shows how many. Add a `seat:claude`, `seat:codex` or `seat:agy` label to pick which AI takes the issue; the task then starts by itself. A taken issue gets the `roundtable:taken` label, so a second computer leaves it alone.
 - **Keep awake while working:** stops the PC from sleeping while AIs are busy.
 
 Keyboard shortcuts: **N** new task, **/** chat, **?** help and the tour.
