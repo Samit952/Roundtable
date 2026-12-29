@@ -95,7 +95,7 @@ export function TaskNodeView({ id, data, selected }: NodeProps<TaskNode>) {
           <StateBadge state={task.state} />
         </span>
         <span dir="auto" className="mt-2 line-clamp-2 text-sm font-semibold text-ink">
-          <span className="tabular mr-1 font-normal text-ink-3">{task.id < 0 ? "…" : task.id}</span>
+          <span className="tabular me-1 font-normal text-ink-3">{task.id < 0 ? "…" : task.id}</span>
           {task.title}
         </span>
         {task.chairFills && task.state === "todo" && <span className="mt-1 text-xs text-ink-3 italic">Chair will fill in the details</span>}
