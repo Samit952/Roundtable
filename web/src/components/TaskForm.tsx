@@ -207,7 +207,7 @@ export function TaskForm({ table, tasks, task, initial, busy, error, onSave, onC
             name="request"
             className="input textarea textarea--big"
             rows={4}
-            autoFocus
+            data-autofocus
             value={request}
             aria-invalid={missing ? "true" : undefined}
             aria-describedby="task-request-help"

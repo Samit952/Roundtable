@@ -1,8 +1,8 @@
 // Buttons, badges, meters and the dialog.
-import { forwardRef, useEffect, useRef, type AnchorHTMLAttributes, type ButtonHTMLAttributes, type ReactNode } from "react";
+import { forwardRef, useEffect, useRef, useState, type AnchorHTMLAttributes, type ButtonHTMLAttributes, type ReactNode } from "react";
 import { X } from "lucide-react";
 import type { SeatId, TaskState } from "../../../shared/types.ts";
-import { cx, seatColor, seatName, stateMeta, toneText } from "../lib/meta.ts";
+import { cx, seatColor, seatName, stateMeta, tooLong, toneText } from "../lib/meta.ts";
 
 type Variant = "primary" | "secondary" | "ghost" | "danger" | "attention";
 type Size = "sm" | "md";
@@ -126,13 +126,40 @@ export function Meter({ pct, label, sub, alertAt = 75, stopAt = 90, emptyText = 
   );
 }
 
-/** Thin wrapper on the native <dialog>: focus trap and Esc for free. */
+type Press = { target: unknown; currentTarget: unknown };
+
+/**
+ * Tells a click beside a dialog from one that only ended there. The browser reports
+ * a press that began or ended inside (selecting text and letting go outside) as a
+ * click on the backdrop too, so both ends of the press have to be on it.
+ */
+export function backdropPress() {
+  let down = false;
+  let up = false;
+  return {
+    down: (e: Press) => {
+      down = e.target === e.currentTarget;
+      up = false;
+    },
+    up: (e: Press) => {
+      up = e.target === e.currentTarget;
+    },
+    /** Was this click a whole press on the backdrop? */
+    click: (e: Press) => e.target === e.currentTarget && down && up,
+  };
+}
+
+/** Thin wrapper on the native <dialog>: focus trap and Esc for free. Focus goes to the element marked `data-autofocus`, if any. */
 export function Dialog({ open, onClose, title, children, width = 560 }: { open: boolean; onClose: () => void; title: string; children: ReactNode; width?: number }) {
   const ref = useRef<HTMLDialogElement>(null);
+  const [backdrop] = useState(backdropPress);
   useEffect(() => {
     const d = ref.current;
     if (!d) return;
-    if (open && !d.open) d.showModal();
+    if (open && !d.open) {
+      d.showModal(); // it focuses the first button by itself
+      d.querySelector<HTMLElement>("[data-autofocus]")?.focus();
+    }
     if (!open && d.open) d.close();
   }, [open]);
   const id = `dlg-${title.replace(/\W+/g, "-")}`;
@@ -146,8 +173,10 @@ export function Dialog({ open, onClose, title, children, width = 560 }: { open: 
         e.preventDefault();
         onClose();
       }}
+      onPointerDown={backdrop.down}
+      onPointerUp={backdrop.up}
       onClick={(e) => {
-        if (e.target === ref.current) onClose();
+        if (backdrop.click(e)) onClose();
       }}
     >
       {open && (
@@ -175,6 +204,28 @@ export function InlineError({ children, id }: { children: ReactNode; id?: string
   return (
     <p id={id} className="text-sm text-danger" role="alert">
       {children}
+    </p>
+  );
+}
+
+/** Why a text can't be sent yet: nothing is ever cut off without a word. Shows nothing while it fits. */
+export function TooLong({ text, max, id }: { text: string; max: number; id?: string }) {
+  const why = tooLong(text, max);
+  return why ? (
+    <p id={id} className="mt-1 text-xs text-danger" role="alert">
+      {why}
+    </p>
+  ) : null;
+}
+
+/** Under a box whose text isn't saved yet. It stays there when the settings close. */
+export function Unsaved({ onUndo }: { onUndo: () => void }) {
+  return (
+    <p className="mt-1 text-xs text-ink-3">
+      Not saved yet.{" "}
+      <button type="button" className="rounded underline underline-offset-2 hover:text-ink" onClick={onUndo}>
+        Undo
+      </button>
     </p>
   );
 }

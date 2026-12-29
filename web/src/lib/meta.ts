@@ -69,3 +69,9 @@ export function ago(iso: string): string {
 export function errorText(err: unknown): string {
   return err instanceof Error ? err.message : "Something went wrong";
 }
+
+/** "3 characters too many. 200 is the most.", or null while the text fits. */
+export function tooLong(text: string, max: number): string | null {
+  const over = text.length - max;
+  return over > 0 ? `${over.toLocaleString("en")} ${over === 1 ? "character" : "characters"} too many. ${max.toLocaleString("en")} is the most.` : null;
+}
