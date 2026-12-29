@@ -73,6 +73,21 @@ describe("notify settings", () => {
 describe("the notifier", () => {
   beforeEach(() => saveNotifySettings(db, { on: true }));
 
+  it("sends no key from a title or a plan's goal", async () => {
+    const key = `sk-ant-api03-${"FaKe0123456789".repeat(3)}`;
+    const plan = createPlan(db, { tableId, kind: "goal", goal: `Use ${key} for the weather`, seat: "claude", model: "opus" });
+    // A plan saved by an older version.
+    db.prepare("UPDATE plans SET goal = ? WHERE id = ?").run(`Use ${key} for the weather`, plan.id);
+    notifier.start();
+    const t = task(`Use ${key}`);
+    db.prepare("UPDATE tasks SET plan_id = ? WHERE id = ?").run(plan.id, t.id);
+    bus.publish({ type: "tasks", tableId });
+    move(t.id, "failed");
+    move(t.id, "done");
+    await notifier.idle();
+    expect(sent.map((s) => s.body.title)).toEqual(["Failed: Use [hidden]", "All done: Use [hidden] for the weather"]);
+  });
+
   it("sends a PR-ready push that opens the PR, and nothing for tasks that were already there", async () => {
     const old = task("Old one");
     move(old.id, "review", "https://github.com/o/r/pull/1");

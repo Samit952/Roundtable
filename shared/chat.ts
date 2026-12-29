@@ -1,14 +1,15 @@
 // The chat bar's words (A6), shared by the server and the page.
 // "What do you want done?" becomes a goal for the Chair, or with "@seat ..." a
 // quick task for one seat. titleFrom also names one-line tasks from New task.
+import { redactSecrets } from "./secrets.js";
 import type { SeatId } from "./types.js";
 
 export const TITLE_WORDS = 8;
 const TITLE_MAX = 200;
 
-/** The first ~8 words of what was typed, with "…" when there was more. */
+/** The first ~8 words of what was typed, with "…" when there was more. Keys are hidden first: a shortened one isn't recognised. */
 export function titleFrom(text: string): string {
-  const words = text.trim().split(/\s+/).filter(Boolean);
+  const words = redactSecrets(text).trim().split(/\s+/).filter(Boolean);
   let title = words.slice(0, TITLE_WORDS).join(" ");
   const cut = words.length > TITLE_WORDS;
   if (title.length > TITLE_MAX - 1) title = title.slice(0, TITLE_MAX - 1).trimEnd();

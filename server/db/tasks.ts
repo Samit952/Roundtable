@@ -3,6 +3,7 @@ import type { Database } from "better-sqlite3";
 import { AUTOMATIC_SEATS_SQL } from "./runs.js";
 import { SEAT_IDS, TASK_STATES, type Checker, type LimitRule, type PushHold, type SeatId, type TaskInfo, type TaskState } from "../../shared/types.js";
 import { asLimitRule } from "./tables.js";
+import { redactSecrets } from "../secrets.js";
 import { isDifficulty, isEffort, isTaskKind, type Difficulty, type Effort, type TaskKind } from "../../shared/models.js";
 
 type TaskRow = {
@@ -144,11 +145,20 @@ export type NewTask = {
   effort?: Effort | null | undefined;
 };
 
+/** A title goes into issues, pull requests, commits, branch names and phone pushes, so it never holds a key (A14 rule 6). */
+export function cleanTitle(title: string): string {
+  const clean = redactSecrets(title);
+  return clean === title ? title : clean.slice(0, 200);
+}
+
 export function createTask(db: Database, t: NewTask): TaskInfo {
+  const title = cleanTitle(t.title);
+  // What you typed isn't lost: the task on this computer keeps it in its details.
+  const details = title !== t.title && !t.details.trim() ? t.title : t.details;
   const id = db.transaction(() => {
     const res = db
       .prepare("INSERT INTO tasks (table_id, title, details, seat, acceptance, chair_fills, kind, difficulty, model, effort) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)")
-      .run(t.tableId, t.title, t.details, t.seat, JSON.stringify(t.acceptance), t.chairFills ? 1 : 0, t.kind ?? null, t.difficulty ?? null, t.model ?? null, t.effort ?? null);
+      .run(t.tableId, title, details, t.seat, JSON.stringify(t.acceptance), t.chairFills ? 1 : 0, t.kind ?? null, t.difficulty ?? null, t.model ?? null, t.effort ?? null);
     const taskId = Number(res.lastInsertRowid);
     setDeps(db, taskId, t.dependsOn);
     return taskId;
@@ -185,7 +195,7 @@ export function updateTask(db: Database, id: number, patch: TaskPatch): TaskInfo
       sets.push(`${column} = ?`);
       values.push(value);
     };
-    if (patch.title !== undefined) set("title", patch.title);
+    if (patch.title !== undefined) set("title", cleanTitle(patch.title));
     if (patch.details !== undefined) set("details", patch.details);
     if (patch.seat !== undefined) set("seat", patch.seat);
     if (patch.acceptance !== undefined) set("acceptance", JSON.stringify(patch.acceptance));

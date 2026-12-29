@@ -20,7 +20,7 @@ import {
 import { addMessage, createPlan, getPlan, movePlan, planningPlans, tasksInOpenFills } from "../db/plans.js";
 import { latestNotes } from "../db/runs.js";
 import { getTable } from "../db/tables.js";
-import { createTask, getTask, listTasks } from "../db/tasks.js";
+import { cleanTitle, createTask, getTask, listTasks } from "../db/tasks.js";
 import { runsToday } from "../db/usage.js";
 import type { UsageService } from "../usage/service.js";
 import type { EventBus } from "../events.js";
@@ -418,7 +418,7 @@ export class Chair {
     );
     for (const t of fill.tasks) {
       const shape = this.shape(t);
-      const res = update.run(t.title, t.details, t.seat, t.why_this_seat || null, JSON.stringify(t.acceptance), shape.kind, shape.difficulty, t.model ?? null, t.effort ?? null, planId, t.id, tableId);
+      const res = update.run(cleanTitle(t.title), t.details, t.seat, t.why_this_seat || null, JSON.stringify(t.acceptance), shape.kind, shape.difficulty, t.model ?? null, t.effort ?? null, planId, t.id, tableId);
       (res.changes > 0 ? ids : skipped).push(t.id);
     }
     return { ids, skipped };

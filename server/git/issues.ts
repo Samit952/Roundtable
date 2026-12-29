@@ -237,7 +237,7 @@ export class IssueSync {
       if (!TRUSTED.has(String(item.author_association))) continue;
       const seat = seatFromLabels(item.labels);
       const enabled = seat ? table.seats.find((s) => s.seat === seat)?.enabled === true : false;
-      const title = String(item.title ?? "").trim().slice(0, 200) || `Issue #${number}`;
+      const title = redactSecrets(String(item.title ?? "")).trim().slice(0, 200) || `Issue #${number}`;
       const details = `${redactSecrets(body.trim()).slice(0, 8000)}\n\nFrom GitHub issue #${number}.`.trim();
       const task = createTask(this.db, { tableId: table.id, title, details, seat: enabled ? seat : null, acceptance: [], dependsOn: [] });
       // With a seat label it starts by itself, like an "@seat" quick task.

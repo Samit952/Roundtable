@@ -21,6 +21,13 @@ describe("one-line tasks", () => {
     expect(long.chairFills).toBe(false);
   });
 
+  it("hides a key before the title is cut, and keeps what you typed in the details", () => {
+    const key = `eyJ${"FaKe0123456789".repeat(20)}.eyJ${"FaKe0123456789".repeat(3)}.${"FaKe0123456789".repeat(3)}`;
+    const draft = quickDraft(`use ${key} for the weather call`, "claude");
+    expect(draft.title).toBe("Use [hidden] for the weather call");
+    expect(draft.details).toContain(key);
+  });
+
   it("reads @seat at the start of a chat message", () => {
     expect(parseChat("@claude fix the footer")).toEqual({ ok: true, seat: "claude", text: "fix the footer" });
     expect(parseChat("@AGY make a reel")).toEqual({ ok: true, seat: "agy", text: "make a reel" });

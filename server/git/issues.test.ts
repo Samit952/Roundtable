@@ -63,6 +63,19 @@ afterEach(() => {
 const task = (title = "Fix the header", seat: "claude" | null = "claude") =>
   createTask(db, { tableId, title, details: "The logo overlaps. API_KEY=abcdef123456", seat, acceptance: ["Logo fits"], dependsOn: [] });
 
+describe("titles", () => {
+  it("opens an issue with a clean title, and imports one with a clean title", async () => {
+    const key = `sk-ant-api03-${"FaKe0123456789".repeat(3)}`;
+    await sync.sync(tableId);
+    task(`Use ${key} here`);
+    openIssues = [{ number: 9, html_url: "https://github.com/o/r/issues/9", title: `${"long words ".repeat(17)}${key}`, body: "", labels: [], author_association: "OWNER" }];
+    await sync.sync(tableId);
+    const opened = calls.find((c) => c.args.includes("repos/o/r/issues") && c.args.includes("POST"));
+    expect(opened?.body?.title).toBe("Use [hidden] here");
+    expect(listTasks(db, tableId).map((t) => t.title).join("\n")).not.toContain("sk-ant");
+  });
+});
+
 describe("pieces", () => {
   it("reads a seat label", () => {
     expect(seatFromLabels([{ name: "roundtable" }, { name: "seat:agy" }])).toBe("agy");

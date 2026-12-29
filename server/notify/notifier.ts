@@ -231,7 +231,7 @@ export class Notifier {
     const ofPlan = tasks.filter((t) => t.planId === planId);
     if (ofPlan.length === 0 || ofPlan.some((t) => t.state !== "done")) return;
     this.plansDone.add(planId);
-    const goal = getPlan(this.db, planId)?.goal ?? "";
+    const goal = redactSecrets(getPlan(this.db, planId)?.goal ?? "");
     this.send("plan_done", {
       title: `All done: ${clip(goal || "your plan", 80)}`,
       message: `${tableName}: all ${ofPlan.length} task${ofPlan.length === 1 ? "" : "s"} from this plan are done.`,

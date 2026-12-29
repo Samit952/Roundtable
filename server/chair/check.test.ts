@@ -23,6 +23,7 @@ import { CheckLoop, prBody } from "./check.js";
 import { checkPrompt } from "./prompts.js";
 import { readCheckAnswer } from "./schemas.js";
 import { claudeChairCall } from "./runner.js";
+import { quickDraft } from "../../shared/chat.js";
 
 vi.setConfig({ testTimeout: 60_000 });
 
@@ -502,5 +503,22 @@ describe("check helpers", () => {
     expect(body).toContain("- [x] It works");
     expect(body).toContain("## For the team");
     expect(body).toContain("Made with [Roundtable]");
+  });
+});
+
+describe("a key in the title", () => {
+  it("is hidden in the branch, the commit and the pull request", async () => {
+    updateTable(db, tableId, { checkCommand: null, checker: "chair", maxRounds: 3 });
+    answers([verdict({ pass: true, problems: [], feedback_for_seat: "" })]);
+    const task = createTask(db, { tableId, ...quickDraft(`use sk-ant-api03-${"fake0123456789".repeat(3)} for the weather`, "claude") });
+    runs.start(task.id);
+    const done = await settle(task.id);
+    expect(done).toMatchObject({ state: "review", title: "Use [hidden] for the weather", branch: `rt/${task.id}-use-hidden-for-the-weather` });
+    const wt = path.join(dataDir, "worktrees", String(tableId), `task-${task.id}`);
+    const pr = JSON.parse(readFileSync(path.join(wt, ".roundtable", "PR.json"), "utf8")) as { title: string };
+    expect(pr.title).toBe("Use [hidden] for the weather");
+    const pushed = git(origin, "log", "--format=%D %B", `main..${done.branch ?? ""}`);
+    expect(pushed).toContain("rt(claude): Use [hidden] for the weather");
+    expect(pushed).not.toContain("fake0123");
   });
 });

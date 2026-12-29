@@ -14,6 +14,7 @@ import { ClaudeBridge } from "./usage/claude-bridge.js";
 import { Notifier } from "./notify/notifier.js";
 import { realGh } from "./git/github.js";
 import { IssueSync } from "./git/issues.js";
+import { cleanOldTitles } from "./git/clean-titles.js";
 import { dataDir, packageVersion, webDistDir } from "./paths.js";
 import { allowedHosts, generateToken } from "./security.js";
 import { openBrowser } from "./system/open-browser.js";
@@ -56,6 +57,8 @@ function startDemo(folder: string): ReturnType<typeof resetDemo> {
 const dbFile = path.join(dir, "roundtable.db");
 const db = openDb(dbFile);
 if (demoFiles) seedDemo(db, demoFiles.repo);
+// Before anything reads a title: it goes into issues, pull requests, commits and phone pushes.
+else await cleanOldTitles(db).catch((err: unknown) => console.error("Couldn't clean the saved titles:", err instanceof Error ? err.message : err));
 const bus = new EventBus();
 const runs = new RunManager(
   db,

@@ -1,5 +1,6 @@
 // Queries for the Chair's plans and the chat thread (Step 5).
 import type { Database } from "better-sqlite3";
+import { redactSecrets } from "../secrets.js";
 import { SEAT_IDS, type ChatMessage, type FillPlan, type Plan, type PlanInfo, type PlanStatus, type SeatId } from "../../shared/types.js";
 
 type PlanRow = {
@@ -57,7 +58,7 @@ function toPlan(r: PlanRow): PlanInfo {
 }
 
 export function createPlan(db: Database, p: { tableId: number; kind: PlanInfo["kind"]; goal: string; seat: SeatId; model: string }): PlanInfo {
-  const res = db.prepare("INSERT INTO plans (table_id, kind, goal, seat, model) VALUES (?, ?, ?, ?, ?)").run(p.tableId, p.kind, p.goal, p.seat, p.model);
+  const res = db.prepare("INSERT INTO plans (table_id, kind, goal, seat, model) VALUES (?, ?, ?, ?, ?)").run(p.tableId, p.kind, redactSecrets(p.goal), p.seat, p.model);
   const plan = getPlan(db, Number(res.lastInsertRowid));
   if (!plan) throw new Error("Plan vanished right after insert");
   return plan;
