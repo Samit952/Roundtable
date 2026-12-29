@@ -504,6 +504,29 @@ describe("auto-merge when the base branch moved since the check", () => {
   });
 });
 
+describe("an open pull request that goes into another branch than the table's base branch", () => {
+  it("only gets its own base merged in, from a look and from feedback", async () => {
+    const w = await world({ seat: OWN_FILE });
+    git(w.origin, "branch", "develop", "main");
+    w.gh.push("develop", { "unreleased.txt": "x\n" });
+    const id = w.add("One");
+    await w.work(id);
+    const pr = w.gh.prs[0]!;
+    expect((await w.api("PATCH", `/tables/${w.tableId}`, { baseBranch: "develop" })).status).toBe(200);
+    const holds = (file: string) => sh(w.origin, "cat-file", "-e", `${pr.head}:${file}`).code === 0;
+
+    w.gh.push("main", { "news.txt": "1\n" });
+    pr.state2 = "behind";
+    await w.look([id]);
+    expect([holds("news.txt"), holds("unreleased.txt")]).toEqual([true, false]);
+
+    w.gh.push("main", { "more.txt": "2\n" });
+    await w.checks.feedback(id, "Again.");
+    await w.settle(id);
+    expect([holds("more.txt"), holds("unreleased.txt")]).toEqual([true, false]);
+  });
+});
+
 describe("a pull request merged on GitHub while its task is somewhere else than Review", () => {
   const failsRound2 = (_: string, n: number) => (n === 2 ? { pass: false, problems: ["Not blue"], feedback_for_seat: "Make it blue." } : { pass: true, problems: [], feedback_for_seat: "" });
 
