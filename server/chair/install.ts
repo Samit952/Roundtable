@@ -169,12 +169,12 @@ async function run(worktree: string, i: Install, o: { timeoutMs: number; signal?
     const how = i.tool === "npm" ? "npm isn't installed, or Roundtable can't find it." : `This project uses ${i.tool}, and Roundtable can't find it on this computer. Install ${i.tool}, then check again.`;
     return { command: i.command, output: how, files: i.files, outside: true };
   }
-  const once = () => runProgram(program, i.args, { cwd: path.join(worktree, i.dir), timeoutMs: o.timeoutMs, maxOutput: MAX_CHECK_OUTPUT * 40, endLeftovers: true, ...(o.signal ? { signal: o.signal } : {}) });
+  const once = () => runProgram(program, i.args, { cwd: path.join(worktree, i.dir), timeoutMs: o.timeoutMs, maxOutput: MAX_CHECK_OUTPUT * 40, onlyEnd: true, endLeftovers: true, ...(o.signal ? { signal: o.signal } : {}) });
   let r = await once();
   // The downloads were cut off by a sleep.
   if ((r.code !== 0 || r.timedOut) && r.slept && !o.signal?.aborted) r = await once();
   if (r.code === 0 && !r.timedOut) return null;
-  const said = `${r.stdout}\n${r.stderr}${r.error ? `\n${r.error}` : ""}`;
+  const said = `${r.stdout}${r.error ? `\n${r.error}` : ""}`;
   const late = r.timedOut && !o.signal?.aborted ? `\n[Stopped after ${Math.round(o.timeoutMs / 60_000)} minutes.]` : "";
-  return { command: i.command, output: tailOf(redactSecrets(said + late)), files: i.files, outside: r.timedOut || r.error !== undefined || NO_WAY_THERE.test(said) };
+  return { command: i.command, output: tailOf(redactSecrets(said + late), r.dropped), files: i.files, outside: r.timedOut || r.error !== undefined || NO_WAY_THERE.test(said) };
 }

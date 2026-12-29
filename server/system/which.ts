@@ -15,6 +15,7 @@ import path from "node:path";
 import { packageRoot } from "../paths.js";
 import { awakeTimeout } from "./awake.js";
 import { OWN_GROUP, killTree, trackGroup, watchEnd } from "./ending.js";
+import { OutputEnd } from "./output-end.js";
 
 export { killTree };
 
@@ -221,6 +222,8 @@ export type RunResult = {
   timedOut: boolean;
   /** Set when the program couldn't be started at all. */
   error?: string;
+  /** With `onlyEnd`: how many characters came before `stdout`. */
+  dropped?: number;
   /** The computer slept while it ran, so a failure may not be its own. */
   slept?: boolean;
 };
@@ -234,13 +237,15 @@ export type RunOptions = {
   env?: NodeJS.ProcessEnv;
   /** Cap on captured output per stream, so a chatty program can't eat memory. */
   maxOutput?: number;
+  /** For a program whose last words count: both streams come as one in `stdout`, and `maxOutput` keeps the end. */
+  onlyEnd?: boolean;
   /** A project's own scripts run in it (npm install): what it leaves running is ended with it. */
   endLeftovers?: boolean;
 };
 
 /** Runs a program to completion, capturing its output, with a timeout that kills the whole tree. */
 export function runProgram(file: string, args: readonly string[], opts: RunOptions = {}): Promise<RunResult> {
-  const { cwd, timeoutMs = 10_000, env, maxOutput = 1_000_000, endLeftovers = false, signal } = opts;
+  const { cwd, timeoutMs = 10_000, env, maxOutput = 1_000_000, onlyEnd = false, endLeftovers = false, signal } = opts;
   return new Promise((resolve) => {
     let child: ChildProcess;
     try {
@@ -253,20 +258,24 @@ export function runProgram(file: string, args: readonly string[], opts: RunOptio
     let stderr = "";
     let timedOut = false;
     let settled = false;
+    const end = onlyEnd ? new OutputEnd(maxOutput) : null;
     child.stdout?.setEncoding("utf8").on("data", (d: string) => {
-      if (stdout.length < maxOutput) stdout += d;
+      if (end) end.add(d);
+      else if (stdout.length < maxOutput) stdout += d;
     });
     child.stderr?.setEncoding("utf8").on("data", (d: string) => {
-      if (stderr.length < maxOutput) stderr += d;
+      if (end) end.add(d);
+      else if (stderr.length < maxOutput) stderr += d;
     });
     const stop = () => ending.stop();
     const timer = awakeTimeout(timeoutMs, () => {
       timedOut = true;
       stop();
     });
-    const finish = (r: RunResult) => {
+    const finish = (result: RunResult) => {
       if (settled) return;
       settled = true;
+      const r = end ? { ...result, stdout: end.text, dropped: end.dropped } : result;
       timer.clear();
       signal?.removeEventListener("abort", stop);
       resolve(timer.slept() ? { ...r, slept: true } : r);

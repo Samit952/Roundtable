@@ -7,6 +7,7 @@ import { randomUUID } from "node:crypto";
 import { configParameters, trustOwnCopy } from "../git/repo.js";
 import { redactSecrets } from "../secrets.js";
 import { awakeTimeout } from "../system/awake.js";
+import { OutputEnd } from "../system/output-end.js";
 import { OWN_GROUP, trackGroup, watchEnd } from "../system/ending.js";
 import { RUN_MARK, endLeftRunning } from "../system/processes.js";
 import { freshEnv } from "../system/which.js";
@@ -18,11 +19,12 @@ export const MAX_CHECK_OUTPUT = 8000;
 
 export type CommandResult = { passed: boolean; code: number | null; output: string; timedOut: boolean; /** The computer slept while it ran. */ slept?: boolean };
 
-/** Keeps the end of long output, with a line saying what was cut. */
-export function tailOf(text: string, max = MAX_CHECK_OUTPUT): string {
+/** Keeps the end of long output, with a line saying what was cut. `dropped`: what is missing before `text` already. */
+export function tailOf(text: string, dropped = 0, max = MAX_CHECK_OUTPUT): string {
   const clean = text.replace(/\r\n/g, "\n").trim();
-  if (clean.length <= max) return clean;
-  return `[... ${clean.length - max} characters cut ...]\n${clean.slice(clean.length - max)}`;
+  const cut = Math.max(0, clean.length - max);
+  if (cut + dropped === 0) return clean;
+  return `[... ${cut + dropped} characters cut ...]\n${clean.slice(cut)}`;
 }
 
 /** Runs one command line through the shell in `cwd`. The whole process tree is killed on timeout or abort. */
@@ -41,12 +43,8 @@ export function runShell(line: string, cwd: string, opts: { timeoutMs: number; s
       resolve({ passed: false, code: null, output: `Couldn't start it: ${(err as Error).message}`, timedOut: false });
       return;
     }
-    let out = "";
-    const take = (d: string) => {
-      out += d;
-      // Keep memory bounded on chatty commands: only the end matters.
-      if (out.length > MAX_CHECK_OUTPUT * 4) out = out.slice(out.length - MAX_CHECK_OUTPUT * 2);
-    };
+    const out = new OutputEnd(MAX_CHECK_OUTPUT * 2);
+    const take = (d: string) => out.add(d);
     child.stdout?.setEncoding("utf8").on("data", take);
     child.stderr?.setEncoding("utf8").on("data", take);
     let timedOut = false;
@@ -62,7 +60,7 @@ export function runShell(line: string, cwd: string, opts: { timeoutMs: number; s
       timer.clear();
       opts.signal?.removeEventListener("abort", kill);
       const note = timedOut ? `\n[Stopped after ${Math.round(opts.timeoutMs / 60_000)} minutes.]` : "";
-      resolve({ passed: code === 0 && !timedOut, code, output: tailOf(redactSecrets(out + extra + note)), timedOut, ...(timer.slept() ? { slept: true } : {}) });
+      resolve({ passed: code === 0 && !timedOut, code, output: tailOf(redactSecrets(out.text + extra + note), out.dropped), timedOut, ...(timer.slept() ? { slept: true } : {}) });
     };
     child.on("error", (err) => finish(null, `\n${err.message}`));
     const ending = watchEnd(child, (code, leftBehind) => {
