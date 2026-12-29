@@ -53,7 +53,15 @@ export function conflictFiles(feedback: string | null | undefined): string[] {
   return out;
 }
 
-/** How many times this task was sent back to fix a conflict. */
+/**
+ * How many times an AI tried to fix this task's conflict: it had it in its TASK.md and
+ * said it was done. A run that broke off (out of usage, a crash), or one that never
+ * started, is no try. 0 stands for a run from before that was saved.
+ */
 export function conflictTries(db: Database, taskId: number): number {
-  return (db.prepare("SELECT COUNT(*) AS n FROM checks WHERE task_id = ? AND feedback LIKE ?").get(taskId, `${CONFLICT_FEEDBACK}%`) as { n: number }).n;
+  return (
+    db
+      .prepare("SELECT COUNT(*) AS n FROM checks c LEFT JOIN runs r ON r.id = c.told_run_id WHERE c.task_id = ? AND c.feedback LIKE ? AND (c.told_run_id = 0 OR r.status = 'finished' OR r.exit_code = 0)")
+      .get(taskId, `${CONFLICT_FEEDBACK}%`) as { n: number }
+  ).n;
 }

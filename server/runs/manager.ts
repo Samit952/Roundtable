@@ -631,10 +631,12 @@ export class RunManager {
       if (refusedNow === null && mergeLeft.length === 0) clearCommitErrors(this.db, taskId);
       const hidden = await noteLeftOut(wt.path, ignoredBefore);
       if (hidden.length > 0) this.log(entry, { kind: "status", text: `Not in the commit, because .gitignore skips ${hidden.length === 1 ? "it" : "them"}: ${fileList(hidden)}. If the project needs ${hidden.length === 1 ? "it" : "them"}, send feedback to move ${hidden.length === 1 ? "it" : "them"} or to change .gitignore.` });
-      if (mergeLeft.length > 0 || committedLeft.length > 0) {
+      const finished = exitCode === 0 && result?.ok === true;
+      // A run that broke off (out of usage, a crash) says nothing about the conflict: it fails like any other, below.
+      if (finished && (mergeLeft.length > 0 || committedLeft.length > 0)) {
         await this.recordChanges(entry, wt.path, wt.branch, wt.startPoint);
         await this.recordStats(entry, wt.path, wt.startPoint, result, Date.now() - startedAt);
-        this.conflictLeft(entry, task, driver.name, mergeLeft.length > 0 ? mergeLeft : committedLeft, mergeLeft.length > 0, exitCode, parser.result?.text ?? null);
+        this.conflictLeft(entry, task, driver.name, mergeLeft.length > 0 ? mergeLeft : committedLeft, mergeLeft.length > 0, exitCode, result.text);
         return;
       }
       const files = await this.recordChanges(entry, wt.path, wt.branch, wt.startPoint, refusedNow !== null);
@@ -643,7 +645,6 @@ export class RunManager {
       // The shared note (A9): the seat's own "For the team" block, or, when a run that
       // finished left none, a plain one built from what it changed, so the others still hear about it.
       const said = extractForTheTeam(result?.text || parser.lastText || "");
-      const finished = exitCode === 0 && result?.ok === true;
       const note = said ?? (finished ? fallbackNote(task.title, wt.branch, files.map((f) => f.path)) : null);
       if (note) {
         addNote(this.db, { tableId, taskId, runId, seat, text: note });
@@ -675,7 +676,7 @@ export class RunManager {
         if (refusedNow !== null) {
           setCommitError(this.db, runId, refusedNow);
           this.fail(entry, `Git refused to commit what it left, so that is only in ${wt.path}: ${refusedNow}`);
-        }
+        } else if (mergeLeft.length > 0) setCommitError(this.db, runId, `Conflict markers are still in ${mergeLeft.slice(0, 10).join(", ")}, so the merge isn't done.`);
         endRun(this.db, runId, { status: "failed", exitCode, summary });
         moveTaskIf(this.db, taskId, "working", "failed");
         const hitLimit = this.checkLimit(entry, seat, limitEvidence(result, stderrTail));

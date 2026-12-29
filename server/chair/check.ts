@@ -23,7 +23,7 @@ import { nestedFeedback, nestedRepos } from "../git/nested.js";
 import { mergeOwnBranch, wasPushed } from "../git/remote-branch.js";
 import { headSha, uncommittedFiles } from "../git/worktrees.js";
 import { refreshGithubRepo } from "../git/address.js";
-import { RunError, type RunManager, type StartOptions } from "../runs/manager.js";
+import { RunError, checkStart, type RunManager, type StartOptions } from "../runs/manager.js";
 import { LimitWait } from "../usage/limits.js";
 import type { Starter } from "../runs/starter.js";
 import { clip } from "../seats/claude-stream.js";
@@ -298,6 +298,8 @@ export class CheckLoop {
     if (task.state !== "needs_you" && task.state !== "review") throw new RunError("Feedback goes to a task in Needs you or Review.", 400);
     if (!task.seat) throw new RunError("Pick a seat first", 400);
     if (!this.starter) throw new RunError("Runs aren't available here", 400);
+    // Before anything is saved or merged: feedback no AI can start on isn't a round.
+    checkStart(this.db, taskId);
     let full = task.pushHold ? `${words}\n\n${holdFeedback(task.pushHold)}` : words;
     const table = getTable(this.db, task.tableId);
     const wt = taskWorktree(this.db, taskId);
@@ -848,6 +850,15 @@ export class CheckLoop {
         // Your feedback finds the merge in progress and lists the files itself; Stop leaves it to you.
         if (latest && signal.reason !== GIVE_WAY) this.stopped.set(task.id, latest.id);
         return;
+      }
+      try {
+        checkStart(this.db, task.id);
+        await this.starter?.ready(task.id);
+      } catch (err) {
+        if (!(err instanceof RunError)) throw err;
+        if (!taken.resumed) await abortMerge(folder);
+        this.endTurn(table.id, task.id);
+        return say(`GitHub says ${what}, in ${taken.files.join(", ")}. ${seatLabel(seat)} can't start on it: ${err.message.replace(/\.$/, "")}. Roundtable sends it once ${seatLabel(seat)} can start. Or fix it on GitHub.`);
       }
       // Conflicts: the merge stays in progress in the worktree, and the seat finishes it.
       createCheck(this.db, { taskId: task.id, runId: task.runId, round: Math.max(1, task.round), checker: "chair", source: "check", pass: false, feedback: conflictFeedback(taken.from, taken.files, { lastTryLeft: taken.resumed ? taken.files : undefined }) });
