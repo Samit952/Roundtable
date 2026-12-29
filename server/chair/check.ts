@@ -8,7 +8,7 @@
 import { existsSync } from "node:fs";
 import path from "node:path";
 import type { Database } from "better-sqlite3";
-import { SEAT_INFO, isAutomaticSeat, seatLabel, type CheckInfo, type PushHold, type RunEventData, type TableInfo, type TaskInfo } from "../../shared/types.js";
+import { SEAT_INFO, holdKind, isAutomaticSeat, seatLabel, type CheckInfo, type PushHold, type RunEventData, type TableInfo, type TaskInfo } from "../../shared/types.js";
 import { createCheck, getCheck, listChecks, noteRows, outdateChecks, setCheckedCommit, setVerdict, untellRun } from "../db/checks.js";
 import { addRunEvent, getRun, latestNotes, listRuns, moveTaskIf, setPushHold, setTaskResult, taskWorktree, uncommittedRun } from "../db/runs.js";
 import { getTable, listTables } from "../db/tables.js";
@@ -79,7 +79,9 @@ export { CONFLICT_FEEDBACK, MAX_CONFLICT_FIXES, conflictFeedback };
 
 /** What to do about a stopped push. */
 function heldText(hold: PushHold): string {
-  return hold.items.some((i) => i.kind === "secret")
+  const kind = holdKind(hold.items);
+  if (kind === "conflict") return "It waits in Needs you. Send feedback to have the conflict resolved. If those lines belong in the file, choose Push it anyway.";
+  return kind === "secret"
     ? "It waits in Needs you. Send feedback to have it taken out of the files; the push then goes through, without the earlier commits. If it isn't a real secret, choose Push it anyway."
     : "It waits in Needs you. Send feedback to have it fixed, or choose Push it anyway to send the branch without it.";
 }

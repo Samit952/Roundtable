@@ -237,11 +237,16 @@ export type PickFolderResponse = { path: string | null };
 
 // ---- Tasks (Step 3) ----
 
-/** One thing the look before a push found. `line` is null when the whole file is meant. "missing": files that would not be in the pull request. */
-export type PushHoldItem = { kind: "secret" | "missing"; file: string; line: number | null; what: string };
+/** One thing the look before a push found. `line` is null when the whole file is meant. "conflict": conflict markers are still in it. "missing": files that would not be in the pull request. */
+export type PushHoldItem = { kind: "secret" | "conflict" | "missing"; file: string; line: number | null; what: string };
 
 /** Why a finished branch wasn't pushed. `key` stands for exactly these items. */
 export type PushHold = { key: string; items: PushHoldItem[] };
+
+/** What a stopped push is mostly about: a secret goes before the rest. */
+export function holdKind(items: readonly Pick<PushHoldItem, "kind">[]): PushHoldItem["kind"] {
+  return (["secret", "conflict"] as const).find((k) => items.some((i) => i.kind === k)) ?? "missing";
+}
 
 /** How finished work left Roundtable: a pull request, a pushed branch without one, a branch only in your project, or no changed files. */
 export type TaskResult = "pr" | "pushed" | "local" | "nothing";

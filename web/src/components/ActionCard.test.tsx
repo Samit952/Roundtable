@@ -30,6 +30,8 @@ describe("the card of a task in Needs you", () => {
     expect(html).toMatch(/src\/client\.ts<\/code>, line 4: what looks like a GitHub token/);
     expect(html).toContain("Push it anyway");
     expect(html).not.toContain("Approve and open the PR");
+    const conflict = card({ ...task, pushHold: { key: "k", items: [{ kind: "conflict", file: "a.ts", line: 2, what: "a merge conflict that isn't resolved" }] } });
+    expect(conflict).toContain("some files still hold a merge conflict");
   });
 });
 

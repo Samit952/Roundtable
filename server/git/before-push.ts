@@ -5,7 +5,7 @@
 // To add a check: write a `Look` and put it in LOOKS. Whatever it finds stops the
 // push, puts the task in Needs you and is listed there.
 import { createHash } from "node:crypto";
-import type { PushHold, PushHoldItem } from "../../shared/types.js";
+import { holdKind, type PushHold, type PushHoldItem } from "../../shared/types.js";
 import { isPublicEnvFile, isSecretFile, redactSecrets } from "../secrets.js";
 import { spawnProgram, killTree } from "../system/which.js";
 import { isKeyBody, knownKeys, startsPrivateKey } from "./known-keys.js";
@@ -16,8 +16,8 @@ import { writeRoundtableFile } from "./worktrees.js";
 /** Something that must not be pushed without your word. `id` stays the same as long as the thing itself does. */
 export type Finding = PushHoldItem & { id: string };
 
-/** What every check gets: the worktree and the commits to look at (`git log` arguments). */
-export type Outgoing = { worktree: string; tip: string; range: string[] };
+/** What every check gets: the worktree, the commits to look at (`git log` arguments) and what the branch is compared with. */
+export type Outgoing = { worktree: string; tip: string; range: string[]; base: string };
 
 /** Returns what it found, or null when it couldn't look. */
 export type Look = (out: Outgoing) => Promise<Finding[] | null>;
@@ -116,20 +116,21 @@ export class KeyReader {
   }
 }
 
+/** Said out loud, because the user's git settings can write the names in other ways. */
+const PLAIN_PATCH = ["-c", "diff.noprefix=false", "-c", "diff.mnemonicPrefix=false", "-c", "core.quotePath=true"];
 const LOG_PATCH = [
-  ...["-c", "log.showRoot=true", "-c", "diff.noprefix=false", "-c", "diff.mnemonicPrefix=false", "-c", "core.quotePath=true"],
+  ...["-c", "log.showRoot=true", ...PLAIN_PATCH],
   ...["log", "--format=%x01%B%n%x01", "-p", "--cc", "-U0", "--no-color", "--no-ext-diff", "--no-textconv", "--no-renames", "--no-show-signature", "--submodule=short"],
 ];
 
-/** Known keys in the lines the commits add. Streamed: a branch can be bigger than memory should hold. */
-const keysInCode: Look = ({ worktree, range }) =>
-  new Promise((resolve) => {
-    const reader = new KeyReader();
+/** Runs git and hands over its output line by line: a branch can be bigger than memory should hold. False when git failed. */
+function eachLine(worktree: string, args: string[], line: (text: string) => void): Promise<boolean> {
+  return new Promise((resolve) => {
     let child;
     try {
-      child = spawnProgram(gitBinary(), [...LOG_PATCH, ...range], { cwd: worktree, env: { ...process.env, GIT_TERMINAL_PROMPT: "0" }, stdio: ["ignore", "pipe", "ignore"] });
+      child = spawnProgram(gitBinary(), args, { cwd: worktree, env: { ...process.env, GIT_TERMINAL_PROMPT: "0" }, stdio: ["ignore", "pipe", "ignore"] });
     } catch {
-      return resolve(null);
+      return resolve(false);
     }
     const { pid } = child;
     const timer = setTimeout(() => pid !== undefined && killTree(pid), LOOK_TIMEOUT);
@@ -137,15 +138,47 @@ const keysInCode: Look = ({ worktree, range }) =>
     child.stdout?.setEncoding("utf8").on("data", (chunk: string) => {
       const lines = (rest + chunk).split("\n");
       rest = lines.pop() ?? "";
-      for (const l of lines) reader.push(l);
+      for (const l of lines) line(l);
     });
-    child.on("error", () => (clearTimeout(timer), resolve(null)));
+    child.on("error", () => (clearTimeout(timer), resolve(false)));
     child.on("close", (code) => {
       clearTimeout(timer);
-      if (rest) reader.push(rest);
-      resolve(code === 0 ? reader.found : null);
+      if (rest) line(rest);
+      resolve(code === 0);
     });
   });
+}
+
+/** Known keys in the lines the commits add. */
+const keysInCode: Look = async ({ worktree, range }) => {
+  const reader = new KeyReader();
+  return (await eachLine(worktree, [...LOG_PATCH, ...range], (l) => reader.push(l))) ? reader.found : null;
+};
+
+/** Files with conflict marker lines that the base branch doesn't have. Only the files as they are now count: a later commit can have resolved them. */
+const conflictMarkers: Look = async ({ worktree, tip, base }) => {
+  const at = new Map<string, number>();
+  let file = "";
+  let line = 0;
+  const read = (text: string) => {
+    const hunk = /^@@ .*?\+(\d+)(?:,\d+)? @@/.exec(text);
+    if (hunk) line = Number(hunk[1]) - 1;
+    else if (text.startsWith("diff --git ")) line = 0;
+    else if (line === 0 && text.startsWith("+++ ")) file = headerPath(text.slice(4));
+    else if (text.startsWith("+")) {
+      line++;
+      if (/^\+(<{7}|>{7})([ \r]|$)/.test(text) && !at.has(file)) at.set(file, line);
+    }
+  };
+  const args = [...PLAIN_PATCH, "diff", "-U0", "--no-color", "--no-ext-diff", "--no-textconv", "--no-renames", "--submodule=short", `${base}...${tip}`, "--"];
+  if (!(await eachLine(worktree, args, read))) return null;
+  return Promise.all(
+    [...at].slice(0, MAX_FINDINGS).map(async ([f, n]) => {
+      const blob = await git(["rev-parse", "--verify", "--quiet", `${tip}:${f}`], { cwd: worktree });
+      return { kind: "conflict", file: f, line: n, what: "a merge conflict that isn't resolved", id: `conflict:${f}:${blob.stdout.trim()}` };
+    }),
+  );
+};
 
 /** Folders whose files no commit of this project holds. */
 const ownGit: Look = async ({ worktree }) =>
@@ -157,11 +190,11 @@ const ownGit: Look = async ({ worktree }) =>
     id: `git:${n.path}`,
   }));
 
-const LOOKS: Look[] = [secretFiles, keysInCode, ownGit];
+const LOOKS: Look[] = [secretFiles, keysInCode, conflictMarkers, ownGit];
 
 /** Every commit of `tip` that isn't on the remote yet. */
-function outgoing(worktree: string, tip: string): Outgoing {
-  return { worktree, tip, range: [tip, "--not", "--remotes=origin", "--"] };
+function outgoing(worktree: string, tip: string, base: string): Outgoing {
+  return { worktree, tip, base, range: [tip, "--not", "--remotes=origin", "--"] };
 }
 
 async function lookThrough(out: Outgoing): Promise<Finding[] | null> {
@@ -201,6 +234,12 @@ async function asOneCommit(worktree: string, tip: string, base: string): Promise
 
 export type BeforePush = { ok: true; messages: string[] } | { ok: false; hold: PushHold | null; reason: string };
 
+const HOLD_REASON: Record<PushHoldItem["kind"], string> = {
+  secret: "The branch holds what looks like a secret",
+  conflict: "Some files still hold conflict markers",
+  missing: "Some of the work isn't in the branch",
+};
+
 /** "src/client.ts, line 4: what looks like a GitHub token" */
 export function holdLine(item: PushHoldItem): string {
   return `${item.file}${item.line === null ? "" : `, line ${item.line}`}: ${item.what}`;
@@ -212,6 +251,7 @@ export const HOLD_FEEDBACK = "Roundtable didn't push this branch, because of the
 /** What the seat is told when you send feedback about a stopped push. */
 export function holdFeedback(hold: PushHold): string {
   const secrets = hold.items.filter((i) => i.kind === "secret");
+  const conflicts = hold.items.filter((i) => i.kind === "conflict");
   const missing = hold.items.filter((i) => i.kind === "missing");
   const parts: string[] = [];
   if (secrets.length > 0) {
@@ -220,6 +260,15 @@ export function holdFeedback(hold: PushHold): string {
         HOLD_FEEDBACK,
         ...secrets.slice(0, 50).map((i) => `- ${holdLine(i)}`),
         "Take each one out of the files as they are now: remove the file, or read the value from the environment. Don't copy the value anywhere else. You don't have to change earlier commits; Roundtable leaves them out.",
+      ].join("\n"),
+    );
+  }
+  if (conflicts.length > 0) {
+    parts.push(
+      [
+        "These files still hold conflict markers (`<<<<<<<`, `=======`, `>>>>>>>`), so nothing was pushed:",
+        ...conflicts.slice(0, 50).map((i) => `- ${i.file}${i.line === null ? "" : `, line ${i.line}`}`),
+        "In each one, keep what both sides are for and take the marker lines out.",
       ].join("\n"),
     );
   }
@@ -239,13 +288,13 @@ export async function beforePush(o: { worktree: string; branch: string; base: st
   const head = await git(["rev-parse", "HEAD"], { cwd: worktree });
   const tip = head.stdout.trim();
   if (head.code !== 0 || !tip) return couldnt;
-  const all = await lookThrough(outgoing(worktree, tip));
+  const all = await lookThrough(outgoing(worktree, tip, o.base));
   if (all === null) return couldnt;
   if (all.length === 0) return { ok: true, messages: [] };
 
   const on = await git(["symbolic-ref", "--quiet", "HEAD"], { cwd: worktree });
   const one = on.stdout.trim() === `refs/heads/${o.branch}` ? await asOneCommit(worktree, tip, o.base) : null;
-  const now = one ? await lookThrough(outgoing(worktree, one)) : all;
+  const now = one ? await lookThrough(outgoing(worktree, one, o.base)) : all;
   if (now === null) return couldnt;
 
   const key = holdKey(now);
@@ -255,7 +304,7 @@ export async function beforePush(o: { worktree: string; branch: string; base: st
     return {
       ok: false,
       hold: { key, items },
-      reason: `Nothing was pushed. ${items.some((i) => i.kind === "secret") ? "The branch holds what looks like a secret" : "Some of the work isn't in the branch"}: ${items.slice(0, 10).map((i) => `${holdLine(i)}.`).join(" ")}${more}`,
+      reason: `Nothing was pushed. ${HOLD_REASON[holdKind(items)]}: ${items.slice(0, 10).map((i) => `${holdLine(i)}.`).join(" ")}${more}`,
     };
   }
   const messages = now.length > 0 ? [`You chose to push these anyway: ${now.slice(0, 10).map(holdLine).join("; ")}.`] : [];

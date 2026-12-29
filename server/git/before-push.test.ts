@@ -161,3 +161,33 @@ describe("a task whose branch holds a secret", () => {
     expect(w.log(t.id)).not.toMatch(/Couldn't commit/);
   });
 });
+
+describe("a task whose files still hold conflict markers", () => {
+  const MARKED = "<<<<<<< Updated upstream\\nmine\\n=======\\ntheirs\\n>>>>>>> Stashed changes\\n";
+
+  it("isn't pushed, not on a pass and not on Approve, until a round resolved them", async () => {
+    w = world();
+    const t = w.task("Change the menu");
+    const held = await w.run(t.id, `put("café/menu.md", "# Menu\\n${MARKED}"); sh("add", "-A"); sh("commit", "-m", "work"); put("other.txt", "x");`);
+    expect(held).toMatchObject({ state: "needs_you", prUrl: null, pushHold: { items: [{ kind: "conflict", file: "café/menu.md", line: 2 }] } });
+    expect(w.log(t.id)).toMatch(/Nothing was pushed\. Some files still hold conflict markers: café\/menu\.md, line 2/);
+    expect(await w.checks.approve(t.id)).toMatchObject({ state: "needs_you" });
+    expect(git(w.origin, "branch", "--list", "rt/*")).toBe("");
+
+    w.seat(`put("café/menu.md", task.includes("- café/menu.md, line 2") ? "# Menu\\nboth\\n" : "wrong");`);
+    await w.checks.feedback(t.id, "Finish the merge.");
+    const done = await w.settle(t.id);
+    expect(done).toMatchObject({ state: "review", pushHold: null });
+    expect(git(w.origin, "show", `${done.branch ?? ""}:café/menu.md`)).toBe("# Menu\nboth");
+  });
+
+  it("goes out when the base branch has those lines already, or when you say so", async () => {
+    w = world({ files: { "guide.md": "<<<<<<< HEAD\na\n=======\nb\n>>>>>>> main\n" } });
+    const a = w.task("Add to the guide");
+    expect(await w.run(a.id, `fs.appendFileSync("guide.md", "More.\\n\\nTitle\\n=======\\n<<<<<<<<<< not one\\n");`)).toMatchObject({ state: "review" });
+    const b = w.task("Explain conflicts");
+    const held = await w.run(b.id, `put("conflicts.md", "${MARKED}");`);
+    expect(held.state).toBe("needs_you");
+    expect(await w.checks.approve(b.id, held.pushHold?.key)).toMatchObject({ state: "review", pushHold: null });
+  });
+});

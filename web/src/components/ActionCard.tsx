@@ -4,7 +4,7 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState, type ReactNode } from "react";
 import { ArrowRight, ArrowUpRight, Check, Hourglass, Play, ScanSearch, Sparkles } from "lucide-react";
-import { SEAT_INFO, type PushHold, type RunInfo, type SeatId, type SeatUsage, type TableInfo, type TaskInfo } from "../../../shared/types.ts";
+import { SEAT_INFO, holdKind, type PushHold, type PushHoldItem, type RunInfo, type SeatId, type SeatUsage, type TableInfo, type TaskInfo } from "../../../shared/types.ts";
 import { api } from "../api.ts";
 import { useChat, useFill } from "../chairMutations.ts";
 import { finishedText } from "../lib/finished.ts";
@@ -82,6 +82,22 @@ export function CommitRefused({ run }: { run: RunInfo }) {
   );
 }
 
+/** What the card says about a stopped push. */
+const HELD: Record<PushHoldItem["kind"], { title: string; text: string }> = {
+  secret: {
+    title: "Not pushed: the branch holds what looks like a secret.",
+    text: "Nothing left your computer. Send feedback to have it taken out, or push it as it is if it isn't a real secret.",
+  },
+  conflict: {
+    title: "Not pushed: some files still hold a merge conflict.",
+    text: "Send feedback to have it resolved. If those lines belong in the file, push it as it is.",
+  },
+  missing: {
+    title: "Not pushed: some of the work isn't in the branch.",
+    text: "Send feedback to have it fixed, or push the branch without it.",
+  },
+};
+
 /** What stopped a push, one line per file. */
 export function PushHoldList({ hold }: { hold: PushHold }) {
   return (
@@ -111,13 +127,11 @@ function ApprovalCard({ table, task: t }: { table: TableInfo; task: TaskInfo }) 
   const seatName = t.seat ? SEAT_INFO[t.seat].name : "the seat";
   const mine = (t.checker ?? table.checker) === "me";
   const hold = t.pushHold;
-  const secret = hold?.items.some((i) => i.kind === "secret") ?? false;
+  const held = hold ? HELD[holdKind(hold.items)] : null;
   const title = refused
     ? "Git refused to commit the work."
-    : hold
-      ? secret
-        ? "Not pushed: the branch holds what looks like a secret."
-        : "Not pushed: some of the work isn't in the branch."
+    : held
+      ? held.title
       : last?.error
         ? `The Chair couldn't check round ${last.round}. Your call.`
         : mine
@@ -130,7 +144,7 @@ function ApprovalCard({ table, task: t }: { table: TableInfo; task: TaskInfo }) 
         <CommitRefused run={refused} />
       ) : (
         <p className="mt-1 text-sm text-ink-2">
-          {hold ? (secret ? "Nothing left your computer. Send feedback to have it taken out, or push it as it is if it isn't a real secret." : "Send feedback to have it fixed, or push the branch without it.") : mine ? "The Checker for this task is you." : t.round >= table.maxRounds ? "That was the last round, so nothing runs until you choose." : "Nothing runs until you choose."}
+          {held ? held.text : mine ? "The Checker for this task is you." : t.round >= table.maxRounds ? "That was the last round, so nothing runs until you choose." : "Nothing runs until you choose."}
         </p>
       )}
       {!refused && last && (last.command || last.problems.length > 0 || last.feedback || last.error) && (
