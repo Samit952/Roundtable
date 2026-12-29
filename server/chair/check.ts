@@ -15,6 +15,7 @@ import { getTask, listTasks } from "../db/tasks.js";
 import type { EventBus } from "../events.js";
 import { holdFeedback } from "../git/before-push.js";
 import { branchDiff, ciState, mergeBaseIntoBranch, mergePr, parsePrUrl, prDetails, publishBranch, realGh, removeWorktree, type GhRunner, type PrDetails } from "../git/github.js";
+import { fileList, keepLeftOut, leftOutFiles } from "../git/left-out.js";
 import { RunError, type RunManager } from "../runs/manager.js";
 import type { Starter } from "../runs/starter.js";
 import { clip } from "../seats/claude-stream.js";
@@ -324,6 +325,15 @@ export class CheckLoop {
     this.tasksChanged(table.id);
     const wt = taskWorktree(this.db, task.id).path;
     if (wt) {
+      const leftOut = leftOutFiles(wt);
+      if (leftOut.length > 0) {
+        const kept = path.join(this.opts.dataDir, "kept", String(table.id), `task-${task.id}`);
+        if (!keepLeftOut(wt, leftOut, kept)) {
+          this.note(task, `Kept the task's folder ${wt}: it holds files that .gitignore skips, so they aren't in the pull request. Delete it when you don't need them.`);
+          return true;
+        }
+        this.note(task, `The pull request doesn't have ${fileList(leftOut)}, because .gitignore skips ${leftOut.length === 1 ? "it" : "them"}. Kept a copy in ${kept}.`);
+      }
       const r = await removeWorktree(table.path, wt, this.opts.dataDir);
       this.note(task, r.message);
       if (r.removed) this.db.prepare("UPDATE tasks SET worktree_path = NULL WHERE id = ?").run(task.id);
@@ -620,7 +630,7 @@ export class CheckLoop {
     say(`The Chair is checking the work (${table.checkModel}).`);
     const diff = worktree ? await branchDiff(worktree, table.baseBranch) : { stat: "", patch: "", truncated: false };
     if (stopped()) return;
-    const verdict = await this.askChair(table, { table, task, round, seat: run.seat, summary: run.summary, command, diff, earlier: this.earlierAsk(taskId, check.id) }, signal);
+    const verdict = await this.askChair(table, { table, task, round, seat: run.seat, summary: run.summary, command, diff, leftOut: worktree ? leftOutFiles(worktree) : [], earlier: this.earlierAsk(taskId, check.id) }, signal);
     if (stopped()) return;
     if (!verdict.ok) {
       const error = clip(redactSecrets(verdict.error), 1500);

@@ -238,6 +238,8 @@ export type CheckRequest = {
   command: { line: string; passed: boolean; output: string } | null;
   /** What the branch changes against its base, trimmed (secret files left out). */
   diff: { stat: string; patch: string; truncated: boolean };
+  /** Files the runs made that .gitignore skips: in the folder the check command ran in, but not in the pull request. */
+  leftOut?: string[];
   /** What the Chair asked for when it failed the last round, so a later round checks that and doesn't move the goalposts. */
   earlier?: { round: number; problems: string[]; feedback: string | null } | null;
 };
@@ -283,6 +285,15 @@ export function checkPrompt(req: CheckRequest, retry?: Retry): string {
   } else {
     lines.push("```", req.diff.stat.trim(), "```", "", "```diff", req.diff.patch.trim(), "```");
     if (req.diff.truncated) lines.push("(The diff was cut short to fit. Judge what you can see; don't fail it only for the part you can't.)");
+  }
+  if (req.leftOut?.length) {
+    lines.push(
+      "",
+      "# Files that won't be in the pull request",
+      "The seat made these, but `.gitignore` skips them, so they are not in the diff. The check command still saw them, so it can pass although the project on GitHub misses them:",
+      ...req.leftOut.slice(0, 50).map((f) => `- ${f}`),
+      "If the changes need one of them to work (code imports it, a page links to it), fail and name it: the seat must move it or add an exception to `.gitignore`. Files a tool can make again are fine.",
+    );
   }
   lines.push(
     "",

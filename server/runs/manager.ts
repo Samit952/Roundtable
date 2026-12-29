@@ -52,6 +52,7 @@ import { getTable } from "../db/tables.js";
 import { getTask } from "../db/tasks.js";
 import type { EventBus } from "../events.js";
 import { changedFiles, commitLeftovers, commitsAhead, headSha, lineCounts, markersIn, prepareWorktree, writeRoundtableFile } from "../git/worktrees.js";
+import { fileList, ignoredFiles, leftOutFiles, noteLeftOut } from "../git/left-out.js";
 import { MAX_CONFLICT_FIXES, conflictFiles, conflictTries } from "./conflicts.js";
 import { AGY_SETTINGS_FILE, agyArgs, agySettings, findAgy, spawnAgy } from "../seats/agy.js";
 import { AgyStreamParser } from "../seats/agy-stream.js";
@@ -542,7 +543,7 @@ export class RunManager {
       writeRoundtableFile(
         wt.path,
         "TASK.md",
-        taskMarkdown(task, { seat, branch: wt.branch, round: run?.round ?? 1, maxRounds: table.maxRounds, feedback, interrupted: entry.interrupted !== null }),
+        taskMarkdown(task, { seat, branch: wt.branch, round: run?.round ?? 1, maxRounds: table.maxRounds, feedback, interrupted: entry.interrupted !== null, leftOut: leftOutFiles(wt.path) }),
       );
       writeRoundtableFile(wt.path, "CONTEXT.md", await buildContext(this.db, tableId, taskId));
       this.log(entry, { kind: "status", text: "Wrote .roundtable/TASK.md and CONTEXT.md." });
@@ -560,6 +561,7 @@ export class RunManager {
       } else if (entry.interrupted) {
         this.log(entry, { kind: "status", text: "No session to resume, so the seat starts a fresh one in the same worktree. TASK.md says it was interrupted." });
       }
+      const ignoredBefore = await ignoredFiles(wt.path);
       const startedAt = Date.now();
       let outcome = await this.runSeat(entry, driver, cmd, wt.path, { ...settings, resumeId, model: entry.model, effort: entry.effort });
       if (entry.stopped) return this.endStopped(entry);
@@ -602,6 +604,8 @@ export class RunManager {
       if (commit.leftOut) this.log(entry, { kind: "status", text: `Left ${commit.leftOut.join(", ")} out of the commit: .env files stay on this computer, and the pull request doesn't have them.` });
       const refusedNow = !commit.committed && commit.reason === "failed" && mergeLeft.length === 0 ? commit.error : null;
       if (refusedNow === null && mergeLeft.length === 0) clearCommitErrors(this.db, taskId);
+      const hidden = await noteLeftOut(wt.path, ignoredBefore);
+      if (hidden.length > 0) this.log(entry, { kind: "status", text: `Not in the commit, because .gitignore skips ${hidden.length === 1 ? "it" : "them"}: ${fileList(hidden)}. If the project needs ${hidden.length === 1 ? "it" : "them"}, send feedback to move ${hidden.length === 1 ? "it" : "them"} or to change .gitignore.` });
       if (mergeLeft.length > 0 || committedLeft.length > 0) {
         await this.recordChanges(entry, wt.path, wt.branch, wt.startPoint);
         await this.recordStats(entry, wt.path, result, Date.now() - startedAt);

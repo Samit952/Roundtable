@@ -26,7 +26,7 @@ export function roundAtStart(round: number, maxRounds: number): string {
   return text.charAt(0).toUpperCase() + text.slice(1);
 }
 
-export function taskMarkdown(task: TaskInfo, opts: { seat: SeatId; branch: string; round: number; maxRounds: number; feedback?: string | null; interrupted?: boolean; platform?: NodeJS.Platform }): string {
+export function taskMarkdown(task: TaskInfo, opts: { seat: SeatId; branch: string; round: number; maxRounds: number; feedback?: string | null; interrupted?: boolean; leftOut?: string[]; platform?: NodeJS.Platform }): string {
   const lines = [`# Task ${task.id}: ${task.title}`, ""];
   lines.push(task.details.trim() || task.title, "");
   lines.push("## Done when");
@@ -36,12 +36,20 @@ export function taskMarkdown(task: TaskInfo, opts: { seat: SeatId; branch: strin
   lines.push(`${roundAtStart(opts.round, opts.maxRounds)}.`);
   if (opts.interrupted) lines.push("", "## You were interrupted", INTERRUPTED_TEXT);
   if (opts.feedback?.trim()) lines.push("", "## Feedback from the last check", opts.feedback.trim());
+  if (opts.leftOut?.length) {
+    lines.push(
+      "",
+      "## Files that aren't in the pull request",
+      "Earlier rounds made these, but `.gitignore` skips them, so no commit holds them. If the project needs one, move it or add an exception to `.gitignore`:",
+      ...opts.leftOut.slice(0, 50).map((x) => `- ${x}`),
+    );
+  }
   lines.push(
     "",
     "## How to work",
     `- You are the ${SEAT_INFO[opts.seat].name} seat at a Roundtable. This folder is your own copy of the project, on the branch \`${opts.branch}\`.`,
     "- Work only inside this folder. Don't switch branches, push, or merge; Roundtable and the user do that.",
-    "- Commit your work on this branch if you like. Anything left uncommitted is committed for you when you finish.",
+    "- Commit your work on this branch if you like. Anything left uncommitted is committed for you when you finish, except files that `.gitignore` skips: those never reach the pull request, so don't give a file the project needs such a name or place.",
     "- Never read, print, copy or commit `.env` files or other secrets, and never write a real key into the code.",
     // Codex runs commands in Windows PowerShell, which often blocks npm.ps1 and npx.ps1 (A15).
     ...(opts.seat === "codex" && (opts.platform ?? process.platform) === "win32"
