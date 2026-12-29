@@ -43,6 +43,22 @@ async function holdsCopies(worktree: string, sha: string): Promise<boolean> {
   return (await count()) > (await count("--cherry-pick"));
 }
 
+/**
+ * Commits of `sha` that are copies of what was pushed from here and isn't in the folder
+ * anymore: "Update with rebase" on GitHub, and a seat that rewrote the same commits.
+ */
+async function copiesOfPushed(worktree: string, branch: string, sha: string): Promise<string[]> {
+  const lines = async (...args: string[]) => (await git(args, { cwd: worktree, timeoutMs: 60_000 })).stdout.split(/\r?\n/).filter(Boolean);
+  const log = await lines("reflog", "show", "--format=%H %gs", `refs/remotes/origin/${branch}`);
+  const pushed = new Set(log.filter((l) => /^\S+ (?:update by push|roundtable: on the remote)/.test(l)).map((l) => l.slice(0, l.indexOf(" "))));
+  for (const p of [...pushed].slice(0, 10)) {
+    if (p === sha || (await git(["merge-base", "--is-ancestor", p, "HEAD"], { cwd: worktree })).code === 0) continue;
+    const copies = (await lines("rev-list", "--right-only", "--cherry-mark", "--no-merges", `${p}...${sha}`)).filter((l) => l.startsWith("="));
+    if (copies.length > 0) return copies.map((l) => l.slice(1));
+  }
+  return [];
+}
+
 /** What git's log of a folder or a branch says about a commit that was made there, by the seat or by Roundtable (before-push.ts). */
 const MADE_HERE = /^\S+ (?:roundtable: one commit|commit|cherry-pick|revert|am|merge(?!.*: Fast-forward)|rebase(?! \((?:start|finish|abort)\)|: checkout))/;
 
@@ -52,11 +68,11 @@ const MADE_HERE = /^\S+ (?:roundtable: one commit|commit|cherry-pick|revert|am|m
  * so the push needs no force. Only commits made by this task count, so nothing that was
  * added on GitHub is ever taken for old. Returns a line for the log, or null.
  */
-async function onTopOfRewritten(worktree: string, branch: string, sha: string, base: string): Promise<string | null> {
+async function onTopOfRewritten(worktree: string, branch: string, sha: string, base: string, copies: string[]): Promise<string | null> {
   const lines = async (...args: string[]) => (await git(args, { cwd: worktree, timeoutMs: 60_000 })).stdout.split(/\r?\n/).filter(Boolean);
   // Commits made in this folder, or on this branch in a folder it had before. One it only moved to (a fast-forward, taken back later) is somebody else's.
   const made = [...(await lines("reflog", "show", "--format=%H %gs", "HEAD")), ...(await lines("reflog", "show", "--format=%H %gs", `refs/heads/${branch}`))];
-  const was = new Set(made.filter((l) => MADE_HERE.test(l)).map((l) => l.slice(0, l.indexOf(" "))));
+  const was = new Set([...copies, ...made.filter((l) => MADE_HERE.test(l)).map((l) => l.slice(0, l.indexOf(" ")))]);
   const old = (await lines("rev-list", "--topo-order", sha, "^HEAD")).find((c) => was.has(c));
   if (!old) return null;
   // Work from the base branch that only the old version holds comes in first, or this would take it back out.
@@ -89,11 +105,12 @@ export async function mergeOwnBranch(worktree: string, branch: string, base: str
   // Only the remote-tracking copy moves here, never a branch of yours.
   const fetched = await fetchBranch(worktree, branch);
   if (fetched.code !== 0) return result("failed", `couldn't fetch ${branch}: ${said(fetched)}`);
-  const onTop = await onTopOfRewritten(worktree, branch, sha, base);
+  const copies = await copiesOfPushed(worktree, branch, sha);
+  const onTop = await onTopOfRewritten(worktree, branch, sha, base, copies);
   if (onTop && (await run(["merge-base", "--is-ancestor", sha, "HEAD"])).code === 0) return result("merged", onTop);
   const shared = await run(["merge-base", "HEAD", sha]);
   const own = await run(["rev-list", "--count", shared.stdout.trim(), "--not", base]);
-  if (shared.code !== 0 || (own.stdout.trim() === "0" && !(await holdsCopies(worktree, sha)))) {
+  if (shared.code !== 0 || (own.stdout.trim() === "0" && copies.length === 0 && !(await holdsCopies(worktree, sha)))) {
     return result("failed", `${branch} on GitHub holds other commits that don't build on this task's work. Rename or delete that branch on GitHub first`);
   }
   const merge = await takeSubmodulesAlong(worktree, () => run([...MERGE_SETTINGS, "merge", "--no-edit", "--ff", sha, "-m", `Merge ${branch} from GitHub`], 2 * 60_000));

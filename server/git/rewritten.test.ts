@@ -37,6 +37,28 @@ describe("a seat that rewrites commits which are on GitHub already", () => {
     expect(r.kept).toBe(true);
   });
 
+  it.each([
+    ["put its own version in", `put("a.txt", "2\\n"); sh("commit", "-q", "-a", "--amend", "-m", "better");`, "2"],
+    ["took it back", `sh("reset", "-q", "--hard", "HEAD~1"); put("b.txt", "2\\n");`, null],
+  ])("does so too when you updated the pull request with a rebase meanwhile, and it %s", async (_n, js, a) => {
+    w = world();
+    const t = await w.run(w.task("Work").id, `put("a.txt", "1\\n"); sh("add", "-A"); sh("commit", "-q", "-m", "one");`);
+    writeFileSync(path.join(w.repo, "news.txt"), "x");
+    git(w.repo, "add", "-A");
+    git(w.repo, "commit", "-q", "-m", "news");
+    git(w.repo, "push", "-q", "origin", "main");
+    const other = path.join(w.root, "other");
+    git(w.root, "clone", "-q", "-b", "rt/1-work", w.origin, other);
+    git(other, "-c", "user.name=Web", "-c", "user.email=web@example.com", "rebase", "-q", "origin/main");
+    // The seat is at work while you press the button.
+    w.seat(`${js} delete process.env.GIT_CONFIG_PARAMETERS; spawnSync("git", ["push", "-q", "-f", "origin", "rt/1-work"], { cwd: ${JSON.stringify(other)} });`);
+    w.starter.start(t.id);
+    expect(await w.settle(t.id)).toMatchObject({ state: "review" });
+    const files = git(w.origin, "ls-tree", "--name-only", "rt/1-work").split("\n");
+    expect(files).toEqual(["README.md", ...(a ? ["a.txt"] : ["b.txt"]), "news.txt"]);
+    if (a) expect(git(w.origin, "show", "rt/1-work:a.txt")).toBe(a);
+  });
+
   it("does so too with commits that Roundtable had made into one", async () => {
     w = world();
     const t = await w.run(w.task("Work").id, `put("a.txt", "1\\n"); put(".env", "A=1"); sh("add", "-A", "-f"); sh("commit", "-q", "-m", "one"); sh("rm", "-q", "--cached", ".env"); fs.rmSync(".env"); sh("commit", "-q", "-m", "two");`);
