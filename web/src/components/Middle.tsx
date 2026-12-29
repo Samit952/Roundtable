@@ -261,6 +261,29 @@ function taskList(ids: number[]): string {
   return tags.length <= 1 ? (tags[0] ?? "") : `${tags.slice(0, -1).join(", ")} and ${tags.at(-1)}`;
 }
 
+/** The start of a long request, or null when all of it fits above the plan's buttons. */
+export function goalStart(text: string): string | null {
+  const lines = text.trim().split(/\r?\n/);
+  if (lines.length <= 3 && text.length <= 200) return null;
+  const start = lines.slice(0, 3).join("\n");
+  return `${(start.length <= 160 ? start : start.slice(0, 160).replace(/\s+\S*$/, "")).replace(/[\s.,;:]+$/, "")}…`;
+}
+
+export function Goal({ text }: { text: string }) {
+  const [all, setAll] = useState(false);
+  const start = goalStart(text);
+  return (
+    <>
+      <h1 className="mt-1 text-xl font-semibold tracking-[-0.015em] whitespace-pre-wrap">{all || start === null ? text.trim() : start}</h1>
+      {start !== null && (
+        <button type="button" aria-expanded={all} className="mt-1 rounded text-xs text-ink-2 underline underline-offset-2 hover:text-ink" onClick={() => setAll(!all)}>
+          {all ? "Show less" : "Show all"}
+        </button>
+      )}
+    </>
+  );
+}
+
 /** A plan from the Chair: nothing runs until you approve (A8). */
 function PlanHeader({ table, plan }: { table: TableInfo; plan: PlanInfo }) {
   const approve = useApprovePlan(table.id);
@@ -276,7 +299,7 @@ function PlanHeader({ table, plan }: { table: TableInfo; plan: PlanInfo }) {
         {plan.status === "planning" ? (goal ? "The Chair is planning" : "The Chair is filling in the details") : goal ? "Plan from the Chair, nothing runs until you approve" : `The Chair filled in ${taskList(plan.draft?.tasks.map((t) => t.id) ?? [])}`}
         {`. You asked ${formatTime(plan.createdAt)}`}
       </p>
-      <h1 className="mt-1 text-xl font-semibold tracking-[-0.015em]">{plan.goal}</h1>
+      <Goal text={plan.goal} />
       {plan.status === "planning" ? (
         <div className="mt-3 flex items-center gap-3 text-sm text-ink-2">
           <span className="anim-spin inline-block size-4 rounded-full border-2 border-line-strong border-t-ink" aria-hidden="true" />
