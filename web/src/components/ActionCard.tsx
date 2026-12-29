@@ -9,13 +9,14 @@ import { highestUse, seatProblem } from "../../../shared/usable.ts";
 import { api } from "../api.ts";
 import { useChat, useFill } from "../chairMutations.ts";
 import { finishedText } from "../lib/finished.ts";
+import { useUsage } from "../lib/hooks.ts";
 import { cx, errorText, prNumber } from "../lib/meta.ts";
+import { seatChoices, suggestedSeat } from "../lib/seats.ts";
 import { navigate, planUrl } from "../router.ts";
 import { useStartTask, useUpdateTask } from "../taskMutations.ts";
 import { keys } from "../useTableEvents.ts";
 import { useTaskChecks } from "./Checks.tsx";
 import { useTaskRuns } from "./RunHistory.tsx";
-import { seatOptionText } from "./TaskForm.tsx";
 import { Button, InlineError, LinkButton, SeatDot } from "./ui.tsx";
 
 type Tone = "attention" | "good" | "neutral" | "danger";
@@ -299,12 +300,17 @@ function ReviewCard({ table, task: t }: { table: TableInfo; task: TaskInfo }) {
   );
 }
 
-/** Start, or start again. A task with no seat asks which one first (Claude Code is picked). */
-function StartControls({ table, task, label, variant = "primary", alsoClaude = false }: { table: TableInfo; task: TaskInfo; label: string; variant?: "primary" | "secondary"; alsoClaude?: boolean }) {
+/** Start, or start again. A task with no seat asks which one first (one that can work is picked; `quick` also gives it a button of its own). */
+function StartControls({ table, task, label, variant = "primary", quick = false }: { table: TableInfo; task: TaskInfo; label: string; variant?: "primary" | "secondary"; quick?: boolean }) {
   const start = useStartTask(table, task.id);
-  const seats = table.seats.filter((s) => s.enabled);
+  const usage = useUsage();
+  const choices = seatChoices(table, usage);
+  const suggested = suggestedSeat(table, usage);
   const [picking, setPicking] = useState(false);
-  const [seat, setSeat] = useState<SeatId | "">(seats.some((s) => s.seat === "claude") ? "claude" : (seats[0]?.seat ?? ""));
+  const [picked, setSeat] = useState<SeatId | "">("");
+  const seat = picked || (suggested ?? choices[0]?.seat ?? "");
+
+  if (task.seat === null && choices.length === 0) return <p className="mt-3 text-sm text-ink-2">No AI at this table can start it. Turn one on, or install one and sign in.</p>;
 
   if (picking && task.seat === null) {
     return (
@@ -319,9 +325,9 @@ function StartControls({ table, task, label, variant = "primary", alsoClaude = f
           Pick a seat
         </label>
         <select id={`seat-${task.id}`} autoFocus value={seat} onChange={(e) => setSeat(e.target.value as SeatId | "")} className="h-10 min-w-48 flex-1 rounded-md border border-line bg-raised px-3 text-sm text-ink">
-          {seats.map((s) => (
+          {choices.map((s) => (
             <option key={s.seat} value={s.seat}>
-              {seatOptionText(s)}
+              {s.text}
             </option>
           ))}
         </select>
@@ -346,9 +352,9 @@ function StartControls({ table, task, label, variant = "primary", alsoClaude = f
       >
         {start.isPending ? "Starting" : label}
       </Button>
-      {alsoClaude && task.seat === null && (
-        <Button icon={<Play size={16} />} disabled={start.isPending} onClick={() => start.mutate({ seat: "claude" })}>
-          Start with Claude Code
+      {quick && task.seat === null && suggested && (
+        <Button icon={<Play size={16} />} disabled={start.isPending} onClick={() => start.mutate({ seat: suggested })}>
+          Start with {SEAT_INFO[suggested].name}
         </Button>
       )}
       {start.error && <InlineError>{errorText(start.error)}</InlineError>}
@@ -408,7 +414,7 @@ function TodoCard({ table, task: t, tasks }: { table: TableInfo; task: TaskInfo;
           )}
         </div>
         {fill.error && <div className="mt-2"><InlineError>{errorText(fill.error)}</InlineError></div>}
-        {!t.running && <StartControls table={table} task={t} label={t.seat ? "Start as it is" : "Start with another seat"} variant="secondary" alsoClaude />}
+        {!t.running && <StartControls table={table} task={t} label={t.seat ? "Start as it is" : "Start with another seat"} variant="secondary" quick />}
       </Card>
     );
   }

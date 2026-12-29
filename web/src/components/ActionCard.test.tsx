@@ -43,3 +43,25 @@ describe("the card of a task in Review without a pull request", () => {
     expect(html).toContain("It&#x27;s merged, mark it done");
   });
 });
+
+describe("the card of a one-line task", () => {
+  const seats = (["claude", "codex"] as const).map((seat) => ({ seat, role: "", enabled: true, model: "auto", effort: "auto" }));
+  const usage = (claude: string) => ({ seats: {}, out: {}, stopAt: 90, setup: { claude: { status: claude }, agy: { status: "ok" }, codex: { status: "ok" } } });
+  const oneLine = (claude: string) => {
+    const client = new QueryClient();
+    client.setQueryData(["usage"], usage(claude));
+    const t = { ...task, state: "todo", seat: null, chairFills: true, queued: false } as TaskInfo;
+    return renderToStaticMarkup(
+      <QueryClientProvider client={client}>
+        <ActionCard table={{ ...table, seats }} task={t} tasks={[t]} />
+      </QueryClientProvider>,
+    );
+  };
+
+  it("offers to start with an AI that is installed", () => {
+    expect(oneLine("ok")).toContain("Start with Claude Code");
+    const html = oneLine("missing");
+    expect(html).toContain("Start with Codex CLI");
+    expect(html).not.toContain("Claude Code");
+  });
+});

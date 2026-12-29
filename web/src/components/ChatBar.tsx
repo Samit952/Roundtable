@@ -9,7 +9,9 @@ import { CHAIR_SEAT_IDS, SEAT_MODELS } from "../../../shared/models.ts";
 import { type ChatMessage, type PlanInfo, type SeatId, type TableInfo } from "../../../shared/types.ts";
 import { api } from "../api.ts";
 import { useCancelPlan, useChat, useSendChat } from "../chairMutations.ts";
+import { useUsage } from "../lib/hooks.ts";
 import { cx, errorText, seatColor } from "../lib/meta.ts";
+import { seatChoices } from "../lib/seats.ts";
 import { navigate, planUrl, tableUrl } from "../router.ts";
 import { keys } from "../useTableEvents.ts";
 import { Kbd } from "./ui.tsx";
@@ -120,6 +122,7 @@ function ChatBarReady({ table, inputRef }: { table: TableInfo; inputRef: RefObje
     });
   };
 
+  const here = new Set(seatChoices(table, useUsage()).map((s) => s.seat));
   const showMentions = /(^|\s)@\w*$/.test(text);
   const last = messages.at(-1);
   const shown = new Set<number>();
@@ -171,7 +174,7 @@ function ChatBarReady({ table, inputRef }: { table: TableInfo; inputRef: RefObje
 
       {showMentions && (
         <div className="mb-2 flex flex-wrap gap-1.5" aria-label="Send straight to a seat">
-          {mentions.map((m) => (
+          {mentions.filter((m) => here.has(m.seat)).map((m) => (
             <button
               key={m.tag}
               type="button"

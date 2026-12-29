@@ -1,5 +1,36 @@
-// What the page says about an AI that can't be used, from the one answer in shared/usable.ts.
-import { CHAIR_SEATS, type ChairSeat, type CheckStatus } from "../../../shared/types.ts";
+// What the page offers and says about AIs, from the one answer in shared/usable.ts.
+import { CHAIR_SEATS, SEAT_INFO, type ChairSeat, type CheckStatus, type SeatConfig, type SeatId, type TableInfo, type UsageResponse } from "../../../shared/types.ts";
+import { needsSetup, seatProblem } from "../../../shared/usable.ts";
+
+type Seats = Pick<TableInfo, "seats">;
+export type SeatChoice = { seat: SeatId; text: string };
+
+/** A seat as a dropdown choice. Off seats can still be picked: saving turns them on. */
+function optionText(s: SeatConfig, usage: UsageResponse | undefined, role: boolean): string {
+  const name = SEAT_INFO[s.seat].name;
+  // Asked as if it were on: what is wrong with the AI itself counts first.
+  const why = seatProblem(s.seat, { seats: [{ seat: s.seat, enabled: true }] }, usage)?.why;
+  if (why === "missing") return `${name} (not installed)`;
+  if (!s.enabled) return `${name} (off, turn on)`;
+  if (why === "signed-out") return `${name} (not signed in)`;
+  if (why === "out") return `${name} (out of usage)`;
+  return role && s.role ? `${name}: ${s.role}` : name;
+}
+
+/** The AIs a list offers: the ones on this computer, and the one that is picked already. `off`: also those turned off at the table. `role`: with its role behind the name. */
+export function seatChoices(table: Seats, usage: UsageResponse | undefined, o: { off?: boolean; current?: SeatId | null; role?: boolean } = {}): SeatChoice[] {
+  return table.seats
+    .filter((s) => s.seat === o.current || ((o.off || s.enabled) && seatProblem(s.seat, { seats: [{ seat: s.seat, enabled: true }] }, usage)?.why !== "missing"))
+    .map((s) => ({ seat: s.seat, text: optionText(s, usage, o.role ?? true) }));
+}
+
+/** The AI to suggest for a start by hand: Claude Code when it can work, else the first one that can. Null when none can. */
+export function suggestedSeat(table: Seats, usage: UsageResponse | undefined): SeatId | null {
+  const problem = (s: SeatId) => seatProblem(s, table, usage);
+  const can = table.seats.map((s) => s.seat).filter((s) => problem(s)?.why !== "off" && !needsSetup(problem(s)));
+  can.sort((a, b) => Number(b === "claude") - Number(a === "claude"));
+  return can.find((s) => problem(s)?.why !== "out") ?? can[0] ?? null;
+}
 
 /**
  * The Chair the setup starts with: the current one, unless it is off or its program is

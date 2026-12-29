@@ -6,8 +6,9 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Database } from "better-sqlite3";
 import type { CheckStatus, Plan, SeatId, SeatUsage } from "../../shared/types.js";
 import { openDb } from "../db/index.js";
-import { getPlan } from "../db/plans.js";
+import { getPlan, latestMessages } from "../db/plans.js";
 import { createTable, getTable, updateTable } from "../db/tables.js";
+import { listTasks } from "../db/tasks.js";
 import { EventBus } from "../events.js";
 import { SetupWatch } from "../seats/setup.js";
 import { LimitService } from "../usage/limits.js";
@@ -97,5 +98,25 @@ describe("the AIs a plan may use", () => {
     expect((await plan())?.seat).toBe("codex");
     expect(said("claude")).toMatch(/NOT SIGNED IN: never assign it\.$/);
     expect(said("agy")).toMatch(/NOT INSTALLED: never assign it\.$/);
+  });
+});
+
+describe("a quick task for one AI", () => {
+  it("is refused when that AI isn't installed", () => {
+    setup.note([{ id: "claude", label: "", optional: false, status: "missing", detail: "", fix: "winget install claude", fixIsCommand: true }]);
+    expect(() => chair.ask(tableId, "@claude fix the footer")).toThrow("Claude Code isn't installed on this computer. Run this in a terminal: winget install claude");
+    expect(listTasks(db, tableId)).toEqual([]);
+  });
+
+  it("says what it waits for when that AI can't start it now", () => {
+    const reply = (seat: SeatId) => {
+      chair.ask(tableId, `@${seat} fix the footer`);
+      return latestMessages(db, tableId).at(-1)?.text;
+    };
+    expect(reply("codex")).toBe("Added #1 for Codex CLI. It starts as soon as Codex CLI is free.");
+    found("agy", "signed-out");
+    expect(reply("agy")).toBe("Added #2 for Antigravity CLI. It starts by itself once Antigravity CLI is signed in.");
+    limits.setOut("claude", inHours(1));
+    expect(reply("claude")).toMatch(/^Added #3 for Claude Code\. Claude Code is out of usage until .*, so it follows the table's limit rule\.$/);
   });
 });

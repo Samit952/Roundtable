@@ -1,4 +1,7 @@
+import { useQuery } from "@tanstack/react-query";
 import { useEffect, useState } from "react";
+import { api } from "../api.ts";
+import { keys } from "../useTableEvents.ts";
 
 export function useMediaQuery(query: string): boolean {
   const [match, setMatch] = useState(() => (typeof window !== "undefined" ? window.matchMedia(query).matches : false));
@@ -20,3 +23,6 @@ export function isTyping(e: KeyboardEvent): boolean {
   if (!el) return false;
   return el.isContentEditable || ["INPUT", "TEXTAREA", "SELECT"].includes(el.tagName);
 }
+
+/** The usage numbers, and whether each AI can be used. Every part of the page shares one request. */
+export const useUsage = () => useQuery({ queryKey: keys.usage, queryFn: api.usage }).data;

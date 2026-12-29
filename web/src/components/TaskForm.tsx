@@ -1,17 +1,12 @@
 // New task: one box ("What do you want done?") and Add; the rest waits under
 // More options. Editing shows every field.
 import { useState, type FormEvent, type KeyboardEvent } from "react";
-import { SEAT_INFO, type SeatConfig, type SeatId, type TableInfo, type TaskInfo } from "../../../shared/types.ts";
+import type { SeatId, TableInfo, TaskInfo } from "../../../shared/types.ts";
 import { dependents } from "../graph.ts";
 import { titleFrom } from "../../../shared/chat.ts";
+import { useUsage } from "../lib/hooks.ts";
+import { seatChoices } from "../lib/seats.ts";
 import { isPending } from "../taskMutations.ts";
-
-/** A seat as a dropdown choice. Off seats can still be picked: saving turns them on. */
-export function seatOptionText(s: SeatConfig): string {
-  const name = SEAT_INFO[s.seat].name;
-  if (!s.enabled) return `${name} (off, turn on)`;
-  return s.role ? `${name}: ${s.role}` : name;
-}
 
 export type TaskDraft = {
   title: string;
@@ -46,6 +41,7 @@ type Props = {
 
 export function TaskForm({ table, tasks, task, initial, busy, error, onSave, onCancel }: Props) {
   const isNew = !task;
+  const usage = useUsage();
   const start = initial ?? task;
   const [request, setRequest] = useState("");
   const [more, setMore] = useState(false);
@@ -151,9 +147,9 @@ export function TaskForm({ table, tasks, task, initial, busy, error, onSave, onC
           onChange={(e) => setSeat(e.target.value === "" ? null : (e.target.value as SeatId))}
         >
           <option value="">Let the Chair pick</option>
-          {table.seats.map((s) => (
+          {seatChoices(table, usage, { off: true, current: seat }).map((s) => (
             <option key={s.seat} value={s.seat}>
-              {seatOptionText(s)}
+              {s.text}
             </option>
           ))}
         </select>

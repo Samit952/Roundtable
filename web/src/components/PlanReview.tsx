@@ -3,7 +3,6 @@
 // Nothing starts until the user approves.
 import { useState } from "react";
 import {
-  SEAT_INFO,
   type FillPlan,
   type FillTask,
   type Plan,
@@ -30,6 +29,8 @@ import {
   type TaskKind,
 } from "../../../shared/models.ts";
 import { useApprovePlan, useCancelPlan } from "../chairMutations.ts";
+import { useUsage } from "../lib/hooks.ts";
+import { seatChoices } from "../lib/seats.ts";
 
 const DIFFICULTY_NAMES: Record<Difficulty, string> = {
   easy: "Easy",
@@ -189,7 +190,7 @@ export function PlanEditor({
   const approve = useApprovePlan(table.id);
   const cancel = useCancelPlan(table.id);
   const open = plan.status === "ready";
-  const seats = table.seats.filter((s) => s.enabled);
+  const usage = useUsage();
   const original = new Map(tasks.map((t) => [t.id, t]));
 
   const change = (key: string, patch: Partial<EditTask>) => {
@@ -273,9 +274,9 @@ export function PlanEditor({
                       })
                     }
                   >
-                    {seats.map((s) => (
+                    {seatChoices(table, usage, { current: t.seat, role: false }).map((s) => (
                       <option key={s.seat} value={s.seat}>
-                        {SEAT_INFO[s.seat].name}
+                        {s.text}
                       </option>
                     ))}
                   </select>

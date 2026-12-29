@@ -24,11 +24,12 @@ import { cleanTitle, createTask, getTask, listTasks } from "../db/tasks.js";
 import { runsToday } from "../db/usage.js";
 import { saverFor } from "../db/saver.js";
 import type { UsageService } from "../usage/service.js";
+import { whenText } from "../usage/limits.js";
 import type { EventBus } from "../events.js";
 import { clip } from "../seats/claude-stream.js";
 import { findClaude } from "../seats/claude.js";
 import { findCodex } from "../seats/codex.js";
-import { assignableSeats } from "../../shared/usable.js";
+import { assignableSeats, problemText, seatProblem } from "../../shared/usable.js";
 import { CHAIR_SEAT_IDS } from "../../shared/models.js";
 import { seatPassRates } from "../db/outcomes.js";
 import { classifyTask } from "../routing/classify.js";
@@ -204,12 +205,22 @@ export class Chair {
   private quickTask(table: TableInfo, seat: SeatId, text: string): { message: ChatMessage; task: TaskInfo } {
     const config = table.seats.find((s) => s.seat === seat);
     if (!config?.enabled) throw new ChairError(`${SEAT_INFO[seat].name} is turned off at this table. Turn it on in the seats list first.`, 400);
+    const now = this.opts.usage?.snapshot();
+    const problem = seatProblem(seat, table, now);
+    if (problem?.why === "missing") throw new ChairError(problemText(problem), 400);
+    const name = SEAT_INFO[seat].name;
+    const when =
+      problem?.why === "signed-out"
+        ? `It starts by itself once ${name} is signed in.`
+        : problem?.why === "out"
+          ? `${name} is out of usage until ${whenText(now?.out[seat]?.until ?? null)}, so it follows the table's limit rule.`
+          : `It starts as soon as ${name} is free.`;
     const draft = quickDraft(text, seat);
     const { message, task } = this.db.transaction(() => {
       const created = createTask(this.db, { tableId: table.id, ...draft });
       this.db.prepare(`UPDATE tasks SET queued = 1, updated_at = ${NOW} WHERE id = ?`).run(created.id);
       const message = addMessage(this.db, { tableId: table.id, role: "user", text: `@${seat} ${text}`, taskId: created.id });
-      const reply = `Added #${created.id} for ${SEAT_INFO[seat].name}. It starts as soon as ${SEAT_INFO[seat].name} is free.`;
+      const reply = `Added #${created.id} for ${name}. ${when}`;
       addMessage(this.db, { tableId: table.id, role: "chair", text: reply, taskId: created.id });
       return { message, task: created };
     })();
