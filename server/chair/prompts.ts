@@ -223,6 +223,12 @@ export function planPrompt(ctx: ChairContext, goal: string, retry?: Retry): stri
   ]);
 }
 
+/** Is the title only the first words of the details ("Captions for tonight…")? Then it says nothing more. */
+function shortens(title: string, details: string): boolean {
+  const words = (s: string) => s.replace(/\s+/g, " ").trim().toLowerCase();
+  return words(details).startsWith(words(title).replace(/…$/, ""));
+}
+
 /** The request for filling in one-line tasks (A6): a full title, details, seat and done-when for each. */
 export function fillPrompt(ctx: ChairContext, tasks: TaskInfo[], retry?: Retry): string {
   const lines = [
@@ -231,7 +237,10 @@ export function fillPrompt(ctx: ChairContext, tasks: TaskInfo[], retry?: Retry):
     "# The one-line tasks",
   ];
   for (const t of tasks) {
-    lines.push(`- #${t.id}: ${t.details.trim() || t.title}${t.seat ? ` (the user picked "${t.seat}"; keep it unless it can't do this at all)` : ""}`);
+    const picked = t.seat ? ` (the user picked "${t.seat}"; keep it unless it can't do this at all)` : "";
+    const details = t.details.trim();
+    if (!details || shortens(t.title, details)) lines.push(`- #${t.id}: ${details || t.title}${picked}`);
+    else lines.push(`- #${t.id}${picked}`, `  Title: ${t.title}`, `  Details: ${details.replace(/\r?\n/g, "\n  ")}`);
   }
   return finish([
     ...lines,
