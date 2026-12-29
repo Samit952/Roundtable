@@ -133,7 +133,7 @@ function BridgeRow() {
       {info && asking && (
         <div className="anim-fade-up space-y-2 text-xs text-ink-2">
           <p>
-            This changes the <code className="font-mono">statusLine</code> setting in <code className="font-mono break-all">{info.settingsPath}</code>. Roundtable copies the file next to itself first.
+            This changes the <code className="font-mono">statusLine</code> setting in <code className="font-mono break-all">{info.settingsPath}</code>. Roundtable copies the file next to itself first, and removes the copy when you turn this off.
             {info.previousCommand ? " Your current status line keeps working: it runs right after Roundtable's step." : ""} Nothing else in the file changes, and Claude Code's login is never read.
             Turn it off here any time to put the old status line back.
           </p>

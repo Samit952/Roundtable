@@ -117,6 +117,11 @@ const checks = new CheckLoop(db, bus, runs, demo ? { dataDir: dir, call: demoCha
 const stuckChecks = checks.recover();
 // The demo leaves the bridge out: turning it on would change Claude Code's real settings file.
 const bridge = demo ? undefined : new ClaudeBridge({ dataDir: dir });
+try {
+  bridge?.refresh();
+} catch (err) {
+  console.warn("Couldn't bring Claude Code's usage bridge up to date:", err instanceof Error ? err.message : err);
+}
 // Which AIs are installed and signed in: one that isn't gets no tasks, and its card says why.
 const setup = new SetupWatch((seat) => (demo ? Promise.resolve(demoCheck(seat)) : detectOne(seat)));
 const usage = new UsageService(db, bus, bridge ? { claudeStatusFile: bridge.usageFile, setup } : { setup, readAgy: () => Promise.resolve(demoAgyUsage()), codexSessionsDir: null });
