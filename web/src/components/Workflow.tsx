@@ -28,7 +28,7 @@ type AnyNode = TaskNode | PreviewNode;
 /** Planned task ids in the graph start with this, so they never look like a task id. */
 const PREVIEW_PREFIX = "plan:";
 
-function PreviewNodeView({ data }: NodeProps<PreviewNode>) {
+export function PreviewNodeView({ data }: NodeProps<PreviewNode>) {
   const color = seatColor(data.task.seat);
   return (
     <div
@@ -47,7 +47,7 @@ function PreviewNodeView({ data }: NodeProps<PreviewNode>) {
   );
 }
 
-function TaskNodeView({ data, selected }: NodeProps<TaskNode>) {
+export function TaskNodeView({ data, selected }: NodeProps<TaskNode>) {
   const { task, maxRounds } = data;
   const round = roundText(task.round, maxRounds);
   const color = seatColor(task.seat);
@@ -58,7 +58,6 @@ function TaskNodeView({ data, selected }: NodeProps<TaskNode>) {
         "cursor-pointer rounded-md border bg-raised px-3 py-2.5 text-left transition-[border-color,box-shadow,opacity,transform] duration-200 hover:-translate-y-px",
         task.state === "done" && "opacity-70",
         task.state === "failed" && "border-[color-mix(in_oklab,var(--danger)_55%,transparent)]",
-        task.state === "todo" && "border-dashed",
         !live && task.state !== "failed" && "border-line-strong",
       )}
       style={{
