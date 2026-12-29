@@ -6,14 +6,15 @@ import path from "node:path";
 import { isEffort, isModelName, type Effort } from "../../shared/models.js";
 import { FIXED_PROMPT } from "../runs/task-files.js";
 import { redactSecrets } from "../secrets.js";
-import { freshEnv, spawnProgram, which } from "../system/which.js";
+import { freshEnv, spawnProgram } from "../system/which.js";
 import { OWN_GROUP } from "../system/ending.js";
+import { findInstalled } from "./usual.js";
 
 /** A program to start, plus arguments that go before Roundtable's own (tests use node + a replay script). */
 export type SeatCommand = { file: string; prefixArgs: string[] };
 
 export function findClaude(): SeatCommand | null {
-  const file = which("claude");
+  const file = findInstalled("claude");
   return file ? { file, prefixArgs: [] } : null;
 }
 

@@ -1,5 +1,10 @@
-import { describe, expect, it } from "vitest";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import { describe, expect, it, vi } from "vitest";
 import type { RunResult } from "../system/which.js";
+import { findClaude } from "./claude.js";
+import { usualPlaces } from "./usual.js";
 import { FIX, detectAll, parseAgySignedIn, parseClaudeLoggedIn, parseVersion, type Probe } from "./detect.js";
 
 type FakeProgram = { path: string; run: (args: readonly string[]) => Partial<RunResult> };
@@ -104,6 +109,46 @@ describe("detectAll", () => {
       fakeProbe({ gh: { path: "C:\\gh\\gh.exe", run: (a) => (a[0] === "auth" ? { code: null, timedOut: true } : { stdout: "gh version 2.63.0" }) } }),
     );
     expect(checks.find((c) => c.id === "gh")?.status).toBe("unknown");
+  });
+});
+
+describe("a program that isn't on the PATH", () => {
+  const home = process.platform === "win32" ? "C:\\Users\\me" : "/home/me";
+  const probe = (claude: string, agy: string, signedIn: boolean): Probe => {
+    const p = fakeProbe({ claude: { path: claude, run: (a) => (a[0] === "auth" ? { stdout: `{"loggedIn":${signedIn}}` } : { stdout: "2.1.353" }) }, agy: { path: agy, run: (a) => (a[0] === "usage" ? { stdout: signedIn ? '{"status":"SUCCESS"}' : "not signed in" } : { stdout: "1.6.0" }) } }, [claude, agy]);
+    return { ...p, env: { HOME: home, USERPROFILE: home, LOCALAPPDATA: `${home}\\AppData\\Local` }, which: () => null };
+  };
+  const [claudeAt, agyAt] = (["claude", "agy"] as const).map((n) => usualPlaces(n, probe("", "", true).env)[0] ?? "") as [string, string];
+
+  it("is found where its installer puts it", async () => {
+    const byId = Object.fromEntries((await detectAll(probe(claudeAt, agyAt, true))).map((c) => [c.id, c]));
+    expect(byId.claude).toMatchObject({ status: "ok", version: "2.1.353" });
+    expect(byId.agy).toMatchObject({ status: "ok", version: "1.6.0" });
+    const out = Object.fromEntries((await detectAll(probe(claudeAt, agyAt, false))).map((c) => [c.id, c]));
+    // The short name wouldn't work in a terminal either.
+    expect(out.claude).toMatchObject({ status: "signed-out", fix: expect.stringContaining(`"${claudeAt}" auth login`), fixIsCommand: true });
+    expect(out.agy?.fix).toContain(`"${agyAt}"`);
+  });
+
+  it("is looked for in the installers' own folders", () => {
+    const env = { UserProfile: "C:\\Users\\Jo Do", LOCALAPPDATA: "C:\\Users\\Jo Do\\AppData\\Local", HOME: "/home/jo" };
+    expect(usualPlaces("claude", env, "win32")).toEqual(["C:\\Users\\Jo Do\\.local\\bin\\claude.exe"]);
+    expect(usualPlaces("agy", env, "win32")[0]).toBe("C:\\Users\\Jo Do\\AppData\\Local\\agy\\bin\\agy.exe");
+    expect(usualPlaces("claude", env, "linux")).toEqual(["/home/jo/.local/bin/claude"]);
+    expect(usualPlaces("claude", {}, "win32")).toEqual([undefined]);
+  });
+
+  it.skipIf(process.platform === "win32")("is started from there", () => {
+    const dir = mkdtempSync(path.join(tmpdir(), "rt home "));
+    const file = path.join(dir, ".local", "bin", "claude");
+    mkdirSync(path.dirname(file), { recursive: true });
+    vi.stubEnv("HOME", dir);
+    vi.stubEnv("PATH", "/usr/bin:/bin");
+    expect(findClaude()).toBeNull();
+    writeFileSync(file, "#!/bin/sh\n", { mode: 0o755 });
+    expect(findClaude()).toEqual({ file, prefixArgs: [] });
+    vi.unstubAllEnvs();
+    rmSync(dir, { recursive: true, force: true });
   });
 });
 

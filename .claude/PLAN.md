@@ -376,7 +376,7 @@ In a **normal** PowerShell window (not "Run as administrator"):
 1. Node.js 22 LTS or newer: `node -v`. If it's missing or older, install the LTS from nodejs.org.
 2. Git: `git --version` (you have it).
 3. GitHub CLI: `winget install GitHub.cli`, then close and reopen PowerShell, then `gh auth login` (GitHub.com, HTTPS, log in with browser).
-4. Claude Code: `claude --version` (you have it). If PowerShell says "running scripts is disabled", use `claude.cmd`. The native installer puts `claude.exe` in `~\.local\bin` and has no `claude.cmd` (seen 2026-12-14); `where.exe` finds the .exe first, so Roundtable works with either. The same goes for `npm.cmd`, `gh` and `agy`.
+4. Claude Code: `claude --version` (you have it). If PowerShell says "running scripts is disabled", use `claude.cmd`. The native installer puts `claude.exe` in `~\.local\bin` and has no `claude.cmd` (seen 2026-12-14). It doesn't add that folder to the PATH, so Roundtable also looks there, and in `%LOCALAPPDATA%\agy\bin` for `agy.exe` (`server/seats/usual.ts`); `where.exe` finds the .exe first, so Roundtable works with either. The same goes for `npm.cmd`, `gh` and `agy`.
 5. Antigravity CLI: install it from antigravity.google/docs/cli (the docs give the Windows command), then run `agy` once and sign in with your Google account (the one with Google AI Pro). Then `agy models` should list models.
 6. You don't need Gemini CLI. Google moved Google AI Pro to the Antigravity CLI. To remove it: `npm.cmd uninstall -g @google/gemini-cli`.
 7. ntfy on your phone (App Store / Play Store). We'll subscribe to the topic in Step 11.

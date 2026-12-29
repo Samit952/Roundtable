@@ -4,11 +4,12 @@
 import { readFileSync, statSync } from "node:fs";
 import type { Database } from "better-sqlite3";
 import { SEAT_IDS, type SeatId, type SeatOut, type SeatSetup, type SeatUsage, type UsageResponse } from "../../shared/types.js";
+import { findInstalled } from "../seats/usual.js";
 import type { SetupWatch } from "../seats/setup.js";
 import { DEFAULT_STOP_AT, getUsageSettings, savedOuts, seatsBack } from "../db/limits.js";
 import { chairCallsToday, chairRateLimit, runsToday } from "../db/usage.js";
 import type { EventBus } from "../events.js";
-import { runProgram, which } from "../system/which.js";
+import { runProgram } from "../system/which.js";
 import { seatOut, sinceBack } from "./limit-rules.js";
 import { codexSessionsDir, findCodexRollout, readCodexTokenLines } from "./codex-sessions.js";
 import { agyUsage, claudeStatusUsage, claudeUsage, codexUsage, highestUse } from "./readings.js";
@@ -34,7 +35,7 @@ export type UsageOptions = {
 const CODEX_RUNS_TO_TRY = 5;
 
 function realReadAgy(): Promise<string | null> {
-  const agy = which("agy");
+  const agy = findInstalled("agy");
   if (!agy) return Promise.resolve(null);
   return runProgram(agy, ["usage", "--json"], { timeoutMs: 20_000, maxOutput: 256_000 }).then((r) => (r.code === 0 ? r.stdout : null));
 }

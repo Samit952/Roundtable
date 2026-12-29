@@ -129,6 +129,8 @@ export type DetectResult = {
   version?: string;
   /** One line telling the user how to fix what's missing. */
   fix?: string;
+  /** `fix` is a command to paste into a terminal. */
+  fixIsCommand?: boolean;
   /** Installed and signed in, but something still has to be set: what to do, in one line. */
   setup?: string;
 };

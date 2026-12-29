@@ -3,12 +3,13 @@
 import type { ChildProcess } from "node:child_process";
 import { agySlug, effortSent, isEffort, isModelName, type Effort } from "../../shared/models.js";
 import { FIXED_PROMPT } from "../runs/task-files.js";
-import { freshEnv, spawnProgram, which } from "../system/which.js";
+import { freshEnv, spawnProgram } from "../system/which.js";
 import { OWN_GROUP } from "../system/ending.js";
 import { checkParts, type SeatCommand } from "./claude.js";
+import { findInstalled } from "./usual.js";
 
 export function findAgy(): SeatCommand | null {
-  const file = which("agy");
+  const file = findInstalled("agy");
   return file ? { file, prefixArgs: [] } : null;
 }
 

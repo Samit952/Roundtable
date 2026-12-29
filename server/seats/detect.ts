@@ -7,6 +7,7 @@
 import { tmpdir } from "node:os";
 import { SEAT_INFO, type CheckId, type CheckItem, type DetectResult } from "../../shared/types.js";
 import { NO_IDENTITY } from "../git/repo.js";
+import { usualPlaces } from "./usual.js";
 import { firstExisting, freshEnv, runProgram, which, type RunOptions, type RunResult } from "../system/which.js";
 
 /** What detection needs from the system. Swapped for a fake in tests. */
@@ -68,9 +69,14 @@ export const FIX = {
 
 const COMMAND_FIXES = new Set<string>([FIX.git, FIX.ghMissing, FIX.ghSignedOut, FIX.claudeMissing, FIX.claudeSignedOut, FIX.codexMissing, FIX.codexSignedOut]);
 
-function fixFields(fix: string | undefined): { fix?: string; fixIsCommand?: boolean } {
+/** For a program that isn't on the PATH: a terminal needs the whole path too. */
+function fullCommand(file: string, args = ""): string {
+  return `${/\.exe$/i.test(file) ? "& " : ""}"${file}" ${args}`.trim();
+}
+
+function fixFields(fix: string | undefined, isCommand = false): { fix?: string; fixIsCommand?: boolean } {
   if (!fix) return {};
-  return COMMAND_FIXES.has(fix) ? { fix, fixIsCommand: true } : { fix };
+  return isCommand || COMMAND_FIXES.has(fix) ? { fix, fixIsCommand: true } : { fix };
 }
 
 export async function detectGit(probe: Probe): Promise<DetectResult> {
@@ -97,14 +103,15 @@ export async function detectGh(probe: Probe): Promise<DetectResult> {
 }
 
 export async function detectClaude(probe: Probe): Promise<DetectResult> {
-  const file = probe.which("claude");
+  const onPath = probe.which("claude");
+  const file = onPath ?? probe.firstExisting(usualPlaces("claude", probe.env));
   if (!file) return { installed: false, signedIn: false, fix: FIX.claudeMissing };
   const [v, auth] = await Promise.all([
     version(probe, file),
     probe.run(file, ["auth", "status", "--json"], { timeoutMs: DETECT_TIMEOUT, maxOutput: 64_000 }),
   ]);
   const signedIn = parseClaudeLoggedIn(auth.stdout);
-  return { installed: true, signedIn, version: v, ...(signedIn === true ? {} : { fix: FIX.claudeSignedOut }) };
+  return { installed: true, signedIn, version: v, ...(signedIn === true ? {} : onPath ? { fix: FIX.claudeSignedOut } : { fix: fullCommand(file, "auth login"), fixIsCommand: true }) };
 }
 
 /**
@@ -129,14 +136,15 @@ export function parseAgySignedIn(r: RunResult): boolean | "unknown" {
 }
 
 export async function detectAgy(probe: Probe): Promise<DetectResult> {
-  const file = probe.which("agy");
+  const onPath = probe.which("agy");
+  const file = onPath ?? probe.firstExisting(usualPlaces("agy", probe.env));
   if (!file) return { installed: false, signedIn: false, fix: FIX.agyMissing };
   const [v, usage] = await Promise.all([
     version(probe, file),
     probe.run(file, ["usage", "--json"], { timeoutMs: DETECT_TIMEOUT, maxOutput: 64_000 }),
   ]);
   const signedIn = parseAgySignedIn(usage);
-  return { installed: true, signedIn, version: v, ...(signedIn === true ? {} : { fix: FIX.agySignIn }) };
+  return { installed: true, signedIn, version: v, ...(signedIn === true ? {} : { fix: onPath ? FIX.agySignIn : `${FIX.agySignIn}. It isn't on your PATH, so type: ${fullCommand(file)}` }) };
 }
 
 /**
@@ -174,15 +182,15 @@ export function toCheckItem(id: CheckId, r: DetectResult): CheckItem {
   const def = CHECKS[id];
   const base = { id, label: def.label, optional: def.optional, ...(r.version ? { version: r.version } : {}) };
   if (!r.installed) {
-    return { ...base, status: "missing", detail: "Not found", ...fixFields(r.fix) };
+    return { ...base, status: "missing", detail: "Not found", ...fixFields(r.fix, r.fixIsCommand) };
   }
   if (r.setup) return { ...base, status: "setup", detail: "Found, but it needs one more step", fix: r.setup };
   if (!def.needsSignIn) return { ...base, status: "ok", detail: "Found" };
   if (r.signedIn === true) return { ...base, status: "ok", detail: "Found and signed in" };
   if (r.signedIn === false) {
-    return { ...base, status: "signed-out", detail: "Found, not signed in", ...fixFields(r.fix) };
+    return { ...base, status: "signed-out", detail: "Found, not signed in", ...fixFields(r.fix, r.fixIsCommand) };
   }
-  return { ...base, status: "unknown", detail: "Found. Sign-in can't be checked", ...fixFields(r.fix) };
+  return { ...base, status: "unknown", detail: "Found. Sign-in can't be checked", ...fixFields(r.fix, r.fixIsCommand) };
 }
 
 export async function detectOne(id: CheckId, probe: Probe = systemProbe()): Promise<CheckItem> {
