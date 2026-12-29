@@ -100,7 +100,7 @@ export async function keepHistory(worktree: string, base: string, starts: string
   for (const start of starts) {
     if (!(await shares(start))) continue;
     const made = await out(worktree, "commit-tree", "HEAD^{tree}", "-p", start, "-m", commitText(message));
-    if (!made || (await git(["reset", "--quiet", "--soft", made], { cwd: worktree })).code !== 0) return null;
+    if (!made || (await git(["update-ref", "-m", "roundtable: one commit", "HEAD", made], { cwd: worktree })).code !== 0) return null;
     return `The seat rewrote the project's first commit, so its work is one new commit on top of ${start.slice(0, 7)} now.`;
   }
   return null;

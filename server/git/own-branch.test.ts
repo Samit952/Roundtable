@@ -77,6 +77,11 @@ describe("a seat that leaves the task's branch", () => {
     expect(w.log(t.id)).toMatch(/The seat rewrote the project's first commit/);
     expect(git(w.repo, "merge-base", "main", "rt/1-work")).toBe(git(w.repo, "rev-parse", "main"));
     expect(git(w.repo, "diff", "--name-only", "main", "rt/1-work")).toBe("a.txt");
+    // Known as the task's own when the seat rewrites it later.
+    w.seat(`put("a.txt", "2"); sh("commit", "-q", "-a", "--amend", "-m", "better");`);
+    await w.checks.feedback(t.id, "Again.");
+    expect(await w.settle(t.id)).toMatchObject({ state: "review" });
+    expect(git(w.origin, "show", "rt/1-work:a.txt")).toBe("2");
   });
 
   it("with a rebase that isn't finished is asked to finish it, and nothing is committed", async () => {
