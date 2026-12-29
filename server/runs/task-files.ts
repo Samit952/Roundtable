@@ -105,21 +105,65 @@ export function contextMarkdown(opts: { table: TableInfo; taskId: number; notes:
 /** A file a seat set aside because another task is changing it, and what it needs there. */
 export type FileWait = { path: string; need: string };
 
+/** What an item says instead of a file when nothing was set aside. */
+const NO_FILE = /^(?:none|nothing|n\/a|no files?|no)$/i;
+/** Between a name and what is needed: a colon (not a drive's), a dash with spaces around it, or a long dash. */
+const SEPARATOR = /(?<!^[A-Za-z]):|\s[-\u2013]+\s|\s*\u2014\s*/;
+const QUOTED = "(?:`[^`]+`|\"[^\"]+\")";
+
+/** One item of the block: the files it names (usually one) and what is needed there. */
+function readWait(item: string): { names: string[]; need: string } | null {
+  // Bold around the name, or the name as a link.
+  const text = item
+    .replace(/^\[[ xX]\]\s+/, "")
+    .replace(/^(\*\*|\*|__(?=[`"]))(.+?)\1/, "$2")
+    .replace(/^\[([^\]]+)\]\([^)]*\)/, "`$1`")
+    .trim();
+  const tidy = (rest: string) => rest.replace(/^[\s:\u2013\u2014*-]+/, "").trim();
+
+  // Everything between backticks is the name, whatever it holds.
+  const quoted = new RegExp(`^${QUOTED}(?:(?:\\s*,\\s*|\\s+)(?:(?:and|&|\\+)\\s+)?${QUOTED})*`).exec(text);
+  if (quoted) return { names: [...quoted[0].matchAll(/`([^`]+)`|"([^"]+)"/g)].map((m) => m[1] ?? m[2] ?? ""), need: tidy(text.slice(quoted[0].length)) };
+
+  const sep = SEPARATOR.exec(text);
+  // A name alone has to look like one, so a sentence isn't taken for a file.
+  if (!sep) return /^\S+$/.test(text) && /[./\\]/.test(text) ? { names: [text], need: "" } : null;
+  // "src/a.ts (the header): ..." and "src/a.ts:12: ..." name src/a.ts.
+  return { names: [text.slice(0, sep.index).replace(/\s+\([^()]*\)$/, "")], need: tidy(text.slice(sep.index + sep[0].length).replace(/^\d+(?:-\d+)?:/, "")) };
+}
+
+/** A file the way git names it: forward slashes, from the project's top. Null when it is outside the project. */
+function projectPath(name: string, roots: readonly string[]): string | null {
+  const slashes = (p: string) => p.trim().replace(/\\/g, "/");
+  let file = slashes(name);
+  for (const root of roots.map((r) => slashes(r).replace(/\/+$/, ""))) {
+    if (root && file.toLowerCase().startsWith(`${root.toLowerCase()}/`)) file = file.slice(root.length + 1);
+  }
+  // Another spelling of a task's own folder (a short name, /c/ for C:).
+  file = file.replace(/^(?:[A-Za-z]:|\/).*\/worktrees\/\d+\/task-\d+\//i, "");
+  if (/^[A-Za-z]:/.test(file)) return null;
+  file = file.replace(/^(?:\.?\/)+/, "").replace(/\/+$/, "");
+  return file && file !== "." && !file.split("/").includes("..") ? file : null;
+}
+
 /**
  * The `## Waiting on files` block of a seat's reply: one `- path: what I need` line
- * per file (backticks and Windows slashes allowed). Empty when there is none.
+ * per file, written the many ways AIs write it (backticks, bold, numbered lists,
+ * dashes, Windows paths, full paths under one of `roots`). Empty when there is none.
  */
-export function extractWaitingOnFiles(text: string): FileWait[] {
+export function extractWaitingOnFiles(text: string, roots: readonly string[] = []): FileWait[] {
   const lines = text.split(/\r?\n/);
-  const start = lines.findIndex((l) => /^\s{0,3}#{1,6}\s*waiting on files\s*:?\s*$/i.test(l));
+  const start = lines.findIndex((l) => /^\s{0,3}(?:#{1,6}\s*)?(?:\*\*|__)?\s*waiting on files\s*:?\s*(?:\*\*|__)?\s*:?\s*#*\s*$/i.test(l));
   if (start < 0) return [];
   const out: FileWait[] = [];
   for (const line of lines.slice(start + 1)) {
-    if (/^\s{0,3}#{1,6}\s/.test(line)) break;
-    const m = /^\s*[-*]\s+`?([^`:\s][^`:]*?)`?\s*(?::|—|-)\s*(.+)$/.exec(line);
-    if (!m?.[1] || !m[2]) continue;
-    const path = m[1].trim().replace(/\\/g, "/").replace(/^\.\//, "");
-    if (path && !path.startsWith("..") && out.length < 20) out.push({ path, need: m[2].trim().slice(0, 1000) });
+    if (/^\s{0,3}#{1,6}\s/.test(line) || /^\s{0,3}(\*\*|__)[^`*]+\1:?\s*$/.test(line)) break;
+    const item = /^\s*(?:[-*+\u2022]|\d+[.)])\s+(.+)$/.exec(line)?.[1];
+    const wait = item ? readWait(item) : null;
+    for (const name of wait?.names ?? []) {
+      const path = NO_FILE.test(name.trim()) ? null : projectPath(name, roots);
+      if (path && out.length < 20 && !out.some((w) => w.path === path)) out.push({ path, need: (wait?.need || "finish your part there").slice(0, 1000) });
+    }
   }
   return out;
 }

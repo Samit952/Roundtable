@@ -63,6 +63,19 @@ export async function buildContext(db: Database, tableId: number, taskId: number
 }
 
 /**
+ * Is `said` (a file or a folder a seat named) among these files? Capitals don't matter:
+ * Windows takes src/app.tsx and src/App.tsx for the same file, and seats mix them up.
+ */
+export function namesOneOf(said: string, files: Iterable<string>): boolean {
+  const want = said.toLowerCase();
+  for (const f of files) {
+    const file = f.toLowerCase();
+    if (file === want || file.startsWith(`${want}/`)) return true;
+  }
+  return false;
+}
+
+/**
  * Which other unmerged tasks are changing each path (A waits for B, file by file).
  * Tasks in Working, To do with a worktree, or finished but not merged yet.
  */
@@ -72,8 +85,8 @@ export async function fileOwners(db: Database, tableId: number, taskId: number, 
   for (const t of others) {
     const wt = taskWorktree(db, t.id).path;
     if (!wt) continue;
-    const files = new Set(await touchedFiles(wt, branchStart(db, t.id)).catch(() => []));
-    for (const p of paths) if (files.has(p)) owners.get(p)?.push(t.id);
+    const files = await touchedFiles(wt, branchStart(db, t.id)).catch(() => []);
+    for (const p of paths) if (namesOneOf(p, files)) owners.get(p)?.push(t.id);
   }
   return owners;
 }

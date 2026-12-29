@@ -10,7 +10,7 @@ import { addNote, createRun, setRunWorktree, setTaskWorktree } from "../db/runs.
 import { createTable } from "../db/tables.js";
 import { createTask } from "../db/tasks.js";
 import { parsePorcelainZ } from "../git/worktrees.js";
-import { buildContext, touchedFiles } from "./context.js";
+import { buildContext, namesOneOf, touchedFiles } from "./context.js";
 import { contextMarkdown, extractWaitingOnFiles } from "./task-files.js";
 
 function git(cwd: string, ...args: string[]): string {
@@ -79,6 +79,16 @@ describe("extractWaitingOnFiles", () => {
       { path: "README.md", need: "a line" },
     ]);
     expect(extractWaitingOnFiles("## For the team\n- a: b")).toEqual([]);
+  });
+});
+
+describe("namesOneOf", () => {
+  it("finds a file whatever its capitals, and a folder by what is in it", () => {
+    const files = ["src/App.tsx", "src/user-menu/index.ts"];
+    expect(namesOneOf("src/app.tsx", files)).toBe(true);
+    expect(namesOneOf("src/user-menu", files)).toBe(true);
+    expect(namesOneOf("src/user", files)).toBe(false);
+    expect(namesOneOf("App.tsx", files)).toBe(false);
   });
 });
 
