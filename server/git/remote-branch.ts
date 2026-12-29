@@ -101,5 +101,6 @@ export async function mergeOwnBranch(worktree: string, branch: string, base: str
 export function pushRefused(r: RunResult): string {
   const reason = /^!\t[^\t]*\t(.+)$/m.exec(r.stdout)?.[1];
   if (reason && /fetch first|non-fast-forward|stale info/.test(reason)) return "commits were added to it on GitHub just now. Press Approve to bring them in and try again.";
+  if (/'refs\/heads\/rt' exists/.test(`${r.stdout}\n${r.stderr}`)) return 'GitHub has a branch called "rt", and git can\'t keep rt/... branches beside it. Rename that branch on GitHub, then press Approve.';
   return gitReason(r);
 }

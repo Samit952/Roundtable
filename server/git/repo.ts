@@ -1,5 +1,5 @@
 // Plain git operations for connecting a table (A12): is it a repo, init, clone.
-import { existsSync, readdirSync, realpathSync, statSync } from "node:fs";
+import { existsSync, readdirSync, realpathSync, renameSync, rmSync, rmdirSync, statSync } from "node:fs";
 import path from "node:path";
 import { redactSecrets } from "../secrets.js";
 import { outsideEnv, runProgram, which, type RunResult } from "../system/which.js";
@@ -234,6 +234,23 @@ export async function baseBranchProblem(root: string, name: string): Promise<str
   return there.code === 0 ? null : `There's no branch called "${name}" in this project or on GitHub`;
 }
 
+/**
+ * Git can't keep a branch "rt" beside Roundtable's rt/1-work. Says so in plain words when the
+ * project has one, else null. On GitHub it looks only when there is a sign of one, or with `ask`.
+ */
+export async function rtTaken(root: string, ask = false): Promise<string | null> {
+  const has = async (ref: string) => (await git(["rev-parse", "--verify", "--quiet", ref], { cwd: root })).code === 0;
+  const why = "and git can't keep Roundtable's own branches, like rt/1-work, beside it";
+  if (await has("refs/heads/rt")) return `This project has a branch called "rt", ${why}. Rename it in the project folder: git branch -m rt another-name`;
+  const copy = await has("refs/remotes/origin/rt");
+  if (!copy && !ask) return null;
+  const there = await git(["-c", "credential.interactive=never", "ls-remote", "--exit-code", "--heads", "origin", "refs/heads/rt"], { cwd: root, timeoutMs: 20_000 });
+  if (there.code === 0) return `This project has a branch called "rt" on GitHub, ${why}. Rename it there`;
+  // Renamed on GitHub since: git's old copy of it would still be in the way.
+  if (there.code === 2 && copy) await git(["update-ref", "-d", "refs/remotes/origin/rt"], { cwd: root });
+  return null;
+}
+
 /** Was this branch here from origin, and is it gone there now (renamed or deleted)? */
 export async function branchGone(root: string, name: string): Promise<boolean> {
   if ((await git(["rev-parse", "--verify", "--quiet", `refs/remotes/origin/${name}`], { cwd: root })).code !== 0) return false;
@@ -295,10 +312,45 @@ export async function cloneRepo(url: string, parentDir: string): Promise<string>
   if (existing && (!existing.isDirectory() || readdirSync(target).length > 0)) {
     throw new GitError(`${target} already exists and isn't empty. Pick another folder, or connect that one instead.`);
   }
+  // Into a folder of its own first: a clone that is cut off must not block the next try.
+  const partial = `${target}.rt-partial`;
+  if (cloning.has(partial)) throw new GitError(`${gh.owner}/${gh.repo} is being cloned already.`);
   // Normalised https URL, and "--" so nothing can be read as an option.
   const cloneUrl = `https://github.com/${gh.owner}/${gh.repo.replace(/\.git$/, "")}.git`;
-  const r = await git(["clone", "--", cloneUrl, target], { timeoutMs: 15 * 60_000 });
-  if (r.timedOut) throw new GitError("The clone took too long and was stopped.");
-  if (r.code !== 0) throw new GitError(`git clone failed: ${gitReason(r)}`);
-  return target;
+  cloning.add(partial);
+  try {
+    discard(partial);
+    const r = await git(["clone", "--", cloneUrl, partial], { timeoutMs: 15 * 60_000 });
+    if (r.timedOut) throw new GitError("The clone took too long and was stopped.");
+    if (r.code !== 0) throw new GitError(`git clone failed: ${gitReason(r)}`);
+    if (existing) rmdirSync(target);
+    await renameSoon(partial, target);
+    return target;
+  } finally {
+    discard(partial);
+    cloning.delete(partial);
+  }
+}
+
+/** Clones that are going on right now. */
+const cloning = new Set<string>();
+
+function discard(folder: string): void {
+  try {
+    rmSync(folder, { recursive: true, force: true, maxRetries: 3 });
+  } catch {
+    // still open in a program: the next try removes it
+  }
+}
+
+/** Windows refuses to rename a folder while a virus scanner looks through it. */
+async function renameSoon(from: string, to: string): Promise<void> {
+  for (let n = 1; ; n++) {
+    try {
+      return renameSync(from, to);
+    } catch (err) {
+      if (n >= 8) throw new GitError(`The clone is done, but its folder couldn't be renamed to ${to}: ${err instanceof Error ? err.message : String(err)}`);
+      await new Promise((done) => setTimeout(done, 250 * n));
+    }
+  }
 }

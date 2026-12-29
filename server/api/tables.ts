@@ -19,8 +19,8 @@ import {
   type TablesResponse,
 } from "../../shared/types.js";
 import { EFFORT_LEVELS, ROUTING_MODES, isModelName } from "../../shared/models.js";
-import { createTable, getTable, listTables, moveTaskBases, projectName, updateTable } from "../db/tables.js";
-import { baseBranchProblem, branchGone, cloneRepo, inspectFolder } from "../git/repo.js";
+import { createTable, getTable, listTables, moveTaskBases, projectName, tableAt, updateTable } from "../db/tables.js";
+import { GitError, baseBranchProblem, branchGone, cloneRepo, inspectFolder, rtTaken } from "../git/repo.js";
 import { makeRepo, needsFirstCommit } from "../git/first-commit.js";
 import { findMoved, moveTo, withFolder } from "../git/moved.js";
 import type { EventBus } from "../events.js";
@@ -96,6 +96,8 @@ async function connect(db: Database, folder: string): Promise<ConnectResponse> {
   if (await needsFirstCommit(found.info.root)) return { needsInit: true, path: found.info.root, isRepo: true };
   const moved = await findMoved(db, found.info);
   if (moved) return { table: moved };
+  const taken = tableAt(db, found.info.root) ? null : await rtTaken(found.info.root, found.info.baseFromRemote);
+  if (taken) throw new GitError(`${taken}. Then connect the project again.`);
   const { table } = createTable(db, found.info, projectName(found.info.root, found.info.githubRepo));
   return { table };
 }

@@ -1,7 +1,7 @@
 // Worktrees (A12): every automatic task works in its own copy of the repo, on
 // its own rt/ branch, under %LOCALAPPDATA%\Roundtable\worktrees. The user's own
 // folder is never touched: `git worktree add` only adds refs and a folder elsewhere.
-import { appendFileSync, existsSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { appendFileSync, existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, statSync, unlinkSync, writeFileSync } from "node:fs";
 import { rm } from "node:fs/promises";
 import path from "node:path";
 import { isLocalEnvFile, redactSecrets } from "../secrets.js";
@@ -11,7 +11,7 @@ import { commitText } from "./github-text.js";
 import { dropEmptyLinks, untrackedFiles, untrackedRepos } from "./nested.js";
 import { mergeOwnBranch, wasPushed } from "./remote-branch.js";
 import { backOnBranch, bringBack, leaveOtherBranch } from "./own-branch.js";
-import { GitError, branchGone, fetchBranch, git, gitSaid, realPath, remoteAddress, remoteDefaultBranch } from "./repo.js";
+import { GitError, branchGone, fetchBranch, git, gitSaid, realPath, remoteAddress, remoteDefaultBranch, rtTaken } from "./repo.js";
 import { stashProblem } from "./stash.js";
 import { fetchSubmodules } from "./submodules.js";
 
@@ -209,6 +209,12 @@ export async function prepareWorktree(o: PrepareOptions): Promise<PreparedWorktr
     );
   }
 
+  const taken = await rtTaken(repo);
+  if (taken) throw new GitError(`${taken}. Then start again.`);
+  const top = await git(["ls-tree", "--name-only", "-z", startPoint], { cwd: repo });
+  const same = top.stdout.split("\0").find((name) => name.toLowerCase() === RT_DIR);
+  if (same) throw new GitError(`This project keeps ${same} in git, and Roundtable needs that folder for its own task files. Take it out of git (git rm -r --cached ${same}), commit and push that, then start again.`);
+
   let branch = o.existing?.branch ?? branchName(o.taskId, o.title);
   let dir = o.existing?.path ?? worktreeDir(o.dataDir, o.tableId, o.taskId);
 
@@ -265,7 +271,10 @@ export async function prepareWorktree(o: PrepareOptions): Promise<PreparedWorktr
 
   const there = await refExists(repo, `refs/heads/${branch}`);
   const add = await git(["worktree", "add", ...(there ? [dir, branch] : ["--no-track", "-b", branch, dir, startPoint])], { cwd: repo, timeoutMs: COPY_TIMEOUT });
-  if (add.code !== 0) {
+  // Git ends with the code of the project's post-checkout hook, which runs when the copy is done.
+  const complete = add.code !== 0 && (await isWorktree(dir)) && (await branchOf(dir)) === branch && (await gitOk(["ls-files", "--deleted"], dir)) === "";
+  if (complete) notes.push(`The project's post-checkout hook ended with an error, and the copy is complete, so the task goes on. The hook said: ${gitSaid({ ...add, stderr: add.stderr.replace(/^Preparing worktree .*$/m, "") }) || "nothing"}`);
+  else if (add.code !== 0) {
     // Half a copy must never be taken for a whole one.
     await git(["worktree", "remove", "--force", "--force", dir], { cwd: repo, timeoutMs: GIT_TIMEOUT });
     rmSync(dir, { recursive: true, force: true });
@@ -281,7 +290,10 @@ export async function prepareWorktree(o: PrepareOptions): Promise<PreparedWorktr
 
 /** Writes a file into the worktree's .roundtable/ folder (`name` may include a subfolder, like results/run-4.md). */
 export function writeRoundtableFile(worktree: string, name: string, content: string): string {
-  const file = path.join(worktree, RT_DIR, name);
+  // A link would lead somewhere else. Only the link goes, not what it points to.
+  const own = path.join(worktree, RT_DIR);
+  if (lstatSync(own, { throwIfNoEntry: false })?.isSymbolicLink()) unlinkSync(own);
+  const file = path.join(own, name);
   mkdirSync(path.dirname(file), { recursive: true });
   writeFileSync(file, content, "utf8");
   return file;
