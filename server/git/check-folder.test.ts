@@ -100,6 +100,27 @@ describe("a task's folder after a check", () => {
     expect(r).toMatchObject({ restored: ["libs/one/lib.txt"], removed: ["libs/one/dist/out.js", "report.xml"] });
   });
 
+  it("is put back also when the check left git's lock behind", async () => {
+    start({ "a.txt": "a\n" });
+    await check(() => {
+      put("a.txt", "formatted");
+      writeFileSync(path.join(repo, ".git", "worktrees", path.basename(folder), "index.lock"), "");
+    });
+    expect(git(folder, "status", "--porcelain")).toBe("");
+  });
+
+  it("keeps files from before in a folder that the check made a repo of", async () => {
+    start();
+    put("tool/notes.txt", "mine");
+    const r = await check(() => {
+      git(path.join(folder, "tool"), "init", "-q");
+      put("new/a.txt", "x");
+      git(path.join(folder, "new"), "init", "-q");
+    });
+    expect([has("tool/notes.txt"), has("new")]).toEqual([true, false]);
+    expect(r.removed).toEqual(["new"]);
+  });
+
   // Git for Windows looks through a junction, so it names files behind one.
   it("deletes a new link, and never what is behind it", () => {
     start();

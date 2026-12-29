@@ -34,8 +34,8 @@ export async function untrackedFiles(worktree: string): Promise<string[]> {
   return (await listed(worktree, ...UNTRACKED)).lines;
 }
 
-/** `web/node_modules/a/b.js` -> `web/node_modules` */
-export const packageFolder = (f: string) => /^(?:.*?\/)?node_modules(?=\/)/.exec(f)?.[0] ?? null;
+/** `web/node_modules/a/b.js` -> `web/node_modules`. The name alone is a link to packages somewhere else. */
+export const packageFolder = (f: string) => /^(?:.*?\/)?node_modules(?=\/|$)/.exec(f)?.[0] ?? null;
 
 /** The node_modules these new files are in, when the project keeps no packages of its own there: no commit wants those, .gitignore or not. */
 export async function newPackages(worktree: string, files: string[]): Promise<string[]> {

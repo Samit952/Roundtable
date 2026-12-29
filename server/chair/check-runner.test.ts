@@ -68,6 +68,20 @@ describe("the folder a check runs in", () => {
     expect(w.log(t.id)).toContain("Removed the task's worktree.");
   });
 
+  it.skipIf(process.platform === "win32")("has no link to your own packages in a commit either, and the packages stay", async () => {
+    w = world({ files: { ".gitignore": "node_modules/\n" } });
+    const yours = path.join(w.repo, "node_modules", "x.js");
+    mkdirSync(path.dirname(yours));
+    writeFileSync(yours, "yours");
+    const t = w.task("Links them");
+    const done = await w.run(t.id, `put("a.txt", "a"); fs.symlinkSync(${JSON.stringify(path.dirname(yours))}, "node_modules");`);
+    expect(git(w.origin, "ls-tree", "-r", "--name-only", done.branch ?? "").split("\n")).toEqual([".gitignore", "README.md", "a.txt"]);
+    w.prs[0]!.merged = true;
+    await w.checks.tick();
+    expect(w.log(t.id)).toContain("Removed the task's worktree.");
+    expect(readFileSync(yours, "utf8")).toBe("yours");
+  });
+
   it("holds none of Roundtable's own files while the check command runs", async () => {
     w = world({ checkCommand: "node check.mjs", files: { "check.mjs": `${START}need(!fs.existsSync(".roundtable"), "Code style issues in .roundtable/TASK.md"); if (fs.existsSync("slow.txt")) { fs.writeFileSync("started", ""); await new Promise((r) => setTimeout(r, 30000)); }\n` } });
     const t = w.task("Tidy");
@@ -231,7 +245,7 @@ describe("a check that already fails without the task", () => {
     expect(await w.run(t.id, `if (task.includes("Round 2")) fs.rmSync("bad.txt"); else put("bad.txt", "x"); put("a.txt", task);`)).toMatchObject({ state: "review", round: 2 });
   });
 
-  it.each([["the script it runs", "node test/check.mjs", {}], ["the project itself", "npm test", { "package.json": JSON.stringify({ name: "new", scripts: { test: "node test/check.mjs" } }) }]])("that the task adds with %s goes back to the seat", async (_n, checkCommand, more) => {
+  it.each([["the script it runs", "node test/check.mjs", {}], ["the project itself", "npm test", { "package.json": JSON.stringify({ name: "new", scripts: { test: "node test/check.mjs" } }) }], ["the folder it runs in", "cd test && node ../check.mjs", { "check.mjs": `process.chdir("..");\nawait import("./test/check.mjs");\n` }]])("that the task adds with %s goes back to the seat", async (_n, checkCommand, more) => {
     w = world({ checkCommand });
     w.answers.splice(0, 1, FAIL, PASS);
     const t = w.task("Starts the project");

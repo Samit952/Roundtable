@@ -126,7 +126,7 @@ export async function clearGoneFolders(dataDir: string, tableId: number): Promis
 }
 
 /** Removes locks that a stopped git left in the task's own copy. Only for when nothing of the task is running. Returns their names. */
-async function clearLocks(worktree: string): Promise<string[]> {
+export async function clearLocks(worktree: string): Promise<string[]> {
   const r = await git(["rev-parse", "--absolute-git-dir"], { cwd: worktree });
   if (r.code !== 0) return [];
   const age = (file: string) => Date.now() - (statSync(file, { throwIfNoEntry: false })?.mtimeMs ?? Infinity);
@@ -367,12 +367,12 @@ export async function uncommittedFiles(worktree: string): Promise<string[] | nul
   const r = await git(["--no-optional-locks", "status", "--porcelain", "-z", "--untracked-files=normal"], { cwd: worktree, timeoutMs: GIT_TIMEOUT });
   if (r.code !== 0) return null;
   const files = parsePorcelainZ(r.stdout).filter((f) => f !== `${RT_DIR}/` && !f.startsWith(`${RT_DIR}/`));
-  if (!files.some((f) => f.endsWith("/"))) return files;
+  if (!files.some((f) => f.endsWith("/") || packageFolder(f))) return files;
   // A new folder that only holds installed packages is nobody's work.
   const untracked = await untrackedFiles(worktree);
   const packages = new Set(await newPackages(worktree, untracked));
   const work = untracked.filter((f) => !packages.has(packageFolder(f) ?? ""));
-  return files.filter((f) => !f.endsWith("/") || work.some((u) => u.startsWith(f)));
+  return files.filter((f) => (f.endsWith("/") ? work.some((u) => u.startsWith(f)) : !packages.has(f)));
 }
 
 /** The end of what a failed commit printed: a hook says what it didn't like over several lines. */

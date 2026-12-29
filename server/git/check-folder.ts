@@ -10,7 +10,7 @@ import { isPublicEnvFile, isSecretFile } from "../secrets.js";
 import { resetTracked } from "./base.js";
 import { newPackages, packageFolder, submodulePaths } from "./nested.js";
 import { git } from "./repo.js";
-import { RT_DIR, headSha, parsePorcelainZ } from "./worktrees.js";
+import { RT_DIR, clearLocks, headSha, parsePorcelainZ } from "./worktrees.js";
 
 const GIT_TIMEOUT = 2 * 60_000;
 const MAX_LIST = 64_000_000;
@@ -125,6 +125,8 @@ async function restoreTracked(worktree: string, before: Before): Promise<string[
   const run = (...args: string[]) => git(["--literal-pathspecs", ...args], { cwd: worktree, timeoutMs: GIT_TIMEOUT });
   /** Takes what the check added or committed out of git again, and touches no file: some of it may have been there before. */
   const unstage = () => run("reset", "--quiet", before.head);
+  // A check that was stopped halfway can leave git's lock behind, and then nothing here could be put back.
+  await clearLocks(worktree);
   await backOnHead(worktree, before);
   const moved = (await headSha(worktree)) !== before.head;
   if (moved && before.changed.size > 0) await unstage();
@@ -177,6 +179,8 @@ async function putBack(worktree: string, before: Before): Promise<PutBack> {
   }));
   const secrets = [...(await secretFiles(worktree))].filter((f) => !before.secrets.has(f));
   const known = (at: string) => [...before.untracked, ...before.changed].some((f) => under(f, at));
+  // A folder that has a .git of its own now can hold files from before.
+  for (const f of gone) if (known(f)) gone.delete(f);
   for (const f of [...gone, ...secrets]) {
     try {
       removeNew(worktree, f, known);
