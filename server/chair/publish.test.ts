@@ -443,6 +443,18 @@ describe("auto-merge in a repo with its own rules", () => {
     expect(w.log(id)).toContain(`Merged the pull request (${words}).`);
   });
 
+  it("names your own commits in the task's folder that it didn't merge", async () => {
+    const { w, id } = await ready();
+    writeFileSync(path.join(w.folder(id), "yours.html"), "1");
+    git(w.folder(id), "add", "-A");
+    git(w.folder(id), "commit", "-q", "-m", "yours");
+    w.github.answer = (call) => (call.endsWith("/merge") ? { merged: true } : call.includes("/commits/") ? { check_runs: [], statuses: [] } : undefined);
+    await w.checks.tick();
+    expect(w.get(id).state).toBe("done");
+    expect(w.log(id)).toContain("1 newer commit isn't in the pull request. The branch rt/1-footer in your project keeps it.");
+    expect(git(w.repo, "show", "rt/1-footer:yours.html")).toBe("1");
+  });
+
   it("goes on trying while GitHub has a problem of its own", async () => {
     const { w, id, told } = await ready();
     let left = 7;

@@ -1156,7 +1156,8 @@ export class CheckLoop {
           : `Auto-merge failed. ${result.message}${result.down ? ". Roundtable tries again." : ""}`,
       );
       if (result.merged) {
-        merged = await this.markMerged(table, task, head);
+        const left = await this.leftOver(table, task, pr);
+        merged = await this.markMerged(table, task, head, left.commits);
         return;
       }
       this.endTurn(table.id, task.id);
