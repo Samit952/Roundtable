@@ -22,6 +22,13 @@ it("runs commands with the Bash tool, which the rules are written for", async ()
   expect(out.trim()).toBe("0");
 });
 
+it("may not open .env files, and may open the example made to be shared", () => {
+  const args = claudeArgs({});
+  const denied = args.slice(args.indexOf("--disallowedTools") + 1, args.indexOf("--allowedTools"));
+  expect(denied).toEqual(expect.arrayContaining(["Read(**/.env)", "Read(**/.env.local)", "Read(**/.env.production)"]));
+  expect(denied.filter((r) => /example|\.env\.\*\)|\.env\*/.test(r))).toEqual([]);
+});
+
 describe("a project with its own Claude Code setup", () => {
   it("runs with your settings, not the project's", () => {
     const args = claudeArgs({ resumeSessionId: "s1", checkCommand: "npm test" });

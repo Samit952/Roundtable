@@ -27,8 +27,12 @@ export function findClaude(): SeatCommand | null {
  */
 export const CLAUDE_ALLOWED_TOOLS = ["Read(./**)", "Edit(./**)", "Bash(git:*)", "Bash(npm:*)", "Bash(npm.cmd:*)", "Bash(node:*)"];
 
-/** Denied even though git is allowed: Roundtable and the user push, and the stash is shared with the user's own folder (see git-env.ts). */
-export const CLAUDE_DENIED_TOOLS = ["Bash(git push:*)", "Bash(git send-pack:*)", "Bash(git stash:*)"];
+/** Denied even though git is allowed: Roundtable and the user push, and the stash is shared with the user's own folder (see git-env.ts). And .env files (A14 rule 6). */
+export const CLAUDE_DENIED_TOOLS = [
+  ...["Bash(git push:*)", "Bash(git send-pack:*)", "Bash(git stash:*)"],
+  // Each by its name: a rule for .env.* would cover .env.example too, which is made to be read.
+  ...["", ".local", ".development", ".production", ".test", ".staging", ".*.local"].map((end) => `Read(**/.env${end})`),
+];
 
 /** A command simple enough to allow as a rule. */
 const SIMPLE_COMMAND = /^[\w .:/\\=-]{1,200}$/;
