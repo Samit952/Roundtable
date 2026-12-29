@@ -119,13 +119,12 @@ export function spawnClaude(cmd: SeatCommand, args: string[], cwd: string, opts:
  * settings files, no slash commands: that also cuts the request from about
  * 80K tokens of context to under 1K (measured with Claude Code 2.1.345).
  */
-export function chairArgs(prompt: string, model: string, effort: Effort | null = null): string[] {
-  if (!isModelName(model)) throw new Error(`Not a model name: ${model}`);
+export function chairArgs(prompt: string, model: string | null, effort: Effort | null = null): string[] {
+  if (model !== null && !isModelName(model)) throw new Error(`Not a model name: ${model}`);
   return [
     "-p",
     prompt,
-    "--model",
-    model,
+    ...(model !== null ? ["--model", model] : []),
     ...(effort && isEffort(effort) ? ["--effort", effort] : []),
     // The stream, for the usage line it holds next to the answer. In -p mode it needs --verbose.
     "--output-format",

@@ -152,15 +152,32 @@ function askOnce(p: Program, cwd: string, timeoutMs: number, signal: AbortSignal
   });
 }
 
-/** The real call: the user's own, unmodified claude program (A14 rule 2). */
+/** Asks, and once more without a model and effort when the program refuses them. */
+async function askWithDefaults(ask: (model: string | null, effort: Effort | null) => Promise<ChairAnswer>, model: string, effort: Effort | null, signal: AbortSignal | undefined): Promise<ChairAnswer> {
+  const first = await ask(model, effort);
+  if (first.ok || signal?.aborted || !modelRefused(first.error)) return first;
+  const second = await ask(null, null);
+  return second.ok ? second : first;
+}
+
+/**
+ * The real call: the user's own, unmodified claude program (A14 rule 2).
+ * If the model or effort is refused, it asks once more with Claude Code's own defaults.
+ */
 export function claudeChairCall(findClaude: () => SeatCommand | null): ChairCall {
   return async ({ input, model, effort, cwd, timeoutMs, signal }) => {
     const cmd = findClaude();
     if (!cmd) return { ok: false, notStarted: true, error: "Claude Code isn't installed, or Roundtable can't find it. Check the setup list on the welcome page." };
-    return runChair(
-      { name: "Claude Code", start: () => spawnClaude(cmd, chairArgs(CHAIR_PROMPT, model, effort ?? null), cwd, { stdin: true }), stdin: input, read: readClaudeJson },
-      cwd,
-      timeoutMs,
+    return askWithDefaults(
+      (m, e) =>
+        runChair(
+          { name: "Claude Code", start: () => spawnClaude(cmd, chairArgs(CHAIR_PROMPT, m, e), cwd, { stdin: true }), stdin: input, read: readClaudeJson },
+          cwd,
+          timeoutMs,
+          signal,
+        ),
+      model,
+      effort ?? null,
       signal,
     );
   };
@@ -194,10 +211,7 @@ export function codexChairCall(findCodex: () => SeatCommand | null): ChairCall {
         timeoutMs,
         signal,
       );
-    const first = await ask(model, effort ?? null);
-    if (first.ok || signal?.aborted || !modelRefused(first.error)) return first;
-    const second = await ask(null, null);
-    return second.ok ? second : first;
+    return askWithDefaults(ask, model, effort ?? null, signal);
   };
 }
 

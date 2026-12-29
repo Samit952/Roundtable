@@ -1,5 +1,5 @@
 // The Chair's own calls count toward its AI's usage: a fake claude that prints its usage line.
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -78,5 +78,21 @@ describe("reading Claude Code's answer", () => {
     for (const out of [`{"type":"system"}\n${JSON.stringify(result)}\n`, JSON.stringify(result), JSON.stringify([{ type: "system" }, result])]) expect(readClaudeJson(out)).toEqual({ ok: true, text: "hi" });
     expect(readClaudeJson("oops")).toMatchObject({ ok: false, error: expect.stringMatching(/wasn't the JSON/) });
     expect(readClaudeJson('{"type":"system"}\n')).toMatchObject({ ok: false, error: expect.stringMatching(/no result/) });
+  });
+});
+
+describe("a Chair model Claude Code refuses", () => {
+  it("is left out, and the Chair is asked once more", async () => {
+    const go = ask([{ result: "There's an issue with the selected model (haiku). It may not exist or you may not have access to it.", is_error: true }, { result: "the plan" }]);
+    expect(await go()).toEqual({ ok: true, text: "the plan" });
+    const args = (n: number) => (JSON.parse(readFileSync(path.join(dir, `call-${n}.json`), "utf8")) as { args: string[] }).args;
+    expect(args(0)).toEqual(expect.arrayContaining(["--model", "haiku"]));
+    expect(args(1)).not.toContain("--model");
+  });
+
+  it("isn't asked again for any other failure", async () => {
+    const go = ask([{ result: "Connection error.", is_error: true }, { result: "the plan" }]);
+    expect(await go()).toMatchObject({ ok: false });
+    expect(existsSync(path.join(dir, "call-1.json"))).toBe(false);
   });
 });
