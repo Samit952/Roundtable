@@ -1,4 +1,5 @@
 /* Roundtable tokens ("Quiet studio"). Every colour and font lives here.
+ * Small text needs a contrast of 4.5 on every ground it is used on: tokens.test.ts checks it.
  * Dark is the default (A6); [data-theme="light"] on <html> switches. The older names
  * (--color-paper, --color-ink, ...) are kept as aliases so the welcome page and the drawer's forms follow too. */
 :root {
@@ -11,7 +12,7 @@
   --line-strong: #3d3a35;
   --ink: #edebe6;
   --ink-2: #b4afa6;
-  --ink-3: #8a857d;
+  --ink-3: #8e8981;
   --invert-bg: #edebe6;
   --invert-ink: #161513;
   --ring: #8fb4ff;
@@ -75,28 +76,28 @@
   --line-strong: #cfcac1;
   --ink: #1c1b19;
   --ink-2: #57534c;
-  --ink-3: #6f6a63;
+  --ink-3: #6c6760;
   --invert-bg: #1c1b19;
   --invert-ink: #fbfaf8;
   --ring: #3d6fe0;
   --scrim: rgb(40 36 30 / 0.28);
   --scrim-soft: rgb(40 36 30 / 0.18);
 
-  --attention: #9a6109;
+  --attention: #8a5608;
   --attention-ink: #fbfaf8;
   --attention-soft: color-mix(in oklab, #d99a2b 16%, transparent);
-  --danger: #c2412f;
-  --danger-soft: color-mix(in oklab, #c2412f 11%, transparent);
-  --good: #2f8a55;
-  --good-soft: color-mix(in oklab, #2f8a55 12%, transparent);
+  --danger: #ae3a2a;
+  --danger-soft: color-mix(in oklab, #ae3a2a 11%, transparent);
+  --good: #256e44;
+  --good-soft: color-mix(in oklab, #256e44 12%, transparent);
 
-  --seat-claude: #c2592f;
-  --seat-agy: #3c66d1;
-  --seat-codex: #2f8a55;
-  --seat-agy-app: #1f8a94;
-  --seat-gemini-app: #7c55d6;
-  --seat-chatgpt: #2f8a55;
-  --seat-chair: #c2592f;
+  --seat-claude: #9d4826;
+  --seat-agy: #2f59c6;
+  --seat-codex: #256e44;
+  --seat-agy-app: #186b73;
+  --seat-gemini-app: #6d42d1;
+  --seat-chatgpt: #256e44;
+  --seat-chair: #9d4826;
 
   --shadow: 0 1px 2px rgb(28 27 25 / 0.05), 0 8px 24px -14px rgb(28 27 25 / 0.25);
   --dot: #dcd8d1;

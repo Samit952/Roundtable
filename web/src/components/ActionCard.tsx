@@ -254,7 +254,7 @@ function ApprovalCard({ table, task: t }: { table: TableInfo; task: TaskInfo }) 
             {stop.isPending ? "Stopping" : "Stop"}
           </Button>
         ) : (
-          <span className="text-sm text-ink-3">or send feedback for round {t.round + 1}</span>
+          <span className="text-sm text-ink-2">or send feedback for round {t.round + 1}</span>
         )}
       </div>
       {(stop.error ?? commit.error ?? approve.error) && <div className="mt-2"><InlineError>{errorText(stop.error ?? commit.error ?? approve.error)}</InlineError></div>}
