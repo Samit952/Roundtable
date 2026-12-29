@@ -1,0 +1,211 @@
+// The files of a merge that stopped on conflicts: which ones, how each of them
+// conflicts, and which aren't settled yet. Most hold marker lines (<<<<<<<). Some
+// can't: a picture, or a file that one side deleted. Git leaves one version of those
+// in the folder and says nothing in the file, so somebody has to decide about each.
+import { createHash } from "node:crypto";
+import { lstatSync, readFileSync, readlinkSync, rmSync } from "node:fs";
+import path from "node:path";
+import { git } from "./repo.js";
+import { writeRoundtableFile } from "./worktrees.js";
+
+const RECORD = "conflict.json";
+/** Where the seat writes what it decided about files without marker lines. */
+export const DECIDED = ".roundtable/DECIDED.md";
+/** The other side's version of files git can't mix. */
+const THEIRS = ".roundtable/theirs";
+const MAX = 64_000_000;
+
+/** A conflicted file. `how` is null when it holds marker lines, and else says what each side did. */
+export type Conflict = { path: string; how: string | null };
+type Kept = Conflict & { was: string | null };
+
+/** What isn't settled: marker lines that are still there, and files nobody decided about. */
+export type Unsettled = { markers: string[]; undecided: string[] };
+
+/** What a file holds right now, or null when there is no such file. */
+function fingerprint(worktree: string, file: string): string | null {
+  const full = path.join(worktree, file);
+  try {
+    const at = lstatSync(full);
+    if (at.isSymbolicLink()) return `link:${readlinkSync(full)}`;
+    return at.isFile() ? createHash("sha256").update(readFileSync(full)).digest("hex") : "folder";
+  } catch {
+    return null;
+  }
+}
+
+function fileText(worktree: string, file: string): string {
+  try {
+    const full = path.join(worktree, file);
+    return lstatSync(full).isFile() ? readFileSync(full, "utf8") : "";
+  } catch {
+    return "";
+  }
+}
+
+const lines = (text: string) => text.split("\n").map((l) => l.trimEnd());
+const MARKER = /^(<{7}|>{7})( |$)|^\|{7} /;
+const count = (all: string[], line: string) => all.filter((l) => l === line).length;
+
+/**
+ * Does a merged file still hold conflict markers? Lines that one of the two sides has
+ * too belong in the file. A ======= line also underlines a heading in Markdown: it
+ * counts as one when a side has it under the same line, or has as many of them.
+ */
+export function holdsMarkers(text: string, sides: string[], titles: string[] = []): boolean {
+  if (!/^([<>|=])\1{6}/m.test(text)) return false;
+  const own = lines(text);
+  const known = sides.map(lines);
+  if (own.some((l) => MARKER.test(l) && count(own, l) > Math.max(0, ...known.map((s) => count(s, l))))) return true;
+  const under = (all: string[]) => all.flatMap((l, i) => (l === "=======" ? [all[i - 1] ?? ""] : []));
+  const headings = [...known, ...titles.map(lines)].map(under);
+  const here = under(own);
+  return here.some((h) => !headings.some((s) => s.includes(h))) && here.length > Math.max(0, ...headings.map((s) => s.length));
+}
+
+/** Which of these files still hold markers. `sides`: the commits that were merged. `titles`: more commits whose headings count. */
+export async function filesWithMarkers(worktree: string, files: string[], sides: string[], titles: string[] = []): Promise<string[]> {
+  const out: string[] = [];
+  const at = (commits: string[], file: string) => Promise.all(commits.map(async (c) => (await git(["cat-file", "blob", `${c}:${file}`], { cwd: worktree, maxOutput: MAX })).stdout));
+  for (const file of new Set(files)) {
+    const text = fileText(worktree, file);
+    if (holdsMarkers(text, []) && holdsMarkers(text, await at(sides, file), await at(titles, file))) out.push(file);
+  }
+  return out;
+}
+
+/** The commit being merged, or null when no merge is open. */
+export async function mergeHead(worktree: string): Promise<string | null> {
+  const r = await git(["rev-parse", "--verify", "--quiet", "MERGE_HEAD"], { cwd: worktree });
+  return r.code === 0 ? r.stdout.trim() : null;
+}
+
+/** Unmerged paths and which versions git has of each: 1 = before both, 2 = this branch, 3 = the other side. */
+async function unmerged(worktree: string): Promise<Map<string, Set<string>>> {
+  const r = await git(["ls-files", "--unmerged", "-z"], { cwd: worktree, timeoutMs: 60_000, maxOutput: MAX });
+  const out = new Map<string, Set<string>>();
+  for (const line of r.stdout.split("\0")) {
+    const m = /^\d+ [0-9a-f]+ ([123])\t([\s\S]+)$/.exec(line);
+    if (m?.[1] && m[2]) out.set(m[2], (out.get(m[2]) ?? new Set()).add(m[1]));
+  }
+  return out;
+}
+
+/** The paths of a merge that git calls unmerged. */
+export async function unmergedFiles(worktree: string): Promise<string[]> {
+  return [...(await unmerged(worktree)).keys()];
+}
+
+function describe(stages: Set<string>, from: string, copy: string | null = null): string {
+  const has = [...stages].sort().join("");
+  if (has === "12") return `deleted on ${from}, changed on this branch. The folder still has it. Delete it if it should be gone.`;
+  if (has === "13") return `deleted on this branch, changed on ${from}. The folder has it again, as it is on ${from}. Delete it if it should be gone.`;
+  if (has === "1") return `gone on both sides, probably renamed on each. Look for its new names in this list.`;
+  if (has === "2") return `only this branch has a file with this name, because both sides moved or renamed something here.`;
+  if (has === "3") return `only ${from} has a file with this name, because both sides moved or renamed something here.`;
+  return `changed on both sides, and git can't mix the two. The folder has this branch's version.${copy ? ` The one from ${from} is in ${copy}` : ""}`;
+}
+
+function readRecord(worktree: string, head: string): Kept[] | null {
+  try {
+    const r = JSON.parse(fileText(worktree, `.roundtable/${RECORD}`)) as { head?: string; files?: Kept[] };
+    return r.head === head && Array.isArray(r.files) ? r.files : null;
+  } catch {
+    return null;
+  }
+}
+
+/** A text file whose markers are gone and that is neither side's version anymore. */
+async function resolved(worktree: string, file: string, stages: Set<string>): Promise<boolean> {
+  return !(await isBinary(worktree, file)) && (await touched(worktree, file, stages));
+}
+
+/** Right after a merge stopped: notes how every file conflicts, and what the folder holds of it now. */
+export async function noteConflicts(worktree: string, from: string): Promise<Conflict[]> {
+  const head = (await mergeHead(worktree)) ?? "";
+  for (const f of [DECIDED, THEIRS]) rmSync(path.join(worktree, f), { recursive: true, force: true });
+  const files: Kept[] = [];
+  for (const [file, stages] of await unmerged(worktree)) {
+    const both = stages.has("2") && stages.has("3");
+    let how: string | null = null;
+    if (!both || (!holdsMarkers(fileText(worktree, file), []) && !(await resolved(worktree, file, stages)))) {
+      const copied = both && (await git(["checkout-index", "--stage=3", `--prefix=${THEIRS}/`, "--", file], { cwd: worktree })).code === 0;
+      how = describe(stages, from, copied ? `${THEIRS}/${file}` : null);
+    }
+    files.push({ path: file, how, was: fingerprint(worktree, file) });
+  }
+  writeRoundtableFile(worktree, RECORD, JSON.stringify({ head, files }));
+  return files.map(({ path: p, how }) => ({ path: p, how }));
+}
+
+/** Did Roundtable note how this merge's files conflict? */
+export function hasNoted(worktree: string, head: string): boolean {
+  return readRecord(worktree, head) !== null;
+}
+
+/** The files the last merge here stopped on, also when it is committed by now. */
+export function lastConflicts(worktree: string): string[] {
+  try {
+    const r = JSON.parse(fileText(worktree, `.roundtable/${RECORD}`)) as { files?: Kept[] };
+    return (r.files ?? []).map((f) => f.path);
+  } catch {
+    return [];
+  }
+}
+
+/** Does the seat's list of decisions name this file? */
+function decided(text: string, file: string): boolean {
+  return lines(text.replaceAll("\\", "/")).some((l) => {
+    for (let at = l.indexOf(file); at >= 0; at = l.indexOf(file, at + 1)) {
+      if (!/[\p{L}\p{N}_/.-]/u.test(l.charAt(at - 1)) && !/^[\p{L}\p{N}_/-]|^\.[\p{L}\p{N}]/u.test(l.slice(at + file.length))) return true;
+    }
+    return false;
+  });
+}
+
+/**
+ * What is left to settle in the open merge of `head`. A file without marker lines is
+ * settled once it was added or removed in git, once it isn't what git left there, or
+ * once DECIDED.md names it.
+ */
+export async function unsettled(worktree: string, head: string): Promise<Unsettled & { open: Conflict[] }> {
+  const now = await unmerged(worktree);
+  const record = readRecord(worktree, head);
+  const open: Conflict[] = [];
+  const undecided: string[] = [];
+  const said = fileText(worktree, DECIDED);
+  for (const [file, stages] of now) {
+    const known = record?.find((f) => f.path === file);
+    // Merged by somebody else (the seat itself): only what can't have held markers counts.
+    const plain = stages.has("2") && stages.has("3");
+    const how = known ? known.how : plain && !(await isBinary(worktree, file)) ? null : describe(stages, "the other side");
+    open.push({ path: file, how });
+    if (how === null || (stages.size === 1 && stages.has("1"))) continue;
+    if (decided(said, file) || (known && known.was !== fingerprint(worktree, file))) continue;
+    if (!known && (await touched(worktree, file, stages))) continue;
+    undecided.push(file);
+  }
+  const markers = await filesWithMarkers(worktree, [...now.keys(), ...(record ?? []).map((f) => f.path)], ["HEAD", "MERGE_HEAD"]);
+  return { markers, undecided: undecided.filter((f) => !markers.includes(f)), open };
+}
+
+async function isBinary(worktree: string, file: string): Promise<boolean> {
+  return /^-\t-\t/.test((await git(["diff", "--numstat", `:2:${file}`, `:3:${file}`], { cwd: worktree })).stdout);
+}
+
+/** Is a file neither side's version anymore? */
+async function touched(worktree: string, file: string, stages: Set<string>): Promise<boolean> {
+  const here = (await git(["hash-object", "--", file], { cwd: worktree })).stdout.trim();
+  const theirs = await Promise.all([...stages].filter((s) => s !== "1").map(async (s) => (await git(["rev-parse", `:${s}:${file}`], { cwd: worktree })).stdout.trim()));
+  return !theirs.includes(here);
+}
+
+/** "conflict markers are still in a.ts, and nobody decided which version of logo.png to keep", or null when all is settled. */
+export function unsettledText(left: Unsettled): string | null {
+  const list = (files: string[]) => `${files.slice(0, 10).join(", ")}${files.length > 10 ? `, and ${files.length - 10} more` : ""}`;
+  const parts = [
+    left.markers.length > 0 ? `conflict markers are still in ${list(left.markers)}` : "",
+    left.undecided.length > 0 ? `nobody decided which version of ${list(left.undecided)} to keep` : "",
+  ].filter(Boolean);
+  return parts.length > 0 ? parts.join(", and ") : null;
+}

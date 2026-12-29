@@ -8,7 +8,14 @@ describe("conflict feedback", () => {
     expect(text).toMatch(/- README\.md\n- src\/app\.ts\n/);
     expect(text).toMatch(/Delete the three marker lines/);
     expect(text).not.toMatch(/Your last try/);
-    expect(conflictFeedback("main", ["a.ts"], { lastTryLeft: ["a.ts"] })).toMatch(/Your last try finished with the markers still in a\.ts/);
+    expect(conflictFeedback("main", ["a.ts"], { left: { markers: ["a.ts"], undecided: ["b.png"] } })).toMatch(/Your last try finished with the markers still in a\.ts, and with no decision about b\.png/);
+  });
+
+  it("lists every file, or says how many more there are and how to see them", () => {
+    const files = Array.from({ length: 301 }, (_, i) => `f${i}.ts`);
+    expect(conflictFeedback("main", files.slice(0, 300))).toMatch(/- f299\.ts\n\nDo this/);
+    expect(conflictFeedback("main", files)).toMatch(/- f299\.ts\nAnd 1 more\. This lists every one: git diff --name-only --diff-filter=U/);
+    expect(conflictFiles(conflictFeedback("main", files))).toHaveLength(300);
   });
 
   it("reads the files back from the feedback, also after your own words", () => {

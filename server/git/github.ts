@@ -8,9 +8,10 @@ import { isSecretFile, redactSecrets } from "../secrets.js";
 import { runProgram, which, type RunResult } from "../system/which.js";
 import { baseAfterMergedPr, containsCommit } from "./base.js";
 import { beforePush, unquotePath } from "./before-push.js";
+import { hasNoted, mergeHead, noteConflicts, unmergedFiles, unsettled, type Conflict, type Unsettled } from "./conflict-files.js";
 import { mergeOwnBranch, notePushed, pushRefused } from "./remote-branch.js";
 import { fetchBranch, git, remoteAddress } from "./repo.js";
-import { RT_DIR, filesWithConflictMarkers, uncommittedFiles } from "./worktrees.js";
+import { RT_DIR, commitLeftovers, uncommittedFiles } from "./worktrees.js";
 
 /** Runs `gh` with these arguments. Tests swap in a fake. Null = gh isn't installed. */
 export type GhRunner = ((args: string[], cwd: string) => Promise<RunResult>) | null;
@@ -50,19 +51,15 @@ export async function commitsAheadOf(worktree: string, ref: string): Promise<num
  * Merges the latest origin/<base> into the task's branch in its worktree, to fix a
  * PR that conflicts. "merged": done and committed, nothing to resolve. "conflicts":
  * the merge is left in progress with markers in `files`, for the seat to finish.
- * "failed": nothing changed (a merge already in progress, uncommitted work). `offline`: GitHub couldn't be reached.
+ * "failed": nothing changed (uncommitted work). `offline`: GitHub couldn't be reached.
  * A project with no remote has its base branch right here.
+ * A merge that is open already is finished first when nothing differs, and else goes back to the seat (`resumed`).
  * Commits added to the task's own branch on GitHub come first; `from` names the branch when it is those that conflict.
  * `mergedHead`: the commit the branch's earlier pull request was merged at, when there was one.
  */
-export async function mergeBaseIntoBranch(worktree: string, baseBranch: string, mergedHead: string | null = null): Promise<{ outcome: "merged" | "conflicts" | "failed"; files: string[]; message: string; resumed?: boolean; from?: string; offline?: boolean }> {
-  const busy = await git(["rev-parse", "--verify", "--quiet", "MERGE_HEAD"], { cwd: worktree });
-  if (busy.code === 0) {
-    // A fix from before that the seat didn't finish: send the same files back.
-    const left = await filesWithConflictMarkers(worktree);
-    if (left.length > 0) return { outcome: "conflicts", files: left, message: `${left.length} file(s) still conflict.`, resumed: true };
-    return { outcome: "failed", files: [], message: "a merge is already in progress in the worktree" };
-  }
+export async function mergeBaseIntoBranch(worktree: string, baseBranch: string, mergedHead: string | null = null): Promise<BaseMerge> {
+  const open = await openMerge(worktree, baseBranch);
+  if (open) return open;
   const status = await git(["status", "--porcelain", "--untracked-files=no"], { cwd: worktree });
   if (status.code !== 0) return { outcome: "failed", files: [], message: lastLine(status) };
   if (status.stdout.trim()) return { outcome: "failed", files: [], message: "the worktree has uncommitted changes" };
@@ -70,22 +67,49 @@ export async function mergeBaseIntoBranch(worktree: string, baseBranch: string, 
   const online = (await git(["remote", "get-url", "origin"], { cwd: worktree })).code === 0;
   if (online && isRtBranch(branch, baseBranch)) {
     const own = await mergeOwnBranch(worktree, branch, await baseRef(worktree, baseBranch));
-    if (own.outcome === "conflicts") return { outcome: "conflicts", files: own.files, message: own.message, from: branch };
+    if (own.outcome === "conflicts") return { ...stopped(own.conflicts, own.message), from: branch };
     if (own.outcome === "failed") return { outcome: "failed", files: [], message: own.message, offline: /^couldn't (read|fetch)/.test(own.message) };
   }
   const from = online ? `origin/${baseBranch}` : `refs/heads/${baseBranch}`;
   const fetched = online ? await fetchBranch(worktree, baseBranch) : null;
   if (fetched && fetched.code !== 0) return { outcome: "failed", files: [], message: `couldn't fetch ${baseBranch}: ${lastLine(fetched)}`, offline: true };
   const joined = online && mergedHead && !(await containsCommit(worktree, "HEAD", `origin/${baseBranch}`)) ? await baseAfterMergedPr(worktree, baseBranch, mergedHead) : null;
-  const merge = await git(joined ? ["merge", "-m", `Merge origin/${baseBranch}`, "--no-ff", joined] : ["merge", "--no-edit", "--no-ff", ...(online ? [] : ["-m", `Merge ${baseBranch}`]), from], { cwd: worktree, timeoutMs: 2 * 60_000 });
+  const merge = await git(["-c", "merge.conflictStyle=merge", ...(joined ? ["merge", "-m", `Merge origin/${baseBranch}`, "--no-ff", joined] : ["merge", "--no-edit", "--no-ff", ...(online ? [] : ["-m", `Merge ${baseBranch}`]), from])], { cwd: worktree, timeoutMs: 2 * 60_000 });
   if (merge.code === 0) return { outcome: "merged", files: [], message: `Merged origin/${baseBranch}.` };
-  const conflicted = await git(["diff", "--name-only", "--diff-filter=U"], { cwd: worktree });
-  const files = conflicted.stdout.split(/\r?\n/).map((f) => f.trim()).filter(Boolean);
-  if (files.length === 0) {
+  if ((await unmergedFiles(worktree)).length === 0) {
     await git(["merge", "--abort"], { cwd: worktree });
     return { outcome: "failed", files: [], message: lastLine(merge) };
   }
-  return { outcome: "conflicts", files, message: `${files.length} file(s) conflict.` };
+  const files = await noteConflicts(worktree, baseBranch);
+  return stopped(files, `${files.length} file(s) conflict.`);
+}
+
+/** How a merge into the task's branch went. `choose`: the conflicted files without marker lines. `left`: what an earlier try didn't settle. */
+export type BaseMerge = { outcome: "merged" | "conflicts" | "failed"; files: string[]; message: string; choose?: Conflict[]; resumed?: boolean; left?: Unsettled; from?: string; offline?: boolean };
+
+function stopped(files: Conflict[], message: string): BaseMerge {
+  const choose = files.filter((f) => f.how !== null);
+  return { outcome: "conflicts", files: files.map((f) => f.path), message, ...(choose.length > 0 ? { choose } : {}) };
+}
+
+/** A merge that is still open in the worktree: what the seat has to finish. Null when there is none, or when nothing differed and it is committed now. */
+export async function openMerge(worktree: string, baseBranch: string): Promise<BaseMerge | null> {
+  const head = await mergeHead(worktree);
+  if (!head) return null;
+  if (!hasNoted(worktree, head)) await noteConflicts(worktree, baseBranch);
+  const { open, markers, undecided } = await unsettled(worktree, head);
+  const files = open.length > 0 ? open : await settledByHand(worktree);
+  const all = [...files, ...markers.filter((m) => !files.some((f) => f.path === m)).map((m) => ({ path: m, how: null }))];
+  if (all.length > 0) return { ...stopped(all, `${all.length} file(s) still conflict.`), resumed: true, left: { markers, undecided } };
+  const done = await commitLeftovers(worktree, `Merge origin/${baseBranch}`);
+  return done.committed ? null : { outcome: "failed", files: [], message: `a merge is open in the worktree, and git can't finish it${done.reason === "failed" ? `: ${done.error}` : ""}` };
+}
+
+/** In an open merge with nothing unmerged: files that are neither side's version. No check has seen those. */
+async function settledByHand(worktree: string): Promise<Conflict[]> {
+  const differs = async (from: string) => (await git(["diff", "--name-only", "-z", "--no-renames", from], { cwd: worktree, maxOutput: 64_000_000 })).stdout.split("\0").filter(Boolean);
+  const theirs = new Set(await differs("MERGE_HEAD"));
+  return (await differs("HEAD")).filter((f) => theirs.has(f)).map((f) => ({ path: f, how: null }));
 }
 
 // ---- The diff the Chair checks ----

@@ -53,7 +53,8 @@ import { followDefaultBranch, getTable } from "../db/tables.js";
 import { getTask } from "../db/tasks.js";
 import type { EventBus } from "../events.js";
 import { refreshGithubRepo } from "../git/address.js";
-import { BaseBranchGone, changedFiles, commitLeftovers, commitsAhead, headSha, lineCounts, markersIn, prepareWorktree, writeRoundtableFile } from "../git/worktrees.js";
+import { BaseBranchGone, changedFiles, commitLeftovers, commitsAhead, headSha, lineCounts, prepareWorktree, writeRoundtableFile } from "../git/worktrees.js";
+import { filesWithMarkers, lastConflicts, unsettledText } from "../git/conflict-files.js";
 import { baseRef } from "../git/github.js";
 import { fileList, ignoredFiles, leftOutFiles, noteLeftOut } from "../git/left-out.js";
 import { MAX_CONFLICT_FIXES, conflictFiles, conflictTries } from "./conflicts.js";
@@ -606,7 +607,10 @@ export class RunManager {
       // A conflict fix that left markers behind isn't finished, whatever the seat says:
       // it is never checked or pushed (that only cost a Chair check and pushed nothing).
       const mergeLeft = !commit.committed && commit.reason === "failed" ? (commit.conflicts ?? []) : [];
-      const committedLeft = mergeLeft.length === 0 ? await markersIn(wt.path, conflictFiles(feedback)) : [];
+      // The seat may have committed the merge itself, markers and all.
+      const asked = mergeLeft.length === 0 ? conflictFiles(feedback) : [];
+      const start = runBaseSha(this.db, runId);
+      const committedLeft = asked.length > 0 ? await filesWithMarkers(wt.path, [...asked, ...lastConflicts(wt.path)], [wt.startPoint], start ? [start] : []) : [];
       if (commit.committed) this.log(entry, { kind: "status", text: `Committed the leftover changes (${commit.sha}).` });
       if (commit.leftOut) this.log(entry, { kind: "status", text: `Left ${commit.leftOut.join(", ")} out of the commit: .env files stay on this computer, and the pull request doesn't have them.` });
       const refusedNow = !commit.committed && commit.reason === "failed" && mergeLeft.length === 0 ? commit.error : null;
@@ -618,7 +622,8 @@ export class RunManager {
       if (finished && (mergeLeft.length > 0 || committedLeft.length > 0)) {
         await this.recordChanges(entry, wt.path, wt.branch, wt.startPoint);
         await this.recordStats(entry, wt.path, wt.startPoint, result, Date.now() - startedAt);
-        this.conflictLeft(entry, task, driver.name, mergeLeft.length > 0 ? mergeLeft : committedLeft, mergeLeft.length > 0, exitCode, result.text);
+        const left = (!commit.committed && commit.reason === "failed" && commit.unsettled) || unsettledText({ markers: committedLeft, undecided: [] }) || "";
+        this.conflictLeft(entry, task, driver.name, left, mergeLeft.length > 0, exitCode, result.text);
         return;
       }
       const files = await this.recordChanges(entry, wt.path, wt.branch, wt.startPoint, refusedNow !== null);
@@ -746,15 +751,14 @@ export class RunManager {
   }
 
   /**
-   * A conflict fix ended with conflict markers still in files. Nothing is checked or
+   * A conflict fix ended with something not settled (`left` says what). Nothing is checked or
    * pushed. With the merge still open and a PR to watch, the task goes back to Review,
    * where the next look at the PR sends it back for the next try (or leaves it to you
    * after MAX_CONFLICT_FIXES). Markers that were committed, or a task with no PR, wait
    * in Needs you: pushing that would put the markers on GitHub.
    */
-  private conflictLeft(entry: Active, task: TaskInfo, seatName: string, files: string[], mergeOpen: boolean, exitCode: number | null, text: string | null): void {
+  private conflictLeft(entry: Active, task: TaskInfo, seatName: string, left: string, mergeOpen: boolean, exitCode: number | null, text: string | null): void {
     const { taskId, runId } = entry;
-    const list = files.slice(0, 10).join(", ");
     const summary = text ? clip(redactSecrets(text), 4000) : null;
     endRun(this.db, runId, { status: "failed", exitCode, summary });
     recordOutcome(this.db, runId, "fail_run");
@@ -764,16 +768,16 @@ export class RunManager {
         tries < MAX_CONFLICT_FIXES
           ? `Roundtable sends it back for try ${tries + 1} of ${MAX_CONFLICT_FIXES} at its next look at the pull request (within a minute).`
           : `That was try ${tries} of ${MAX_CONFLICT_FIXES}, so it waits for you: fix it on GitHub, or send feedback.`;
-      this.fail(entry, `${seatName} finished, but conflict markers are still in ${list}, so the merge isn't done. Nothing was checked or pushed, and the pull request is as it was. ${next}`);
+      this.fail(entry, `${seatName} finished, but ${left}, so the merge isn't done. Nothing was checked or pushed, and the pull request is as it was. ${next}`);
       if (tries >= MAX_CONFLICT_FIXES) {
-        this.bus.publish({ type: "waits", tableId: task.tableId, taskId, text: `The pull request still conflicts with the base branch after ${tries} tries to fix it (markers are still in ${list}). Fix it on GitHub, or send feedback in Roundtable.` });
+        this.bus.publish({ type: "waits", tableId: task.tableId, taskId, text: `The pull request still conflicts with the base branch after ${tries} tries to fix it (${left}). Fix it on GitHub, or send feedback in Roundtable.` });
       }
       return;
     }
     // The unfinished merge is uncommitted work too: Approve has to commit it first, and can't while markers are left.
-    if (mergeOpen) setCommitError(this.db, runId, `Conflict markers are still in ${list}, so the merge isn't done.`);
+    if (mergeOpen) setCommitError(this.db, runId, `${left.charAt(0).toUpperCase()}${left.slice(1)}, so the merge isn't done.`);
     const how = mergeOpen ? "the merge isn't done" : "they were committed with the markers in";
-    this.fail(entry, `${seatName} finished, but conflict markers are still in ${list}, so ${how}. Nothing was checked or pushed. Send feedback to try again, or fix it on GitHub.`);
+    this.fail(entry, `${seatName} finished, but ${left}, so ${how}. Nothing was checked or pushed. Send feedback to try again, or fix it on GitHub.`);
     moveTaskIf(this.db, taskId, "working", "needs_you");
   }
 

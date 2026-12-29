@@ -17,7 +17,7 @@ import { saverFor, savingProblem, type Saver } from "../db/saver.js";
 import type { EventBus } from "../events.js";
 import { abortMerge, commitsNotIn, containsCommit, fetchBase, fetchPrHead, filesOnBase, onlyBaseMerges, resetTracked, sameFiles } from "../git/base.js";
 import { holdFeedback, holdLine, secretsOnTopOf } from "../git/before-push.js";
-import { baseRef, branchDiff, ciState, mergeBaseIntoBranch, mergePr, parsePrUrl, prDetails, publishBranch, realGh, removeWorktree, type GhRunner, type PrDetails } from "../git/github.js";
+import { baseRef, branchDiff, ciState, mergeBaseIntoBranch, mergePr, openMerge, parsePrUrl, prDetails, publishBranch, realGh, removeWorktree, type GhRunner, type PrDetails } from "../git/github.js";
 import { githubText } from "../git/github-text.js";
 import { fileList, keepLeftOut, leftOutFiles } from "../git/left-out.js";
 import { nestedFeedback, nestedRepos } from "../git/nested.js";
@@ -34,7 +34,7 @@ import { redactSecrets } from "../secrets.js";
 import { bringNotesBack } from "../git/check-folder.js";
 import { CheckRunner, type CommandOutcome } from "./check-runner.js";
 import { fileOwners, namesOneOf } from "../runs/context.js";
-import { CONFLICT_FEEDBACK, MAX_CONFLICT_FIXES, conflictFeedback, conflictTries } from "../runs/conflicts.js";
+import { CONFLICT_FEEDBACK, MAX_CONFLICT_FIXES, conflictFeedback, conflictTries, type ConflictNews } from "../runs/conflicts.js";
 import { WAIT_FEEDBACK, notesForChair } from "../runs/notes.js";
 import { extractWaitingOnFiles, roundOf, type FileWait } from "../runs/task-files.js";
 import { countedCall } from "./counted.js";
@@ -191,7 +191,7 @@ const GIVE_WAY = "feedback";
 type WithBase =
   | { outcome: "ready"; before: string; sha: string; changed: boolean; tested: boolean; text: string }
   | { outcome: "failed"; text: string }
-  | { outcome: "conflicts"; files: string[]; from: string; resumed: boolean }
+  | ({ outcome: "conflicts"; files: string[]; from: string } & ConflictNews)
   | { outcome: "stopped" };
 
 export class CheckLoop {
@@ -387,8 +387,8 @@ export class CheckLoop {
         await stopped(merge.outcome === "conflicts" && !merge.resumed);
         if (merge.outcome === "conflicts") {
           const from = merge.from ?? base;
-          full = `${full}\n\n${conflictFeedback(from, merge.files)}`;
-          this.note(task, `Merged origin/${from} into the branch first; these files conflict: ${merge.files.join(", ")}. They're listed in the feedback.`);
+          full = `${full}\n\n${conflictFeedback(from, merge.files, merge)}`;
+          this.note(task, `Merged origin/${from} into the branch first; these files conflict: ${fileList(merge.files)}. They're listed in the feedback.`);
         } else if (merge.outcome === "merged") {
           this.note(task, `Merged origin/${base} into the branch first, with no conflicts.`);
         } else {
@@ -398,14 +398,16 @@ export class CheckLoop {
         this.active.delete(taskId);
       }
       task = getTask(this.db, taskId) ?? task;
-    } else if (table && wt.path && wt.branch && isAutomaticSeat(task.seat) && (await wasPushed(wt.path, wt.branch))) {
-      // Pushed without a pull request: what was added to the branch since still comes first.
+    } else if (table && wt.path && wt.branch && isAutomaticSeat(task.seat)) {
+      // No pull request: a merge that is still open, and what was added to a pushed branch since, come first.
       this.active.set(taskId, { done: Promise.resolve(), abort, kind: "check" });
       try {
-        const own = await mergeOwnBranch(wt.path, wt.branch, await baseRef(wt.path, table.baseBranch));
-        await stopped(own.outcome === "conflicts");
-        if (own.outcome === "conflicts") full = `${full}\n\n${conflictFeedback(wt.branch, own.files)}`;
-        if (own.outcome !== "same") this.note(task, own.outcome === "failed" ? `Couldn't bring in what is on GitHub: ${own.message}` : own.message);
+        const open = await openMerge(wt.path, table.baseBranch);
+        if (open?.outcome === "conflicts") full = `${full}\n\n${conflictFeedback(table.baseBranch, open.files, open)}`;
+        const own = !open && (await wasPushed(wt.path, wt.branch)) ? await mergeOwnBranch(wt.path, wt.branch, await baseRef(wt.path, table.baseBranch)) : null;
+        await stopped(open?.outcome === "conflicts" || own?.outcome === "conflicts");
+        if (own?.outcome === "conflicts") full = `${full}\n\n${conflictFeedback(wt.branch, own.files, { choose: own.conflicts.filter((c) => c.how !== null) })}`;
+        if (own && own.outcome !== "same") this.note(task, own.outcome === "failed" ? `Couldn't bring in what is on GitHub: ${own.message}` : own.message);
       } finally {
         this.active.delete(taskId);
       }
@@ -806,7 +808,7 @@ export class CheckLoop {
     const passed = check?.pass === true ? check : null;
     const merge = await this.runs.withTableLock(table.id, () => mergeBaseIntoBranch(worktree, table.baseBranch, o.mergedHead));
     if (merge.outcome === "failed") return { outcome: "failed", text: `Roundtable couldn't merge ${table.baseBranch} into the branch: ${merge.message}` };
-    if (merge.outcome === "conflicts") return { outcome: "conflicts", files: merge.files, from: merge.from ?? table.baseBranch, resumed: merge.resumed === true };
+    if (merge.outcome === "conflicts") return { ...merge, outcome: "conflicts", from: merge.from ?? table.baseBranch };
     // Commits added on GitHub are on the pull request already; ones that are only here never went through a check.
     const branch = taskWorktree(this.db, task.id).branch;
     const known = branch && (await wasPushed(worktree, branch)) ? `refs/remotes/origin/${branch}` : null;
@@ -960,11 +962,11 @@ export class CheckLoop {
         return say(`GitHub says ${what}, in ${taken.files.join(", ")}. ${seatLabel(seat)} can't start on it: ${err.message.replace(/\.$/, "")}. Roundtable sends it once ${seatLabel(seat)} can start. Or fix it on GitHub.`);
       }
       // Conflicts: the merge stays in progress in the worktree, and the seat finishes it.
-      createCheck(this.db, { taskId: task.id, runId: task.runId, round: Math.max(1, task.round), checker: "chair", source: "check", pass: false, feedback: conflictFeedback(taken.from, taken.files, { lastTryLeft: taken.resumed ? taken.files : undefined }) });
+      createCheck(this.db, { taskId: task.id, runId: task.runId, round: Math.max(1, task.round), checker: "chair", source: "check", pass: false, feedback: conflictFeedback(taken.from, taken.files, taken) });
       this.db.prepare(`UPDATE tasks SET round = ?, updated_at = ${NOW} WHERE id = ?`).run(round, task.id);
       this.note(
         task,
-        `GitHub says ${what}. Roundtable merged origin/${taken.from} into the branch; these files conflict: ${taken.files.join(", ") || "(none listed)"}. Sending it back to ${seatLabel(seat)} to resolve them (try ${tries + 1} of ${MAX_CONFLICT_FIXES}). Once no conflict markers are left, it's checked and pushed as usual.`,
+        `GitHub says ${what}. Roundtable merged origin/${taken.from} into the branch; these files conflict: ${fileList(taken.files)}. Sending it back to ${seatLabel(seat)} to resolve them (try ${tries + 1} of ${MAX_CONFLICT_FIXES}). Once it's all settled, it's checked and pushed as usual.`,
       );
       this.conflictSaid.delete(task.id);
       sendBack = true;
@@ -1057,7 +1059,7 @@ export class CheckLoop {
     const missing = waits.filter((w) => !here.includes(w)).map((w) => w.path);
     const note = waitFeedback({ owners: [], baseBranch: base, waits, now: missing.length > 0 ? { missing } : "here" });
     untellRun(this.db, runId);
-    createCheck(this.db, { taskId: task.id, runId, round, checker: "chair", source: "check", pass: false, feedback: merge.outcome === "conflicts" ? `${note}\n\n${conflictFeedback(merge.from ?? base, merge.files)}` : note });
+    createCheck(this.db, { taskId: task.id, runId, round, checker: "chair", source: "check", pass: false, feedback: merge.outcome === "conflicts" ? `${note}\n\n${conflictFeedback(merge.from ?? base, merge.files, merge)}` : note });
     this.note(task, `The seat set aside ${waits.map((w) => w.path).join(", ")}, and the work it waited for was merged meanwhile. Merged ${base} into the branch; round ${round + 1} finishes ${waits.length === 1 ? "it" : "them"}.`);
     try {
       this.runs.start(task.id, undefined, { resume: true, round: round + 1, keep: true });
@@ -1105,7 +1107,7 @@ export class CheckLoop {
           const missing = waits.filter((w) => !namesOneOf(w.path, landed)).map((w) => w.path);
           const now = merge.outcome === "failed" ? { problem: merge.message } : missing.length === 0 ? "here" : { missing };
           const note = waitFeedback({ owners, baseBranch: base, waits, now });
-          this.db.prepare("UPDATE checks SET feedback = ? WHERE id = ?").run(merge.outcome === "conflicts" ? `${note}\n\n${conflictFeedback(merge.from ?? base, merge.files)}` : note, latest.id);
+          this.db.prepare("UPDATE checks SET feedback = ? WHERE id = ?").run(merge.outcome === "conflicts" ? `${note}\n\n${conflictFeedback(merge.from ?? base, merge.files, merge)}` : note, latest.id);
           const none = missing.length > 0 && missing.length === waits.length;
           this.note(
             t,

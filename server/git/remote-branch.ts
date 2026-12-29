@@ -3,12 +3,14 @@
 // before the next round and before every push. Nothing is ever forced over them.
 import { redactSecrets } from "../secrets.js";
 import type { RunResult } from "../system/which.js";
+import { mergeHead, noteConflicts, type Conflict } from "./conflict-files.js";
 import { fetchBranch, git } from "./repo.js";
 
 export type OwnBranch = {
   /** "same": nothing new there. "merged": brought in. "conflicts": the merge is open, with markers in `files`. "failed": nothing changed. */
   outcome: "same" | "merged" | "conflicts" | "failed";
   files: string[];
+  conflicts: Conflict[];
   message: string;
 };
 
@@ -38,7 +40,7 @@ async function holdsCopies(worktree: string, sha: string): Promise<boolean> {
 
 /** Merges what the task's branch on GitHub has and the worktree doesn't. `base` is what the branch is compared with. */
 export async function mergeOwnBranch(worktree: string, branch: string, base: string): Promise<OwnBranch> {
-  const result = (outcome: OwnBranch["outcome"], message = "", files: string[] = []): OwnBranch => ({ outcome, files, message });
+  const result = (outcome: OwnBranch["outcome"], message = "", conflicts: Conflict[] = []): OwnBranch => ({ outcome, files: conflicts.map((c) => c.path), conflicts, message });
   const run = (args: string[], timeoutMs = 60_000) => git(args, { cwd: worktree, timeoutMs });
 
   const there = await run(["ls-remote", "--exit-code", "--heads", "origin", `refs/heads/${branch}`]);
@@ -49,6 +51,7 @@ export async function mergeOwnBranch(worktree: string, branch: string, base: str
     await notePushed(worktree, branch, sha);
     return result("same");
   }
+  if (await mergeHead(worktree)) return result("failed", "another merge isn't finished in the task's folder");
 
   // Only the remote-tracking copy moves here, never a branch of yours.
   const fetched = await fetchBranch(worktree, branch);
@@ -58,10 +61,9 @@ export async function mergeOwnBranch(worktree: string, branch: string, base: str
   if (shared.code !== 0 || (own.stdout.trim() === "0" && !(await holdsCopies(worktree, sha)))) {
     return result("failed", `${branch} on GitHub holds other commits that don't build on this task's work. Rename or delete that branch on GitHub first`);
   }
-  const merge = await run(["merge", "--no-edit", "--ff", sha, "-m", `Merge ${branch} from GitHub`], 2 * 60_000);
+  const merge = await run(["-c", "merge.conflictStyle=merge", "merge", "--no-edit", "--ff", sha, "-m", `Merge ${branch} from GitHub`], 2 * 60_000);
   if (merge.code === 0) return result("merged", `Merged the commits that were added to ${branch} on GitHub.`);
-  const unmerged = await run(["diff", "--name-only", "-z", "--diff-filter=U"]);
-  const files = unmerged.stdout.split("\0").filter(Boolean);
+  const files = await noteConflicts(worktree, `origin/${branch}`);
   if (files.length > 0) return result("conflicts", `${files.length} file(s) conflict with the commits that were added to ${branch} on GitHub.`, files);
   await run(["merge", "--abort"]);
   return result("failed", said(merge));

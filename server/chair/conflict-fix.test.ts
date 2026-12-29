@@ -49,7 +49,8 @@ describe("a conflict fix that broke off", () => {
     expect(done.state).toBe("review");
     expect(git(w.folder(id), "show", "HEAD:asked.md")).toMatch(/These files have conflict markers[\s\S]*- README\.md/);
     expect(git(w.origin, "show", `${done.branch}:README.md`)).toBe("both");
-    expect(conflictTries(w.db, id)).toBe(1);
+    // It passed its check, so a next conflict starts from none.
+    expect(conflictTries(w.db, id)).toBe(0);
   });
 
   it("with an error is a failed run", async () => {

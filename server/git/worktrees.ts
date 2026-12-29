@@ -4,6 +4,7 @@
 import { appendFileSync, existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { isLocalEnvFile, redactSecrets } from "../secrets.js";
+import { mergeHead, unsettled, unsettledText } from "./conflict-files.js";
 import { commitText } from "./github-text.js";
 import { dropEmptyLinks, untrackedRepos } from "./nested.js";
 import { mergeOwnBranch, wasPushed } from "./remote-branch.js";
@@ -206,8 +207,8 @@ export function writeRoundtableFile(worktree: string, name: string, content: str
 export type CommitResult = (
   | { committed: true; sha: string }
   | { committed: false; reason: "clean" }
-  /** `conflicts`: files that still hold markers. `setup`: git on this computer has to be set up first; no seat can fix that. */
-  | { committed: false; reason: "failed"; error: string; conflicts?: string[]; setup?: boolean }
+  /** `conflicts`: files of an open merge that aren't settled, `unsettled` says it in words. `setup`: git on this computer has to be set up first; no seat can fix that. */
+  | { committed: false; reason: "failed"; error: string; conflicts?: string[]; unsettled?: string; setup?: boolean }
 ) & {
   /** New .env files that stay in the worktree, uncommitted. */
   leftOut?: string[];
@@ -257,24 +258,27 @@ export async function commitLeftovers(worktree: string, message: string): Promis
   const taken = await stashProblem(worktree, writeRoundtableFile);
   if (taken) return { committed: false, reason: "failed", error: taken };
   await dropEmptyLinks(worktree);
-  const status = await git(["status", "--porcelain"], { cwd: worktree, timeoutMs: GIT_TIMEOUT });
+  // Said out loud, because the user's git settings can hide untracked files.
+  const status = await git(["status", "--porcelain", "--untracked-files=normal"], { cwd: worktree, timeoutMs: GIT_TIMEOUT });
   if (status.code !== 0) return { committed: false, reason: "failed", error: lastLine(status) };
-  if (!status.stdout.trim()) return { committed: false, reason: "clean" };
+  // An open merge has to be committed also when nothing differs: every conflict may have gone this branch's way.
+  const merging = await mergeHead(worktree);
+  if (!merging && !status.stdout.trim()) return { committed: false, reason: "clean" };
 
-  // A merge of the base branch (a conflict fix) is finished only when no conflict markers are left.
-  const merging = await git(["rev-parse", "--verify", "--quiet", "MERGE_HEAD"], { cwd: worktree });
-  if (merging.code === 0) {
-    const left = await filesWithConflictMarkers(worktree);
-    if (left.length > 0) return { committed: false, reason: "failed", error: `conflict markers are still in ${left.slice(0, 10).join(", ")}, so the merge wasn't finished. Resolve them (send feedback), or fix it on GitHub.`, conflicts: left };
+  // A merge of the base branch (a conflict fix) is finished only when every conflict is settled.
+  if (merging) {
+    const left = await unsettled(worktree, merging);
+    const what = unsettledText(left);
+    if (what) return { committed: false, reason: "failed", error: `${what}, so the merge wasn't finished. Resolve them (send feedback), or fix it on GitHub.`, conflicts: [...left.markers, ...left.undecided], unsettled: what };
   }
   // A folder with its own .git would go in as a bare link (or stop the whole add); the check deals with it.
   const nested = await untrackedRepos(worktree);
   const skip = nested.length > 0 ? ["--", ".", ...nested.map((p) => `:(exclude,literal)${p}`)] : [];
   const add = await git(["add", "-A", ...skip], { cwd: worktree, timeoutMs: GIT_TIMEOUT });
   if (add.code !== 0) return { committed: false, reason: "failed", error: lastLine(add) };
-  const envFiles = await unstageNewEnvFiles(worktree, merging.code === 0);
+  const envFiles = await unstageNewEnvFiles(worktree, merging !== null);
   const leftOut = envFiles.length > 0 ? { leftOut: envFiles } : {};
-  if ((envFiles.length > 0 || nested.length > 0) && merging.code !== 0) {
+  if ((envFiles.length > 0 || nested.length > 0) && !merging) {
     const staged = await git(["diff", "--cached", "--quiet"], { cwd: worktree });
     if (staged.code === 0) return { committed: false, reason: "clean", ...leftOut };
   }
@@ -308,25 +312,6 @@ async function unstageNewEnvFiles(worktree: string, merging: boolean): Promise<s
     if ((await git(["--literal-pathspecs", "rm", "--cached", "--force", "--quiet", "--", f], { cwd: worktree })).code === 0) out.push(f);
   }
   return out;
-}
-
-/** Files in a merge's conflicted paths that still hold a conflict marker line. */
-export async function filesWithConflictMarkers(worktree: string): Promise<string[]> {
-  const unmerged = await git(["diff", "--name-only", "--diff-filter=U"], { cwd: worktree });
-  const files = unmerged.stdout.split(/\r?\n/).map((f) => f.trim()).filter(Boolean);
-  if (files.length === 0) return [];
-  const hits = await git(["grep", "-l", "-E", "^(<{7}|>{7})( |$)|^={7}$", "--", ...files], { cwd: worktree });
-  return hits.stdout.split(/\r?\n/).map((f) => f.trim()).filter(Boolean);
-}
-
-/**
- * Which of these files still hold a conflict marker line in the worktree, merge or
- * no merge: a seat can commit a file with its markers still in it.
- */
-export async function markersIn(worktree: string, files: string[]): Promise<string[]> {
-  if (files.length === 0) return [];
-  const hits = await git(["grep", "-l", "--untracked", "-E", "^(<{7}|>{7})( |$)|^={7}$", "--", ...files], { cwd: worktree });
-  return hits.stdout.split(/\r?\n/).map((f) => f.trim()).filter(Boolean);
 }
 
 /** How many commits the branch has on top of where it started. */
