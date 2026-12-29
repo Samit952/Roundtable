@@ -20,7 +20,9 @@ export function tokensMatch(given: string | undefined, expected: string): boolea
 
 /** Hosts the server answers to. Anything else is refused (blocks DNS rebinding). */
 export function allowedHosts(port: number): Set<string> {
-  return new Set([`127.0.0.1:${port}`, `localhost:${port}`]);
+  const names = ["127.0.0.1", "localhost"];
+  // Browsers leave the usual port out of the Host header.
+  return new Set(names.flatMap((name) => (port === 80 ? [`${name}:${port}`, name] : [`${name}:${port}`])));
 }
 
 /** A14 rule 1: refuse any request whose Host header is not ours. */

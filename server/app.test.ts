@@ -4,12 +4,20 @@ import path from "node:path";
 import { afterAll, describe, expect, it } from "vitest";
 import { AUTH_PATH, createApp } from "./app.js";
 import { openDb } from "./db/index.js";
-import { TOKEN_COOKIE, TOKEN_HEADER, allowedHosts, generateToken, tokensMatch } from "./security.js";
+import { TOKEN_COOKIE, TOKEN_HEADER, allowedHosts, generateToken, pageOrigins, tokensMatch } from "./security.js";
 
 const token = generateToken();
 const db = openDb(":memory:");
 const app = createApp({ token, hosts: allowedHosts(4545), version: "0.0.0-test", db });
 const host = { host: "127.0.0.1:4545" };
+
+describe("the port browsers leave out", () => {
+  it("is answered on port 80, with and without the number", () => {
+    expect([...allowedHosts(80)]).toEqual(["127.0.0.1:80", "127.0.0.1", "localhost:80", "localhost"]);
+    expect([...pageOrigins(allowedHosts(80))]).toEqual(["http://127.0.0.1", "http://localhost"]);
+    expect(allowedHosts(4545).has("localhost")).toBe(false);
+  });
+});
 
 describe("Host check", () => {
   it("refuses a foreign Host with 403", async () => {
