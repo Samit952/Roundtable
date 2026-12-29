@@ -15,7 +15,7 @@
 //
 // No process code here: this is pure and tested with a recorded-shape fixture.
 import type { RunEventData } from "../../shared/types.js";
-import { isSecretFile, mentionsSecretFile, redactSecrets } from "../secrets.js";
+import { SecretLines, isSecretFile, mentionsSecretFile, redactSecrets } from "../secrets.js";
 import { LineSplitter, MAX_RESULT_CHARS, clip, clipReply, logged, tokenUsage, type SeatResult } from "./claude-stream.js";
 
 const MAX_SUMMARY_CHARS = 200;
@@ -32,6 +32,8 @@ function str(v: unknown): string | null {
 
 export class CodexStreamParser {
   private readonly lines = new LineSplitter();
+  /** Lines that aren't JSON. */
+  private readonly plain = new SecretLines();
   /** Command items whose output must not be logged (they touched a secret file). */
   private readonly secretItems = new Set<string>();
   /** Command items already logged as started, so item.completed doesn't log them twice. */
@@ -61,7 +63,8 @@ export class CodexStreamParser {
     try {
       event = JSON.parse(line);
     } catch {
-      return [{ kind: "raw", text: logged(line, MAX_RESULT_CHARS) }];
+      const text = this.plain.hide(line);
+      return text === null ? [] : [{ kind: "raw", text: clip(text, MAX_RESULT_CHARS) }];
     }
     return isObj(event) ? this.event(event) : [];
   }

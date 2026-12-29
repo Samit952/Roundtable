@@ -13,7 +13,7 @@
 //
 // No process code here: this is pure and tested with recorded output.
 import type { RunEventData, TokenUsage } from "../../shared/types.js";
-import { isSecretFile, mentionsSecretFile, redactSecrets } from "../secrets.js";
+import { SecretLines, hideSecretOutput, isSecretFile, mentionsSecretFile, redactSecrets } from "../secrets.js";
 
 /** Longest tool result kept in the log. The worktree has the full files. */
 export const MAX_RESULT_CHARS = 600;
@@ -117,7 +117,7 @@ export function clipReply(text: string, max = MAX_TEXT_CHARS): string {
 
 /** A program's own output for the log: without secrets, and cut. */
 export function logged(text: string, max: number): string {
-  return clip(redactSecrets(text.slice(0, MAX_READ_CHARS)), max);
+  return clip(hideSecretOutput(text.slice(0, MAX_READ_CHARS)), max);
 }
 
 /** A path relative to the worktree when it's inside it, with forward slashes. */
@@ -159,6 +159,8 @@ export function failWord(subtype: string): string {
 
 export class ClaudeStreamParser {
   private readonly lines = new LineSplitter();
+  /** Lines that aren't JSON. */
+  private readonly plain = new SecretLines();
   /** Tool calls whose results must not be logged (they touched a secret file). */
   private readonly secretTools = new Set<string>();
   private cwd: string | null = null;
@@ -187,7 +189,8 @@ export class ClaudeStreamParser {
     try {
       event = JSON.parse(line);
     } catch {
-      return [{ kind: "raw", text: logged(line, MAX_RESULT_CHARS) }];
+      const text = this.plain.hide(line);
+      return text === null ? [] : [{ kind: "raw", text: clip(text, MAX_RESULT_CHARS) }];
     }
     return isObj(event) ? this.event(event) : [];
   }
@@ -245,8 +248,7 @@ export class ClaudeStreamParser {
   private touchesSecret(input: Json): boolean {
     const file = str(input.file_path) ?? str(input.path) ?? str(input.notebook_path);
     if (file && isSecretFile(file)) return true;
-    const command = str(input.command);
-    return command !== null && mentionsSecretFile(command);
+    return mentionsSecretFile(`${str(input.command) ?? ""} ${str(input.glob) ?? ""}`);
   }
 
   /** One short line saying what the tool call does. */

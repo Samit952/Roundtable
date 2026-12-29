@@ -70,12 +70,12 @@ import { AGY_SETTINGS_FILE, agyArgs, agySettings, findAgy, spawnAgy } from "../s
 import { AgyStreamParser } from "../seats/agy-stream.js";
 import { CodexStreamParser } from "../seats/codex-stream.js";
 import { codexArgs, findCodex, spawnCodex } from "../seats/codex.js";
-import { ClaudeStreamParser, LineSplitter, clip, failWord, logged, extractForTheTeam, type SeatResult } from "../seats/claude-stream.js";
+import { ClaudeStreamParser, LineSplitter, clip, failWord, extractForTheTeam, type SeatResult } from "../seats/claude-stream.js";
 import { claudeArgs, findClaude, projectGuides, projectSettings, spawnClaude, type SeatCommand } from "../seats/claude.js";
 import { watchSettings } from "../git/shared-settings.js";
 import { noteStash, stashProblem } from "../git/stash.js";
 import { seatGitEnv } from "../seats/git-env.js";
-import { redactSecrets } from "../secrets.js";
+import { SecretLines, redactSecrets } from "../secrets.js";
 import { awakeTimeout, type AwakeTimeout } from "../system/awake.js";
 import { watchEnd, type Ending } from "../system/ending.js";
 import { buildContext } from "./context.js";
@@ -1104,16 +1104,18 @@ export class RunManager {
       child.stdout?.setEncoding("utf8").on("data", (chunk: string) => take(parser.push(chunk)));
 
       const errLines = new LineSplitter();
+      const secretLines = new SecretLines();
       let errCount = 0;
       const takeErr = (lines: string[]) => {
         for (const l of lines) {
-          const line = l.trim().slice(0, 2_000);
-          if (!line) continue;
+          const text = secretLines.hide(l);
+          const line = text?.trim().slice(0, 2_000);
+          if (!text || !line) continue;
           lastErr.push(line);
           if (lastErr.length > 3) lastErr.shift();
-          if (isLimitText(line)) limitLine = redactSecrets(line);
+          if (isLimitText(line)) limitLine = line;
           if (errCount++ >= MAX_STDERR_LINES) continue;
-          this.log(entry, { kind: "stderr", text: logged(l, 600) });
+          this.log(entry, { kind: "stderr", text: clip(text, 600) });
         }
       };
       child.stderr?.setEncoding("utf8").on("data", (chunk: string) => {

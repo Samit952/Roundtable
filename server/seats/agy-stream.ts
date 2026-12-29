@@ -15,7 +15,7 @@
 //
 // No process code here: this is pure and tested with recorded output.
 import type { RunEventData } from "../../shared/types.js";
-import { isSecretFile, mentionsSecretFile, redactSecrets } from "../secrets.js";
+import { SecretLines, isSecretFile, mentionsSecretFile, redactSecrets } from "../secrets.js";
 import { LineSplitter, MAX_RESULT_CHARS, clip, clipReply, logged, tokenUsage, type SeatResult } from "./claude-stream.js";
 
 const MAX_SUMMARY_CHARS = 200;
@@ -45,6 +45,8 @@ function shortPath(file: string, cwd: string | null): string {
 
 export class AgyStreamParser {
   private readonly lines = new LineSplitter();
+  /** Lines that aren't JSON. */
+  private readonly plain = new SecretLines();
   /** Tool steps whose output must not be logged (they touched a secret file). */
   private readonly secretSteps = new Set<number>();
   private cwd: string | null = null;
@@ -75,7 +77,8 @@ export class AgyStreamParser {
     try {
       event = JSON.parse(line);
     } catch {
-      return [{ kind: "raw", text: logged(line, MAX_RESULT_CHARS) }];
+      const text = this.plain.hide(line);
+      return text === null ? [] : [{ kind: "raw", text: clip(text, MAX_RESULT_CHARS) }];
     }
     return isObj(event) ? this.event(event) : [];
   }
