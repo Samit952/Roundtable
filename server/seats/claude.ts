@@ -45,7 +45,7 @@ export function checkParts(checkCommand: string | null | undefined): string[] {
   return redactSecrets(line) === line && parts.every((p) => SIMPLE_COMMAND.test(p) && (parts.length === 1 || !NOT_ALONE.test(p))) ? parts : [];
 }
 
-export function claudeArgs(opts: { checkCommand?: string | null; resumeSessionId?: string | null; model?: string | null; effort?: Effort | null } = {}): string[] {
+export function claudeArgs(opts: { checkCommand?: string | null; resumeSessionId?: string | null; model?: string | null; effort?: Effort | null; projectSettings?: boolean } = {}): string[] {
   const tools = [...CLAUDE_ALLOWED_TOOLS];
   const [check, ...more] = checkParts(opts.checkCommand);
   // Claude Code looks at each command of an && line by itself.
@@ -62,10 +62,9 @@ export function claudeArgs(opts: { checkCommand?: string | null; resumeSessionId
     "--verbose",
     "--permission-mode",
     "acceptEdits",
-    // Your own settings only. A project can bring hooks, variables and MCP servers (.mcp.json), and headless mode
+    // Your own settings only, unless the table lets the project's in. A project can bring hooks, variables and MCP servers (.mcp.json), and headless mode
     // starts those without asking. This skips its CLAUDE.md too, so TASK.md names it (projectGuides).
-    "--setting-sources",
-    "user",
+    ...(opts.projectSettings ? [] : ["--setting-sources", "user"]),
     "--disallowedTools",
     ...CLAUDE_DENIED_TOOLS,
     "--allowedTools",
@@ -85,6 +84,11 @@ export function modelFlags(model: string | null | undefined, effort: Effort | nu
 /** The project's own instructions for Claude Code, which it doesn't load by itself with the settings above. */
 export function projectGuides(worktree: string): string[] {
   return ["CLAUDE.md", ".claude/CLAUDE.md", ".claude/rules/", ".claude/skills/"].filter((f) => existsSync(path.join(worktree, f)));
+}
+
+/** The project's own settings files, which it doesn't load either. */
+export function projectSettings(worktree: string): string[] {
+  return [".claude/settings.json", ".mcp.json"].filter((f) => existsSync(path.join(worktree, f)));
 }
 
 /** Variables that mark "running inside another Claude Code session". A seat is its own session. */

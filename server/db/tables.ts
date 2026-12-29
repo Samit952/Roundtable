@@ -19,6 +19,7 @@ type TableRow = {
   routing_mode: string;
   check_command: string | null;
   install_first: number;
+  claude_project: number;
   checker: string;
   auto_merge: number;
   limit_fallback: string;
@@ -62,6 +63,7 @@ function toInfo(db: Database, row: TableRow): TableInfo {
     routingMode: isRoutingMode(row.routing_mode) ? row.routing_mode : "balanced",
     checkCommand: row.check_command?.trim() ? row.check_command.trim() : null,
     installFirst: row.install_first === 1,
+    claudeProject: row.claude_project === 1,
     checker: row.checker === "me" ? "me" : "chair",
     autoMerge: row.auto_merge === 1,
     limitFallback: asLimitRule(row.limit_fallback) ?? "ask",
@@ -183,6 +185,7 @@ export function updateTable(
     routingMode?: RoutingMode | undefined;
     checkCommand?: string | null | undefined;
     installFirst?: boolean | undefined;
+    claudeProject?: boolean | undefined;
     checker?: Checker | undefined;
     maxRounds?: number | undefined;
     autoMerge?: boolean | undefined;
@@ -209,6 +212,7 @@ export function updateTable(
     if (patch.routingMode) db.prepare("UPDATE tables SET routing_mode = ? WHERE id = ?").run(patch.routingMode, id);
     if (patch.checkCommand !== undefined) db.prepare("UPDATE tables SET check_command = ? WHERE id = ?").run(patch.checkCommand?.trim() || null, id);
     if (patch.installFirst !== undefined) db.prepare("UPDATE tables SET install_first = ? WHERE id = ?").run(patch.installFirst ? 1 : 0, id);
+    if (patch.claudeProject !== undefined) db.prepare("UPDATE tables SET claude_project = ? WHERE id = ?").run(patch.claudeProject ? 1 : 0, id);
     if (patch.checker) db.prepare("UPDATE tables SET checker = ? WHERE id = ?").run(patch.checker, id);
     if (patch.autoMerge !== undefined) db.prepare("UPDATE tables SET auto_merge = ? WHERE id = ?").run(patch.autoMerge ? 1 : 0, id);
     if (patch.limitFallback) db.prepare("UPDATE tables SET limit_fallback = ? WHERE id = ?").run(patch.limitFallback, id);

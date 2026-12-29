@@ -172,6 +172,25 @@ function SettingsBody({ table }: { table: TableInfo }) {
           onChange={(v) => save.mutate({ limitFallback: v as LimitRule })}
         />
       </Row>
+      <Row
+        label="Claude's project settings"
+        hint={
+          table.claudeProject
+            ? "Claude loads this project's hooks, MCP servers and permissions. They can start programs without asking, so only for a project you trust"
+            : "Hooks, MCP servers and permissions that come with this project stay off. Your own Claude settings always count"
+        }
+      >
+        <Segmented
+          label="Claude's project settings"
+          value={table.claudeProject ? "on" : "off"}
+          options={[
+            ["off", "Off"],
+            ["on", "On"],
+          ]}
+          seg={seg}
+          onChange={(v) => save.mutate({ claudeProject: v === "on" })}
+        />
+      </Row>
       <Row label="Rounds before it asks you" hint="Then the task moves to Needs you">
         <Segmented label="Rounds" value={String(table.maxRounds)} options={[1, 2, 3, 4, 5].map((n) => [String(n), String(n)] as const)} seg={seg} onChange={(v) => save.mutate({ maxRounds: Number(v) })} />
       </Row>

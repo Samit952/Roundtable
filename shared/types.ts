@@ -202,6 +202,8 @@ export type TableInfo = {
   checkCommand: string | null;
   /** Install the project's packages before the check command when they are missing or changed (A12). */
   installFirst: boolean;
+  /** Claude Code loads the project's own settings too: hooks, MCP servers, permissions (opt-in, A14 rule 5). */
+  claudeProject: boolean;
   /** Who checks finished runs by default: the Chair, or the user (A8). */
   checker: Checker;
   /** Merge the PR by itself once the check passed and GitHub's checks are green (opt-in, A12). */
@@ -237,6 +239,7 @@ export type UpdateTableRequest = {
   /** "" or null clears it. */
   checkCommand?: string | null;
   installFirst?: boolean;
+  claudeProject?: boolean;
   checker?: Checker;
   maxRounds?: number;
   autoMerge?: boolean;

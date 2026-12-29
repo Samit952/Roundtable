@@ -66,7 +66,7 @@ import { AgyStreamParser } from "../seats/agy-stream.js";
 import { CodexStreamParser } from "../seats/codex-stream.js";
 import { codexArgs, findCodex, spawnCodex } from "../seats/codex.js";
 import { ClaudeStreamParser, LineSplitter, clip, extractForTheTeam, type SeatResult } from "../seats/claude-stream.js";
-import { claudeArgs, findClaude, projectGuides, spawnClaude, type SeatCommand } from "../seats/claude.js";
+import { claudeArgs, findClaude, projectGuides, projectSettings, spawnClaude, type SeatCommand } from "../seats/claude.js";
 import { watchSettings } from "../git/shared-settings.js";
 import { noteStash, stashProblem } from "../git/stash.js";
 import { seatGitEnv } from "../seats/git-env.js";
@@ -240,7 +240,7 @@ interface SeatParser {
   readonly lastText: string | null;
 }
 
-type RunArgs = { env: NodeJS.ProcessEnv; checkCommand: string | null; skipPermissions: boolean; resumeId: string | null; model: string | null; effort: Effort | null };
+type RunArgs = { env: NodeJS.ProcessEnv; checkCommand: string | null; skipPermissions: boolean; claudeProject: boolean; resumeId: string | null; model: string | null; effort: Effort | null };
 
 /** Everything that differs between the automatic seats. */
 type SeatDriver = {
@@ -276,7 +276,7 @@ export class RunManager {
         find: opts.findClaude ?? findClaude,
         parser: () => new ClaudeStreamParser(),
         prepare: () => undefined,
-        args: ({ checkCommand, resumeId, model, effort }) => claudeArgs({ checkCommand, resumeSessionId: resumeId, model, effort }),
+        args: ({ checkCommand, claudeProject, resumeId, model, effort }) => claudeArgs({ checkCommand, projectSettings: claudeProject, resumeSessionId: resumeId, model, effort }),
         spawn: spawnClaude,
       },
       agy: {
@@ -612,13 +612,16 @@ export class RunManager {
       const writeTask = (fresh: boolean): string | null => {
         const notes = notesForRun(noteRows(this.db, taskId, seat), fresh);
         const feedback = [notesText(notes), refused && refusedText(refused.error)].filter(Boolean).join("\n\n") || null;
-        writeRoundtableFile(wt.path, "TASK.md", taskMarkdown(task, { seat, branch: wt.branch, round, maxRounds: table.maxRounds, feedback, interrupted: cutOff, takenOver: entry.goesOn === "taken-over", leftOut: leftOutFiles(wt.path), guides: seat === "claude" ? projectGuides(wt.path) : [] }));
+        writeRoundtableFile(wt.path, "TASK.md", taskMarkdown(task, { seat, branch: wt.branch, round, maxRounds: table.maxRounds, feedback, interrupted: cutOff, takenOver: entry.goesOn === "taken-over", leftOut: leftOutFiles(wt.path), guides: seat === "claude" && !table.claudeProject ? projectGuides(wt.path) : [] }));
         tellRun(this.db, runId, notes);
         return feedback;
       };
       let feedback = writeTask(resumeId === null);
       writeRoundtableFile(wt.path, "CONTEXT.md", await buildContext(this.db, tableId, taskId));
       this.log(entry, { kind: "status", text: "Wrote .roundtable/TASK.md and CONTEXT.md." });
+
+      const own = seat === "claude" && !table.claudeProject ? projectSettings(wt.path) : [];
+      if (own.length > 0) this.log(entry, { kind: "status", text: `This project has Claude Code settings of its own (${own.join(", ")}). Their hooks, MCP servers and permissions stay off, because they can start programs without asking. If you trust the project and Claude needs them, turn on Claude's project settings in Table settings.` });
 
       const cmd = driver.find();
       if (!cmd) throw new Error(`${driver.name} isn't installed, or Roundtable can't find it. Check the setup list on the welcome page.`);
@@ -1068,11 +1071,11 @@ export class RunManager {
   }
 
   /** The table's check command, and its "skip all permission prompts" opt-in (A14 rule 5; only agy reads it so far). */
-  private tableSettings(tableId: number): { checkCommand: string | null; skipPermissions: boolean } {
-    const row = this.db.prepare("SELECT check_command, skip_permissions FROM tables WHERE id = ?").get(tableId) as
-      | { check_command: string | null; skip_permissions: number }
+  private tableSettings(tableId: number): { checkCommand: string | null; skipPermissions: boolean; claudeProject: boolean } {
+    const row = this.db.prepare("SELECT check_command, skip_permissions, claude_project FROM tables WHERE id = ?").get(tableId) as
+      | { check_command: string | null; skip_permissions: number; claude_project: number }
       | undefined;
-    return { checkCommand: row?.check_command ?? null, skipPermissions: row?.skip_permissions === 1 };
+    return { checkCommand: row?.check_command ?? null, skipPermissions: row?.skip_permissions === 1, claudeProject: row?.claude_project === 1 };
   }
 
   /** Git setup for one table runs one at a time (worktree add takes repo-wide locks). */

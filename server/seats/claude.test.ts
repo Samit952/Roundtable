@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { world } from "../world.kit.js";
+import { updateTable } from "../db/tables.js";
 import { claudeArgs, spawnClaude } from "./claude.js";
 
 vi.setConfig({ testTimeout: 60_000 });
@@ -27,6 +28,21 @@ describe("a project with its own Claude Code setup", () => {
     expect(args[args.indexOf("--setting-sources") + 1]).toBe("user");
     // Before the lists, which take everything that follows.
     expect(args.indexOf("--setting-sources")).toBeLessThan(args.indexOf("--disallowedTools"));
+  });
+
+  it("loads the project's settings once you turn that on for the table, and says so while it is off", async () => {
+    expect(claudeArgs({ projectSettings: true })).not.toContain("--setting-sources");
+    w = world({ files: { "CLAUDE.md": "Use tabs.\n", ".mcp.json": "{}\n" } });
+    const [t, u] = [w.task("Footer"), w.task("Header")];
+    const say = `put("seen.md", task + process.argv.includes("--setting-sources"));`;
+    const seen = (id: number) => readFileSync(path.join(w?.folder(id) ?? "", "seen.md"), "utf8");
+    await w.run(t.id, say);
+    expect(seen(t.id)).toMatch(/true$/);
+    expect(w.log(t.id)).toContain("This project has Claude Code settings of its own (.mcp.json).");
+    updateTable(w.db, w.tableId, { claudeProject: true });
+    await w.run(u.id, say);
+    expect(seen(u.id)).toMatch(/false$/);
+    expect(seen(u.id)).not.toContain("own instructions");
   });
 
   it("still has its instructions read, because TASK.md names them", async () => {

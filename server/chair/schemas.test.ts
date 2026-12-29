@@ -115,6 +115,7 @@ const table: TableInfo = {
   routingMode: "balanced",
   checkCommand: null,
   installFirst: true,
+  claudeProject: false,
   checker: "chair",
   autoMerge: false,
   limitFallback: "ask",
