@@ -49,6 +49,17 @@ export function seatGitSettings(remotes: { url: string; push: boolean }[]): stri
   return [...settings];
 }
 
+/** With no name in your git settings, a seat's own commits get this one. Otherwise it would set one itself, for your folder too. */
+async function nameForCommits(worktree: string, env: NodeJS.ProcessEnv): Promise<NodeJS.ProcessEnv> {
+  const isSet = async (name: string) => (await git(["config", "--get", name], { cwd: worktree })).stdout.trim() !== "";
+  const out: NodeJS.ProcessEnv = {};
+  for (const [what, value] of [["NAME", "Roundtable"], ["EMAIL", "roundtable@localhost"]] as const) {
+    if (await isSet(`user.${what.toLowerCase()}`)) continue;
+    for (const who of ["AUTHOR", "COMMITTER"]) if (!env[`GIT_${who}_${what}`]) out[`GIT_${who}_${what}`] = value;
+  }
+  return out;
+}
+
 /** The variables for a seat working in `worktree`. Never throws. */
 export async function seatGitEnv(worktree: string, env: NodeJS.ProcessEnv = process.env): Promise<NodeJS.ProcessEnv> {
   let remotes: { url: string; push: boolean }[] = [];
@@ -61,5 +72,5 @@ export async function seatGitEnv(worktree: string, env: NodeJS.ProcessEnv = proc
   } catch {
     // The rules for every network address still hold.
   }
-  return configParameters([...seatGitSettings(remotes), ...trustOwnCopy(worktree)], env);
+  return { ...configParameters([...seatGitSettings(remotes), ...trustOwnCopy(worktree)], env), ...(await nameForCommits(worktree, env)) };
 }

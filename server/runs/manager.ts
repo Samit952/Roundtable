@@ -64,6 +64,7 @@ import { CodexStreamParser } from "../seats/codex-stream.js";
 import { codexArgs, findCodex, spawnCodex } from "../seats/codex.js";
 import { ClaudeStreamParser, LineSplitter, clip, extractForTheTeam, type SeatResult } from "../seats/claude-stream.js";
 import { claudeArgs, findClaude, projectGuides, spawnClaude, type SeatCommand } from "../seats/claude.js";
+import { watchSettings } from "../git/shared-settings.js";
 import { noteStash, stashProblem } from "../git/stash.js";
 import { seatGitEnv } from "../seats/git-env.js";
 import { redactSecrets } from "../secrets.js";
@@ -559,9 +560,11 @@ export class RunManager {
       } else if (entry.interrupted) {
         this.log(entry, { kind: "status", text: "No session to resume, so the seat starts a fresh one in the same worktree. TASK.md says it was interrupted." });
       }
+      const runSeat = (o: RunArgs) =>
+        watchSettings(wt.path, driver.name, (text) => this.log(entry, { kind: "error", text }), () => this.runSeat(entry, driver, cmd, wt.path, o));
       const ignoredBefore = await ignoredFiles(wt.path);
       const startedAt = Date.now();
-      let outcome = await this.runSeat(entry, driver, cmd, wt.path, { ...settings, resumeId, model: entry.model, effort: entry.effort });
+      let outcome = await runSeat({ ...settings, resumeId, model: entry.model, effort: entry.effort });
       if (entry.stopped) return this.endStopped(entry);
       if ((entry.model || entry.effort) && Date.now() - startedAt < 90_000 && !(outcome.exitCode === 0 && outcome.parser.result?.ok)) {
         const said = `${outcome.stderrTail} ${outcome.parser.result?.text ?? ""}`;
@@ -575,7 +578,7 @@ export class RunManager {
           entry.model = null;
           entry.effort = null;
           setRunModel(this.db, runId, { model: null, effort: null, routeWhy: "The CLI refused the picked model, so it ran with its own defaults." });
-          outcome = await this.runSeat(entry, driver, cmd, wt.path, { ...settings, resumeId, model: null, effort: null });
+          outcome = await runSeat({ ...settings, resumeId, model: null, effort: null });
           if (entry.stopped) return this.endStopped(entry);
         }
       }
@@ -584,7 +587,7 @@ export class RunManager {
         const kept = entry.interrupted ? "TASK.md says it was interrupted" : "The feedback is in TASK.md";
         feedback = writeTask(true);
         this.log(entry, { kind: "status", text: `Couldn't resume the last session, so the seat starts a fresh one. ${kept}.` });
-        outcome = await this.runSeat(entry, driver, cmd, wt.path, { ...settings, resumeId: null, model: entry.model, effort: entry.effort });
+        outcome = await runSeat({ ...settings, resumeId: null, model: entry.model, effort: entry.effort });
         if (entry.stopped) return this.endStopped(entry);
       }
       const { exitCode, parser, stderrTail } = outcome;

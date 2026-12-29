@@ -54,6 +54,7 @@ export function taskMarkdown(task: TaskInfo, opts: { seat: SeatId; branch: strin
     "- Work only inside this folder. Don't switch branches, push, or merge; Roundtable and the user do that.",
     "- Never use `git stash`: the stash is shared with the user's own folder and the other seats, so it doesn't work here. To look at the code without your change, commit first and use `git diff` or `git show`. If a commit hook needs the stash (lint-staged does), leave your work uncommitted: it is committed for you when you finish.",
     "- Commit your work on this branch if you like. Anything left uncommitted is committed for you when you finish, except files that `.gitignore` skips: those never reach the pull request, so don't give a file the project needs such a name or place.",
+    "- Don't change git settings (`git config`) or git hooks: the user's own folder uses the same ones.",
     "- Never read, print, copy or commit `.env` files or other secrets, and never write a real key into the code.",
     // Codex runs commands in Windows PowerShell, which often blocks npm.ps1 and npx.ps1 (A15).
     ...(opts.seat === "codex" && (opts.platform ?? process.platform) === "win32"

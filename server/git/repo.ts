@@ -21,7 +21,7 @@ export function gitBinary(): string {
  * made itself. The setting for commands in such a copy, and nowhere else.
  */
 export function trustOwnCopy(dir: string): string[] {
-  const top = /^.*[\\/]worktrees[\\/]\d+[\\/]task-\d+(?:-\d+)?(?=[\\/]|$)/.exec(path.resolve(dir))?.[0];
+  const top = /^.*[\\/]worktrees[\\/]\d+[\\/](?:task-\d+(?:-\d+)?|base)(?=[\\/]|$)/.exec(path.resolve(dir))?.[0];
   if (!top || !statSync(path.join(top, ".git"), { throwIfNoEntry: false })?.isFile()) return [];
   const names = [top, path.resolve(dir), realPath(top)].map((p) => p.replace(/\\/g, "/"));
   return [...new Set(names)].map((p) => `safe.directory=${p}`);

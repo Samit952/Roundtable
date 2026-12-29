@@ -11,6 +11,8 @@ import { inCleanFolder, withoutNotes, type PutBack } from "../git/check-folder.j
 import { baseRef } from "../git/github.js";
 import { fileList } from "../git/left-out.js";
 import { git } from "../git/repo.js";
+import { watchSettings } from "../git/shared-settings.js";
+import { fetchSubmodules } from "../git/submodules.js";
 import { headSha } from "../git/worktrees.js";
 import { runCheckCommand } from "./check-command.js";
 import { installPackages, type InstallProblem } from "./install.js";
@@ -121,7 +123,7 @@ export class CheckRunner {
     const line = table.checkCommand ?? "";
     const { value, ...back } = await inCleanFolder(folder, async (): Promise<Ran | null> => {
       if (table.installFirst) {
-        const i = await installPackages(folder, { timeoutMs: this.timeoutMs, signal });
+        const i = await watchSettings(folder, "Installing the packages", say, () => installPackages(folder, { timeoutMs: this.timeoutMs, signal }));
         if (signal.aborted) return null;
         if (i.ran.length > 0) say(`Installed the packages first: ${i.ran.join(", ")}.`);
         for (const s of i.skipped) say(`${s.command} failed, so packages may be missing there. The check goes on.`);
@@ -131,7 +133,8 @@ export class CheckRunner {
         }
       }
       say(`Running the check command: ${line}`);
-      const r = await withoutNotes(folder, () => runCheckCommand(line, folder, { timeoutMs: this.timeoutMs, signal, onAgain: () => say("The computer slept while the check command ran, so it runs once more.") }));
+      const run = () => runCheckCommand(line, folder, { timeoutMs: this.timeoutMs, signal, onAgain: () => say("The computer slept while the check command ran, so it runs once more.") });
+      const r = await withoutNotes(folder, () => watchSettings(folder, "The check command", say, run));
       if (signal.aborted) return null;
       say(r.passed ? "The check command passed." : `The check command failed${r.timedOut ? " (it ran out of time)" : ` (exit code ${r.code ?? "none"})`}.`);
       return { line, passed: r.passed, output: r.output, timedOut: r.timedOut, code: r.code, problem: null };
@@ -194,6 +197,7 @@ export class CheckRunner {
       mkdirSync(top, { recursive: true });
       const made = await git(["worktree", "add", "--detach", "--quiet", folder, sha], { cwd: table.path, timeoutMs: 5 * 60_000 });
       if (made.code !== 0 || !existsSync(folder) || readdirSync(folder).length === 0) return null;
+      await fetchSubmodules(folder);
       const r = await this.command(o, folder, () => undefined);
       return !r || r.problem ? null : r.passed;
     } catch {
