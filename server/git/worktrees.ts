@@ -360,30 +360,58 @@ export function parseNameStatus(output: string): { status: string; path: string 
 }
 
 /**
- * Files changed between two commits (what one run did), or from a commit to what is
- * staged (`to` null: work git refused to commit). Capped so a huge change can't bloat the database.
+ * The files a run changed itself, when a merge between `from` and `to` brought in other
+ * people's work too: the run's own commits, and what a merge changed beyond both of its
+ * sides (a resolved conflict). Null when nothing came in from elsewhere, so all of it counts.
  */
-export async function changedFiles(worktree: string, from: string, to: string | null, max = 200): Promise<{ status: string; path: string }[]> {
-  if (from === to) return [];
-  const r = await git(["diff", "--name-status", "-z", "--no-renames", ...(to === null ? ["--cached", from] : [from, to])], { cwd: worktree });
-  return r.code === 0 ? parseNameStatus(r.stdout).slice(0, max) : [];
+async function ownFiles(worktree: string, from: string, to: string | null, baseRef: string): Promise<Set<string> | null> {
+  const head = to ?? "HEAD";
+  const count = async (...args: string[]) => Number((await git(["rev-list", "--count", ...args], { cwd: worktree })).stdout.trim() || NaN);
+  const [all, own] = await Promise.all([count(`${from}..${head}`), count("--first-parent", `${from}..${head}`, `^${baseRef}`)]);
+  const merging = to === null && (await git(["rev-parse", "--verify", "--quiet", "MERGE_HEAD"], { cwd: worktree })).code === 0;
+  if ((all === own || Number.isNaN(all) || Number.isNaN(own)) && !merging) return null;
+
+  const log = await git(["log", "--first-parent", "-c", "--name-only", "--no-renames", "--format=", "-z", `${from}..${head}`, `^${baseRef}`], { cwd: worktree, timeoutMs: GIT_TIMEOUT });
+  if (log.code !== 0) return null;
+  const files = new Set(log.stdout.split("\0").map((f) => f.replace(/^\n+/, "")).filter(Boolean));
+  if (to === null) {
+    // Staged, not committed. With a merge still open, only what differs from both sides is the run's.
+    const staged = async (against: string) => (await git(["diff", "--cached", "--name-only", "-z", "--no-renames", against], { cwd: worktree })).stdout.split("\0").filter(Boolean);
+    const theirs = merging ? new Set(await staged("MERGE_HEAD")) : null;
+    for (const f of await staged("HEAD")) if (!theirs || theirs.has(f)) files.add(f);
+  }
+  return files;
 }
 
-/** Lines added and removed between two commits (binary files count as 0). null = git couldn't say. */
-export function parseNumstat(output: string): { added: number; removed: number } {
+/**
+ * Files changed between two commits (what one run did), or from a commit to what is
+ * staged (`to` null: work git refused to commit). What a merge of `baseRef` brought in is
+ * left out. Capped so a huge change can't bloat the database.
+ */
+export async function changedFiles(worktree: string, from: string, to: string | null, baseRef: string, max = 200): Promise<{ status: string; path: string }[]> {
+  if (from === to) return [];
+  const r = await git(["diff", "--name-status", "-z", "--no-renames", ...(to === null ? ["--cached", from] : [from, to])], { cwd: worktree });
+  if (r.code !== 0) return [];
+  const own = await ownFiles(worktree, from, to, baseRef);
+  return parseNameStatus(r.stdout).filter((f) => !own || own.has(f.path)).slice(0, max);
+}
+
+/** Sums up `git diff --numstat` (binary files count as 0), for the files in `only` when given (that needs -z). */
+export function parseNumstat(output: string, only: Set<string> | null = null): { added: number; removed: number } {
   let added = 0;
   let removed = 0;
-  for (const line of output.split(/\r?\n/)) {
-    const m = /^(\d+|-)\t(\d+|-)\t/.exec(line);
-    if (!m) continue;
+  for (const line of output.split(/\0|\r?\n/)) {
+    const m = /^(\d+|-)\t(\d+|-)\t(.*)/.exec(line);
+    if (!m || (only && !only.has(m[3] ?? ""))) continue;
     if (m[1] !== "-") added += Number(m[1]);
     if (m[2] !== "-") removed += Number(m[2]);
   }
   return { added, removed };
 }
 
-export async function lineCounts(worktree: string, from: string, to: string): Promise<{ added: number; removed: number } | null> {
+/** Lines a run added and removed, counted like changedFiles. Null = git couldn't say. */
+export async function lineCounts(worktree: string, from: string, to: string, baseRef: string): Promise<{ added: number; removed: number } | null> {
   if (from === to) return { added: 0, removed: 0 };
-  const r = await git(["diff", "--numstat", "--no-renames", from, to], { cwd: worktree });
-  return r.code === 0 ? parseNumstat(r.stdout) : null;
+  const r = await git(["diff", "--numstat", "-z", "--no-renames", from, to], { cwd: worktree });
+  return r.code === 0 ? parseNumstat(r.stdout, await ownFiles(worktree, from, to, baseRef)) : null;
 }

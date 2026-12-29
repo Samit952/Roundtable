@@ -53,6 +53,7 @@ import { getTask } from "../db/tasks.js";
 import type { EventBus } from "../events.js";
 import { refreshGithubRepo } from "../git/address.js";
 import { BaseBranchGone, changedFiles, commitLeftovers, commitsAhead, headSha, lineCounts, markersIn, prepareWorktree, writeRoundtableFile } from "../git/worktrees.js";
+import { baseRef } from "../git/github.js";
 import { fileList, ignoredFiles, leftOutFiles, noteLeftOut } from "../git/left-out.js";
 import { MAX_CONFLICT_FIXES, conflictFiles, conflictTries } from "./conflicts.js";
 import { AGY_SETTINGS_FILE, agyArgs, agySettings, findAgy, spawnAgy } from "../seats/agy.js";
@@ -628,12 +629,12 @@ export class RunManager {
       if (hidden.length > 0) this.log(entry, { kind: "status", text: `Not in the commit, because .gitignore skips ${hidden.length === 1 ? "it" : "them"}: ${fileList(hidden)}. If the project needs ${hidden.length === 1 ? "it" : "them"}, send feedback to move ${hidden.length === 1 ? "it" : "them"} or to change .gitignore.` });
       if (mergeLeft.length > 0 || committedLeft.length > 0) {
         await this.recordChanges(entry, wt.path, wt.branch, wt.startPoint);
-        await this.recordStats(entry, wt.path, result, Date.now() - startedAt);
+        await this.recordStats(entry, wt.path, wt.startPoint, result, Date.now() - startedAt);
         this.conflictLeft(entry, task, driver.name, mergeLeft.length > 0 ? mergeLeft : committedLeft, mergeLeft.length > 0, exitCode, parser.result?.text ?? null);
         return;
       }
       const files = await this.recordChanges(entry, wt.path, wt.branch, wt.startPoint, refusedNow !== null);
-      await this.recordStats(entry, wt.path, result, Date.now() - startedAt);
+      await this.recordStats(entry, wt.path, wt.startPoint, result, Date.now() - startedAt);
 
       // The shared note (A9): the seat's own "For the team" block, or, when a run that
       // finished left none, a plain one built from what it changed, so the others still hear about it.
@@ -749,7 +750,8 @@ export class RunManager {
     this.log(line, { kind: "status", text: commit.committed ? `Committed the work (${commit.sha}).` : "The work is committed." });
     const base = runBaseSha(this.db, held.id);
     const head = await headSha(worktree);
-    if (base && head) setRunChanges(this.db, held.id, { headSha: head, files: await changedFiles(worktree, base, head) });
+    const table = getTable(this.db, task.tableId);
+    if (base && head && table) setRunChanges(this.db, held.id, { headSha: head, files: await changedFiles(worktree, base, head, await baseRef(worktree, table.baseBranch)) });
   }
 
   /**
@@ -825,11 +827,11 @@ export class RunManager {
   }
 
   /** Saves what the run used (tokens, turns, time) and how many lines it changed. Never throws. */
-  private async recordStats(entry: Active, worktree: string, result: SeatResult | null, elapsedMs: number): Promise<void> {
+  private async recordStats(entry: Active, worktree: string, startPoint: string, result: SeatResult | null, elapsedMs: number): Promise<void> {
     try {
       const head = await headSha(worktree);
       const base = runBaseSha(this.db, entry.runId);
-      const lines = base && head ? await lineCounts(worktree, base, head) : null;
+      const lines = base && head ? await lineCounts(worktree, base, head, startPoint) : null;
       setRunStats(this.db, entry.runId, {
         usage: result?.usage ?? null,
         turns: result?.turns ?? null,
@@ -852,7 +854,7 @@ export class RunManager {
   private async recordChanges(entry: Active, worktree: string, branch: string, startPoint: string, uncommitted = false): Promise<ChangedFile[]> {
     const head = await headSha(worktree);
     const base = runBaseSha(this.db, entry.runId);
-    const files = base && head ? await changedFiles(worktree, base, uncommitted ? null : head) : [];
+    const files = base && head ? await changedFiles(worktree, base, uncommitted ? null : head, startPoint) : [];
     setRunChanges(this.db, entry.runId, { headSha: head, files });
     const ahead = await commitsAhead(worktree, startPoint);
     const commits = ahead === null ? "" : ` ${branch} has ${ahead === 0 ? "no new commits" : ahead === 1 ? "1 new commit" : `${ahead} new commits`}.`;

@@ -858,7 +858,7 @@ export class CheckLoop {
     }
     const waits = extractWaitingOnFiles(text, [taskWorktree(this.db, task.id).path ?? "", table.path]);
     if (waits.length === 0) return false;
-    const owners = await fileOwners(this.db, table.id, task.id, waits.map((w) => w.path));
+    const owners = await fileOwners(this.db, table, task.id, waits.map((w) => w.path));
     const waitsOnMe = new Set((this.db.prepare("SELECT task_id FROM task_deps WHERE depends_on = ?").all(task.id) as { task_id: number }[]).map((r) => r.task_id));
     const blockers = [...new Set([...owners.values()].flat())].filter((id) => !waitsOnMe.has(id));
     const say = (t: string) => this.log(task.id, runId, { kind: "status", text: t });
