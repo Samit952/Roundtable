@@ -7,10 +7,11 @@ import { AlertTriangle, BellRing, Crown, FileText, Plus, Trash2, X } from "lucid
 import { SEAT_INFO, seatLabel, type AgentsResponse, type SeatConfig, type SeatId, type SeatOut, type SeatUsage, type TableInfo, type TaskInfo, type UsageWindow } from "../../../shared/types.ts";
 import { needsSetup, seatProblem, type SeatProblem } from "../../../shared/usable.ts";
 import { api } from "../api.ts";
+import { sendDraft, useTextDraft } from "../lib/drafts.ts";
 import { useTicking } from "../lib/hooks.ts";
-import { ago, cx, errorText, seatColor } from "../lib/meta.ts";
+import { ago, cx, errorText, seatColor, tooLong } from "../lib/meta.ts";
 import { keys } from "../useTableEvents.ts";
-import { Button, IconButton, InlineError, Meter, SeatDot } from "./ui.tsx";
+import { Button, IconButton, InlineError, Meter, SeatDot, TooLong } from "./ui.tsx";
 
 export function RightPanel({ table, tasks, onSelect }: { table: TableInfo | undefined; tasks: TaskInfo[] | undefined; onSelect: (id: number) => void }) {
   if (!table) {
@@ -348,6 +349,8 @@ export function LimitRow({ seat, out }: { seat: SeatId; out: SeatOut | null }) {
 }
 
 const NOTES_SHOWN = 5;
+/** The longest note the server takes (server/api/notes.ts). */
+const MAX_NOTE = 2000;
 
 function agentsText(r: AgentsResponse): string {
   if (!r.changed) return `AGENTS.md already lists these roles: ${r.path}`;
@@ -359,17 +362,19 @@ function Notes({ table }: { table: TableInfo }) {
   const qc = useQueryClient();
   const notes = useQuery({ queryKey: keys.notes(table.id), queryFn: () => api.notes(table.id) });
   const [all, setAll] = useState(false);
-  const [adding, setAdding] = useState(false);
-  const [text, setText] = useState("");
+  const key = `note:${table.id}`;
+  const draft = useTextDraft(key);
+  const words = draft.text.trim();
+  // Open again when you were already writing.
+  const [adding, setAdding] = useState(draft.text !== "");
   const refresh = () => void qc.invalidateQueries({ queryKey: keys.notes(table.id) });
-  const add = useMutation({
-    mutationFn: () => api.addNote(table.id, text.trim()),
-    onSuccess: () => {
-      setText("");
+  const add = async () => {
+    if (!words || tooLong(words, MAX_NOTE)) return;
+    if (await sendDraft(key, draft.text, (text) => api.addNote(table.id, text.trim()))) {
       setAdding(false);
       refresh();
-    },
-  });
+    }
+  };
   const remove = useMutation({ mutationFn: (id: number) => api.deleteNote(id), onSettled: refresh });
   const agents = useMutation({ mutationFn: () => api.writeAgents(table.id) });
   const list = notes.data ?? [];
@@ -389,7 +394,7 @@ function Notes({ table }: { table: TableInfo }) {
           className="anim-fade-up space-y-2"
           onSubmit={(e) => {
             e.preventDefault();
-            if (text.trim()) add.mutate();
+            void add();
           }}
         >
           <label htmlFor="note-input" className="visually-hidden">
@@ -399,22 +404,29 @@ function Notes({ table }: { table: TableInfo }) {
             id="note-input"
             autoFocus
             rows={2}
-            maxLength={2000}
-            value={text}
-            onChange={(e) => setText(e.target.value)}
+            value={draft.text}
+            onChange={(e) => draft.set(e.target.value)}
             onKeyDown={(e) => e.key === "Escape" && setAdding(false)}
             placeholder="Something every seat should know"
             className="w-full resize-y rounded-md border border-line bg-raised p-2.5 text-base text-ink placeholder:text-ink-3"
           />
+          <TooLong text={words} max={MAX_NOTE} />
           <div className="flex gap-2">
-            <Button type="submit" size="sm" variant="primary" disabled={!text.trim() || add.isPending} aria-busy={add.isPending ? "true" : undefined}>
-              {add.isPending ? "Saving" : "Save note"}
+            <Button type="submit" size="sm" variant="primary" disabled={!words || draft.sending || tooLong(words, MAX_NOTE) !== null} aria-busy={draft.sending ? "true" : undefined}>
+              {draft.sending ? "Saving" : "Save note"}
             </Button>
-            <Button size="sm" variant="ghost" onClick={() => setAdding(false)}>
+            <Button
+              size="sm"
+              variant="ghost"
+              onClick={() => {
+                draft.set("");
+                setAdding(false);
+              }}
+            >
               Cancel
             </Button>
           </div>
-          {add.error && <InlineError>{errorText(add.error)}</InlineError>}
+          {draft.error && <InlineError>{draft.error}</InlineError>}
         </form>
       )}
       {notes.error && <InlineError>Couldn't load the notes.</InlineError>}

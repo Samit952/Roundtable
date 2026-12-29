@@ -3,6 +3,8 @@ import { useMemo, useRef, useState, type KeyboardEvent } from "react";
 import { ChevronRight, GitPullRequest, Plus, Sparkles } from "lucide-react";
 import type { TableInfo, TaskInfo } from "../../../shared/types.ts";
 import { useChat, useFill } from "../chairMutations.ts";
+import { newTaskKey, useDraft } from "../lib/drafts.ts";
+import { hasWords, type TaskEdits } from "../lib/taskEdits.ts";
 import { cx, errorText, prNumber, stateMeta, stateOrder, toneText } from "../lib/meta.ts";
 import { onBranch } from "../lib/finished.ts";
 import { useUsage } from "../lib/hooks.ts";
@@ -48,6 +50,27 @@ function FillBar({ tableId, tasks }: { tableId: number; tasks: TaskInfo[] }) {
   );
 }
 
+/** Words typed into New task and not added yet, or what the server said to them. */
+function UnsentTask({ tableId, onNew }: { tableId: number; onNew: () => void }) {
+  const { value, sending, error } = useDraft<TaskEdits>(newTaskKey(tableId));
+  if (sending || !hasWords(value)) return null;
+  return (
+    <div className="mx-3 mb-2 rounded-md border border-dashed border-line-strong px-3 py-2 text-sm">
+      <div className="flex items-center justify-between gap-2">
+        <span className="text-ink-2">{error ? "Your new task wasn't added" : "A new task you didn't add yet"}</span>
+        <button type="button" className="shrink-0 rounded px-1.5 py-1 text-sm font-medium text-ink hover:bg-raised" onClick={onNew}>
+          Go on writing
+        </button>
+      </div>
+      {error && (
+        <p className="mt-1 text-xs text-danger" role="alert">
+          {error}
+        </p>
+      )}
+    </div>
+  );
+}
+
 type Props = {
   table: TableInfo | undefined;
   tasks: TaskInfo[] | undefined;
@@ -83,6 +106,7 @@ export function TaskList({ table, tasks, error, selected, onSelect, onNew }: Pro
         </Button>
       </div>
 
+      {table && <UnsentTask tableId={table.id} onNew={onNew} />}
       {table && tasks && tasks.length > 0 && <FillBar tableId={table.id} tasks={tasks} />}
 
       <div ref={listRef} onKeyDown={onKey} className="scroll-quiet flex-1 space-y-4 overflow-y-auto px-3 pb-6">

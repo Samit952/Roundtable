@@ -4,6 +4,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { parseChat } from "../../shared/chat.ts";
 import type { ChatReply, FillPlan, Plan, PlanInfo, TableInfo } from "../../shared/types.ts";
 import { api } from "./api.ts";
+import { planKey, setDraft } from "./lib/drafts.ts";
 import { ensureSeatOn } from "./taskMutations.ts";
 import { keys } from "./useTableEvents.ts";
 
@@ -46,6 +47,7 @@ export function useApprovePlan(tableId: number) {
   const qc = useQueryClient();
   return useMutation<unknown, Error, { id: number; draft?: Plan | FillPlan }>({
     mutationFn: ({ id, draft }) => api.approvePlan(id, draft),
+    onSuccess: (_answer, { id }) => setDraft(planKey(id), undefined),
     onSettled: () => refresh(qc, tableId),
   });
 }
@@ -54,6 +56,7 @@ export function useCancelPlan(tableId: number) {
   const qc = useQueryClient();
   return useMutation<PlanInfo, Error, number>({
     mutationFn: (id) => api.cancelPlan(id),
+    onSuccess: (_answer, id) => setDraft(planKey(id), undefined),
     onSettled: () => refresh(qc, tableId),
   });
 }

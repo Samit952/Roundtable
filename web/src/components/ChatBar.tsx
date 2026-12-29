@@ -9,8 +9,9 @@ import { CHAIR_SEAT_IDS, SEAT_MODELS } from "../../../shared/models.ts";
 import { type ChatMessage, type PlanInfo, type SeatId, type TableInfo } from "../../../shared/types.ts";
 import { api } from "../api.ts";
 import { useCancelPlan, useChat, useSendChat } from "../chairMutations.ts";
+import { sendDraft, useTextDraft } from "../lib/drafts.ts";
 import { useUsage } from "../lib/hooks.ts";
-import { cx, errorText, seatColor } from "../lib/meta.ts";
+import { cx, errorText, seatColor, tooLong } from "../lib/meta.ts";
 import { seatChoices } from "../lib/seats.ts";
 import { navigate, planUrl, tableUrl } from "../router.ts";
 import { keys } from "../useTableEvents.ts";
@@ -29,6 +30,9 @@ const mentions: { tag: string; seat: SeatId }[] = [
   { tag: "@agy", seat: "agy" },
   { tag: "@codex", seat: "codex" },
 ];
+
+/** The longest message the server takes (server/api/chat.ts). */
+const MAX_CHAT = 20_000;
 
 export function ChatBar({ table, inputRef }: { table: TableInfo | undefined; inputRef: RefObject<HTMLTextAreaElement | null> }) {
   if (!table) {
@@ -83,8 +87,12 @@ function ChatBarReady({ table, inputRef }: { table: TableInfo; inputRef: RefObje
   const chat = useChat(table.id);
   const cancel = useCancelPlan(table.id);
   const send = useSendChat(table);
-  const [text, setText] = useState("");
-  const [problem, setProblem] = useState<string | null>(null);
+  // What you typed follows the table: it stays when the page around it is drawn anew.
+  const key = `chat:${table.id}`;
+  const { text, sending, error, set: setText } = useTextDraft(key);
+  const [wrong, setWrong] = useState<string | null>(null);
+  const tooMuch = tooLong(text, MAX_CHAT);
+  const problem = tooMuch ?? wrong ?? error;
   const [threadOpen, setThreadOpen] = useState(false);
   const threadBox = useRef<HTMLDivElement>(null);
   const messages = chat.data?.messages ?? [];
@@ -105,21 +113,16 @@ function ChatBarReady({ table, inputRef }: { table: TableInfo; inputRef: RefObje
   }, [text, inputRef]);
 
   const submit = () => {
+    if (sending || tooMuch || !text.trim()) return; // Enter works even while the button is off
     const parsed = parseChat(text);
     if (!parsed.ok) {
-      setProblem(parsed.error);
+      setWrong(parsed.error);
       return;
     }
-    const typed = text;
-    setText(""); // the message shows in the thread at once
-    setProblem(null);
+    setWrong(null);
     setThreadOpen(true);
-    send.mutate(typed, {
-      onError: (err) => {
-        setText(typed); // give the words back
-        setProblem(err.message);
-      },
-    });
+    // The message shows in the thread at once; the words come back if it's refused.
+    void sendDraft(key, text, (words) => send.mutateAsync(words), { emptyFirst: true });
   };
 
   const here = new Set(seatChoices(table, useUsage()).map((s) => s.seat));
@@ -179,7 +182,7 @@ function ChatBarReady({ table, inputRef }: { table: TableInfo; inputRef: RefObje
               key={m.tag}
               type="button"
               onClick={() => {
-                setText((v) => v.replace(/@\w*$/, `${m.tag} `));
+                setText(text.replace(/@\w*$/, `${m.tag} `));
                 inputRef.current?.focus();
               }}
               className="inline-flex items-center gap-1.5 rounded-full border border-line bg-raised px-2.5 py-1 text-xs hover:border-line-strong"
@@ -206,13 +209,12 @@ function ChatBarReady({ table, inputRef }: { table: TableInfo; inputRef: RefObje
           id="chat-input"
           ref={inputRef}
           rows={1}
-          maxLength={20_000}
           value={text}
           aria-invalid={problem ? "true" : undefined}
           aria-describedby={problem ? "chat-problem" : undefined}
           onChange={(e) => {
             setText(e.target.value);
-            setProblem(null);
+            setWrong(null);
           }}
           onKeyDown={(e) => {
             if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
@@ -229,8 +231,8 @@ function ChatBarReady({ table, inputRef }: { table: TableInfo; inputRef: RefObje
         </span>
         <button
           type="submit"
-          disabled={!text.trim() || send.isPending}
-          aria-busy={send.isPending ? "true" : undefined}
+          disabled={!text.trim() || sending || tooMuch !== null}
+          aria-busy={sending ? "true" : undefined}
           aria-label="Send"
           className="grid size-9 shrink-0 place-items-center rounded-md bg-invert text-invert-ink transition-opacity disabled:opacity-30"
         >

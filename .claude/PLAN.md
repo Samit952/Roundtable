@@ -107,7 +107,7 @@ Roundtable opens at `http://localhost:4545` (port configurable).
 └───────────────┴───────────────────────────────────────────┴───────────────────┘
 ```
 
-**Left: Tasks.** Grouped by state (Working, Checking, Needs you, Review, Waiting for limit, To do, Done). Each card shows the title, the seat badge (colored), the state, and the PR link when there is one. "+ New task" opens one big box, "What do you want done?", with an Add button (Enter adds, Shift+Enter makes a new line). Title, details, seat and done-when sit under a collapsed "More options". Left empty, the title becomes the first ~8 words, the seat is "Let the Chair pick", and the card gets a small "Chair will fill in the details" tag. **Later (Step 5) the Chair turns each of these one-line tasks into a full title, details, seat and done-when list, shown for approval before anything runs.**
+**Left: Tasks.** Grouped by state (Working, Checking, Needs you, Review, Waiting for limit, To do, Done). Each card shows the title, the seat badge (colored), the state, and the PR link when there is one. "+ New task" opens one big box, "What do you want done?", with an Add button (Enter adds, Shift+Enter makes a new line). Title, details, seat and done-when sit under a collapsed "More options". With details of your own, the request goes above them. Left empty, the title becomes the first ~8 words, the seat is "Let the Chair pick", and the card gets a small "Chair will fill in the details" tag. **Later (Step 5) the Chair turns each of these one-line tasks into a full title, details, seat and done-when list, shown for approval before anything runs.**
 
 **Middle: Workflow.** A live graph (React Flow). A goal node fans out to task nodes. Edges show order ("13 waits for 12"). Each task node shows its seat, a live status color, and its round number in the check loop ("round 2 of 3"). Clicking a node opens the task drawer (full log, diff summary, check results, buttons). Under the graph sits a collapsible live log of the selected task.
 
@@ -118,6 +118,8 @@ Roundtable opens at `http://localhost:4545` (port configurable).
 **Welcome page (first run).** Big, friendly, one job: connect a table. Two buttons: "Choose a folder" and "Paste a GitHub repo link" (Roundtable clones it). Then a checklist that turns green item by item: git found, GitHub CLI signed in (optional), `claude` found and signed in, `agy` found and signed in, Antigravity app found (optional). Each missing item has a one-line fix and a "check again" button. Then "Pick your Chair" and "Set roles" (pre-filled), then "Open the table".
 
 **Settings.** Seats and roles, Chair and Checker, check command, alert thresholds, limit fallback rule, notifications (ntfy topic + "send test"), keep-awake, GitHub Issues sync on/off, permissions per seat.
+
+**Text you haven't sent yet** (feedback, chat, notes, New task, task and plan edits, settings) stays in the page's memory, one entry per box (`web/src/lib/drafts.ts`), after a look at another task or tab, a closed panel or a narrower window. It goes once the server took it, or with Cancel, Undo or "Throw away". A refused send keeps the words and says why. Saving a task sends only what you changed, so changes made elsewhere meanwhile stay.
 
 **Look and feel.** Calm, dark by default with a light theme, one accent color per seat, readable at a glance from across the desk. It should look like a tool people want to open, not a dev dashboard. Use the Hallmark design skill for every UI step (see CLAUDE.md). Respect reduced motion.
 

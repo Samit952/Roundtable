@@ -1,7 +1,6 @@
 // The Chair's plan editor (A8), in the details drawer (?plan=<id>). The plan's
 // summary with Approve / Edit / Cancel sits over the graph (Middle.tsx).
 // Nothing starts until the user approves.
-import { useState } from "react";
 import {
   type FillPlan,
   type FillTask,
@@ -29,8 +28,15 @@ import {
   type TaskKind,
 } from "../../../shared/models.ts";
 import { useApprovePlan, useCancelPlan } from "../chairMutations.ts";
+import { planKey, useDraft } from "../lib/drafts.ts";
 import { useUsage } from "../lib/hooks.ts";
+import { tooLong } from "../lib/meta.ts";
 import { seatChoices } from "../lib/seats.ts";
+import { MAX_TITLE } from "../lib/taskEdits.ts";
+import { TooLong } from "./ui.tsx";
+
+/** The longest "Why this seat" (server/chair/schemas.ts). */
+const MAX_WHY = 300;
 
 const DIFFICULTY_NAMES: Record<Difficulty, string> = {
   easy: "Easy",
@@ -44,7 +50,7 @@ function message(err: unknown): string {
 
 // ---- the editor ----
 
-type EditTask = {
+export type EditTask = {
   /** goal: the plan key; fill: the task id as text. */
   key: string;
   taskId: number | null;
@@ -126,11 +132,12 @@ const lines = (text: string) =>
     .map((l) => l.replace(/^\s*[-*]\s+/, "").trim())
     .filter(Boolean);
 
-function fromEdit(
+/** The plan with your changes in it. */
+export function editedPlan(
   plan: PlanInfo,
   tasks: EditTask[],
-  summary: string,
 ): Plan | FillPlan {
+  const summary = plan.draft?.summary ?? "";
   if (plan.kind === "goal") {
     return {
       summary,
@@ -184,25 +191,24 @@ export function PlanEditor({
   tasks: TaskInfo[];
   onDone: () => void;
 }) {
-  const [edit, setEdit] = useState<EditTask[]>(() => toEdit(plan));
   const summary = plan.draft?.summary ?? "";
-  const [dirty, setDirty] = useState(false);
   const approve = useApprovePlan(table.id);
   const cancel = useCancelPlan(table.id);
   const open = plan.status === "ready";
   const usage = useUsage();
+  // Your changes outlive this panel, until you approve or cancel the plan.
+  const draft = useDraft<EditTask[]>(planKey(plan.id));
+  const dirty = open && draft.value !== undefined;
+  const edit = (open ? draft.value : undefined) ?? toEdit(plan);
+  const tooLongTitle = edit.some((t) => tooLong(t.title.trim(), MAX_TITLE) || tooLong(t.why.trim(), MAX_WHY));
   const original = new Map(tasks.map((t) => [t.id, t]));
 
   const change = (key: string, patch: Partial<EditTask>) => {
-    setDirty(true);
-    setEdit((list) =>
-      list.map((t) => (t.key === key ? { ...t, ...patch } : t)),
-    );
+    draft.set(edit.map((t) => (t.key === key ? { ...t, ...patch } : t)));
   };
   const remove = (key: string) => {
-    setDirty(true);
-    setEdit((list) =>
-      list
+    draft.set(
+      edit
         .filter((t) => t.key !== key)
         .map((t) => ({
           ...t,
@@ -254,9 +260,9 @@ export function PlanEditor({
                     id={`${id}-title`}
                     className="input"
                     value={t.title}
-                    maxLength={200}
                     onChange={(e) => change(t.key, { title: e.target.value })}
                   />
+                  <TooLong text={t.title.trim()} max={MAX_TITLE} />
                 </div>
                 <div className="field">
                   <label className="field__label" htmlFor={`${id}-seat`}>
@@ -289,9 +295,9 @@ export function PlanEditor({
                     id={`${id}-why`}
                     className="input"
                     value={t.why}
-                    maxLength={300}
                     onChange={(e) => change(t.key, { why: e.target.value })}
                   />
+                  <TooLong text={t.why.trim()} max={MAX_WHY} />
                   {t.route && t.route.seat === t.seat && (
                     <p className="field__help">{t.route.why}</p>
                   )}
@@ -492,15 +498,15 @@ export function PlanEditor({
               <button
                 type="button"
                 className="btn btn--primary"
-                disabled={approve.isPending || cancel.isPending}
+                disabled={
+                  approve.isPending || cancel.isPending || tooLongTitle
+                }
                 aria-busy={approve.isPending ? "true" : undefined}
                 onClick={() =>
                   approve.mutate(
                     {
                       id: plan.id,
-                      ...(dirty
-                        ? { draft: fromEdit(plan, edit, summary) }
-                        : {}),
+                      ...(dirty ? { draft: editedPlan(plan, edit) } : {}),
                     },
                     { onSuccess: onDone },
                   )
@@ -520,6 +526,16 @@ export function PlanEditor({
               >
                 Cancel the plan
               </button>
+              {dirty && (
+                <button
+                  type="button"
+                  className="btn btn--text"
+                  disabled={approve.isPending || cancel.isPending}
+                  onClick={() => draft.set(undefined)}
+                >
+                  Undo my changes
+                </button>
+              )}
             </div>
             {(approve.error ?? cancel.error) && (
               <p className="error-text" role="alert">

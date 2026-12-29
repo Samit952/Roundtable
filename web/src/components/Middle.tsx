@@ -3,11 +3,13 @@
 // the whole table's graph and any plan waiting for you. The chat bar sits under it all.
 import { useState, type RefObject } from "react";
 import { ChevronDown, LayoutGrid, PanelRightOpen, Square, X } from "lucide-react";
-import { type PlanInfo, type TableInfo, type TaskInfo } from "../../../shared/types.ts";
+import { type Plan, type PlanInfo, type TableInfo, type TaskInfo } from "../../../shared/types.ts";
 import { useApprovePlan, useCancelPlan } from "../chairMutations.ts";
+import { editKey, feedbackKey, planKey, setDraft, useDraft, useTextDraft } from "../lib/drafts.ts";
 import { useReducedMotion, useUsage } from "../lib/hooks.ts";
 import { cx, errorText } from "../lib/meta.ts";
 import { heldBack } from "../lib/seats.ts";
+import { taskPatch, type TaskEdits } from "../lib/taskEdits.ts";
 import { navigate, planUrl, type DrawerTab } from "../router.ts";
 import { useStopTask } from "../taskMutations.ts";
 import { ActionCard, CheckingNote } from "./ActionCard.tsx";
@@ -18,6 +20,7 @@ import { buildPlanFlow, buildTaskFlow, type StepData } from "./flow/buildFlow.ts
 import { StepFlow } from "./flow/StepFlow.tsx";
 import { useTaskRuns } from "./RunHistory.tsx";
 import { countLines, RunLog, useRunLog } from "./RunLog.tsx";
+import { editedPlan, type EditTask } from "./PlanReview.tsx";
 import { Button, InlineError, SeatBadge, StateBadge } from "./ui.tsx";
 import { Workflow } from "./Workflow.tsx";
 
@@ -84,7 +87,9 @@ function TaskView({
   return (
     <>
       <TaskHeader table={table} task={t} onOverview={onOverview} onDetails={() => onOpenDrawer("overview")} />
+      <UnsavedEdit task={t} tasks={tasks} onOpen={() => onOpenDrawer("overview")} />
       {t.state === "checking" ? <CheckingNote table={table} task={t} /> : <ActionCard key={`${t.id}-${t.state}`} table={table} task={t} tasks={tasks} />}
+      {t.state !== "needs_you" && t.state !== "review" && <UnsentFeedback task={t} />}
       <div className={cx("relative overflow-hidden rounded-lg border border-line bg-surface", vertical ? "h-[560px] shrink-0" : "min-h-[300px] flex-1")}>
         <StepFlow
           nodes={flow.nodes}
@@ -143,6 +148,38 @@ function TaskHeader({ table, task: t, onOverview, onDetails }: { table: TableInf
   );
 }
 
+/** What you changed in the task's details and didn't save, or what the server said to it. */
+export function UnsavedEdit({ task: t, tasks, onOpen }: { task: TaskInfo; tasks: TaskInfo[]; onOpen: () => void }) {
+  const { value, sending, error } = useDraft<TaskEdits>(editKey(t.id));
+  if (!value || sending || (!error && Object.keys(taskPatch(t, value, tasks)).length === 0)) return null;
+  return (
+    <div className="flex flex-wrap items-center gap-2 rounded-md border border-line bg-surface px-3 py-2 text-sm" role={error ? "alert" : "status"}>
+      <span className={error ? "text-danger" : "text-ink-2"}>{error ? `Your changes to this task weren't saved: ${error}` : "Your changes to this task aren't saved yet."}</span>
+      <Button size="sm" onClick={onOpen}>
+        Go on editing
+      </Button>
+      <Button size="sm" variant="ghost" onClick={() => setDraft(editKey(t.id), undefined)}>
+        Throw them away
+      </Button>
+    </div>
+  );
+}
+
+/** Feedback you were still writing when the task moved on (its pull request was merged, say). */
+export function UnsentFeedback({ task: t }: { task: TaskInfo }) {
+  const { text, sending } = useTextDraft(feedbackKey(t.id));
+  if (!text || sending) return null;
+  return (
+    <div className="rounded-md border border-line bg-surface px-3 py-2 text-sm">
+      <p className="text-ink-2">{t.state === "done" ? "This feedback was never sent. Make a new task for what should still change." : "This feedback wasn't sent yet. It's back in its box when the task needs you again."}</p>
+      <p className="mt-1 max-h-40 overflow-y-auto whitespace-pre-wrap text-ink select-text [overflow-wrap:anywhere]">{text}</p>
+      <Button size="sm" variant="ghost" className="mt-1" onClick={() => setDraft(feedbackKey(t.id), undefined)}>
+        Throw it away
+      </Button>
+    </div>
+  );
+}
+
 function LiveLog({ task: t }: { task: TaskInfo }) {
   const [open, setOpen] = useState(true);
   const log = useRunLog(t.runId);
@@ -172,7 +209,8 @@ function LiveLog({ task: t }: { task: TaskInfo }) {
 /** No task picked: every task on the table as boxes, arrows for what waits on what, and any plan waiting. */
 function Overview({ table, tasks, plan, vertical, onSelect }: { table: TableInfo; tasks: TaskInfo[]; plan: PlanInfo | null; vertical: boolean; onSelect: (id: number) => void }) {
   const reduced = useReducedMotion();
-  const preview = plan?.status === "ready" && plan.kind === "goal" ? plan.draft : null;
+  const edits = useDraft<EditTask[]>(planKey(plan?.id ?? 0)).value;
+  const preview = plan?.status === "ready" && plan.kind === "goal" ? (edits ? (editedPlan(plan, edits) as Plan) : plan.draft) : null;
   const planning = plan?.status === "planning" && plan.kind === "goal";
   const empty = tasks.length === 0 && !preview && !planning;
   return (
@@ -217,6 +255,8 @@ function PlanHeader({ table, plan }: { table: TableInfo; plan: PlanInfo }) {
   const busy = approve.isPending || cancel.isPending;
   const error = approve.error ?? cancel.error;
   const goal = plan.kind === "goal";
+  // Changes you made in the editor and didn't approve yet count here too.
+  const edits = useDraft<EditTask[]>(planKey(plan.id)).value;
   return (
     <header className="anim-fade-up rounded-lg border border-line bg-surface p-4">
       <p className="text-xs text-ink-3">
@@ -235,7 +275,7 @@ function PlanHeader({ table, plan }: { table: TableInfo; plan: PlanInfo }) {
         <>
           {plan.draft?.summary && <p className="mt-1 text-sm text-ink-2">{plan.draft.summary}</p>}
           <ol className="mt-3 space-y-2">
-            {(plan.draft?.tasks ?? []).map((pt, i) => (
+            {((edits ? editedPlan(plan, edits) : plan.draft)?.tasks ?? []).map((pt, i) => (
               <li key={i} className="flex flex-wrap items-center gap-2 text-sm">
                 <span className="tabular text-ink-3">{i + 1}.</span>
                 <span className="font-medium">{pt.title}</span>
@@ -245,8 +285,8 @@ function PlanHeader({ table, plan }: { table: TableInfo; plan: PlanInfo }) {
             ))}
           </ol>
           <div className="mt-4 flex flex-wrap gap-2">
-            <Button variant="primary" disabled={busy} aria-busy={approve.isPending ? "true" : undefined} onClick={() => approve.mutate({ id: plan.id })}>
-              {approve.isPending ? "Approving" : "Approve"}
+            <Button variant="primary" disabled={busy} aria-busy={approve.isPending ? "true" : undefined} onClick={() => approve.mutate({ id: plan.id, ...(edits ? { draft: editedPlan(plan, edits) } : {}) })}>
+              {approve.isPending ? "Approving" : edits ? "Approve with my changes" : "Approve"}
             </Button>
             <Button onClick={() => navigate(planUrl(table.id, plan.id))}>Edit</Button>
             <Button variant="ghost" icon={<X size={15} />} disabled={busy} onClick={() => cancel.mutate(plan.id)}>

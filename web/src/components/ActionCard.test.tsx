@@ -2,6 +2,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 import type { CheckInfo, TableInfo, TaskInfo } from "../../../shared/types.ts";
+import { setDraft } from "../lib/drafts.ts";
 import { keys } from "../useTableEvents.ts";
 import { ActionCard } from "./ActionCard.tsx";
 
@@ -92,5 +93,24 @@ describe("a card about tests", () => {
     expect(html).toContain("ENOTFOUND");
     expect(html).toContain("Check again");
     expect(card(task, table, { command: "npm test", commandPassed: false, pass: false })).not.toContain("Check again");
+  });
+});
+
+describe("the feedback box", () => {
+  it("still holds what you typed when the card is drawn again, over several lines", () => {
+    setDraft("feedback:4", "Fix these:\n1. the logo");
+    expect(card(task)).toMatch(/<textarea[^>]*>Fix these:\n1\. the logo<\/textarea>/);
+    // In Review it's open again, since you were already writing.
+    expect(card({ ...task, state: "review", prUrl: "https://github.com/me/x/pull/2" })).toContain("Fix these:");
+    setDraft("feedback:4", undefined);
+    expect(card(task)).not.toContain("Fix these:");
+  });
+
+  it("says when the feedback is too long, and doesn't send it", () => {
+    setDraft("feedback:4", "x".repeat(8001));
+    const html = card(task);
+    expect(html).toContain("1 character too many. 8,000 is the most.");
+    expect(html).toMatch(/<button[^>]*disabled=""[^>]*>(?:(?!<\/button>).)*Send feedback/);
+    setDraft("feedback:4", undefined);
   });
 });

@@ -24,15 +24,17 @@ import {
   type TaskInfo,
 } from "../../../shared/types.ts";
 import { api } from "../api.ts";
+import { editKey, getDraft, sendDraft, setDraft, useDraft } from "../lib/drafts.ts";
 import { useUsage } from "../lib/hooks.ts";
 import { cx, errorText, prNumber } from "../lib/meta.ts";
 import { heldBack } from "../lib/seats.ts";
+import { taskPatch, type TaskEdits } from "../lib/taskEdits.ts";
 import { DRAWER_TABS, type DrawerTab } from "../router.ts";
 import { useUpdateTask } from "../taskMutations.ts";
 import { formatTime, queuedText, roundText } from "./bits.tsx";
 import { CheckHistory } from "./Checks.tsx";
 import { RunHistory, useTaskRuns } from "./RunHistory.tsx";
-import { TaskForm, type TaskDraft } from "./TaskForm.tsx";
+import { TaskForm } from "./TaskForm.tsx";
 import {
   Button,
   IconButton,
@@ -123,6 +125,13 @@ export function TaskDrawer({
   onSelect,
 }: Props) {
   const t = tasks.find((x) => x.id === taskId);
+  // Words you typed stay for next time; a form you only opened doesn't.
+  const close = () => {
+    const { value, sending } = getDraft<TaskEdits>(editKey(taskId));
+    if (t && value && !sending && Object.keys(taskPatch(t, value, tasks)).length === 0)
+      setDraft(editKey(taskId), undefined);
+    onClose();
+  };
   if (!t) {
     return (
       <DrawerShell
@@ -139,7 +148,7 @@ export function TaskDrawer({
   return (
     <DrawerShell
       label={`Task ${t.id} details`}
-      onClose={onClose}
+      onClose={close}
       head={
         <>
           <div className="flex items-center gap-3 text-xs text-ink-3">
@@ -240,9 +249,9 @@ function Overview({
   onSelect: (id: number) => void;
 }) {
   const usage = useUsage();
-  const [editing, setEditing] = useState(false);
-  // A failed save brings the form back with what was typed.
-  const [draft, setDraft] = useState<TaskDraft | undefined>(undefined);
+  // What you changed so far. It outlives this panel, so the form is still open after a look elsewhere.
+  const key = editKey(t.id);
+  const draft = useDraft<TaskEdits>(key);
   const [confirmDelete, setConfirmDelete] = useState(false);
   const save = useUpdateTask(table, t.id);
   const move = useUpdateTask(table, t.id);
@@ -251,28 +260,23 @@ function Overview({
     onSuccess: onClose,
   });
 
-  if (editing) {
+  const edits = draft.value;
+  if (edits) {
+    const patch = taskPatch(t, edits, tasks);
     return (
       <TaskForm
         table={table}
         tasks={tasks}
         task={t}
-        initial={draft}
-        busy={save.isPending}
-        error={save.error ? errorText(save.error) : null}
-        onSave={(d) => {
-          setDraft(d);
-          setEditing(false); // shown at once; the form comes back if the server says no
-          save.mutate(d, {
-            onSuccess: () => setDraft(undefined),
-            onError: () => setEditing(true),
-          });
+        edits={edits}
+        onEdit={draft.set}
+        busy={draft.sending}
+        error={draft.error}
+        onSave={() => {
+          if (Object.keys(patch).length === 0) draft.set(undefined);
+          else void sendDraft(key, edits, () => save.mutateAsync(patch));
         }}
-        onCancel={() => {
-          save.reset();
-          setDraft(undefined);
-          setEditing(false);
-        }}
+        onCancel={() => draft.set(undefined)}
       />
     );
   }
@@ -434,7 +438,7 @@ function Overview({
           </div>
         ) : (
           <div className="flex flex-wrap gap-2">
-            <Button onClick={() => setEditing(true)}>Edit</Button>
+            <Button onClick={() => draft.set({})}>Edit</Button>
             <Button
               variant="ghost"
               disabled={t.running}

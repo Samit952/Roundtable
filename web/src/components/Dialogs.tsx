@@ -1,9 +1,11 @@
 // New task, keyboard shortcuts and table settings, backed by the real API.
 import { useMutation, useQueryClient } from "@tanstack/react-query";
-import { useState, type ReactNode } from "react";
+import { type ReactNode } from "react";
 import { CHAIR_SEATS, SEAT_INFO, type ChairSeat, type Checker, type LimitRule, type TableInfo, type TaskInfo, type UpdateTableRequest } from "../../../shared/types.ts";
 import { api } from "../api.ts";
+import { newTaskKey, sendDraft, useDraft } from "../lib/drafts.ts";
 import { cx, errorText } from "../lib/meta.ts";
+import { newTask, type TaskEdits } from "../lib/taskEdits.ts";
 import { useCreateTask } from "../taskMutations.ts";
 import { keys } from "../useTableEvents.ts";
 import { TaskForm } from "./TaskForm.tsx";
@@ -12,7 +14,7 @@ import { NotifySettingsSection } from "./NotifySettings.tsx";
 import { PowerSettingsSection } from "./PowerSettings.tsx";
 import { RoutingSettingsSection } from "./RoutingSettings.tsx";
 import { UsageSettingsSection } from "./UsageSettings.tsx";
-import { Button, Dialog, InlineError, Kbd } from "./ui.tsx";
+import { Button, Dialog, InlineError, Kbd, Unsaved } from "./ui.tsx";
 
 /* "+ New task": one big box, the rest under "More options" (A6). */
 export function NewTaskDialog({ open, table, tasks, onClose, onCreated }: { open: boolean; table: TableInfo | undefined; tasks: TaskInfo[] | undefined; onClose: () => void; onCreated: (id: number) => void }) {
@@ -26,14 +28,22 @@ export function NewTaskDialog({ open, table, tasks, onClose, onCreated }: { open
 function NewTaskBody({ table, tasks, onClose, onCreated }: { table: TableInfo; tasks: TaskInfo[]; onClose: () => void; onCreated: (id: number) => void }) {
   // The new task shows in the list at once; it opens once it's saved.
   const create = useCreateTask(table);
+  const key = newTaskKey(table.id);
+  const draft = useDraft<TaskEdits>(key);
+  const edits = draft.value ?? {};
   return (
     <TaskForm
       table={table}
       tasks={tasks}
-      busy={create.isPending}
-      error={create.error ? errorText(create.error) : null}
-      onSave={(d) => create.mutate(d, { onSuccess: (t) => onCreated(t.id) })}
-      onCancel={onClose}
+      edits={edits}
+      onEdit={draft.set}
+      busy={draft.sending}
+      error={draft.error}
+      onSave={() => void sendDraft(key, edits, () => create.mutateAsync(newTask(edits, tasks), { onSuccess: (t) => onCreated(t.id) }))}
+      onCancel={() => {
+        draft.set(undefined);
+        onClose();
+      }}
     />
   );
 }
@@ -90,13 +100,15 @@ export function SettingsDialog({ open, table, onClose }: { open: boolean; table:
 
 function SettingsBody({ table }: { table: TableInfo }) {
   const qc = useQueryClient();
-  const save = useMutation({
+  const patchTable = {
     mutationFn: (patch: UpdateTableRequest) => api.updateTable(table.id, patch),
-    onSuccess: (saved) => {
+    onSuccess: (saved: TableInfo) => {
       qc.setQueryData(keys.table(table.id), saved);
       void qc.invalidateQueries({ queryKey: keys.tables });
     },
-  });
+  };
+  const save = useMutation(patchTable);
+  const saveText = useMutation(patchTable); // its errors show under the box itself
   const { data: suggested } = useSuggestedCheck(table);
   const seg = (active: boolean) => cx("h-9 flex-1 rounded px-3 text-sm font-medium transition-colors", active ? "bg-raised text-ink shadow-[var(--shadow)]" : "text-ink-3 hover:text-ink-2");
 
@@ -167,19 +179,18 @@ function SettingsBody({ table }: { table: TableInfo }) {
         id="base-branch"
         label="Base branch"
         hint="New tasks start from it, and their pull requests go into it. Open pull requests keep the one they have."
+        tableId={table.id}
         value={table.baseBranch}
-        saving={save.isPending}
-        onSave={(v) => v && save.mutate({ baseBranch: v })}
+        onSave={async (v) => v && (await saveText.mutateAsync({ baseBranch: v }))}
       />
       <TextRow
-        key={table.checkCommand ?? ""}
         id="check-command"
         label="Check command"
         hint="Your tests, run in the task's folder after every run. Costs no AI usage. On Windows it runs in cmd: join commands with &&."
+        tableId={table.id}
         value={table.checkCommand ?? ""}
         placeholder="For example npm.cmd run check"
-        saving={save.isPending}
-        onSave={(v) => save.mutate({ checkCommand: v || null })}
+        onSave={(v) => saveText.mutateAsync({ checkCommand: v || null })}
       />
       {!table.checkCommand && (
         <div className="-mt-2 flex flex-wrap items-center gap-2 text-xs text-attention">
@@ -215,15 +226,17 @@ function SettingsBody({ table }: { table: TableInfo }) {
   );
 }
 
-/** A one-line setting that is typed and then saved. */
-function TextRow({ id, label, hint, value, placeholder, saving, onSave }: { id: string; label: string; hint: string; value: string; placeholder?: string; saving: boolean; onSave: (v: string) => void }) {
-  const [text, setText] = useState(value);
+/** A one-line setting that is typed and then saved. Until you type, it shows the saved value, also when that changes. */
+function TextRow({ id, label, hint, tableId, value, placeholder, onSave }: { id: string; label: string; hint: string; tableId: number; value: string; placeholder?: string; onSave: (v: string) => Promise<unknown> }) {
+  const key = `${id}:${tableId}`;
+  const draft = useDraft<{ text: string }>(key);
+  const text = draft.value?.text ?? value;
   const dirty = text.trim() !== value;
   return (
     <form
       onSubmit={(e) => {
         e.preventDefault();
-        onSave(text.trim());
+        if (dirty && draft.value) void sendDraft(key, draft.value, (d) => onSave(d.text.trim()));
       }}
     >
       <label htmlFor={id} className="font-medium text-ink">
@@ -236,13 +249,15 @@ function TextRow({ id, label, hint, value, placeholder, saving, onSave }: { id: 
           value={text}
           placeholder={placeholder}
           spellCheck={false}
-          onChange={(e) => setText(e.target.value)}
-          className="h-10 flex-1 rounded-md border border-line bg-raised px-3 font-mono text-sm text-ink placeholder:text-ink-3"
+          onChange={(e) => draft.set(e.target.value === value ? undefined : { text: e.target.value })}
+          className="h-10 min-w-0 flex-1 rounded-md border border-line bg-raised px-3 font-mono text-sm text-ink placeholder:text-ink-3"
         />
-        <Button type="submit" disabled={!dirty || saving}>
-          {saving && dirty ? "Saving" : "Save"}
+        <Button type="submit" disabled={!dirty || draft.sending}>
+          {draft.sending ? "Saving" : "Save"}
         </Button>
       </div>
+      {dirty && !draft.sending && !draft.error && <Unsaved onUndo={() => draft.set(undefined)} />}
+      {draft.error && <InlineError>{draft.error}</InlineError>}
     </form>
   );
 }

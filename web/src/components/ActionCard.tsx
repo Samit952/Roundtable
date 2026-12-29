@@ -8,9 +8,10 @@ import { SEAT_INFO, holdKind, type PushHold, type PushHoldItem, type RunInfo, ty
 import { highestUse, seatProblem } from "../../../shared/usable.ts";
 import { api } from "../api.ts";
 import { useChat, useFill } from "../chairMutations.ts";
+import { feedbackKey, getDraft, sendDraft, useTextDraft } from "../lib/drafts.ts";
 import { finishedText, onBranch } from "../lib/finished.ts";
 import { useUsage } from "../lib/hooks.ts";
-import { cx, errorText, prNumber } from "../lib/meta.ts";
+import { cx, errorText, prNumber, tooLong } from "../lib/meta.ts";
 import { heldBack, seatChoices, suggestedSeat } from "../lib/seats.ts";
 import { navigate, planUrl } from "../router.ts";
 import { useStartTask, useUpdateTask } from "../taskMutations.ts";
@@ -18,7 +19,8 @@ import { keys } from "../useTableEvents.ts";
 import { useTaskChecks } from "./Checks.tsx";
 import { NoTests } from "./NoTests.tsx";
 import { useTaskRuns } from "./RunHistory.tsx";
-import { Button, InlineError, LinkButton, SeatDot } from "./ui.tsx";
+import { submitOnEnter } from "./TaskForm.tsx";
+import { Button, InlineError, LinkButton, SeatDot, TooLong } from "./ui.tsx";
 
 type Tone = "attention" | "good" | "neutral" | "danger";
 
@@ -45,7 +47,46 @@ function Card({ tone, title, children, icon }: { tone: Tone; title: ReactNode; c
   );
 }
 
-const fieldClass = "h-10 w-full shrink-0 sm:w-auto sm:flex-1 rounded-md border border-line bg-raised px-3 text-base text-ink placeholder:text-ink-3";
+const fieldClass = "w-full resize-y rounded-md border border-line bg-raised px-3 py-2 text-base text-ink placeholder:text-ink-3";
+
+/** The longest feedback the server takes (server/chair/check.ts). */
+const MAX_FEEDBACK = 8000;
+
+/** The feedback box, the same one in Needs you and Review: what you typed follows the task. */
+function FeedbackForm({ table, task: t, label, placeholder, send, sendIcon, busy = false, focus = false, onSent }: { table: TableInfo; task: TaskInfo; label: string; placeholder: string; send: string; sendIcon?: ReactNode; busy?: boolean; focus?: boolean; onSent?: () => void }) {
+  const draft = useTextDraft(feedbackKey(t.id));
+  const refresh = useRefresh(table, t.id);
+  const words = draft.text.trim();
+  const off = busy || draft.sending || !words || tooLong(words, MAX_FEEDBACK) !== null;
+  const submit = async () => {
+    if (off) return;
+    if (await sendDraft(feedbackKey(t.id), draft.text, (text) => api.sendFeedback(t.id, text.trim()))) {
+      refresh();
+      onSent?.();
+    }
+  };
+  return (
+    <form
+      className="mt-2"
+      onSubmit={(e) => {
+        e.preventDefault();
+        void submit();
+      }}
+    >
+      <div className="flex flex-col items-stretch gap-2 sm:flex-row sm:items-end">
+        <label htmlFor={`fb-${t.id}`} className="visually-hidden">
+          {label}
+        </label>
+        <textarea id={`fb-${t.id}`} autoFocus={focus} rows={2} value={draft.text} onChange={(e) => draft.set(e.target.value)} onKeyDown={submitOnEnter} placeholder={placeholder} title="Enter sends it, Shift+Enter starts a new line" className={cx(fieldClass, "sm:flex-1")} />
+        <Button type="submit" disabled={off} aria-busy={draft.sending ? "true" : undefined} icon={sendIcon}>
+          {draft.sending ? "Sending" : send}
+        </Button>
+      </div>
+      <TooLong text={words} max={MAX_FEEDBACK} />
+      {draft.error && <div className="mt-2"><InlineError>{draft.error}</InlineError></div>}
+    </form>
+  );
+}
 
 function useRefresh(table: TableInfo, taskId: number) {
   const qc = useQueryClient();
@@ -122,12 +163,11 @@ function ApprovalCard({ table, task: t }: { table: TableInfo; task: TaskInfo }) 
   const runs = useTaskRuns(t.id, t.runId !== null);
   const refused = runs.data?.find((r) => r.commitError !== null);
   const refresh = useRefresh(table, t.id);
-  const [text, setText] = useState("");
+  const sending = useTextDraft(feedbackKey(t.id)).sending;
   const commit = useMutation({ mutationFn: () => api.commitTask(t.id), onSettled: refresh });
   const approve = useMutation({ mutationFn: (pushAnyway?: string) => api.approveTask(t.id, pushAnyway), onSuccess: refresh });
-  const feedback = useMutation({ mutationFn: () => api.sendFeedback(t.id, text.trim()), onSuccess: () => (setText(""), refresh()) });
   const stop = useMutation({ mutationFn: () => api.stopTask(t.id), onSettled: refresh });
-  const busy = approve.isPending || feedback.isPending || commit.isPending;
+  const busy = approve.isPending || sending || commit.isPending;
   const seatName = t.seat ? SEAT_INFO[t.seat].name : "the seat";
   const mine = (t.checker ?? table.checker) === "me";
   const hold = t.pushHold;
@@ -220,22 +260,7 @@ function ApprovalCard({ table, task: t }: { table: TableInfo; task: TaskInfo }) 
         )}
       </div>
       {(stop.error ?? commit.error ?? approve.error) && <div className="mt-2"><InlineError>{errorText(stop.error ?? commit.error ?? approve.error)}</InlineError></div>}
-      <form
-        className="mt-2 flex flex-col gap-2 sm:flex-row"
-        onSubmit={(e) => {
-          e.preventDefault();
-          if (text.trim()) feedback.mutate();
-        }}
-      >
-        <label htmlFor={`fb-${t.id}`} className="visually-hidden">
-          Feedback for {seatName}
-        </label>
-        <input id={`fb-${t.id}`} value={text} onChange={(e) => setText(e.target.value)} placeholder={`What should ${seatName} change?`} className={fieldClass} />
-        <Button type="submit" disabled={busy || !text.trim()} aria-busy={feedback.isPending ? "true" : undefined} icon={<ArrowRight size={16} />}>
-          {feedback.isPending ? "Sending" : "Send feedback"}
-        </Button>
-      </form>
-      {feedback.error && <div className="mt-2"><InlineError>{errorText(feedback.error)}</InlineError></div>}
+      <FeedbackForm table={table} task={t} label={`Feedback for ${seatName}`} placeholder={`What should ${seatName} change?`} send="Send feedback" sendIcon={<ArrowRight size={16} />} busy={busy} />
     </Card>
   );
 }
@@ -244,29 +269,13 @@ function ApprovalCard({ table, task: t }: { table: TableInfo; task: TaskInfo }) 
 function ReviewCard({ table, task: t }: { table: TableInfo; task: TaskInfo }) {
   const checks = useTaskChecks(t.id);
   const passed = checks.data?.find((c) => c.source === "check" && c.pass === true);
-  const refresh = useRefresh(table, t.id);
-  const [changes, setChanges] = useState(false);
-  const [text, setText] = useState("");
-  const feedback = useMutation({ mutationFn: () => api.sendFeedback(t.id, text.trim()), onSuccess: () => (setText(""), setChanges(false), refresh()) });
+  // Open again when you were already writing.
+  const [changes, setChanges] = useState(() => getDraft(feedbackKey(t.id)).value !== undefined);
   const done = useUpdateTask(table, t.id);
   const pr = prNumber(t.prUrl);
 
   const changesForm = changes && (
-    <form
-      className="mt-2 flex flex-col gap-2 sm:flex-row"
-      onSubmit={(e) => {
-        e.preventDefault();
-        if (text.trim()) feedback.mutate();
-      }}
-    >
-      <label htmlFor={`ch-${t.id}`} className="visually-hidden">
-        What should change
-      </label>
-      <input id={`ch-${t.id}`} autoFocus value={text} onChange={(e) => setText(e.target.value)} placeholder="What should change?" className={fieldClass} />
-      <Button type="submit" disabled={feedback.isPending || !text.trim()} aria-busy={feedback.isPending ? "true" : undefined}>
-        {feedback.isPending ? "Sending" : "Start another round"}
-      </Button>
-    </form>
+    <FeedbackForm table={table} task={t} label="What should change" placeholder="What should change?" send="Start another round" focus onSent={() => setChanges(false)} />
   );
 
   if (!t.prUrl) {
@@ -295,7 +304,7 @@ function ReviewCard({ table, task: t }: { table: TableInfo; task: TaskInfo }) {
           </Button>
         </div>
         {changesForm}
-        {(done.error ?? feedback.error) && <div className="mt-2"><InlineError>{errorText(done.error ?? feedback.error)}</InlineError></div>}
+        {done.error && <div className="mt-2"><InlineError>{errorText(done.error)}</InlineError></div>}
       </Card>
     );
   }
@@ -318,7 +327,6 @@ function ReviewCard({ table, task: t }: { table: TableInfo; task: TaskInfo }) {
         </Button>
       </div>
       {changesForm}
-      {feedback.error && <div className="mt-2"><InlineError>{errorText(feedback.error)}</InlineError></div>}
     </Card>
   );
 }
