@@ -65,7 +65,8 @@ describe("a task's branch that changed on GitHub", () => {
     writeFileSync(path.join(w.folder(t.id), "footer.html"), "from the seat\n");
     git(w.folder(t.id), "-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-q", "-am", "round 2");
     w.db.prepare("UPDATE tasks SET state = 'needs_you' WHERE id = ?").run(t.id);
-    expect((await w.checks.approve(t.id)).state).toBe("needs_you");
+    await expect(w.checks.approve(t.id)).rejects.toThrow(/that change the same lines \(footer\.html\)/);
+    expect(w.get(t.id).state).toBe("needs_you");
     expect(w.log(t.id)).toMatch(/Couldn't push rt\/1-footer: commits were added to it on GitHub that change the same lines \(footer\.html\)\. Send feedback/);
     expect(w.log(t.id)).toMatch(/waits in Needs you for your feedback\.$/);
     expect(git(w.folder(t.id), "status", "--porcelain")).toBe("");

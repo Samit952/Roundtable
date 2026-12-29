@@ -202,7 +202,7 @@ export function Kbd({ children }: { children: ReactNode }) {
 
 export function InlineError({ children, id }: { children: ReactNode; id?: string }) {
   return (
-    <p id={id} className="text-sm text-danger" role="alert">
+    <p id={id} className="text-sm whitespace-pre-line text-danger [overflow-wrap:anywhere]" role="alert">
       {children}
     </p>
   );

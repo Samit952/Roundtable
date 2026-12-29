@@ -165,7 +165,7 @@ function ApprovalCard({ table, task: t }: { table: TableInfo; task: TaskInfo }) 
   const refresh = useRefresh(table, t.id);
   const sending = useTextDraft(feedbackKey(t.id)).sending;
   const commit = useMutation({ mutationFn: () => api.commitTask(t.id), onSettled: refresh });
-  const approve = useMutation({ mutationFn: (pushAnyway?: string) => api.approveTask(t.id, pushAnyway), onSuccess: refresh });
+  const approve = useMutation({ mutationFn: (pushAnyway?: string) => api.approveTask(t.id, pushAnyway), onSettled: refresh });
   const stop = useMutation({ mutationFn: () => api.stopTask(t.id), onSettled: refresh });
   const busy = approve.isPending || sending || commit.isPending;
   const seatName = t.seat ? SEAT_INFO[t.seat].name : "the seat";

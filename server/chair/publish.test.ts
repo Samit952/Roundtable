@@ -56,12 +56,17 @@ exit 1
   it.each([
     ["GitHub", (x: NonNullable<typeof w>) => path.join(x.origin, "hooks", "pre-receive"), GITHUB, ["pre-receive hook declined", "GH013", "Push cannot contain secrets", "path: src/pay.ts:3"]],
     ["your own hook", (x: NonNullable<typeof w>) => path.join(x.repo, ".git", "hooks", "pre-push"), "#!/bin/sh\necho 'Tests failed: 2 of 30 (login.test.ts)'\nexit 1\n", ["Tests failed: 2 of 30 (login.test.ts)"]],
-  ])("by %s says why in the log", async (_n, hook, script, wanted) => {
+  ])("by %s says why, in the log and as the answer to Approve", async (_n, hook, script, wanted) => {
     w = world();
     writeFileSync(hook(w), script, { mode: 0o755 });
     const t = w.task("Pay");
     expect((await w.run(t.id, `put("src/pay.ts", "x");`)).state).toBe("needs_you");
     for (const text of wanted) expect(w.log(t.id)).toContain(text);
     expect(w.log(t.id)).not.toMatch(/failed to push some refs/);
+    // Approve tries again, and its answer is the reason.
+    await expect(w.checks.approve(t.id)).rejects.toMatchObject({ status: 409, message: expect.stringContaining(wanted[0] ?? "") as string });
+    expect(w.get(t.id).state).toBe("needs_you");
+    rmSync(hook(w));
+    expect((await w.checks.approve(t.id)).state).toBe("review");
   });
 });

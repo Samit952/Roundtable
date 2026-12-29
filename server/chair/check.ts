@@ -370,17 +370,19 @@ export class CheckLoop {
       // Your Approve stands for the work with your own changes in it.
       if (checkId !== null && mine) setCheckedCommit(this.db, checkId, mine);
       const check = checkId === null ? null : getCheck(this.db, checkId);
-      await this.publish(task, table, runId, check, "needs_you", pushAnyway);
+      return this.publish(task, table, runId, check, "needs_you", pushAnyway);
     };
     const abort = new AbortController();
     const done = approved();
-    this.active.set(taskId, { done, abort, kind: "check" });
+    this.active.set(taskId, { done: done.then(() => undefined, () => undefined), abort, kind: "check" });
+    let problem: string | null;
     try {
-      await done;
+      problem = await done;
     } finally {
       this.active.delete(taskId);
       this.tasksChanged(task.tableId);
     }
+    if (problem !== null) throw new RunError(problem, 409);
     const after = getTask(this.db, taskId);
     if (!after) throw new RunError("No such task", 404);
     return after;
@@ -1388,7 +1390,8 @@ export class CheckLoop {
     if (before?.runId === runId && before.source === "check" && before.pass === true) {
       // Cut off after the check had passed: only what comes after it is left.
       say("This work passed its check already.");
-      return this.publish(task, table, runId, before, "checking");
+      await this.publish(task, table, runId, before, "checking");
+      return;
     }
     if (stopped() || (await this.waitForFiles(task, table, runId, signal)) || stopped()) return;
 
@@ -1584,8 +1587,11 @@ export class CheckLoop {
     return again.ok ? again : { ok: false, error: `The Chair's answer didn't fit the check format, twice. Last problem: ${again.error}` };
   }
 
-  /** Pushes the branch and opens the PR, then moves the task to Review. A failed push leaves it in Needs you. */
-  private async publish(task: TaskInfo, table: TableInfo, runId: number | null, check: CheckInfo | null, from: "checking" | "needs_you", pushAnyway?: string): Promise<void> {
+  /**
+   * Pushes the branch and opens the PR, then moves the task to Review. A failed push leaves
+   * it in Needs you: then the answer says why, for the card of who pressed Approve.
+   */
+  private async publish(task: TaskInfo, table: TableInfo, runId: number | null, check: CheckInfo | null, from: "checking" | "needs_you", pushAnyway?: string): Promise<string | null> {
     const say = (text: string) => (runId ? this.log(task.id, runId, { kind: "status", text }) : undefined);
     const wt = taskWorktree(this.db, task.id);
     const busy = this.active.get(task.id);
@@ -1596,12 +1602,12 @@ export class CheckLoop {
       say("Stopped, so nothing more goes to GitHub. The work waits in Needs you: Approve sends it, feedback starts another round.");
       return true;
     };
-    if (stopped()) return;
+    if (stopped()) return null;
     if (!wt.path || !wt.branch) {
       setTaskResult(this.db, task.id, "nothing");
       moveTaskIf(this.db, task.id, from, "review");
       say("This task has no branch to push. It waits in Review: move it to Done when you've used the result.");
-      return;
+      return null;
     }
     if (await refreshGithubRepo(this.db, table)) {
       table = tableFor(this.db, task) ?? table;
@@ -1611,12 +1617,13 @@ export class CheckLoop {
     if (gone) {
       moveTaskIf(this.db, task.id, "checking", "needs_you");
       say(`Nothing was pushed. ${gone}`);
-      return;
+      return `Nothing was pushed. ${gone}`;
     }
     const merged = await this.mergedPr(task, table);
-    if (stopped()) return;
-    if (merged && !(await this.goOnAfterMerge(table, { ...task, state: from }, check, wt.path, merged, from))) return;
-    if (stopped()) return;
+    if (stopped()) return null;
+    const after = merged ? await this.goOnAfterMerge(table, { ...task, state: from }, check, wt.path, merged, from) : true;
+    if (after !== true) return after;
+    if (stopped()) return null;
     const note = runId ? (getRun(this.db, runId)?.note ?? null) : null;
     const result = await publishBranch({
       worktree: wt.path,
@@ -1631,7 +1638,10 @@ export class CheckLoop {
       ...(busy ? { signal: busy.abort.signal, tooLate: () => void (busy.tooLate = true) } : {}),
     });
     for (const m of result.messages) say(m);
-    if (result.outcome === "stopped") return void stopped();
+    if (result.outcome === "stopped") {
+      stopped();
+      return null;
+    }
     // The look before a push can join commits into one. With the same files, it is still what was checked.
     const pushed = check?.pass === true && check.commitSha ? await headSha(wt.path) : null;
     if (check?.commitSha && pushed && pushed !== check.commitSha && (await sameFiles(wt.path, check.commitSha, pushed))) setCheckedCommit(this.db, check.id, pushed);
@@ -1639,13 +1649,13 @@ export class CheckLoop {
     if (result.outcome === "failed") {
       if (from === "checking") moveTaskIf(this.db, task.id, "checking", "needs_you");
       say(result.feedbackFirst ? "It waits in Needs you for your feedback." : "It waits in Needs you. Fix the problem above, then press Approve to push again.");
-      return;
+      return result.messages.join("\n");
     }
     setPushHold(this.db, task.id, result.hold ?? null);
     if (result.outcome === "held") {
       if (from === "checking") moveTaskIf(this.db, task.id, "checking", "needs_you");
       if (result.hold) say(heldText(result.hold));
-      return;
+      return null;
     }
     setTaskResult(this.db, task.id, result.outcome);
     moveTaskIf(this.db, task.id, from, "review");
@@ -1658,19 +1668,21 @@ export class CheckLoop {
     }
     else if (result.outcome === "nothing") say("It waits in Review. Move it to Done when you've used the result.");
     else say("It waits in Review. Move it to Done once you've merged the branch.");
+    return null;
   }
 
   /**
    * The task's pull request was merged on GitHub while this round went on. With nothing
    * newer on the branch the task is Done. Otherwise the latest base is merged in, so that a
-   * new pull request holds only the newer work. True = go on and push that.
+   * new pull request holds only the newer work. True = go on and push that. A text says why
+   * it now waits for you; null = nothing more to do or say.
    */
-  private async goOnAfterMerge(table: TableInfo, task: TaskInfo, check: CheckInfo | null, worktree: string, pr: PrDetails, from: "checking" | "needs_you"): Promise<boolean> {
+  private async goOnAfterMerge(table: TableInfo, task: TaskInfo, check: CheckInfo | null, worktree: string, pr: PrDetails, from: "checking" | "needs_you"): Promise<true | string | null> {
     const own = pr.headSha ? await commitsNotIn(worktree, "HEAD", pr.headSha, pr.baseRef ?? table.baseBranch) : null;
     if (own === 0) {
       this.note(task, `Pull request ${prName(task)} was merged on GitHub meanwhile, and this round added nothing to it.`);
       await this.markMerged(table, task);
-      return false;
+      return null;
     }
     this.note(task, `Pull request ${prName(task)} was merged on GitHub meanwhile. The newer work goes into a new pull request, on top of the latest ${table.baseBranch}.`);
     const signal = this.active.get(task.id)?.abort.signal ?? new AbortController().signal;
@@ -1687,14 +1699,16 @@ export class CheckLoop {
     }
     if (taken.outcome === "stopped") {
       if (signal.aborted && moveTaskIf(this.db, task.id, "checking", "failed")) this.note(task, "Stopped the check. Start the task again when you're ready.");
-      return false;
+      return null;
     }
-    if (taken.outcome === "conflicts") {
-      await abortMerge(worktree);
-      this.note(task, `The newer work conflicts with ${taken.from} in ${taken.files.join(", ")}. It waits for you: send feedback, and the seat gets these files to sort out.`);
-    } else this.note(task, taken.text);
+    if (taken.outcome === "conflicts") await abortMerge(worktree);
+    const why =
+      taken.outcome === "conflicts"
+        ? `The newer work conflicts with ${taken.from} in ${taken.files.join(", ")}. It waits for you: send feedback, and the seat gets these files to sort out.`
+        : taken.text;
+    this.note(task, why);
     moveTaskIf(this.db, task.id, "checking", "needs_you");
-    return false;
+    return why;
   }
 
   /**
