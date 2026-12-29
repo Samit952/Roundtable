@@ -1120,6 +1120,12 @@ export class CheckLoop {
   private async takeInBase(table: TableInfo, task: TaskInfo, check: CheckInfo | null, wt: { path: string; branch: string }, signal: AbortSignal, goOn: () => void, wanted?: () => boolean): Promise<WithBase> {
     const taken = await this.tryWithBase(table, task, check, wt.path, signal, { from: "review", goOn, ...(wanted ? { wanted } : {}) });
     if (taken.outcome !== "ready" || !taken.changed) return taken;
+    // You can merge or close it on GitHub while this goes on: then there is nothing to update, and the next look sees it.
+    const pr = await prDetails(this.gh, task.prUrl ?? "", table.path);
+    if (pr && pr.state !== "open") {
+      await resetTracked(wt.path, taken.before);
+      return { outcome: "stopped" };
+    }
     const busy = this.active.get(task.id);
     if (busy) busy.tooLate = true;
     const result = await publishBranch({
@@ -1130,6 +1136,7 @@ export class CheckLoop {
       title: prTitle(task),
       body: "",
       gh: this.gh,
+      pushOnly: true,
     });
     if (busy) busy.tooLate = false;
     if (result.hold) {

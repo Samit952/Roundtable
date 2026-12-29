@@ -125,3 +125,44 @@ describe("a pull request that couldn't be opened", () => {
     expect(w.get(t.id).prUrl).toBe("https://github.com/me/demo/pull/2");
   });
 });
+
+describe("bringing the base branch into an open pull request", () => {
+  /** A pull request that is behind main. */
+  const behind = async () => {
+    w = world();
+    const t = w.task("Footer");
+    await w.run(t.id, `put("footer.html", "1");`);
+    writeFileSync(path.join(w.repo, "news.txt"), "x\n");
+    git(w.repo, "add", "-A");
+    git(w.repo, "commit", "-q", "-m", "news");
+    git(w.repo, "push", "-q", "origin", "main");
+    w.github.mergeable = "behind";
+    return { w, id: t.id, pr: w.prs[0]! };
+  };
+
+  it("opens no other one when you close it meanwhile", async () => {
+    const { w, id, pr } = await behind();
+    let looks = 0;
+    w.github.ask = (args) => {
+      if (args[1]?.endsWith("/pulls/1") && ++looks === 2) Object.assign(pr, { state: "closed" });
+    };
+    const before = git(w.origin, "rev-parse", pr.head);
+    await w.checks.tick();
+    await w.settle(id);
+    expect(git(w.origin, "rev-parse", pr.head)).toBe(before);
+    await w.checks.tick();
+    expect(w.prs).toHaveLength(1);
+    expect(w.get(id)).toMatchObject({ state: "review", prState: "closed" });
+  });
+
+  it("only pushes, also when you close it at the last moment", async () => {
+    const { w, id, pr } = await behind();
+    w.github.ask = (args) => {
+      if (args[1]?.includes("state=open")) Object.assign(pr, { state: "closed" });
+    };
+    await w.checks.tick();
+    await w.settle(id);
+    expect(git(w.origin, "ls-tree", "--name-only", pr.head)).toContain("news.txt");
+    expect(w.prs).toHaveLength(1);
+  });
+});
