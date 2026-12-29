@@ -121,7 +121,14 @@ export async function prepareWorktree(o: PrepareOptions): Promise<PreparedWorktr
   let startPoint: string;
   if (remote.code === 0 && (await refExists(repo, `refs/remotes/origin/${o.baseBranch}`))) startPoint = `origin/${o.baseBranch}`;
   else if (await refExists(repo, `refs/heads/${o.baseBranch}`)) startPoint = o.baseBranch;
-  else throw new GitError(`The base branch "${o.baseBranch}" has no commits yet. Make a first commit in the project, then start again.`);
+  else {
+    const any = await git(["rev-list", "--all", "--max-count=1"], { cwd: repo });
+    throw new GitError(
+      any.stdout.trim()
+        ? `This project has no branch called "${o.baseBranch}". Pick the base branch in Table settings, then start again.`
+        : `The base branch "${o.baseBranch}" has no commits yet. Make a first commit in the project, then start again.`,
+    );
+  }
 
   let branch = o.existing?.branch ?? branchName(o.taskId, o.title);
   let dir = o.existing?.path ?? worktreeDir(o.dataDir, o.tableId, o.taskId);

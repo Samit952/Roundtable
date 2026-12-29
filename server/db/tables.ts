@@ -118,6 +118,7 @@ export function updateTable(
   db: Database,
   id: number,
   patch: {
+    baseBranch?: string | undefined;
     chairSeat?: ChairSeat | undefined;
     seats?: (SeatConfig | SeatConfigPatch)[] | undefined;
     planModel?: string | undefined;
@@ -137,6 +138,7 @@ export function updateTable(
   const before = getTable(db, id);
   if (!before) return null;
   db.transaction(() => {
+    if (patch.baseBranch) db.prepare("UPDATE tables SET base_branch = ?, base_picked = 1 WHERE id = ?").run(patch.baseBranch, id);
     if (patch.chairSeat) {
       db.prepare("UPDATE tables SET chair_seat = ? WHERE id = ?").run(patch.chairSeat, id);
       // A new Chair seat can't use the old one's models: start from its defaults.

@@ -229,7 +229,7 @@ function ConnectedTable({ table, onChange }: { table: TableInfo; onChange: () =>
         <span className="table-card__name">{table.name}</span>
         <span className="path">{table.path}</span>
         <div className="chips">
-          <span className="chip chip--cool">{table.baseBranch}</span>
+          <span className="chip chip--cool">Base branch {table.baseBranch}</span>
           <span className="chip">{table.githubRepo ? `GitHub ${table.githubRepo}` : "Local only"}</span>
         </div>
       </div>

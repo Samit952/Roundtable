@@ -18,7 +18,7 @@ import {
 } from "../../shared/types.js";
 import { EFFORT_LEVELS, ROUTING_MODES, isModelName } from "../../shared/models.js";
 import { createTable, getTable, listTables, updateTable } from "../db/tables.js";
-import { cloneRepo, initRepo, inspectFolder } from "../git/repo.js";
+import { baseBranchProblem, cloneRepo, initRepo, inspectFolder } from "../git/repo.js";
 import type { EventBus } from "../events.js";
 
 export type ApiDeps = {
@@ -42,6 +42,7 @@ const modelName = z.string().trim().refine(isModelName, "That isn't a model name
 const connectBody = z.object({ path: folderPath });
 const cloneBody = z.object({ url: z.string().trim().min(1, "Paste a GitHub repo link").max(300), parentDir: folderPath });
 const updateBody = z.object({
+  baseBranch: z.string().trim().min(1, "Enter a branch name").max(200).optional(),
   chairSeat: z.enum(CHAIR_SEATS).optional(),
   planModel: modelName.optional(),
   checkModel: modelName.optional(),
@@ -123,6 +124,10 @@ export function tablesApi(db: Database, deps: ApiDeps, bus?: EventBus): Hono {
     const seatsAfter = current.seats.map((s) => ({ ...s, ...body.data.seats?.find((p) => p.seat === s.seat) }));
     const chairEnabled = seatsAfter.find((s) => s.seat === chair)?.enabled ?? false;
     if (!chairEnabled) return c.json({ error: "The Chair's seat has to be turned on" }, 400);
+    if (body.data.baseBranch !== undefined && body.data.baseBranch !== current.baseBranch) {
+      const problem = await baseBranchProblem(current.path, body.data.baseBranch);
+      if (problem) return c.json({ error: problem }, 400);
+    }
     const table = updateTable(db, id, body.data);
     bus?.publish({ type: "table", tableId: id });
     return c.json(table);

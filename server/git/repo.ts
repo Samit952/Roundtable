@@ -50,7 +50,33 @@ export type RepoInfo = {
   root: string;
   githubRepo: string | null;
   baseBranch: string;
+  /** The base branch is what origin itself says its default is, not a guess from this folder. */
+  baseFromRemote?: boolean;
 };
+
+/** The default branch of `origin`, asked for right now. Null when it can't be reached, or has no commits yet. */
+export async function remoteDefaultBranch(root: string): Promise<string | null> {
+  // Never opens a sign-in window: connecting a folder works without an answer.
+  const r = await git(["-C", root, "-c", "credential.interactive=never", "ls-remote", "--symref", "origin", "HEAD"], { timeoutMs: 10_000 });
+  return r.code === 0 ? (/^ref: refs\/heads\/(\S+)\tHEAD$/m.exec(r.stdout)?.[1] ?? null) : null;
+}
+
+/** The first of these branches that has commits here, on origin or locally. */
+async function firstBranch(root: string, names: string[]): Promise<string | null> {
+  for (const where of ["refs/remotes/origin/", "refs/heads/"]) {
+    for (const name of names) if ((await git(["-C", root, "rev-parse", "--verify", "--quiet", `${where}${name}^{commit}`])).code === 0) return name;
+  }
+  return null;
+}
+
+/** Why `name` can't be the base branch of this project, in plain words, or null when it can. */
+export async function baseBranchProblem(root: string, name: string): Promise<string | null> {
+  if (name.startsWith("-") || (await git(["check-ref-format", "--branch", name])).code !== 0) return "That isn't a branch name";
+  if (name.startsWith("rt/")) return "Branches that start with rt/ are Roundtable's own. Pick the branch your work is merged into";
+  if (await firstBranch(root, [name])) return null;
+  const there = await git(["-C", root, "ls-remote", "--exit-code", "--heads", "origin", `refs/heads/${name}`], { timeoutMs: 20_000 });
+  return there.code === 0 ? null : `There's no branch called "${name}" in this project or on GitHub`;
+}
 
 /** Checks a folder: does it exist, and is it inside a git repo? */
 export async function inspectFolder(folder: string): Promise<{ kind: "repo"; info: RepoInfo } | { kind: "not-repo"; path: string }> {
@@ -73,20 +99,19 @@ export async function inspectFolder(folder: string): Promise<{ kind: "repo"; inf
   }
   const root = path.resolve(top.stdout.trim());
 
-  const [remote, originHead, current] = await Promise.all([
+  const [remote, asked, originHead, current] = await Promise.all([
     git(["-C", root, "remote", "get-url", "origin"]),
+    remoteDefaultBranch(root),
     git(["-C", root, "symbolic-ref", "--short", "refs/remotes/origin/HEAD"]),
     // Works on an unborn branch too (right after git init).
     git(["-C", root, "symbolic-ref", "--short", "HEAD"]),
   ]);
   const githubRepo = remote.code === 0 ? githubRepoFromRemote(remote.stdout) : null;
-  let baseBranch = "main";
-  if (originHead.code === 0 && originHead.stdout.trim().startsWith("origin/")) {
-    baseBranch = originHead.stdout.trim().slice("origin/".length);
-  } else if (current.code === 0 && current.stdout.trim()) {
-    baseBranch = current.stdout.trim();
-  }
-  return { kind: "repo", info: { root, githubRepo, baseBranch } };
+  // What origin says, then git's saved copy of that, then the usual names. The open branch comes
+  // last: it may be any piece of work, and every pull request would go into it.
+  const saved = originHead.code === 0 && originHead.stdout.trim().startsWith("origin/") ? originHead.stdout.trim().slice("origin/".length) : null;
+  const baseBranch = asked ?? saved ?? (await firstBranch(root, ["main", "master"])) ?? (current.stdout.trim() || "main");
+  return { kind: "repo", info: { root, githubRepo, baseBranch, baseFromRemote: asked !== null } };
 }
 
 /** `git init -b main` in an existing folder. Only ever called after the user clicks. */

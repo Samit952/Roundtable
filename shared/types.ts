@@ -209,6 +209,8 @@ export type TablesResponse = { tables: TableInfo[] };
 export type ConnectRequest = { path: string };
 export type CloneRequest = { url: string; parentDir: string };
 export type UpdateTableRequest = {
+  /** The branch tasks start from and pull requests go into. It has to exist. */
+  baseBranch?: string;
   chairSeat?: ChairSeat;
   seats?: SeatConfigPatch[];
   /** A model of the Chair's seat. Changing the Chair resets both models to its defaults unless given. */

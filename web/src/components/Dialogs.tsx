@@ -89,7 +89,6 @@ export function SettingsDialog({ open, table, onClose }: { open: boolean; table:
 
 function SettingsBody({ table }: { table: TableInfo }) {
   const qc = useQueryClient();
-  const [command, setCommand] = useState(table.checkCommand ?? "");
   const save = useMutation({
     mutationFn: (patch: UpdateTableRequest) => api.updateTable(table.id, patch),
     onSuccess: (saved) => {
@@ -97,7 +96,6 @@ function SettingsBody({ table }: { table: TableInfo }) {
       void qc.invalidateQueries({ queryKey: keys.tables });
     },
   });
-  const dirty = command.trim() !== (table.checkCommand ?? "");
   const seg = (active: boolean) => cx("h-9 flex-1 rounded px-3 text-sm font-medium transition-colors", active ? "bg-raised text-ink shadow-[var(--shadow)]" : "text-ink-3 hover:text-ink-2");
 
   return (
@@ -163,30 +161,23 @@ function SettingsBody({ table }: { table: TableInfo }) {
       <Row label="Rounds before it asks you" hint="Then the task moves to Needs you">
         <Segmented label="Rounds" value={String(table.maxRounds)} options={[1, 2, 3, 4, 5].map((n) => [String(n), String(n)] as const)} seg={seg} onChange={(v) => save.mutate({ maxRounds: Number(v) })} />
       </Row>
-      <form
-        onSubmit={(e) => {
-          e.preventDefault();
-          save.mutate({ checkCommand: command.trim() || null });
-        }}
-      >
-        <label htmlFor="check-command" className="font-medium text-ink">
-          Check command
-        </label>
-        <p className="text-xs text-ink-3">Runs in the task's folder after every run. Costs no AI usage.</p>
-        <div className="mt-2 flex gap-2">
-          <input
-            id="check-command"
-            value={command}
-            placeholder="npm.cmd run check"
-            spellCheck={false}
-            onChange={(e) => setCommand(e.target.value)}
-            className="h-10 flex-1 rounded-md border border-line bg-raised px-3 font-mono text-sm text-ink placeholder:text-ink-3"
-          />
-          <Button type="submit" disabled={!dirty || save.isPending}>
-            {save.isPending && dirty ? "Saving" : "Save"}
-          </Button>
-        </div>
-      </form>
+      <TextRow
+        id="base-branch"
+        label="Base branch"
+        hint="New tasks start from it, and their pull requests go into it. Open pull requests keep the one they have."
+        value={table.baseBranch}
+        saving={save.isPending}
+        onSave={(v) => v && save.mutate({ baseBranch: v })}
+      />
+      <TextRow
+        id="check-command"
+        label="Check command"
+        hint="Runs in the task's folder after every run. Costs no AI usage."
+        value={table.checkCommand ?? ""}
+        placeholder="npm.cmd run check"
+        saving={save.isPending}
+        onSave={(v) => save.mutate({ checkCommand: v || null })}
+      />
       {save.error && <InlineError>{errorText(save.error)}</InlineError>}
       <RoutingSettingsSection table={table} seg={seg} />
       <UsageSettingsSection />
@@ -194,6 +185,38 @@ function SettingsBody({ table }: { table: TableInfo }) {
       <PowerSettingsSection />
       <p className="text-xs text-ink-3">Seats and their roles are set on the welcome page.</p>
     </div>
+  );
+}
+
+/** A one-line setting that is typed and then saved. */
+function TextRow({ id, label, hint, value, placeholder, saving, onSave }: { id: string; label: string; hint: string; value: string; placeholder?: string; saving: boolean; onSave: (v: string) => void }) {
+  const [text, setText] = useState(value);
+  const dirty = text.trim() !== value;
+  return (
+    <form
+      onSubmit={(e) => {
+        e.preventDefault();
+        onSave(text.trim());
+      }}
+    >
+      <label htmlFor={id} className="font-medium text-ink">
+        {label}
+      </label>
+      <p className="text-xs text-ink-3">{hint}</p>
+      <div className="mt-2 flex gap-2">
+        <input
+          id={id}
+          value={text}
+          placeholder={placeholder}
+          spellCheck={false}
+          onChange={(e) => setText(e.target.value)}
+          className="h-10 flex-1 rounded-md border border-line bg-raised px-3 font-mono text-sm text-ink placeholder:text-ink-3"
+        />
+        <Button type="submit" disabled={!dirty || saving}>
+          {saving && dirty ? "Saving" : "Save"}
+        </Button>
+      </div>
+    </form>
   );
 }
 
