@@ -126,6 +126,13 @@ function toEdit(plan: PlanInfo): EditTask[] {
   }));
 }
 
+/** "Why this seat" once you pick another one: the Chair's words belong to its pick, yours stay. */
+export function reasonFor(plan: PlanInfo, t: Pick<EditTask, "key" | "why">, seat: SeatId): string {
+  const chair = toEdit(plan).find((x) => x.key === t.key);
+  if (!chair || (t.why !== chair.why && t.why !== "")) return t.why;
+  return seat === chair.seat ? chair.why : "";
+}
+
 const lines = (text: string) =>
   text
     .split(/\r?\n/)
@@ -283,6 +290,8 @@ export function PlanEditor({
                     onChange={(e) =>
                       change(t.key, {
                         seat: e.target.value as SeatId,
+                        // The Chair's reason was for the seat it picked; your own words stay.
+                        why: reasonFor(plan, t, e.target.value as SeatId),
                         model: "",
                         effort: "",
                       })

@@ -104,7 +104,7 @@ export function buildTaskFlow({ task: t, all, maxRounds, checks, lastRun, checkC
   add("chair", {
     kind: "chair",
     title: "Chair",
-    subtitle: t.chairFills ? "Will fill in the details and pick a seat" : t.planId !== null ? "Planned it and picked the seat" : `${t.fromIssue ? "Made from a GitHub issue" : "Made by you"}${t.seat === null ? ", no seat picked yet" : t.fromIssue || t.whyThisSeat ? "" : ", seat picked by you"}`,
+    subtitle: t.chairFills ? "Will fill in the details and pick a seat" : t.planId !== null ? (t.whyThisSeat ? "Planned it and picked the seat" : "Planned it") : `${t.fromIssue ? "Made from a GitHub issue" : "Made by you"}${t.seat === null ? ", no seat picked yet" : t.fromIssue || t.whyThisSeat ? "" : ", seat picked by you"}`,
     status: t.chairFills ? "upcoming" : "done",
     color: "var(--seat-chair)",
     badge: t.chairFills ? "Waiting" : "Done",

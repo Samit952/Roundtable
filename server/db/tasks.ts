@@ -260,6 +260,8 @@ export function updateTask(db: Database, id: number, patch: TaskPatch): TaskInfo
     if (title !== patch.title && !(patch.details ?? before.details).trim()) set("details", patch.title);
     else if (patch.details !== undefined) set("details", patch.details);
     if (patch.seat !== undefined) set("seat", patch.seat);
+    // The reason praises the AI it was given for.
+    if (patch.seat !== undefined && patch.seat !== before.seat) set("why_this_seat", null);
     if (patch.acceptance !== undefined) set("acceptance", JSON.stringify(patch.acceptance));
     if (patch.state !== undefined) {
       set("state", patch.state);

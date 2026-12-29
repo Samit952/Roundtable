@@ -54,6 +54,8 @@ describe("the map of a task", () => {
   it("says where the task came from", () => {
     expect(flow({}).step("chair")?.subtitle).toBe("Made by you, seat picked by you");
     expect(flow({ seat: null }).step("chair")?.subtitle).toBe("Made by you, no seat picked yet");
+    expect(flow({ planId: 2, whyThisSeat: "Website code" }).step("chair")?.subtitle).toBe("Planned it and picked the seat");
+    expect(flow({ planId: 2 }).step("chair")?.subtitle).toBe("Planned it");
     expect(flow({ fromIssue: true }).step("chair")?.subtitle).toBe("Made from a GitHub issue");
   });
 

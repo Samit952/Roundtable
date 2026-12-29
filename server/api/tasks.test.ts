@@ -58,6 +58,14 @@ describe("tasks API", () => {
     expect((await call("GET", `/tasks/${t.id}`)).status).toBe(404);
   });
 
+  it("keeps the reason for its AI only while it has that AI", async () => {
+    const t = await newTask({ title: "Fix the menu", seat: "codex" });
+    db.prepare("UPDATE tasks SET why_this_seat = 'Codex is best at small fixes' WHERE id = ?").run(t.id);
+    const same = await call<TaskInfo>("PATCH", `/tasks/${t.id}`, { title: "Fix the top menu", seat: "codex" });
+    expect(same.json.whyThisSeat).toBe("Codex is best at small fixes");
+    expect((await call<TaskInfo>("PATCH", `/tasks/${t.id}`, { seat: "claude" })).json).toMatchObject({ seat: "claude", whyThisSeat: null });
+  });
+
   it("marks one-line tasks for the Chair and clears the mark on edit", async () => {
     expect((await newTask({ title: "Plain" })).chairFills).toBe(false);
     const quick = await newTask({ title: "Fix the footer", chairFills: true });
