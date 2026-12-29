@@ -48,7 +48,10 @@ export class CodexStreamParser {
   }
 
   end(): RunEventData[] {
-    return this.lines.end().flatMap((l) => this.line(l));
+    const out = this.lines.end().flatMap((l) => this.line(l));
+    // It ended after an error line, with no line that closes the turn.
+    if (!this.result && this.lastError !== null) this.result = { ok: false, subtype: "error", text: this.lastError, denied: [] };
+    return out;
   }
 
   line(raw: string): RunEventData[] {
@@ -93,7 +96,8 @@ export class CodexStreamParser {
       }
       case "error": {
         const message = str(e.message) ?? "Codex reported an error";
-        this.lastError = message;
+        // "Reconnecting... 2/5": it goes on by itself.
+        if (!/^\s*reconnecting\b/i.test(message)) this.lastError = message;
         return [{ kind: "error", text: clip(redactSecrets(message), MAX_RESULT_CHARS) }];
       }
       default:
@@ -137,16 +141,22 @@ export class CodexStreamParser {
         const changes = Array.isArray(item.changes) ? item.changes : [];
         const paths = changes.map((c) => (isObj(c) ? (str(c.path) ?? "") : "")).filter(Boolean);
         const shown = paths.map((p) => (isSecretFile(p) ? "(a secret file)" : p.replace(/\\/g, "/")));
-        return [{ kind: "tool", toolId: id, name: "Edit", summary: clip(shown.join(", ") || "changed files", MAX_SUMMARY_CHARS) }];
+        return this.done(item, "Edit", clip(shown.join(", ") || "changed files", MAX_SUMMARY_CHARS));
       }
       case "mcp_tool_call": {
         const name = [str(item.server), str(item.tool)].filter(Boolean).join(".") || "tool";
-        return [{ kind: "tool", toolId: id, name, summary: "" }];
+        return this.done(item, name, "");
       }
       case "web_search":
-        return [{ kind: "tool", toolId: id, name: "WebSearch", summary: clip(redactSecrets(str(item.query) ?? ""), MAX_SUMMARY_CHARS) }];
+        return this.done(item, "WebSearch", clip(redactSecrets(str(item.query) ?? ""), MAX_SUMMARY_CHARS));
       default:
         return [];
     }
+  }
+
+  /** A step that is over when it is first heard of. Its empty result says so; the log doesn't show that one. */
+  private done(item: Json, name: string, summary: string): RunEventData[] {
+    const toolId = str(item.id) ?? "";
+    return [{ kind: "tool", toolId, name, summary }, { kind: "tool_result", toolId, text: "", isError: item.status === "failed" }];
   }
 }
