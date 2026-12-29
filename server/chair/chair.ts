@@ -119,7 +119,8 @@ export class Chair {
     const ask = `Fill in ${list(ids)}`;
     const plan = createPlan(this.db, { tableId, kind: "fill", goal: ask, seat: table.chairSeat, model: table.planModel });
     const message = addMessage(this.db, { tableId, role: "user", text: ask, planId: plan.id });
-    const picked = waiting.flatMap((t) => (t.seat ? [t.seat] : []));
+    // A seat you picked may be nearly full, but not off.
+    const picked = waiting.flatMap((t) => (t.seat && enabledSeats(table).includes(t.seat) ? [t.seat] : []));
     this.work(
       plan,
       table,
@@ -268,20 +269,33 @@ export class Chair {
   private routeFill(table: TableInfo, fill: FillPlan): FillPlan {
     const yours = new Map(fill.tasks.map((t) => [t.id, getTask(this.db, t.id)]));
     // A model you set with no seat belongs to the seat that has it.
+    const on = enabledSeats(table);
+    // One you picked that is off by now can't do it, nor can its model.
+    const isOff = (id: number) => {
+      const seat = yours.get(id)?.seat;
+      return seat && !on.includes(seat) ? seat : null;
+    };
     const seatOf = (id: number) => {
       const t = yours.get(id);
-      return t?.seat ?? enabledSeats(table).find((s) => findModel(s, t?.model)) ?? null;
+      return isOff(id) ? null : (t?.seat ?? on.find((s) => findModel(s, t?.model)) ?? null);
     };
     const tasks = fill.tasks.map((t) => {
       const mine = yours.get(t.id);
       const shaped = this.shape({ ...noPins(t), ...(mine?.kind ? { kind: mine.kind } : {}), ...(mine?.difficulty ? { difficulty: mine.difficulty } : {}) });
-      return { ...shaped, seat: seatOf(t.id) ?? t.seat, ...(mine?.model ? { model: mine.model } : {}), ...(mine?.effort ? { effort: mine.effort } : {}) };
+      return { ...shaped, seat: seatOf(t.id) ?? t.seat, ...(mine?.model && !isOff(t.id) ? { model: mine.model } : {}), ...(mine?.effort ? { effort: mine.effort } : {}) };
     });
     const routes = routePlan(
       tasks.map((t) => ({ ...t, keepSeat: seatOf(t.id) !== null })),
       this.routeContext(table),
     );
-    return { ...fill, tasks: tasks.map((t, i) => this.applyRoute(t, routes[i] ?? null)) };
+    return {
+      ...fill,
+      tasks: tasks.map((t, i) => {
+        const routed = this.applyRoute(t, routes[i] ?? null);
+        const off = isOff(t.id);
+        return off ? { ...routed, why_this_seat: `You picked ${SEAT_INFO[off].name}, which is off at this table.` } : routed;
+      }),
+    };
   }
 
   private shape<T extends { title: string; details: string; acceptance: string[]; kind?: TaskKind; difficulty?: Difficulty }>(t: T): T & { kind: TaskKind; difficulty: Difficulty } {

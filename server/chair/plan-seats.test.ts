@@ -152,8 +152,8 @@ describe("filling in a one-line task", () => {
     updateTask(db, t.id, own);
     return t.id;
   };
-  const fill = async (id: number) => {
-    answer = { id, kind: "docs", difficulty: "easy", model: "haiku", effort: "low" };
+  const fill = async (id: number, more: Record<string, unknown> = {}) => {
+    answer = { id, kind: "docs", difficulty: "easy", model: "haiku", effort: "low", ...more };
     const { plan } = chair.fill(tableId, [id]);
     await chair.whenDone(plan.id);
     const ready = getPlan(db, plan.id);
@@ -167,6 +167,25 @@ describe("filling in a one-line task", () => {
     expect(plan.task).toMatchObject({ seat: "claude", model: "opus", effort: "high", difficulty: "hard", kind: "docs", route: { model: "opus", effort: "high" } });
     chair.approve(plan.id);
     expect(getTask(db, id)).toMatchObject({ seat: "claude", model: "opus", effort: "high", difficulty: "hard", kind: "docs", chairFills: false });
+  });
+
+  it("keeps the AI you picked while it is nearly full", async () => {
+    reads("codex", 95);
+    const id = oneLine({ seat: "codex" });
+    expect((await fill(id, { seat: "codex" })).task?.seat).toBe("codex");
+    expect(asked).toHaveLength(1);
+    expect(asked[0]).toContain('(the user picked "codex"; keep it unless it can\'t do this at all, also when it is marked "never assign it" below)');
+  });
+
+  it("goes to another AI when the one you picked is off, and says so", async () => {
+    const id = oneLine({ seat: "agy", model: "gemini-4-neon", effort: "high" });
+    only("claude", "codex");
+    const plan = await fill(id, { seat: "claude" });
+    expect(asked[0]).toContain(`- #${id}: Rework the cart (the user picked "agy", which is turned off now: pick another seat)`);
+    expect(plan.task).toMatchObject({ effort: "high", why_this_seat: "You picked Antigravity CLI, which is off at this table." });
+    expect(plan.task?.model ?? null).toBeNull();
+    expect(["claude", "codex"]).toContain(plan.task?.seat);
+    expect(chair.approve(plan.id).tasks).toHaveLength(1);
   });
 
   it("leaves what you didn't set to Roundtable, never to the Chair", async () => {

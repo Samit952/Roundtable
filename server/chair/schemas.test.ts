@@ -211,7 +211,7 @@ describe("the Chair's request", () => {
 
   it("gives the Chair the title and the details when they say different things", () => {
     const p = fillPrompt(ctx, [taskInfo(7, { title: "Delete the old payment page", details: "Keep the tests green\nand the redirects", seat: "claude", chairFills: true }), taskInfo(8, { title: "Fix the footer", details: "", seat: null })]);
-    expect(p).toContain('- #7 (the user picked "claude"; keep it unless it can\'t do this at all)\n  Title: Delete the old payment page\n  Details: Keep the tests green\n  and the redirects\n- #8: Fix the footer\n');
+    expect(p).toContain('- #7 (the user picked "claude"; keep it unless it can\'t do this at all, also when it is marked "never assign it" below)\n  Title: Delete the old payment page\n  Details: Keep the tests green\n  and the redirects\n- #8: Fix the footer\n');
   });
 });
 

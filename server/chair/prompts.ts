@@ -43,11 +43,15 @@ function usageText(u: SeatUsage | null | undefined): string {
   return parts.length > 0 ? parts.join(", ") : "limits not reported";
 }
 
-function seatsSection(ctx: ChairContext): string[] {
-  const { table } = ctx;
+function seatView(ctx: ChairContext): SeatView {
   const none = { claude: null, agy: null, codex: null };
   const unknown = { status: "unknown" } as const;
-  const view: SeatView = { seats: ctx.usage ?? none, out: { ...none, ...ctx.out }, stopAt: ctx.stopAt, setup: ctx.setup ?? { claude: unknown, agy: unknown, codex: unknown } };
+  return { seats: ctx.usage ?? none, out: { ...none, ...ctx.out }, stopAt: ctx.stopAt, setup: ctx.setup ?? { claude: unknown, agy: unknown, codex: unknown } };
+}
+
+function seatsSection(ctx: ChairContext): string[] {
+  const { table } = ctx;
+  const view = seatView(ctx);
   const open = assignableSeats(table, view);
   const refused = table.seats.some((s) => s.enabled && !open.includes(s.seat));
   const lines = ["# Seats you can assign", "Every seat works on its own in its own copy of the repo: it edits files, runs commands, and Roundtable commits and opens the pull request."];
@@ -243,8 +247,14 @@ export function fillPrompt(ctx: ChairContext, tasks: TaskInfo[], retry?: Retry):
     "",
     "# The one-line tasks",
   ];
+  const free = assignableSeats(ctx.table, seatView(ctx));
   for (const t of tasks) {
-    const picked = t.seat ? ` (the user picked "${t.seat}"; keep it unless it can't do this at all)` : "";
+    const on = ctx.table.seats.find((s) => s.seat === t.seat)?.enabled;
+    const picked = !t.seat
+      ? ""
+      : on
+        ? ` (the user picked "${t.seat}"; keep it unless it can't do this at all${free.includes(t.seat) ? "" : ', also when it is marked "never assign it" below'})`
+        : ` (the user picked "${t.seat}", which is turned off now: pick another seat)`;
     const details = t.details.trim();
     if (!details || shortens(t.title, details)) lines.push(`- #${t.id}: ${details || t.title}${picked}`);
     else lines.push(`- #${t.id}${picked}`, `  Title: ${t.title}`, `  Details: ${details.replace(/\r?\n/g, "\n  ")}`);
