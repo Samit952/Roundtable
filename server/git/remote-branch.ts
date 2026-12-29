@@ -40,6 +40,29 @@ async function holdsCopies(worktree: string, sha: string): Promise<boolean> {
   return (await count()) > (await count("--cherry-pick"));
 }
 
+/**
+ * The seat can rewrite commits that are on GitHub already (an amend, a rebase). Its version
+ * then goes on top of the old one: a merge commit that keeps the seat's files as they are,
+ * so the push needs no force. Only commits this folder was on count, so nothing that was
+ * added on GitHub is ever taken for old. Returns a line for the log, or null.
+ */
+async function onTopOfRewritten(worktree: string, sha: string, base: string): Promise<string | null> {
+  const lines = async (...args: string[]) => (await git(args, { cwd: worktree, timeoutMs: 60_000 })).stdout.split(/\r?\n/).filter(Boolean);
+  const was = new Set(await lines("reflog", "show", "--format=%H", "HEAD"));
+  const old = (await lines("rev-list", "--topo-order", sha, "^HEAD")).find((c) => was.has(c));
+  if (!old) return null;
+  // Work from the base branch that only the old version holds comes in first, or this would take it back out.
+  if ((await lines("rev-list", old, "^HEAD")).length !== (await lines("rev-list", old, "^HEAD", `^${base}`)).length) {
+    const [shared] = await lines("merge-base", old, base);
+    if (!shared || (await takeSubmodulesAlong(worktree, () => git(["merge", "--no-edit", shared], { cwd: worktree, timeoutMs: 2 * 60_000 }))).code !== 0) {
+      if (await mergeHead(worktree)) await abortMerge(worktree);
+      return null;
+    }
+  }
+  const merge = await git(["merge", "-s", "ours", "--no-edit", "-m", "Replace the earlier version of this work", old], { cwd: worktree, timeoutMs: 60_000 });
+  return merge.code === 0 ? "The seat rewrote commits that were on GitHub already, so its version goes on top of them." : null;
+}
+
 /** Merges what the task's branch on GitHub has and the worktree doesn't. `base` is what the branch is compared with. */
 export async function mergeOwnBranch(worktree: string, branch: string, base: string): Promise<OwnBranch> {
   const result = (outcome: OwnBranch["outcome"], message = "", conflicts: Conflict[] = []): OwnBranch => ({ outcome, files: conflicts.map((c) => c.path), conflicts, message });
@@ -58,6 +81,8 @@ export async function mergeOwnBranch(worktree: string, branch: string, base: str
   // Only the remote-tracking copy moves here, never a branch of yours.
   const fetched = await fetchBranch(worktree, branch);
   if (fetched.code !== 0) return result("failed", `couldn't fetch ${branch}: ${said(fetched)}`);
+  const onTop = await onTopOfRewritten(worktree, sha, base);
+  if (onTop && (await run(["merge-base", "--is-ancestor", sha, "HEAD"])).code === 0) return result("merged", onTop);
   const shared = await run(["merge-base", "HEAD", sha]);
   const own = await run(["rev-list", "--count", shared.stdout.trim(), "--not", base]);
   if (shared.code !== 0 || (own.stdout.trim() === "0" && !(await holdsCopies(worktree, sha)))) {
