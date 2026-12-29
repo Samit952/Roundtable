@@ -450,7 +450,7 @@ function TodoCard({ table, task: t, tasks }: { table: TableInfo; task: TaskInfo;
   }
   if (openDeps.length)
     return (
-      <Card tone="neutral" title={`Queued behind ${openDeps.map((d) => `#${d}`).join(", ")}`}>
+      <Card tone="neutral" title={`${t.queued ? "Queued behind" : "Waits for"} ${openDeps.map((d) => `#${d}`).join(", ")}${t.queued || forFiles ? "" : ", then you start it"}`}>
         <p className="mt-1 text-sm text-ink-2">{[queuedText(openDeps, tasks, t.queued, seatName, forFiles), held?.text].filter(Boolean).join(" ")}</p>
       </Card>
     );
