@@ -238,7 +238,7 @@ export function TaskDrawer({
   );
 }
 
-function Overview({
+export function Overview({
   table,
   tasks,
   task: t,
@@ -288,6 +288,8 @@ function Overview({
   const neededBy = tasks.filter((x) => x.dependsOn.includes(t.id));
   // Start and Approve live on the task's card.
   const nextStates = handMoves(t.state);
+  // The server moves or deletes nothing while a run or its check is going.
+  const busy = t.running ? "the run" : t.state === "checking" ? "the check" : null;
   const round = roundText(t.round, table.maxRounds);
   const queued = queuedText(t, tasks, heldBack(t, table, usage));
   const checker = (t.checker ?? table.checker) === "me" ? "You" : "The Chair";
@@ -387,8 +389,8 @@ function Overview({
 
       <div>
         <h3 className="mb-1.5 font-semibold">Move</h3>
-        {t.running ? (
-          <p className="text-ink-3">Stop the run to move this task by hand.</p>
+        {busy ? (
+          <p className="text-ink-3">Stop {busy} to move this task by hand.</p>
         ) : nextStates.length > 0 ? (
           <div className="flex flex-wrap gap-2">
             {nextStates.map((s) => (
@@ -398,7 +400,7 @@ function Overview({
                 disabled={move.isPending}
                 onClick={() => move.mutate({ state: s })}
               >
-                To {STATE_LABELS[s].toLowerCase()}
+                {s === "todo" ? `Back to ${STATE_LABELS.todo}` : `To ${STATE_LABELS[s].toLowerCase()}`}
               </Button>
             ))}
           </div>
@@ -444,8 +446,8 @@ function Overview({
             <Button onClick={() => draft.set({})}>Edit</Button>
             <Button
               variant="ghost"
-              disabled={t.running}
-              title={t.running ? "Stop the run first" : undefined}
+              disabled={busy !== null}
+              title={busy ? `Stop ${busy} first` : undefined}
               onClick={() => setConfirmDelete(true)}
             >
               Delete

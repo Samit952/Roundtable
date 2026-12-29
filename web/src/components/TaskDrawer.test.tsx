@@ -1,7 +1,8 @@
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
-import type { TaskChanges } from "../../../shared/types.ts";
-import { ChangeList } from "./TaskDrawer.tsx";
+import type { TableInfo, TaskChanges, TaskInfo } from "../../../shared/types.ts";
+import { ChangeList, Overview } from "./TaskDrawer.tsx";
 
 const files = [{ status: "M", path: "README.md" }, { status: "A", path: "two.txt" }];
 const text = (c: Partial<TaskChanges>, running = false) =>
@@ -17,5 +18,30 @@ describe("the Changes tab", () => {
   it("says that a running round counts later", () => {
     expect(text({}, true)).toContain("What the run is changing now is counted when it ends.");
     expect(text({ files: [] })).toContain("No files changed.");
+  });
+});
+
+describe("the Overview tab", () => {
+  const table = { id: 1, checker: "chair", maxRounds: 3, seats: [] } as unknown as TableInfo;
+  const task = { id: 4, tableId: 1, title: "T", details: "", acceptance: [], dependsOn: [], seat: "claude", round: 1, checker: null, running: false, createdAt: "", updatedAt: "" } as unknown as TaskInfo;
+  const overview = (t: Partial<TaskInfo>) =>
+    renderToStaticMarkup(
+      <QueryClientProvider client={new QueryClient()}>
+        <Overview table={table} tasks={[]} task={{ ...task, ...t }} onClose={() => {}} onSelect={() => {}} />
+      </QueryClientProvider>,
+    );
+
+  it("offers no move and no delete while the task is being checked", () => {
+    const html = overview({ state: "checking" });
+    expect(html).toContain("Stop the check to move this task by hand.");
+    expect(html).toMatch(/disabled="" title="Stop the check first"/);
+    expect(overview({ state: "working", running: true })).toContain("Stop the run to move this task by hand.");
+    expect(overview({ state: "review" })).not.toContain('disabled=""');
+  });
+
+  it("names the way back to To do", () => {
+    const html = overview({ state: "failed" });
+    expect(html).toContain(">Back to To do<");
+    expect(html).toContain(">To done<");
   });
 });
