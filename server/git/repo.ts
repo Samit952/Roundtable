@@ -23,6 +23,14 @@ export async function git(args: string[], opts: { cwd?: string; timeoutMs?: numb
   });
 }
 
+/**
+ * Fetches one branch into its copy under origin/. The place is said out loud, because a
+ * clone of a single branch (`git clone --depth 1`) only keeps a copy of that one.
+ */
+export function fetchBranch(cwd: string, branch: string, timeoutMs = 2 * 60_000): Promise<RunResult> {
+  return git(["fetch", "origin", `+refs/heads/${branch}:refs/remotes/origin/${branch}`], { cwd, timeoutMs });
+}
+
 /** Account and project names on GitHub. A company's managed accounts have a `_`. */
 const OWNER_REPO = "([A-Za-z0-9][A-Za-z0-9_-]{0,38})/([A-Za-z0-9._-]{1,100}?)";
 

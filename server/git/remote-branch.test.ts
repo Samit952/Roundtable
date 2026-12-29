@@ -77,6 +77,48 @@ describe("a task's branch that changed on GitHub", () => {
     expect(holds(w, done, sha)).toBe(true);
   });
 
+  it("with GitHub's \"Update with rebase\" is merged in too", async () => {
+    w = world();
+    const t = w.task("Footer");
+    const first = await w.run(t.id, `put("footer.html", "1\\n");`);
+    const other = path.join(w.root, "other");
+    spawnSync("git", ["clone", "-q", w.origin, other]);
+    git(other, "config", "user.name", "Web");
+    git(other, "config", "user.email", "web@example.com");
+    writeFileSync(path.join(other, "news.txt"), "x\n");
+    git(other, "add", "-A");
+    git(other, "commit", "-q", "-m", "main moved");
+    git(other, "push", "-q", "origin", "main");
+    git(other, "checkout", "-q", first.branch ?? "");
+    git(other, "rebase", "-q", "main");
+    git(other, "push", "-q", "-f", "origin", first.branch ?? "");
+    const sha = git(other, "rev-parse", "HEAD");
+    w.seat(`put("footer.html", "2\\n");`);
+    await w.checks.feedback(t.id, "Again.");
+    const done = await w.settle(t.id);
+    expect(done.state).toBe("review");
+    expect(holds(w, done, sha)).toBe(true);
+    expect(git(w.origin, "show", `${done.branch}:footer.html`)).toBe("2");
+  });
+
+  it("is known as pushed in a clone that keeps only its own branch", async () => {
+    w = world();
+    git(w.repo, "config", "remote.origin.fetch", "+refs/heads/main:refs/remotes/origin/main");
+    const key = `ghp_${"a1B2c3D4e5F6g7H8i9J0".repeat(2)}`;
+    const t = w.task("Footer");
+    const first = await w.run(t.id, `put("footer.html", "1\\n");`);
+    const pushed = git(w.origin, "rev-parse", first.branch ?? "");
+    w.seat(`put("k.js", "const k = '${key}';\\n");`);
+    await w.checks.feedback(t.id, "Again.");
+    expect((await w.settle(t.id)).state).toBe("needs_you");
+    w.seat(`put("k.js", "const k = process.env.K;\\n");`);
+    await w.checks.feedback(t.id, "Take it out.");
+    const done = await w.settle(t.id);
+    expect(done.state).toBe("review");
+    expect(holds(w, done, pushed)).toBe(true);
+    expect(git(w.origin, "log", "-p", done.branch ?? "")).not.toContain(key);
+  });
+
   it("another branch of the same name is not merged in, and is left alone", async () => {
     w = world();
     git(w.origin, "branch", "rt/1-footer", "main");

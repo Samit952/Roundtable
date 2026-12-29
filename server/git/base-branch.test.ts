@@ -7,7 +7,7 @@ import { createApp } from "../app.js";
 import { openDb } from "../db/index.js";
 import { TOKEN_HEADER, allowedHosts } from "../security.js";
 import { git, makeRepo } from "../world.kit.js";
-import { inspectFolder } from "./repo.js";
+import { baseBranchProblem, inspectFolder } from "./repo.js";
 import { prepareWorktree } from "./worktrees.js";
 
 vi.setConfig({ testTimeout: 60_000 });
@@ -46,6 +46,15 @@ describe("the base branch of a folder", () => {
     git(repo, "checkout", "-q", "feature/login");
     git(repo, "branch", "-D", "master");
     expect(await base(repo)).toBe("feature/login");
+  });
+
+  it("is fetched in a clone that keeps only its own branch", async () => {
+    const { repo, origin } = makeRepo(root);
+    git(repo, "config", "remote.origin.fetch", "+refs/heads/main:refs/remotes/origin/main");
+    git(origin, "branch", "develop", "main");
+    expect(await baseBranchProblem(repo, "develop")).toBeNull();
+    const wt = await prepareWorktree({ repoPath: repo, baseBranch: "develop", dataDir: path.join(root, "data"), tableId: 1, taskId: 1, title: "Footer" });
+    expect(wt.startPoint).toBe("origin/develop");
   });
 
   it("can be changed to a branch that exists, and connecting again keeps your pick", async () => {

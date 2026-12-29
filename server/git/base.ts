@@ -1,13 +1,13 @@
 // Questions about a task's branch and the base branch it will be merged into (A12):
 // has the base moved, does a commit hold it already, and is what sits on top of a
 // checked commit only the base. Nothing here pushes.
-import { git } from "./repo.js";
+import { fetchBranch, git } from "./repo.js";
 
 const SHA = /^[0-9a-f]{40,64}$/i;
 
 /** Fetches the base branch and says where it is now. `cwd` is any worktree of the repo. */
 export async function fetchBase(cwd: string, baseBranch: string): Promise<{ sha: string } | { error: string }> {
-  const fetched = await git(["fetch", "origin", baseBranch], { cwd, timeoutMs: 2 * 60_000 });
+  const fetched = await fetchBranch(cwd, baseBranch);
   if (fetched.code !== 0) return { error: fetched.timedOut ? "timed out" : (fetched.error ?? fetched.stderr.trim().split(/\r?\n/).slice(-1)[0] ?? "git fetch failed") };
   const at = await git(["rev-parse", "--verify", "--quiet", `refs/remotes/origin/${baseBranch}^{commit}`], { cwd });
   const sha = at.stdout.trim();

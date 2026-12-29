@@ -8,8 +8,8 @@ import { isSecretFile, redactSecrets } from "../secrets.js";
 import { runProgram, which, type RunResult } from "../system/which.js";
 import { baseAfterMergedPr, containsCommit } from "./base.js";
 import { beforePush, unquotePath } from "./before-push.js";
-import { mergeOwnBranch, pushRefused } from "./remote-branch.js";
-import { git, remoteAddress } from "./repo.js";
+import { mergeOwnBranch, notePushed, pushRefused } from "./remote-branch.js";
+import { fetchBranch, git, remoteAddress } from "./repo.js";
 import { RT_DIR, filesWithConflictMarkers, uncommittedFiles } from "./worktrees.js";
 
 /** Runs `gh` with these arguments. Tests swap in a fake. Null = gh isn't installed. */
@@ -71,7 +71,7 @@ export async function mergeBaseIntoBranch(worktree: string, baseBranch: string, 
     if (own.outcome === "conflicts") return { outcome: "conflicts", files: own.files, message: own.message, from: branch };
     if (own.outcome === "failed") return { outcome: "failed", files: [], message: own.message };
   }
-  const fetched = await git(["fetch", "origin", baseBranch], { cwd: worktree, timeoutMs: 2 * 60_000 });
+  const fetched = await fetchBranch(worktree, baseBranch);
   if (fetched.code !== 0) return { outcome: "failed", files: [], message: `couldn't fetch ${baseBranch}: ${lastLine(fetched)}` };
   const joined = mergedHead && !(await containsCommit(worktree, "HEAD", `origin/${baseBranch}`)) ? await baseAfterMergedPr(worktree, baseBranch, mergedHead) : null;
   const merge = await git(joined ? ["merge", "-m", `Merge origin/${baseBranch}`, "--no-ff", joined] : ["merge", "--no-edit", "--no-ff", `origin/${baseBranch}`], { cwd: worktree, timeoutMs: 2 * 60_000 });
@@ -223,6 +223,8 @@ export async function publishBranch(o: PublishOptions): Promise<PublishResult> {
   // An explicit refspec: only ever refs/heads/rt/..., never the base branch.
   const push = await git(["push", "--porcelain", "origin", `HEAD:refs/heads/${o.branch}`], { cwd: o.worktree, timeoutMs: 2 * 60_000 });
   if (push.code !== 0) return { outcome: "failed", prUrl: null, messages: [...messages, `Couldn't push ${o.branch}: ${pushRefused(push)}`] };
+  const at = (await git(["rev-parse", "HEAD"], { cwd: o.worktree })).stdout.trim();
+  if (at) await notePushed(o.worktree, o.branch, at);
   // --porcelain marks a ref that was already up to date with "=" (the same in every language): nothing was pushed.
   const pushedNothing = /^=\t/m.test(push.stdout);
   messages.push(pushedNothing ? `${o.branch} on GitHub already had these commits, so nothing new was pushed.` : `Pushed ${o.branch}.`);

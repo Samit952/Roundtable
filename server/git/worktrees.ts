@@ -6,7 +6,7 @@ import path from "node:path";
 import { isLocalEnvFile, redactSecrets } from "../secrets.js";
 import { dropEmptyLinks, untrackedRepos } from "./nested.js";
 import { mergeOwnBranch, wasPushed } from "./remote-branch.js";
-import { GitError, git, remoteAddress, remoteDefaultBranch } from "./repo.js";
+import { GitError, fetchBranch, git, remoteAddress, remoteDefaultBranch } from "./repo.js";
 import { stashProblem } from "./stash.js";
 
 const FETCH_TIMEOUT = 2 * 60_000;
@@ -125,7 +125,7 @@ export async function prepareWorktree(o: PrepareOptions): Promise<PreparedWorktr
   // Fetch first so the branch starts from the latest base (A12).
   const hasRemote = (await remoteAddress(repo)).url !== null;
   if (hasRemote) {
-    const f = await git(["fetch", "origin", o.baseBranch], { cwd: repo, timeoutMs: FETCH_TIMEOUT });
+    const f = await fetchBranch(repo, o.baseBranch, FETCH_TIMEOUT);
     if (f.code !== 0 && (await refExists(repo, `refs/remotes/origin/${o.baseBranch}`))) {
       const there = await git(["ls-remote", "--exit-code", "--heads", "origin", `refs/heads/${o.baseBranch}`], { cwd: repo });
       if (there.code === 2) throw new BaseBranchGone(o.baseBranch, await remoteDefaultBranch(repo));
