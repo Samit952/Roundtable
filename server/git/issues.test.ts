@@ -163,8 +163,8 @@ describe("the sync", () => {
     calls = [];
     await sync.sync(tableId, { importIssues: false });
     expect(calls.map((c) => [c.args[2], c.args[3], c.body])).toEqual([
-      ["POST", "repos/o/r/issues/40/comments", { body: "Done in https://github.com/o/r/pull/7" }],
       ["PATCH", "repos/o/r/issues/40", { state: "closed", state_reason: "completed" }],
+      ["POST", "repos/o/r/issues/40/comments", { body: "Done in https://github.com/o/r/pull/7" }],
     ]);
     calls = [];
     await sync.sync(tableId, { importIssues: false });
@@ -177,7 +177,7 @@ describe("the sync", () => {
     db.prepare("UPDATE tasks SET state = 'done', pr_url = 'https://github.com/o/r/pull/7', pr_state = 'closed' WHERE id = ?").run(t.id);
     calls = [];
     await sync.sync(tableId, { importIssues: false });
-    expect(calls[0]?.body).toEqual({ body: "Marked done in Roundtable. Its pull request: https://github.com/o/r/pull/7" });
+    expect(calls[1]?.body).toEqual({ body: "Marked done in Roundtable. Its pull request: https://github.com/o/r/pull/7" });
   });
 
   it("imports labeled issues from people with a say in the repo, queued when they name a seat", async () => {
@@ -243,6 +243,17 @@ describe("one issue GitHub says no to", () => {
     calls = [];
     await sync.sync(tableId, { importIssues: false });
     expect(posts("/comments")).toHaveLength(0);
+  });
+
+  it("gets one comment, however often closing it has to be tried", async () => {
+    const t = task();
+    await sync.sync(tableId);
+    done(t.id);
+    refuse = [[/PATCH .*issues\/40 /, "Server Error (HTTP 500)"]];
+    for (let i = 0; i < 3; i++) await sync.sync(tableId);
+    refuse = [];
+    for (let i = 0; i < 2; i++) await sync.sync(tableId);
+    expect(posts("/comments")).toHaveLength(1);
   });
 
   it("is named in the warning and tried again, while the others go on", async () => {
