@@ -97,6 +97,36 @@ describe("migrations", () => {
     }
   });
 
+  it("keeps the copy from before an update that was cut off halfway", () => {
+    const dir = mkdtempSync(path.join(tmpdir(), "rt halfway "));
+    const steps = path.join(dir, "steps");
+    const file = path.join(dir, "roundtable.db");
+    const inCopy = () => {
+      const old = new BetterSqlite3(path.join(dir, BEFORE_UPDATE_FILE), { readonly: true });
+      const tables = tableNames(old);
+      old.close();
+      return tables.filter((t) => t.length === 1);
+    };
+    try {
+      mkdirSync(steps);
+      const step = (name: string, sql: string) => writeFileSync(path.join(steps, name), sql);
+      step("001_a.sql", "CREATE TABLE a (id INTEGER);");
+      openDb(file, steps).close();
+      step("002_b.sql", "CREATE TABLE b (id INTEGER);");
+      step("003_c.sql", "not sql");
+      expect(() => openDb(file, steps)).toThrow();
+      step("003_c.sql", "CREATE TABLE c (id INTEGER);");
+      openDb(file, steps).close();
+      expect(inCopy()).toEqual(["a"]);
+      // The next update has a copy of its own.
+      step("004_d.sql", "CREATE TABLE d (id INTEGER);");
+      openDb(file, steps).close();
+      expect(inCopy()).toEqual(["a", "b", "c"]);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
   it("copies the database before an update changes it, and only then", () => {
     const dir = mkdtempSync(path.join(tmpdir(), "rt copy "));
     const steps = path.join(dir, "steps");
