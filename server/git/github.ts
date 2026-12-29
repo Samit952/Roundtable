@@ -211,6 +211,8 @@ export type PublishResult = {
   feedbackFirst?: true;
   /** With "held": what was found. */
   hold?: PushHold;
+  /** With "pushed": GitHub understood the request for a pull request and said no. */
+  refused?: boolean;
 };
 
 export type PublishOptions = {
@@ -228,6 +230,8 @@ export type PublishOptions = {
   signal?: AbortSignal;
   /** The task has an open pull request already. */
   prOpen?: boolean;
+  /** Push, and leave the pull request alone: never look for one or open one. */
+  pushOnly?: boolean;
   /** Called when Stop comes too late from here on. */
   tooLate?: () => void;
 };
@@ -241,9 +245,8 @@ function parseJson(text: string): unknown {
   }
 }
 
-/** Writes a JSON request body into the worktree's .roundtable folder for `gh api --input`. */
-function bodyFile(worktree: string, name: string, data: unknown): string {
-  const dir = path.join(worktree, RT_DIR);
+/** Writes a JSON request body into `dir` (a worktree's .roundtable folder) for `gh api --input`. */
+function bodyFile(dir: string, name: string, data: unknown): string {
   if (!existsSync(dir)) mkdirSync(dir, { recursive: true });
   const file = path.join(dir, name);
   writeFileSync(file, JSON.stringify(data), "utf8");
@@ -305,9 +308,24 @@ export async function publishBranch(o: PublishOptions): Promise<PublishResult> {
   const pushedNothing = /^=\t/m.test(push.stdout);
   messages.push(pushedNothing ? `${o.branch} on GitHub already had these commits, so nothing new was pushed.` : `Pushed ${o.branch}.`);
   if (o.signal?.aborted && !o.prOpen) return { outcome: "stopped", prUrl: null, messages };
+  if (o.pushOnly) return { outcome: "pushed", prUrl: null, messages };
 
+  const opened = await openPullRequest({ ...o, requests: path.join(o.worktree, RT_DIR), pushedNothing });
+  return { ...opened, messages: [...messages, ...opened.messages] };
+}
+
+export type OpenPrOptions = Pick<PublishOptions, "worktree" | "branch" | "baseBranch" | "githubRepo" | "title" | "body" | "gh" | "signal" | "tooLate"> & {
+  /** The folder request bodies are written to. */
+  requests: string;
+  pushedNothing?: boolean;
+};
+
+/** Finds the open pull request of a pushed branch, or opens one. "pushed": there is none, and the message says why. */
+export async function openPullRequest(o: OpenPrOptions): Promise<PublishResult> {
+  const messages: string[] = [];
   const compare = o.githubRepo ? `https://github.com/${o.githubRepo}/compare/${o.baseBranch}...${o.branch}?expand=1` : null;
   const noPr = (why: string): PublishResult => ({ outcome: "pushed", prUrl: null, messages: [...messages, `${why}${compare ? ` Open the pull request here: ${compare}` : ""}`] });
+  const later = "Roundtable tries again by itself.";
   if (!o.githubRepo) return noPr("The remote isn't on GitHub, so Roundtable didn't open a pull request.");
   if (!o.gh) return noPr("The GitHub CLI isn't installed, so Roundtable didn't open a pull request.");
 
@@ -315,21 +333,25 @@ export async function publishBranch(o: PublishOptions): Promise<PublishResult> {
   const open = await o.gh(["api", `repos/${o.githubRepo}/pulls?state=open&head=${owner}:${o.branch}`], o.worktree);
   if (open.code === null && open.error === "gh isn't installed") return noPr("The GitHub CLI isn't installed, so Roundtable didn't open a pull request.");
   const existing = open.code === 0 ? parseJson(open.stdout) : null;
-  if (Array.isArray(existing) && existing.length > 0) {
+  // Without that answer a second one could be opened for the same branch.
+  if (!Array.isArray(existing)) return noPr(`Couldn't ask GitHub whether there is a pull request already: ${ghSaid(open)}. ${later}`);
+  if (existing.length > 0) {
     const url = (existing[0] as Json).html_url;
     if (typeof url === "string") {
-      const line = pushedNothing ? `The pull request was open already, and is unchanged: ${url}` : `The pull request was open already, and now has the new commits: ${url}`;
+      const line = o.pushedNothing ? `The pull request was open already, and is unchanged: ${url}` : `The pull request was open already, and now has the new commits: ${url}`;
       return { outcome: "pr", prUrl: url, messages: [...messages, line] };
     }
   }
 
   if (o.signal?.aborted) return { outcome: "stopped", prUrl: null, messages };
   o.tooLate?.();
-  const file = bodyFile(o.worktree, "PR.json", { title: o.title, head: o.branch, base: o.baseBranch, body: o.body });
+  const file = bodyFile(o.requests, "PR.json", { title: o.title, head: o.branch, base: o.baseBranch, body: o.body });
   const made = await o.gh(["api", "-X", "POST", `repos/${o.githubRepo}/pulls`, "--input", file], o.worktree);
   const pr = made.code === 0 ? (parseJson(made.stdout) as Json | null) : null;
   const url = typeof pr?.html_url === "string" ? pr.html_url : null;
-  if (!url) return noPr(`Couldn't open the pull request: ${ghSaid(made)}.`);
+  // "Validation Failed": there is one already, or there is nothing to merge.
+  const refused = /HTTP 422/.test(made.stderr);
+  if (!url) return { ...noPr(`Couldn't open the pull request: ${ghSaid(made)}.${refused ? "" : ` ${later}`}`), ...(refused ? { refused } : {}) };
   messages.push(`Opened the pull request: ${url}`);
 
   // A11: request the user's review. GitHub refuses a review request from the PR's own author,
@@ -337,13 +359,25 @@ export async function publishBranch(o: PublishOptions): Promise<PublishResult> {
   const me = await o.gh(["api", "user", "--jq", ".login"], o.worktree);
   const login = me.code === 0 ? me.stdout.trim() : "";
   if (login && typeof pr?.number === "number") {
-    const reviewFile = bodyFile(o.worktree, "REVIEWERS.json", { reviewers: [login] });
+    const reviewFile = bodyFile(o.requests, "REVIEWERS.json", { reviewers: [login] });
     const asked = await o.gh(["api", "-X", "POST", `repos/${o.githubRepo}/pulls/${pr.number}/requested_reviewers`, "--input", reviewFile], o.worktree);
     if (asked.code === 0) messages.push(`Asked ${login} to review it.`);
     else if (/author/i.test(`${asked.stdout} ${asked.stderr}`)) messages.push("GitHub doesn't let you request your own review on a pull request you opened, so no review request was sent. It's in your pull requests on GitHub.");
     else messages.push(`Couldn't request a review: ${ghSaid(asked)}.`);
   }
   return { outcome: "pr", prUrl: url, messages };
+}
+
+/** The newest pull request of a branch, open or not. Undefined = there is none, null = gh couldn't tell. */
+export async function findPullRequest(gh: GhRunner, repo: string, branch: string, cwd: string): Promise<{ url: string; open: boolean; headSha: string | null } | null | undefined> {
+  if (!gh) return null;
+  const r = await gh(["api", `repos/${repo}/pulls?state=all&sort=created&direction=desc&head=${repo.split("/")[0]}:${branch}`], cwd);
+  const list = r.code === 0 ? parseJson(r.stdout) : null;
+  if (!Array.isArray(list)) return null;
+  const [pr] = list as Json[];
+  if (typeof pr?.html_url !== "string") return undefined;
+  const head = pr.head && typeof pr.head === "object" ? (pr.head as Json) : null;
+  return { url: pr.html_url, open: pr.state === "open", headSha: typeof head?.sha === "string" ? head.sha : null };
 }
 
 /** "owner/name" and the number from a PR link. */

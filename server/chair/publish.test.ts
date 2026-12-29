@@ -70,3 +70,58 @@ exit 1
     expect((await w.checks.approve(t.id)).state).toBe("review");
   });
 });
+
+describe("a pull request that couldn't be opened", () => {
+  const failOnce = (x: NonNullable<typeof w>, what: RegExp) => {
+    let left = 1;
+    x.github.fail = (call) => what.test(call) && left-- > 0;
+  };
+
+  it("is opened at a later look", async () => {
+    w = world();
+    failOnce(w, /^POST .*\/pulls$/);
+    const t = w.task("Footer");
+    expect(await w.run(t.id, `put("footer.html", "1");`)).toMatchObject({ state: "review", prUrl: null, result: "pushed" });
+    expect(w.log(t.id)).toMatch(/Couldn't open the pull request: gh: Server Error \(HTTP 502\)\. Roundtable tries again by itself\./);
+    await w.checks.tick();
+    expect(w.get(t.id)).toMatchObject({ state: "review", prUrl: "https://github.com/me/demo/pull/1", prState: "open", result: "pr" });
+    expect(w.prs).toHaveLength(1);
+    await w.checks.tick();
+    expect(w.prs).toHaveLength(1);
+  });
+
+  it("is never opened twice: not when GitHub can't say what is there, and one you opened yourself is found", async () => {
+    w = world();
+    failOnce(w, /state=open/);
+    const t = w.task("Footer");
+    const first = await w.run(t.id, `put("footer.html", "1");`);
+    expect(first).toMatchObject({ state: "review", prUrl: null });
+    expect(w.prs).toHaveLength(0);
+    w.prs.push({ number: 1, title: "Mine", head: first.branch ?? "", base: "main", html_url: "https://github.com/me/demo/pull/1", state: "closed", merged: true });
+    await w.checks.tick();
+    expect(w.prs).toHaveLength(1);
+    expect(w.get(t.id)).toMatchObject({ state: "done", prUrl: "https://github.com/me/demo/pull/1", prState: "merged" });
+  });
+
+  it("doesn't leave newer work on a pull request that was merged before", async () => {
+    w = world();
+    const t = w.task("Footer");
+    await w.run(t.id, `put("footer.html", "1");`);
+    const pr = w.prs[0]!;
+    // Merged on GitHub, before Roundtable noticed and with one more change on the way.
+    w.seat(`put("footer.html", "2");`);
+    await w.checks.feedback(t.id, "Make it 2.");
+    w.github.ask = () => {
+      if (pr.merged) return;
+      git(w!.origin, "update-ref", "refs/heads/main", `refs/heads/${pr.head}`);
+      Object.assign(pr, { state: "closed", merged: true, sha: git(w!.origin, "rev-parse", pr.head) });
+    };
+    w.github.fail = (call) => /pulls\/1$|^POST/.test(call);
+    expect(await w.settle(t.id)).toMatchObject({ state: "review", prUrl: null });
+    delete w.github.fail;
+    await w.checks.tick();
+    expect(w.get(t.id).state).toBe("review");
+    expect(w.prs.map((p) => p.state)).toEqual(["closed", "open"]);
+    expect(w.get(t.id).prUrl).toBe("https://github.com/me/demo/pull/2");
+  });
+});

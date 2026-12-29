@@ -77,15 +77,17 @@ export function world(o: { checkCommand?: string; files?: Record<string, string>
     if (chair.error !== null) return Promise.resolve({ ok: false, error: chair.error });
     return Promise.resolve({ ok: true, text: JSON.stringify(answers[Math.min(asked.length, answers.length) - 1]) });
   };
-  const prs: { number: number; title: string; head: string; base: string; html_url: string; state: string; merged: boolean }[] = [];
+  const prs: { number: number; title: string; head: string; base: string; html_url: string; state: string; merged: boolean; /** Where a merged one stays. */ sha?: string }[] = [];
   const said = (v: unknown) => ({ code: 0, stdout: JSON.stringify(v), stderr: "", timedOut: false });
-  /** `ask` runs before each call to `gh`. */
-  const github: { mergeable: string; ask?: (args: string[]) => unknown } = { mergeable: "clean" };
+  /** `ask` runs before each call to `gh`. `fail`: calls (like "GET repos/me/demo/pulls/1") that GitHub answers with a 502. */
+  const github: { mergeable: string; ask?: (args: string[]) => unknown; fail?: (call: string) => boolean } = { mergeable: "clean" };
   const gh: GhRunner = async (args) => {
     await github.ask?.(args);
     const at = args.find((a) => a.startsWith("repos/")) ?? "";
-    const open = /pulls\?state=open&head=[^:]+:(.+)$/.exec(at);
-    if (open) return said(prs.filter((p) => p.head === open[1] && p.state === "open"));
+    if (github.fail?.(`${args.includes("-X") ? args[args.indexOf("-X") + 1] : "GET"} ${at}`)) return { code: 1, stdout: "", stderr: "gh: Server Error (HTTP 502)", timedOut: false };
+    const view = (p: (typeof prs)[number]) => ({ ...p, head: { sha: p.sha ?? git(origin, "rev-parse", p.head) } });
+    const list = /pulls\?state=(open|all)&(?:.*&)?head=[^:]+:(.+)$/.exec(at);
+    if (list) return said(prs.filter((p) => p.head === list[2] && (p.state === "open" || list[1] === "all")).reverse().map(view));
     if (/\/pulls$/.test(at)) {
       const body = JSON.parse(spawnSync(process.execPath, ["-p", "fs.readFileSync(process.argv[1], 'utf8')", args.at(-1) ?? ""], { encoding: "utf8" }).stdout) as { head: string; base: string; title: string };
       const number = prs.length + 1;
@@ -93,7 +95,7 @@ export function world(o: { checkCommand?: string; files?: Record<string, string>
       return said(prs.at(-1));
     }
     const one = prs[Number(/\/pulls\/(\d+)$/.exec(at)?.[1] ?? 0) - 1];
-    if (one) return said({ ...one, mergeable_state: github.mergeable, head: { sha: git(origin, "rev-parse", one.head) } });
+    if (one) return said({ ...view(one), mergeable_state: github.mergeable });
     return { code: 1, stdout: "", stderr: "not here", timedOut: false };
   };
   const checks = new CheckLoop(db, bus, runs, { dataDir, call, gh, ciWaitMs: 0 });

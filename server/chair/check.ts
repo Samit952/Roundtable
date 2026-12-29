@@ -18,7 +18,7 @@ import { saverFor, savingProblem, type Saver } from "../db/saver.js";
 import type { EventBus } from "../events.js";
 import { abortMerge, commitsNotIn, containsCommit, fetchBase, fetchPrHead, filesOnBase, onlyBaseMerges, resetTracked, sameFiles } from "../git/base.js";
 import { PUSHED_ANYWAY, holdFeedback, holdLine, secretsInMerge } from "../git/before-push.js";
-import { baseRef, branchDiff, ciState, mergeBaseIntoBranch, mergePr, openMerge, parsePrUrl, prDetails, publishBranch, realGh, removeWorktree, type GhRunner, type PrDetails, type CiState } from "../git/github.js";
+import { baseRef, branchDiff, ciState, mergeBaseIntoBranch, mergePr, openMerge, parsePrUrl, prDetails, publishBranch, realGh, removeWorktree, findPullRequest, openPullRequest, type GhRunner, type PrDetails, type CiState } from "../git/github.js";
 import { githubText } from "../git/github-text.js";
 import { commitHandEdits, handEdits } from "../git/hand-edits.js";
 import { fileList, keepLeftOut, leftOutFiles } from "../git/left-out.js";
@@ -110,6 +110,9 @@ const doneUnmerged = (t: TaskInfo) => t.state === "done" && t.prState !== "merge
 
 /** Outside Review a pull request rarely changes, so the timer looks at those only this often. The page getting focus always looks. */
 const OTHERS_MS = 5 * 60_000;
+
+/** How often the timer tries again to open a pull request that couldn't be opened. */
+const PR_RETRY_MS = 2 * 60_000;
 
 /** With auto-merge off, GitHub's checks are only read for the card, and this rarely. */
 const CI_CARD_MS = 2 * 60_000;
@@ -262,6 +265,8 @@ export class CheckLoop {
   private readonly expectCi = new Map<number, { sha: string; until: number }>();
   /** The commit each pull request in Review is at, and since when, as far as Roundtable saw. */
   private readonly headSeen = new Map<number, { sha: string; at: number }>();
+  /** The pushed commit GitHub refused a pull request for, per task. */
+  private readonly prRefused = new Map<number, string>();
   /** What GitHub's checks said for the card, per task. */
   private readonly ciSeen = new Map<number, { sha: string; at: number; state: CiState | null }>();
   /** When the pull request of a task outside Review was last looked at. */
@@ -637,6 +642,7 @@ export class CheckLoop {
   /** One look at one task's pull request. True when it was found merged, or merged here. */
   private async lookAtPr(taskId: number, timed: boolean): Promise<boolean> {
     const seen = getTask(this.db, taskId);
+    if (seen && !seen.prUrl && seen.state === "review" && seen.result === "pushed" && !this.isBusy(taskId)) return this.openMissingPr(seen, timed);
     if (!seen?.prUrl || !(LOOKED_AT.has(seen.state) || doneUnmerged(seen)) || this.isBusy(taskId)) return false;
     if (seen.state !== "review") {
       if ((timed || seen.state === "done") && Date.now() - (this.lookedAt.get(taskId) ?? 0) < OTHERS_MS) return false;
@@ -666,6 +672,55 @@ export class CheckLoop {
     if (pr.mergeableState === "dirty" || pr.mergeableState === "behind") await this.fixConflict(pr.baseRef ? { ...table, baseBranch: pr.baseRef } : table, task, pr.mergeableState);
     else if (table.autoMerge) return this.autoMerge(table, task, pr);
     else if (pr.mergeableState === "clean" || pr.mergeableState === "has_hooks") this.cleanAfterFix(task);
+    return false;
+  }
+
+  /**
+   * The branch is on GitHub, but opening its pull request failed, or somebody opened it by
+   * hand: find it, or try to open it again. True when it was found merged.
+   */
+  private async openMissingPr(seen: TaskInfo, timed: boolean): Promise<boolean> {
+    const table = tableFor(this.db, seen);
+    const { path: folder, branch } = taskWorktree(this.db, seen.id);
+    if (!table?.githubRepo || !branch || !this.gh) return false;
+    if (timed && Date.now() - (this.lookedAt.get(seen.id) ?? 0) < PR_RETRY_MS) return false;
+    this.lookedAt.set(seen.id, Date.now());
+    const pushed = (await git(["rev-parse", "--verify", "--quiet", `refs/remotes/origin/${branch}`], { cwd: table.path })).stdout.trim();
+    if (!pushed || this.prRefused.get(seen.id) === pushed) return false;
+    const found = await findPullRequest(this.gh, table.githubRepo, branch, table.path);
+    if (found === null || !this.unchanged(seen)) return false;
+    // A closed one counts only for this very commit: then it was you who merged or closed it.
+    if (found && (found.open || found.headSha === pushed)) {
+      setPr(this.db, seen.id, found.url, null);
+      setTaskResult(this.db, seen.id, "pr");
+      this.note(seen, `Found the pull request of ${branch}: ${found.url}`);
+      this.tasksChanged(seen.tableId);
+      return this.lookAtPr(seen.id, false);
+    }
+    await this.hold(seen, async (signal) => {
+      const check = listChecks(this.db, seen.id).find((c) => c.source === "check") ?? null;
+      const cwd = folder && existsSync(folder) ? folder : table.path;
+      const made = await openPullRequest({
+        worktree: cwd,
+        requests: path.join(this.opts.dataDir, "requests", String(table.id)),
+        branch,
+        baseBranch: table.baseBranch,
+        githubRepo: table.githubRepo,
+        title: prTitle(seen),
+        body: prBody(seen, check, seen.runId ? (getRun(this.db, seen.runId)?.note ?? null) : null, table.maxRounds),
+        gh: this.gh,
+        signal,
+      });
+      if (made.prUrl) {
+        setPr(this.db, seen.id, made.prUrl, "open");
+        setTaskResult(this.db, seen.id, "pr");
+        for (const m of made.messages) this.note(seen, m);
+      } else if (made.refused) {
+        // GitHub looked at it and said no: the same request gets the same answer.
+        this.prRefused.set(seen.id, pushed);
+        for (const m of made.messages) this.note(seen, m);
+      }
+    });
     return false;
   }
 
@@ -1646,6 +1701,13 @@ export class CheckLoop {
     const pushed = check?.pass === true && check.commitSha ? await headSha(wt.path) : null;
     if (check?.commitSha && pushed && pushed !== check.commitSha && (await sameFiles(wt.path, check.commitSha, pushed))) setCheckedCommit(this.db, check.id, pushed);
     if (result.prUrl) setPr(this.db, task.id, result.prUrl, "open");
+    else if (result.outcome === "pushed" || result.outcome === "local") {
+      // Nothing says that the pull request from before holds this work, and once it is merged
+      // the task would count as merged. If it is still open, a later look finds it again.
+      this.dropPr(task.id);
+      const sha = result.refused ? await headSha(wt.path) : null;
+      if (sha) this.prRefused.set(task.id, sha);
+    }
     if (result.outcome === "failed") {
       if (from === "checking") moveTaskIf(this.db, task.id, "checking", "needs_you");
       say(result.feedbackFirst ? "It waits in Needs you for your feedback." : "It waits in Needs you. Fix the problem above, then press Approve to push again.");
@@ -1692,9 +1754,7 @@ export class CheckLoop {
       if (check?.pass === true && taken.changed) setCheckedCommit(this.db, check.id, taken.tested || !table.checkCommand ? taken.sha : null);
       this.note(task, taken.text);
       // The old link would say "merged" about work that isn't.
-      setPr(this.db, task.id, null, null);
-      for (const said of [this.autoMergeSaid, this.conflictSaid, this.mergedSaid]) said.delete(task.id);
-      this.closedSeen.delete(task.id);
+      this.dropPr(task.id);
       return true;
     }
     if (taken.outcome === "stopped") {
@@ -1709,6 +1769,13 @@ export class CheckLoop {
     this.note(task, why);
     moveTaskIf(this.db, task.id, "checking", "needs_you");
     return why;
+  }
+
+  /** Forgets the task's pull request, and what was said about it. */
+  private dropPr(taskId: number): void {
+    setPr(this.db, taskId, null, null);
+    for (const said of [this.autoMergeSaid, this.conflictSaid, this.mergedSaid]) said.delete(taskId);
+    this.closedSeen.delete(taskId);
   }
 
   /**
