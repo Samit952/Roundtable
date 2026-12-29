@@ -1,5 +1,5 @@
 // A task that set a file aside for another one (A12 "File waiting"), and what counts as a round.
-import { existsSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { createCheck, failedRounds, listChecks } from "../db/checks.js";
@@ -43,6 +43,21 @@ put("saw.txt", fs.readFileSync("shared.txt", "utf8")); put("shared.txt", fs.read
     expect(git(w.origin, "show", `${done.branch}:shared.txt`)).toBe("one\nowner\nwaiter");
     expect(w.log(b.id)).toMatch(/set aside shared\.txt, and the work it waited for was merged meanwhile/);
     expect(w.asked).toHaveLength(2);
+  });
+
+  it("is there too when the folder was deleted meanwhile", async () => {
+    w = world({ files: { "shared.txt": "one\n" } });
+    const [a, b] = [w.task("Owner"), w.task("Waiter")];
+    await w.run(a.id, `put("shared.txt", "one\\nowner\\n");`);
+    await w.run(b.id, `if (!task.includes("## Feedback")) { put("b.txt", "b"); ${asks("shared.txt")} } put("saw.txt", fs.readFileSync("shared.txt", "utf8") + task);`);
+    rmSync(w.folder(b.id), { recursive: true, force: true });
+    mergeOnline(a.id);
+    moveToDone(a.id);
+    await w.checks.tick();
+    w.starter.start(b.id);
+    const done = await w.settle(b.id);
+    expect(git(w.origin, "show", `${done.branch}:saw.txt`)).toMatch(/^one\nowner\n[\s\S]*is merged now, and Roundtable merged main into your branch/);
+    expect(git(w.origin, "show", `${done.branch}:b.txt`)).toBe("b");
   });
 
   it("is said to be there only when it is", async () => {

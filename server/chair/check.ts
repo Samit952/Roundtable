@@ -484,6 +484,7 @@ export class CheckLoop {
     if (task.state !== "needs_you" || !table || runId === null || (!held && !again)) throw new RunError("This task has no work waiting to be committed or checked again.", 400);
     const abort = new AbortController();
     const prepare = async () => {
+      await this.folderBack(table, task);
       // What you changed in the task's folder to fix it is tested with the rest, so it has to be in the pull request too.
       await this.takeHandEdits(task, last ?? null);
       if (last?.commandPassed === false) await this.latestBase(task, table);
@@ -1517,6 +1518,7 @@ export class CheckLoop {
       // Busy while its files change, so it isn't started in the middle of the merge.
       await this.hold(t, async (signal) => {
         if (wt && branch) {
+          await this.folderBack(tableFor(this.db, t) ?? table, t);
           const before = (latest.run_id === null ? null : runBaseSha(this.db, latest.run_id)) ?? (await headSha(wt));
           const { base, mergedHead } = await this.baseFor(t, tableFor(this.db, t) ?? table);
           const merge = await this.runs.withTableLock(table.id, () => mergeBaseIntoBranch(wt, base, mergedHead));
@@ -1616,6 +1618,14 @@ export class CheckLoop {
       // Cut off after the check had passed: only what comes after it is left.
       say("This work passed its check already.");
       await this.publish(task, table, runId, before, "checking");
+      return;
+    }
+    // The Chair can be back long after the round, and by then somebody may have deleted the folder.
+    const gone = await this.folderBack(table, task);
+    if (gone) {
+      this.notChecked(taskId, runId, gone);
+      moveTaskIf(this.db, taskId, "checking", "needs_you");
+      this.log(taskId, runId, { kind: "error", text: `The check can't run. ${gone}` });
       return;
     }
     if (stopped() || (await this.waitForFiles(task, table, runId, signal)) || stopped()) return;

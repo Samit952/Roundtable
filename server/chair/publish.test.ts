@@ -2,7 +2,7 @@
 import { readFileSync, rmSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { createCheck } from "../db/checks.js";
+import { createCheck, listChecks } from "../db/checks.js";
 import type { TaskInfo } from "../../shared/types.js";
 import { tasksApi } from "../api/tasks.js";
 import { createRun, endRun } from "../db/runs.js";
@@ -29,6 +29,35 @@ describe("a task whose folder was deleted", () => {
     expect(git(w.origin, "show", `${done.branch}:footer.html`)).toBe("1");
     expect(readFileSync(path.join(w.folder(t.id), "footer.html"), "utf8")).toBe("1");
     expect(w.log(t.id)).toMatch(/The task's folder was gone\. Roundtable made it again from rt\/1-footer/);
+  });
+
+  it("gets it back too when it is checked again", async () => {
+    w = world({ checkCommand: "node check.mjs", files: { "check.mjs": `import fs from "node:fs"; process.exit(fs.existsSync("ok.txt") && fs.existsSync("footer.html") ? 0 : 1);\n` } });
+    const t = w.task("Footer");
+    expect((await w.run(t.id, `put("footer.html", "1");`)).state).toBe("needs_you");
+    writeFileSync(path.join(w.repo, "ok.txt"), "");
+    git(w.repo, "add", "-A");
+    git(w.repo, "commit", "-q", "-m", "fix the check");
+    git(w.repo, "push", "-q", "origin", "main");
+    rmSync(w.folder(t.id), { recursive: true, force: true });
+    await w.checks.commitAndCheck(t.id);
+    expect(await w.settle(t.id)).toMatchObject({ state: "review", round: 1 });
+    expect(w.log(t.id)).toMatch(/Brought the latest main into the branch/);
+  });
+
+  it("says what is missing when its branch is gone too", async () => {
+    w = world({ checkCommand: 'node -e "process.exit(1)"' });
+    const t = w.task("Footer");
+    const { branch } = await w.run(t.id, `put("footer.html", "1");`);
+    const last = listChecks(w.db, t.id)[0]?.id;
+    rmSync(w.folder(t.id), { recursive: true, force: true });
+    git(w.repo, "worktree", "prune");
+    git(w.repo, "branch", "-q", "-D", branch ?? "");
+    await w.checks.commitAndCheck(t.id);
+    expect(await w.settle(t.id)).toMatchObject({ state: "needs_you", round: 1 });
+    expect(w.asked).toHaveLength(0);
+    expect(listChecks(w.db, t.id)[0]).toMatchObject({ id: last, pass: null });
+    expect(w.log(t.id).split("\n").at(-1)).toBe(`The check can't run. The task's folder is gone, and so is its branch ${branch} in your project.`);
   });
 
   it("waits in Needs you when git can't read the folder", async () => {
