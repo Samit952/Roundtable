@@ -388,6 +388,19 @@ describe("auto-merge merges only the commit that was checked", () => {
     expect(said[0]).toMatch(/weren't checked here/);
   });
 
+  it("leaves one from before Roundtable looked for secrets to you when it holds one", async () => {
+    const w = await world({ seat: OWN_FILE, table: { autoMerge: true, checkCommand: "node -v" } });
+    const id = w.add("One");
+    await w.work(id);
+    w.gh.push(w.get(id).branch ?? "", { ".env": "A=1\n" });
+    git(w.folder(id), "pull", "-q", "origin", w.get(id).branch ?? "");
+    w.db.prepare("UPDATE checks SET commit_sha = NULL").run();
+    for (let i = 0; i < 3; i++) await w.look([id]);
+    expect(w.get(id).state).toBe("review");
+    expect(w.mainFiles()).not.toContain(".env");
+    expect(w.log(id)).toMatch(/Auto-merge is on, but this pull request holds what looks like a secret \(\.env: a file that usually holds secrets\)/);
+  });
+
   it("a task that passed before commits were saved is rechecked, then merged", async () => {
     const w = await world({ files: NAMES_FILES, seat: NAMES_SEAT, table: { autoMerge: true, checkCommand: NAMES_CHECK } });
     const id = w.add("Rename greet to hello");

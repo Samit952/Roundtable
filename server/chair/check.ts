@@ -16,7 +16,7 @@ import { getTask, listTasks } from "../db/tasks.js";
 import { saverFor, savingProblem, type Saver } from "../db/saver.js";
 import type { EventBus } from "../events.js";
 import { abortMerge, changedBetween, commitsNotIn, containsCommit, fetchBase, fetchPrHead, onlyBaseMerges, resetTracked, sameFiles } from "../git/base.js";
-import { holdFeedback } from "../git/before-push.js";
+import { holdFeedback, holdLine, secretsOnTopOf } from "../git/before-push.js";
 import { baseRef, branchDiff, ciState, mergeBaseIntoBranch, mergePr, parsePrUrl, prDetails, publishBranch, realGh, removeWorktree, type GhRunner, type PrDetails } from "../git/github.js";
 import { fileList, keepLeftOut, leftOutFiles } from "../git/left-out.js";
 import { nestedFeedback, nestedRepos } from "../git/nested.js";
@@ -648,6 +648,13 @@ export class CheckLoop {
       // A check from before Roundtable saved commits: it stands for this commit only if the task's folder is there too.
       const known = latest.commitSha !== null || (folder !== null && (await headSha(folder)) === head);
       if (!known) return void leave("Auto-merge is on, but Roundtable can't tell whether the commit on GitHub is the one that was checked. It waits for you to merge.");
+
+      if (latest.commitSha === null && folder) {
+        // Such a pull request was also pushed before there was a look for secrets.
+        const secrets = await secretsOnTopOf(folder, head, base.sha);
+        if (secrets === null) return say("Auto-merge: Roundtable couldn't look through this pull request for secrets. It tries again.");
+        if (secrets.length > 0) return void leave(`Auto-merge is on, but this pull request holds what looks like a secret (${secrets.slice(0, 5).map(holdLine).join("; ")}). It waits for you: send feedback to have it taken out, or merge it yourself.`);
+      }
 
       const untested = moved && !table.checkCommand && ci.state === "none";
       if ((moved && !untested) || (latest.commitSha === null && table.checkCommand)) {

@@ -202,6 +202,13 @@ async function lookThrough(out: Outgoing): Promise<Finding[] | null> {
   return all.some((f) => f === null) ? null : all.flatMap((f) => f ?? []);
 }
 
+/** The secrets in everything `tip` has on top of `base`, pushed or not. Null when it couldn't look. */
+export async function secretsOnTopOf(worktree: string, tip: string, base: string): Promise<Finding[] | null> {
+  const out: Outgoing = { worktree, tip, base, range: [tip, "--not", base, "--"] };
+  const [files, keys] = await Promise.all([secretFiles(out), keysInCode(out)]);
+  return files && keys && [...files, ...keys];
+}
+
 /** The same findings give the same key, so your "push it anyway" covers exactly what you were shown. */
 function holdKey(found: Finding[]): string {
   return hash(found.map((f) => f.id).sort().join("\n"));
