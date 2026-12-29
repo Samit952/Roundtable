@@ -3,6 +3,8 @@ import { readFileSync, rmSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { createCheck } from "../db/checks.js";
+import type { TaskInfo } from "../../shared/types.js";
+import { tasksApi } from "../api/tasks.js";
 import { createRun, endRun } from "../db/runs.js";
 import { getTable } from "../db/tables.js";
 import { updateTask } from "../db/tasks.js";
@@ -40,6 +42,31 @@ describe("a task whose folder was deleted", () => {
     expect(w.get(t.id)).toMatchObject({ state: "needs_you", prUrl: null });
     expect(w.log(t.id)).toMatch(/Nothing was pushed: |git can't read the task's folder/);
     expect(w.log(t.id)).not.toMatch(/nothing to merge/);
+  });
+});
+
+describe("an Approve that is still going", () => {
+  it("is known to every page, until it is over", async () => {
+    w = world();
+    w.answers.splice(0, 1, { pass: false, problems: ["No."], feedback_for_seat: "" });
+    const x = w;
+    const t = x.task("Footer");
+    x.db.prepare("UPDATE tables SET max_rounds = 1").run();
+    await x.run(t.id, `put("footer.html", "1");`);
+    const api = tasksApi(x.db, x.bus, { isRunning: () => false, start: () => ({ error: "" }), pressed: (id) => x.checks.pressed(id) });
+    const listed = async () => ((await (await api.request(`/tasks?tableId=${x.tableId}`)).json()) as { tasks: TaskInfo[] }).tasks[0]?.pressed;
+    const told: unknown[] = [];
+    x.github.ask = async () => told.push(await listed());
+    expect(await listed()).toBeUndefined();
+    let events = 0;
+    const off = x.bus.subscribe((e) => (e.type === "tasks" ? events++ : 0));
+    const going = x.checks.approve(t.id);
+    expect(events).toBeGreaterThan(0);
+    await going;
+    off();
+    expect(told.length).toBeGreaterThan(0);
+    expect(new Set(told)).toEqual(new Set(["approve"]));
+    expect(await listed()).toBeUndefined();
   });
 });
 

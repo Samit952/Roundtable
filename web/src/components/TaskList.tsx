@@ -220,6 +220,7 @@ function TaskCard({ task: t, tasks, held, mine, maxRounds, selected, onSelect }:
 /** The line under a task in the list. */
 export function subline(t: TaskInfo, all: TaskInfo[], held: { short: string } | null = null, mine = false): { text: string; tone: string } | null {
   if (t.chairFills && t.state === "todo") return { text: "Chair will fill in the details", tone: "text-ink-3 italic" };
+  if (t.state === "needs_you" && t.pressed === "approve") return { text: "You approved it. It's being finished", tone: "text-ink-3" };
   if (t.state === "needs_you" && t.uncommitted) return { text: "Git refused to commit the work", tone: "text-attention" };
   if (t.state === "needs_you" && t.pushHold) return { text: "Not pushed. Look at what it found", tone: "text-attention" };
   if (t.state === "needs_you") return { text: t.round > 0 ? (mine ? `Round ${t.round} is ready for you to check` : `Waiting for your call on round ${t.round}`) : "Waiting for your call", tone: "text-attention" };

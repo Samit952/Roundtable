@@ -338,6 +338,8 @@ export type TaskInfo = {
   runId: number | null;
   /** True while a seat process is working on it (Stop is possible). */
   running: boolean;
+  /** What you pressed on its card that is still going. */
+  pressed?: "approve" | "commit";
   createdAt: string;
   updatedAt: string;
 };

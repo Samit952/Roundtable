@@ -77,6 +77,8 @@ export type TaskRunHooks = {
   isRunning: (taskId: number) => boolean;
   /** Starts a run; used by POST /tasks with start: true. */
   start: (taskId: number) => { task: TaskInfo } | { error: string };
+  /** The button on its card whose work is still going, if any. */
+  pressed?: (taskId: number) => TaskInfo["pressed"];
 };
 
 const NO_RUNS: TaskRunHooks = { isRunning: () => false, start: () => ({ error: "Runs aren't available here" }) };
@@ -84,6 +86,11 @@ const NO_RUNS: TaskRunHooks = { isRunning: () => false, start: () => ({ error: "
 export function tasksApi(db: Database, bus: EventBus, opts: TaskRunHooks = NO_RUNS): Hono {
   const isRunning = opts.isRunning;
   const api = new Hono();
+
+  const now = (t: TaskInfo): TaskInfo => {
+    const pressed = opts.pressed?.(t.id);
+    return pressed ? { ...t, pressed } : t;
+  };
 
   const changed = (tableId: number) => bus.publish({ type: "tasks", tableId });
 
@@ -105,12 +112,12 @@ export function tasksApi(db: Database, bus: EventBus, opts: TaskRunHooks = NO_RU
     const tableId = id.safeParse(c.req.query("tableId"));
     if (!tableId.success) return c.json({ error: "Say which table: ?tableId=" }, 400);
     if (!getTable(db, tableId.data)) return c.json({ error: "No such table" }, 404);
-    return c.json<TasksResponse>({ tasks: listTasks(db, tableId.data) });
+    return c.json<TasksResponse>({ tasks: listTasks(db, tableId.data).map(now) });
   });
 
   api.get("/tasks/:id", (c) => {
     const task = getTask(db, Number(c.req.param("id")));
-    return task ? c.json(task) : c.json({ error: "No such task" }, 404);
+    return task ? c.json(now(task)) : c.json({ error: "No such task" }, 404);
   });
 
   api.post("/tasks", async (c) => {

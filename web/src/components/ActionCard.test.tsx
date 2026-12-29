@@ -4,6 +4,7 @@ import { describe, expect, it } from "vitest";
 import type { CheckInfo, PlanInfo, TableInfo, TaskInfo } from "../../../shared/types.ts";
 import { setDraft } from "../lib/drafts.ts";
 import { keys } from "../useTableEvents.ts";
+import { subline } from "./TaskList.tsx";
 import { ActionCard, CheckingNote } from "./ActionCard.tsx";
 
 const table = { id: 1, checker: "chair", maxRounds: 3, chairSeat: "claude", baseBranch: "main", seats: [] } as unknown as TableInfo;
@@ -24,6 +25,15 @@ const card = (t: TaskInfo, at: TableInfo = table, check?: Partial<CheckInfo>) =>
 describe("the card of a task in Needs you", () => {
   it("offers Approve", () => {
     expect(card(task)).toContain("Approve and open the PR");
+  });
+
+  it("shows an Approve or a commit that you pressed before, or in another window", () => {
+    const html = card({ ...task, pressed: "approve" });
+    expect(html).toMatch(/<button[^>]*disabled=""[^>]*aria-busy="true"[^>]*>(?:(?!<\/button>).)*Opening the pull request/);
+    expect(html).toContain(">Stop</button>");
+    expect(html).not.toContain("Approve and open the PR");
+    expect(subline({ ...task, pressed: "approve" }, [])?.text).toBe("You approved it. It's being finished");
+    expect(card({ ...task, pressed: "commit" }, table, { error: "x" })).toContain("Getting ready");
   });
 
   it("says that the Chair wants your call only when it judged the work", () => {

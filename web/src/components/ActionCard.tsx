@@ -170,7 +170,10 @@ function ApprovalCard({ table, task: t }: { table: TableInfo; task: TaskInfo }) 
   const commit = useMutation({ mutationFn: () => api.commitTask(t.id), onSettled: refresh });
   const approve = useMutation({ mutationFn: (pushAnyway?: string) => api.approveTask(t.id, pushAnyway), onSettled: refresh });
   const stop = useMutation({ mutationFn: () => api.stopTask(t.id), onSettled: refresh });
-  const busy = approve.isPending || sending || commit.isPending;
+  // Pressed here, or before you looked elsewhere, or in another window.
+  const approving = approve.isPending || t.pressed === "approve";
+  const committing = commit.isPending || t.pressed === "commit";
+  const busy = approving || sending || committing;
   const seatName = t.seat ? SEAT_INFO[t.seat].name : "the seat";
   const mine = youCheck(t, table);
   const hold = t.pushHold;
@@ -228,22 +231,22 @@ function ApprovalCard({ table, task: t }: { table: TableInfo; task: TaskInfo }) 
       {hold && <PushHoldList hold={hold} />}
       <div className="mt-3 flex flex-wrap items-center gap-2">
         {refused && (
-          <Button variant="primary" icon={<Check size={16} />} disabled={busy} aria-busy={commit.isPending ? "true" : undefined} onClick={() => commit.mutate()}>
-            {commit.isPending ? "Committing" : "Commit and check"}
+          <Button variant="primary" icon={<Check size={16} />} disabled={busy} aria-busy={committing ? "true" : undefined} onClick={() => commit.mutate()}>
+            {committing ? "Committing" : "Commit and check"}
           </Button>
         )}
         {unchecked && (
-          <Button variant="primary" icon={<ScanSearch size={16} />} disabled={busy} aria-busy={commit.isPending ? "true" : undefined} onClick={() => commit.mutate()}>
-            {commit.isPending ? "Getting ready" : "Check again"}
+          <Button variant="primary" icon={<ScanSearch size={16} />} disabled={busy} aria-busy={committing ? "true" : undefined} onClick={() => commit.mutate()}>
+            {committing ? "Getting ready" : "Check again"}
           </Button>
         )}
         {hold ? (
-          <Button variant="danger" disabled={busy} aria-busy={approve.isPending ? "true" : undefined} onClick={() => approve.mutate(hold.key)}>
-            {approve.isPending ? "Opening the pull request" : "Push it anyway"}
+          <Button variant="danger" disabled={busy} aria-busy={approving ? "true" : undefined} onClick={() => approve.mutate(hold.key)}>
+            {approving ? "Opening the pull request" : "Push it anyway"}
           </Button>
         ) : (
-          <Button variant={refused || unchecked ? "secondary" : "primary"} icon={refused || unchecked ? undefined : <Check size={16} />} disabled={busy} aria-busy={approve.isPending ? "true" : undefined} onClick={() => approve.mutate(undefined)}>
-            {table.githubRepo === null ? (approve.isPending ? "Approving" : "Approve") : approve.isPending ? "Opening the pull request" : "Approve and open the PR"}
+          <Button variant={refused || unchecked ? "secondary" : "primary"} icon={refused || unchecked ? undefined : <Check size={16} />} disabled={busy} aria-busy={approving ? "true" : undefined} onClick={() => approve.mutate(undefined)}>
+            {table.githubRepo === null ? (approving ? "Approving" : "Approve") : approving ? "Opening the pull request" : "Approve and open the PR"}
           </Button>
         )}
         {busy ? (

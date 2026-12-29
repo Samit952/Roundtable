@@ -265,7 +265,7 @@ export type ChairLimits = {
 type Asked = { heard: boolean; trouble: string | null };
 
 /** Work going on for a task that no seat does. "pull-request": the task sits in Review and gives way when you send feedback. */
-type Busy = { done: Promise<void>; abort: AbortController; kind: "check" | "pull-request"; /** What is going to GitHub right now can't be called back. */ tooLate?: boolean };
+type Busy = { done: Promise<void>; abort: AbortController; kind: "check" | "pull-request"; /** The button this comes from, so that every page can show it. */ pressed?: "approve" | "commit"; /** What is going to GitHub right now can't be called back. */ tooLate?: boolean };
 
 /** Why a pull request update was cut short: your feedback comes first. Any other abort is Stop. */
 const GIVE_WAY = "feedback";
@@ -428,7 +428,8 @@ export class CheckLoop {
     };
     const abort = new AbortController();
     const done = approved();
-    this.active.set(taskId, { done: done.then(() => undefined, () => undefined), abort, kind: "check" });
+    this.active.set(taskId, { done: done.then(() => undefined, () => undefined), abort, kind: "check", pressed: "approve" });
+    this.tasksChanged(task.tableId);
     let problem: string | null;
     try {
       problem = await done;
@@ -488,7 +489,8 @@ export class CheckLoop {
       if (last?.commandPassed === false) await this.latestBase(task, table);
     };
     const done = held ? this.runs.commitHeldBack(taskId) : prepare();
-    this.active.set(taskId, { done: done.catch(() => undefined), abort, kind: "check" });
+    this.active.set(taskId, { done: done.catch(() => undefined), abort, kind: "check", pressed: "commit" });
+    this.tasksChanged(task.tableId);
     try {
       await done;
     } finally {
@@ -841,6 +843,11 @@ export class CheckLoop {
     setPrState(this.db, task.id, state);
     setPrBase(this.db, task.id, base);
     this.tasksChanged(task.tableId);
+  }
+
+  /** The button on the task's card whose work is still going, if any. */
+  pressed(taskId: number): "approve" | "commit" | undefined {
+    return this.active.get(taskId)?.pressed;
   }
 
   /** Is a seat, a check or a pull request update going for this task? */

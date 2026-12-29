@@ -134,6 +134,7 @@ export function createApp(opts: AppOptions): Hono {
     "/",
     tasksApi(opts.db, bus, {
       isRunning: (id) => starter.isActive(id),
+      pressed: (id) => opts.checks?.pressed(id),
       start: (id) => {
         try {
           return { task: starter.start(id).task };
