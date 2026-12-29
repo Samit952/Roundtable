@@ -75,6 +75,14 @@ describe("detectAll", () => {
     expect(byId.codex).toMatchObject({ status: "ok", version: "0.98.0" });
   });
 
+  it("git without a name and email needs one more step", async () => {
+    const nameless: FakeProgram = { path: git.path, run: (a) => (a[0] === "var" ? { code: 128, stderr: "*** Please tell me who you are." } : git.run(a)) };
+    const row = (await detectAll(fakeProbe({ git: nameless }))).find((c) => c.id === "git");
+    expect(row).toMatchObject({ status: "setup", version: "2.47.1", fix: expect.stringMatching(/user\.name "Your Name".*user\.email/) });
+    // Two commands with your own words in them: nothing to copy as it is.
+    expect(row?.fixIsCommand).toBeUndefined();
+  });
+
   it("signed out of gh and claude", async () => {
     const checks = await detectAll(
       fakeProbe({

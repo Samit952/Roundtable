@@ -4,7 +4,9 @@
 // boolean. `gh auth status` output is thrown away unread; from
 // `claude auth status --json` only `loggedIn` is kept (the rest names the
 // account). Nothing here reads a credential file.
+import { tmpdir } from "node:os";
 import { SEAT_INFO, type CheckId, type CheckItem, type DetectResult } from "../../shared/types.js";
+import { NO_IDENTITY } from "../git/repo.js";
 import { firstExisting, freshEnv, runProgram, which, type RunOptions, type RunResult } from "../system/which.js";
 
 /** What detection needs from the system. Swapped for a fake in tests. */
@@ -75,7 +77,11 @@ export async function detectGit(probe: Probe): Promise<DetectResult> {
   const file = probe.which("git");
   if (!file) return { installed: false, signedIn: false, fix: FIX.git };
   const v = await version(probe, file);
-  return v ? { installed: true, signedIn: true, version: v } : { installed: false, signedIn: false, fix: FIX.git };
+  if (!v) return { installed: false, signedIn: false, fix: FIX.git };
+  // The same question every commit asks. Outside any project, so only settings for the whole computer count.
+  const who = await probe.run(file, ["var", "GIT_COMMITTER_IDENT"], { timeoutMs: DETECT_TIMEOUT, cwd: tmpdir() });
+  const unknown = who.code !== null && who.code !== 0;
+  return { installed: true, signedIn: true, version: v, ...(unknown ? { setup: `Git ${NO_IDENTITY}` } : {}) };
 }
 
 export async function detectGh(probe: Probe): Promise<DetectResult> {
@@ -170,6 +176,7 @@ export function toCheckItem(id: CheckId, r: DetectResult): CheckItem {
   if (!r.installed) {
     return { ...base, status: "missing", detail: "Not found", ...fixFields(r.fix) };
   }
+  if (r.setup) return { ...base, status: "setup", detail: "Found, but it needs one more step", fix: r.setup };
   if (!def.needsSignIn) return { ...base, status: "ok", detail: "Found" };
   if (r.signedIn === true) return { ...base, status: "ok", detail: "Found and signed in" };
   if (r.signedIn === false) {

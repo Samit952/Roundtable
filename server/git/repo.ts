@@ -5,6 +5,9 @@ import { runProgram, which, type RunResult } from "../system/which.js";
 
 export class GitError extends Error {}
 
+/** After "Git": what to do on a computer where git was never told who you are. Every commit needs it. */
+export const NO_IDENTITY = 'doesn\'t know your name and email yet, and every commit needs them. Run these with your own: git config --global user.name "Your Name" and git config --global user.email "you@example.com"';
+
 export function gitBinary(): string {
   const git = which("git");
   if (!git) throw new GitError("Git isn't installed. Install it with: winget install --id Git.Git -e");

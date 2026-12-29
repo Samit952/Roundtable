@@ -129,12 +129,14 @@ export type DetectResult = {
   version?: string;
   /** One line telling the user how to fix what's missing. */
   fix?: string;
+  /** Installed and signed in, but something still has to be set: what to do, in one line. */
+  setup?: string;
 };
 
 export const CHECK_IDS = ["git", "gh", "claude", "agy", "codex"] as const;
 export type CheckId = (typeof CHECK_IDS)[number];
 
-export type CheckStatus = "ok" | "missing" | "signed-out" | "unknown";
+export type CheckStatus = "ok" | "missing" | "signed-out" | "setup" | "unknown";
 
 export type CheckItem = {
   id: CheckId;
@@ -232,8 +234,12 @@ export type UpdateTableRequest = {
   issuesSync?: boolean;
 };
 
-/** POST /tables answers either with the table or with "this folder needs git init first". */
-export type ConnectResponse = { table: TableInfo } | { needsInit: true; path: string };
+/**
+ * POST /tables answers either with the table or with "this folder needs git init first"
+ * (`isRepo`: it is a repo, but has no commit a task could start from).
+ * `leftOut`: what the first commit doesn't hold.
+ */
+export type ConnectResponse = { table: TableInfo; leftOut?: string[] } | { needsInit: true; path: string; isRepo?: boolean };
 
 export type PickFolderResponse = { path: string | null };
 

@@ -7,6 +7,7 @@ const STATUS_WORDS: Record<CheckStatus, string> = {
   ok: "Ready",
   missing: "Missing",
   "signed-out": "Not signed in",
+  setup: "Needs one more step",
   unknown: "Can't tell",
 };
 
@@ -14,7 +15,7 @@ function StatusIcon({ status }: { status: CheckStatus }) {
   const common = { viewBox: "0 0 16 16", fill: "none", stroke: "currentColor", strokeWidth: 2, strokeLinecap: "round" as const };
   if (status === "ok") return <svg {...common} aria-hidden="true"><path d="M3.5 8.5l3 3 6-7" strokeLinejoin="round" /></svg>;
   if (status === "missing") return <svg {...common} aria-hidden="true"><path d="M4.5 4.5l7 7M11.5 4.5l-7 7" /></svg>;
-  if (status === "signed-out") return <svg {...common} aria-hidden="true"><path d="M8 3.5v5.5M8 12.2v.3" /></svg>;
+  if (status === "signed-out" || status === "setup") return <svg {...common} aria-hidden="true"><path d="M8 3.5v5.5M8 12.2v.3" /></svg>;
   return <svg {...common} aria-hidden="true"><path d="M6 6.2a2 2 0 113 1.7c-.6.4-1 .8-1 1.6M8 12.2v.3" /></svg>;
 }
 
