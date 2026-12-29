@@ -43,6 +43,19 @@ export function runsApi(db: Database, runs: Starter, checks?: CheckLoop): Hono {
     }
   });
 
+  // "Commit and check": git refused the commit after a run, and the cause is fixed now.
+  api.post("/tasks/:id/commit", async (c) => {
+    const taskId = id.safeParse(c.req.param("id"));
+    if (!taskId.success || !getTask(db, taskId.data)) return c.json({ error: "No such task" }, 404);
+    if (!checks) return c.json({ error: "The check loop isn't running here" }, 400);
+    try {
+      return c.json<TaskInfo>(await checks.commitAndCheck(taskId.data), 202);
+    } catch (err) {
+      if (err instanceof RunError) return c.json({ error: err.message }, err.status);
+      throw err;
+    }
+  });
+
   api.post("/tasks/:id/feedback", async (c) => {
     const taskId = id.safeParse(c.req.param("id"));
     if (!taskId.success || !getTask(db, taskId.data)) return c.json({ error: "No such task" }, 404);

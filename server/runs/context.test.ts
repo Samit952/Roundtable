@@ -9,7 +9,8 @@ import { openDb } from "../db/index.js";
 import { addNote, createRun, setRunWorktree, setTaskWorktree } from "../db/runs.js";
 import { createTable } from "../db/tables.js";
 import { createTask } from "../db/tasks.js";
-import { buildContext, parsePorcelainZ, touchedFiles } from "./context.js";
+import { parsePorcelainZ } from "../git/worktrees.js";
+import { buildContext, touchedFiles } from "./context.js";
 import { contextMarkdown, extractWaitingOnFiles } from "./task-files.js";
 
 function git(cwd: string, ...args: string[]): string {

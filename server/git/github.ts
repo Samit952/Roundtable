@@ -6,7 +6,7 @@ import path from "node:path";
 import { isSecretFile, redactSecrets } from "../secrets.js";
 import { runProgram, which, type RunResult } from "../system/which.js";
 import { git } from "./repo.js";
-import { RT_DIR, filesWithConflictMarkers } from "./worktrees.js";
+import { RT_DIR, filesWithConflictMarkers, uncommittedFiles } from "./worktrees.js";
 
 /** Runs `gh` with these arguments. Tests swap in a fake. Null = gh isn't installed. */
 export type GhRunner = ((args: string[], cwd: string) => Promise<RunResult>) | null;
@@ -308,7 +308,10 @@ export async function mergePr(gh: GhRunner, url: string, sha: string, cwd: strin
   return { merged: false, message: `GitHub didn't merge it: ${lastLine(r)}` };
 }
 
-/** Removes a finished task's worktree, only when it is under Roundtable's own worktrees folder. */
+/**
+ * Removes a finished task's worktree, only when it is under Roundtable's own worktrees
+ * folder and everything in it is committed: a file that isn't may be the only copy.
+ */
 export async function removeWorktree(repoPath: string, worktree: string, dataDir: string): Promise<{ removed: boolean; message: string }> {
   const root = path.resolve(dataDir, "worktrees") + path.sep;
   const target = path.resolve(worktree);
@@ -318,6 +321,13 @@ export async function removeWorktree(repoPath: string, worktree: string, dataDir
     await git(["worktree", "prune"], { cwd: repoPath });
     return { removed: true, message: "The worktree folder was gone already." };
   }
+  const left = await uncommittedFiles(target);
+  if (left === null) return { removed: false, message: `Kept the task's folder, because git couldn't say whether everything in it is committed: ${target}` };
+  if (left.length > 0) {
+    const more = left.length > 5 ? ` and ${left.length - 5} more` : "";
+    return { removed: false, message: `Kept the task's folder, because it has changes that were never committed (${left.slice(0, 5).join(", ")}${more}): ${target}` };
+  }
+  // --force: git wants it for a folder with submodules, or with ignored files like node_modules.
   const r = await git(["worktree", "remove", "--force", target], { cwd: repoPath, timeoutMs: 60_000 });
   return r.code === 0 ? { removed: true, message: "Removed the task's worktree." } : { removed: false, message: `Couldn't remove the worktree: ${lastLine(r)}` };
 }

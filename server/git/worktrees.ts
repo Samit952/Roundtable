@@ -3,10 +3,13 @@
 // folder is never touched: `git worktree add` only adds refs and a folder elsewhere.
 import { appendFileSync, existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
 import path from "node:path";
+import { redactSecrets } from "../secrets.js";
 import { GitError, git } from "./repo.js";
 
 const FETCH_TIMEOUT = 2 * 60_000;
 const GIT_TIMEOUT = 60_000;
+/** A commit runs the project's own hooks (a linter, sometimes its tests), so it gets longer. */
+const COMMIT_TIMEOUT = 10 * 60_000;
 
 /** The folder `.roundtable/` lives in, inside each worktree. Never committed. */
 export const RT_DIR = ".roundtable";
@@ -146,14 +149,54 @@ export function writeRoundtableFile(worktree: string, name: string, content: str
   return file;
 }
 
-export type CommitResult = { committed: true; sha: string } | { committed: false; reason: "clean" } | { committed: false; reason: "failed"; error: string; conflicts?: string[] };
+export type CommitResult =
+  | { committed: true; sha: string }
+  | { committed: false; reason: "clean" }
+  /** `conflicts`: files that still hold markers. `setup`: git on this computer has to be set up first; no seat can fix that. */
+  | { committed: false; reason: "failed"; error: string; conflicts?: string[]; setup?: boolean };
+
+/** Paths from `git status --porcelain -z`. A rename lists the new path (the old one follows it and is skipped). */
+export function parsePorcelainZ(output: string): string[] {
+  const parts = output.split("\0");
+  const files: string[] = [];
+  for (let i = 0; i < parts.length; i++) {
+    const entry = parts[i] ?? "";
+    if (entry.length < 4) continue;
+    const x = entry.charAt(0);
+    files.push(entry.slice(3));
+    if (x === "R" || x === "C") i += 1;
+  }
+  return files;
+}
+
+/** Files in the worktree that aren't committed (ignored files and Roundtable's own left out), or null when git can't say. */
+export async function uncommittedFiles(worktree: string): Promise<string[] | null> {
+  // Said out loud, because the user's git settings can hide untracked files.
+  const r = await git(["--no-optional-locks", "status", "--porcelain", "-z", "--untracked-files=normal"], { cwd: worktree, timeoutMs: GIT_TIMEOUT });
+  if (r.code !== 0) return null;
+  return parsePorcelainZ(r.stdout).filter((f) => f !== `${RT_DIR}/` && !f.startsWith(`${RT_DIR}/`));
+}
+
+/** The end of what a failed commit printed: a hook says what it didn't like over several lines. */
+function commitProblem(r: { stdout: string; stderr: string; error?: string; timedOut: boolean }): string {
+  if (r.timedOut) return `it took longer than ${COMMIT_TIMEOUT / 60_000} minutes`;
+  if (r.error) return r.error;
+  const lines = `${r.stdout}\n${r.stderr}`
+    // eslint-disable-next-line no-control-regex
+    .replace(/\u001b\[[0-9;]*[A-Za-z]/g, "")
+    .split(/\r?\n/)
+    .map((l) => l.trimEnd())
+    .filter(Boolean);
+  const text = redactSecrets(lines.slice(-15).join("\n"));
+  return text.length > 1500 ? `...${text.slice(-1500)}` : text || `git commit ended with code ${"code" in r ? String(r.code) : "none"}`;
+}
 
 /**
  * Commits whatever the seat left uncommitted (A12). The message goes through a
  * file, never the command line (A15).
  */
 export async function commitLeftovers(worktree: string, message: string): Promise<CommitResult> {
-  const status = await git(["status", "--porcelain"], { cwd: worktree });
+  const status = await git(["status", "--porcelain"], { cwd: worktree, timeoutMs: GIT_TIMEOUT });
   if (status.code !== 0) return { committed: false, reason: "failed", error: lastLine(status) };
   if (!status.stdout.trim()) return { committed: false, reason: "clean" };
 
@@ -166,13 +209,19 @@ export async function commitLeftovers(worktree: string, message: string): Promis
   const add = await git(["add", "-A"], { cwd: worktree, timeoutMs: GIT_TIMEOUT });
   if (add.code !== 0) return { committed: false, reason: "failed", error: lastLine(add) };
   const msgFile = writeRoundtableFile(worktree, "COMMIT_MSG", `${message}\n`);
-  const commit = await git(["commit", "-F", msgFile], { cwd: worktree, timeoutMs: GIT_TIMEOUT });
+  const commit = await git(["commit", "-F", msgFile], { cwd: worktree, timeoutMs: COMMIT_TIMEOUT });
   if (commit.code !== 0) {
     const text = `${commit.stderr}\n${commit.stdout}`;
-    const why = /Please tell me who you are|user\.email/i.test(text)
-      ? 'git doesn\'t know your name and email yet. Run: git config --global user.name "Your Name" and git config --global user.email "you@example.com"'
-      : lastLine(commit);
-    return { committed: false, reason: "failed", error: why };
+    if (/Please tell me who you are|user\.email|user\.useConfigOnly/i.test(text)) {
+      return {
+        committed: false,
+        reason: "failed",
+        error: 'git doesn\'t know your name and email yet. Run: git config --global user.name "Your Name" and git config --global user.email "you@example.com"',
+        setup: true,
+      };
+    }
+    const signing = /failed to sign|gpg failed|signing failed|user\.signingkey/i.test(text);
+    return { committed: false, reason: "failed", error: commitProblem(commit), ...(signing ? { setup: true } : {}) };
   }
   const sha = await git(["rev-parse", "--short", "HEAD"], { cwd: worktree });
   return { committed: true, sha: sha.stdout.trim() };
@@ -228,10 +277,13 @@ export function parseNameStatus(output: string): { status: string; path: string 
   return files.filter((f) => f.path);
 }
 
-/** Files changed between two commits (what one run did). Capped so a huge change can't bloat the database. */
-export async function changedFiles(worktree: string, from: string, to: string, max = 200): Promise<{ status: string; path: string }[]> {
+/**
+ * Files changed between two commits (what one run did), or from a commit to what is
+ * staged (`to` null: work git refused to commit). Capped so a huge change can't bloat the database.
+ */
+export async function changedFiles(worktree: string, from: string, to: string | null, max = 200): Promise<{ status: string; path: string }[]> {
   if (from === to) return [];
-  const r = await git(["diff", "--name-status", "-z", "--no-renames", from, to], { cwd: worktree });
+  const r = await git(["diff", "--name-status", "-z", "--no-renames", ...(to === null ? ["--cached", from] : [from, to])], { cwd: worktree });
   return r.code === 0 ? parseNameStatus(r.stdout).slice(0, max) : [];
 }
 

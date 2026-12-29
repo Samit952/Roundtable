@@ -9,7 +9,7 @@ import path from "node:path";
 import type { Database } from "better-sqlite3";
 import { SEAT_INFO, isAutomaticSeat, seatLabel, type CheckInfo, type RunEventData, type TableInfo, type TaskInfo } from "../../shared/types.js";
 import { createCheck, getCheck, listChecks, setVerdict } from "../db/checks.js";
-import { addRunEvent, getRun, moveTaskIf, taskWorktree } from "../db/runs.js";
+import { addRunEvent, getRun, moveTaskIf, taskWorktree, uncommittedRun } from "../db/runs.js";
 import { getTable, listTables } from "../db/tables.js";
 import { getTask, listTasks } from "../db/tasks.js";
 import type { EventBus } from "../events.js";
@@ -152,13 +152,18 @@ export class CheckLoop {
     const table = getTable(this.db, task.tableId);
     if (!table) throw new RunError("No such table", 404);
     const runId = task.runId;
-    const latest = listChecks(this.db, taskId)[0] ?? null;
-    if (latest && latest.pass === null) setVerdict(this.db, latest.id, { checker: "me", pass: true, problems: [], feedback: null });
-    // Your verdict on the run, for learning which seat and model work (run_outcomes).
-    if (runId !== null) recordOutcome(this.db, runId, "user_approved");
-    const check = latest ? getCheck(this.db, latest.id) : null;
+    const approved = async () => {
+      // Work git refused before is committed first, or the pull request would lack it.
+      await this.runs.commitHeldBack(taskId);
+      const latest = listChecks(this.db, taskId)[0] ?? null;
+      if (latest && latest.pass === null) setVerdict(this.db, latest.id, { checker: "me", pass: true, problems: [], feedback: null });
+      // Your verdict on the run, for learning which seat and model work (run_outcomes).
+      if (runId !== null) recordOutcome(this.db, runId, "user_approved");
+      const check = latest ? getCheck(this.db, latest.id) : null;
+      await this.publish(task, table, runId, check, "needs_you");
+    };
     const abort = new AbortController();
-    const done = this.publish(task, table, runId, check, "needs_you");
+    const done = approved();
     this.active.set(taskId, { done, abort });
     try {
       await done;
@@ -169,6 +174,27 @@ export class CheckLoop {
     const after = getTask(this.db, taskId);
     if (!after) throw new RunError("No such task", 404);
     return after;
+  }
+
+  /**
+   * "Commit and check" for a task that waits because git refused the commit: once the
+   * cause is fixed, the same work is committed and checked, with no new run.
+   */
+  async commitAndCheck(taskId: number): Promise<TaskInfo> {
+    const task = this.guard(taskId);
+    const held = uncommittedRun(this.db, taskId);
+    if (task.state !== "needs_you" || !held) throw new RunError("This task has no work waiting to be committed.", 400);
+    const done = this.runs.commitHeldBack(taskId);
+    this.active.set(taskId, { done: done.catch(() => undefined), abort: new AbortController() });
+    try {
+      await done;
+    } finally {
+      this.active.delete(taskId);
+      this.tasksChanged(task.tableId);
+    }
+    if (moveTaskIf(this.db, taskId, "needs_you", "checking")) this.begin(taskId, task.runId ?? held.id);
+    this.tasksChanged(task.tableId);
+    return getTask(this.db, taskId) ?? task;
   }
 
   /**
@@ -193,6 +219,8 @@ export class CheckLoop {
     if (table && task.prUrl && wt.path && isAutomaticSeat(task.seat)) {
       this.active.set(taskId, { done: Promise.resolve(), abort: new AbortController() });
       try {
+        // Uncommitted work would block the merge. If git still refuses it, the run is told why.
+        await this.runs.commitHeldBack(taskId).catch(() => undefined);
         const merge = await mergeBaseIntoBranch(wt.path, table.baseBranch);
         if (merge.outcome === "conflicts") {
           full = `${words}\n\n${conflictFeedback(table.baseBranch, merge.files)}`;
@@ -310,6 +338,10 @@ export class CheckLoop {
       this.autoMergeSaid.set(task.id, text);
       this.note(task, text);
     };
+    if (uncommittedRun(this.db, task.id)) {
+      say("Auto-merge is on, but git refused to commit this task's last changes, so the pull request lacks them. It waits for you.");
+      return false;
+    }
     const latest = listChecks(this.db, task.id)[0] ?? null;
     if (!latest || latest.pass !== true) {
       say("Auto-merge is on, but this task's last check didn't pass, so it waits for you to merge.");

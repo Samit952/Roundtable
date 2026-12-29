@@ -4,7 +4,7 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState, type ReactNode } from "react";
 import { ArrowRight, ArrowUpRight, Check, Hourglass, Play, ScanSearch, Sparkles } from "lucide-react";
-import { SEAT_INFO, type SeatId, type SeatUsage, type TableInfo, type TaskInfo } from "../../../shared/types.ts";
+import { SEAT_INFO, type RunInfo, type SeatId, type SeatUsage, type TableInfo, type TaskInfo } from "../../../shared/types.ts";
 import { api } from "../api.ts";
 import { useChat, useFill } from "../chairMutations.ts";
 import { cx, errorText, prNumber } from "../lib/meta.ts";
@@ -63,29 +63,56 @@ export function ActionCard({ table, task: t, tasks }: { table: TableInfo; task: 
   return null;
 }
 
+/** Git refused to commit the seat's work: what it said, where the files are, and what to do. */
+export function CommitRefused({ run }: { run: RunInfo }) {
+  return (
+    <>
+      <p className="mt-1 text-sm text-ink-2">Nothing was checked or pushed. Fix what git names below, then commit again. You can also send it back as feedback.</p>
+      <div className="mt-3 space-y-2 rounded-md border border-line bg-raised p-3 text-sm">
+        <p className="font-medium text-ink">Git said:</p>
+        <p className="max-h-48 overflow-auto font-mono text-xs break-words whitespace-pre-wrap text-ink-2">{run.commitError}</p>
+        {run.worktreePath && (
+          <p className="break-all text-ink-2">
+            The files are safe in <code className="font-mono text-xs">{run.worktreePath}</code>
+          </p>
+        )}
+      </div>
+    </>
+  );
+}
+
 /* The check loop asks for your call (A8). */
 function ApprovalCard({ table, task: t }: { table: TableInfo; task: TaskInfo }) {
   const checks = useTaskChecks(t.id);
   const last = checks.data?.find((c) => c.source === "check");
+  const runs = useTaskRuns(t.id, t.runId !== null);
+  const refused = runs.data?.find((r) => r.commitError !== null);
   const refresh = useRefresh(table, t.id);
   const [text, setText] = useState("");
+  const commit = useMutation({ mutationFn: () => api.commitTask(t.id), onSettled: refresh });
   const approve = useMutation({ mutationFn: () => api.approveTask(t.id), onSuccess: refresh });
   const feedback = useMutation({ mutationFn: () => api.sendFeedback(t.id, text.trim()), onSuccess: () => (setText(""), refresh()) });
-  const busy = approve.isPending || feedback.isPending;
+  const busy = approve.isPending || feedback.isPending || commit.isPending;
   const seatName = t.seat ? SEAT_INFO[t.seat].name : "the seat";
   const mine = (t.checker ?? table.checker) === "me";
-  const title = last?.error
-    ? `The Chair couldn't check round ${last.round}. Your call.`
-    : mine
-      ? `Round ${t.round} is ready for you to check.`
-      : `Round ${t.round} of ${table.maxRounds} is done. The Chair wants your call.`;
+  const title = refused
+    ? "Git refused to commit the work."
+    : last?.error
+      ? `The Chair couldn't check round ${last.round}. Your call.`
+      : mine
+        ? `Round ${t.round} is ready for you to check.`
+        : `Round ${t.round} of ${table.maxRounds} is done. The Chair wants your call.`;
 
   return (
     <Card tone="attention" title={title}>
-      <p className="mt-1 text-sm text-ink-2">
-        {mine ? "The Checker for this task is you." : t.round >= table.maxRounds ? "That was the last round, so nothing runs until you choose." : "Nothing runs until you choose."}
-      </p>
-      {last && (last.command || last.problems.length > 0 || last.feedback || last.error) && (
+      {refused ? (
+        <CommitRefused run={refused} />
+      ) : (
+        <p className="mt-1 text-sm text-ink-2">
+          {mine ? "The Checker for this task is you." : t.round >= table.maxRounds ? "That was the last round, so nothing runs until you choose." : "Nothing runs until you choose."}
+        </p>
+      )}
+      {!refused && last && (last.command || last.problems.length > 0 || last.feedback || last.error) && (
         <div className="mt-3 space-y-2 rounded-md border border-line bg-raised p-3 text-sm">
           {last.command && (
             <div className="flex items-start gap-2">
@@ -117,12 +144,17 @@ function ApprovalCard({ table, task: t }: { table: TableInfo; task: TaskInfo }) 
         </div>
       )}
       <div className="mt-3 flex flex-wrap items-center gap-2">
-        <Button variant="primary" icon={<Check size={16} />} disabled={busy} aria-busy={approve.isPending ? "true" : undefined} onClick={() => approve.mutate()}>
+        {refused && (
+          <Button variant="primary" icon={<Check size={16} />} disabled={busy} aria-busy={commit.isPending ? "true" : undefined} onClick={() => commit.mutate()}>
+            {commit.isPending ? "Committing" : "Commit and check"}
+          </Button>
+        )}
+        <Button variant={refused ? "secondary" : "primary"} icon={refused ? undefined : <Check size={16} />} disabled={busy} aria-busy={approve.isPending ? "true" : undefined} onClick={() => approve.mutate()}>
           {approve.isPending ? "Opening the pull request" : "Approve and open the PR"}
         </Button>
         <span className="text-sm text-ink-3">or send feedback for round {t.round + 1}</span>
       </div>
-      {approve.error && <div className="mt-2"><InlineError>{errorText(approve.error)}</InlineError></div>}
+      {(commit.error ?? approve.error) && <div className="mt-2"><InlineError>{errorText(commit.error ?? approve.error)}</InlineError></div>}
       <form
         className="mt-2 flex flex-col gap-2 sm:flex-row"
         onSubmit={(e) => {

@@ -18,6 +18,7 @@ type RunRow = {
   branch: string | null;
   files: string;
   error: string | null;
+  commit_error: string | null;
   note: string | null;
   model: string | null;
   effort: string | null;
@@ -82,6 +83,7 @@ function toRun(r: RunRow): RunInfo {
     tokens: parseUsage(r.usage ?? null),
     files: parseFiles(r.files),
     error: r.error,
+    commitError: r.commit_error ?? null,
     note: r.note,
     startedAt: r.started_at,
     endedAt: r.ended_at,
@@ -170,6 +172,22 @@ export function endRun(
 /** Adds to a run's error text (a run that finished can still have had a problem, like a failed commit). */
 export function addRunError(db: Database, id: number, text: string): void {
   db.prepare("UPDATE runs SET error = CASE WHEN error IS NULL THEN ? ELSE error || char(10) || ? END WHERE id = ?").run(text, text, id);
+}
+
+/** Git refused to commit what this run left in its worktree: its work is only in that folder until a later commit works. */
+export function setCommitError(db: Database, id: number, why: string): void {
+  db.prepare("UPDATE runs SET commit_error = ? WHERE id = ?").run(why, id);
+}
+
+/** Everything the task's runs left is committed now. */
+export function clearCommitErrors(db: Database, taskId: number): void {
+  db.prepare("UPDATE runs SET error = CASE WHEN status = 'finished' THEN NULL ELSE error END, commit_error = NULL WHERE task_id = ? AND commit_error IS NOT NULL").run(taskId);
+}
+
+/** The task's latest run whose work git refused to commit, or null when all of it is committed. */
+export function uncommittedRun(db: Database, taskId: number): RunInfo | null {
+  const row = db.prepare(`${SELECT_RUN} WHERE r.task_id = ? AND r.commit_error IS NOT NULL ORDER BY r.id DESC LIMIT 1`).get(taskId) as RunRow | undefined;
+  return row ? toRun(row) : null;
 }
 
 /** Runs still marked running (after a crash or restart, their processes are gone). */

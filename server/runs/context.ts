@@ -5,26 +5,12 @@ import { latestNotes, taskWorktree } from "../db/runs.js";
 import { getTable } from "../db/tables.js";
 import { listTasks } from "../db/tasks.js";
 import { git } from "../git/repo.js";
-import { RT_DIR } from "../git/worktrees.js";
+import { RT_DIR, parsePorcelainZ } from "../git/worktrees.js";
 import { contextMarkdown, type BusyTask } from "./task-files.js";
 
 /** Files named per busy task in CONTEXT.md. */
 const MAX_FILES = 10;
 const GIT_TIMEOUT = 10_000;
-
-/** Paths from `git status --porcelain -z`. A rename lists the new path (the old one follows it and is skipped). */
-export function parsePorcelainZ(output: string): string[] {
-  const parts = output.split("\0");
-  const files: string[] = [];
-  for (let i = 0; i < parts.length; i++) {
-    const entry = parts[i] ?? "";
-    if (entry.length < 4) continue;
-    const x = entry.charAt(0);
-    files.push(entry.slice(3));
-    if (x === "R" || x === "C") i += 1;
-  }
-  return files;
-}
 
 /**
  * What a task's branch is changing right now: committed since `baseSha`, plus

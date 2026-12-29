@@ -405,6 +405,8 @@ export type RunInfo = {
   files: ChangedFile[];
   /** Why it failed or what went wrong, in plain words. Null when all went fine. */
   error: string | null;
+  /** Git refused to commit what the run left (git's reason); that work is only in the task's folder. Null = all committed. */
+  commitError: string | null;
   /** The "## For the team" note it left, if any. */
   note: string | null;
   startedAt: string;

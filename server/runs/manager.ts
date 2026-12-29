@@ -27,12 +27,14 @@ import {
   addNote,
   addRunError,
   addRunEvent,
+  clearCommitErrors,
   createRun,
   endRun,
   getRun,
   moveTaskIf,
   resumeStreak,
   runningRuns,
+  setCommitError,
   setRunPid,
   runBaseSha,
   setRunChanges,
@@ -42,6 +44,7 @@ import {
   setRunWorktree,
   setTaskWorktree,
   taskWorktree,
+  uncommittedRun,
 } from "../db/runs.js";
 import { pendingFeedback } from "../db/checks.js";
 import { getTable } from "../db/tables.js";
@@ -77,6 +80,11 @@ export function fallbackNote(title: string, branch: string, files: string[]): st
   const more = files.length > 8 ? `, and ${files.length - 8} more` : "";
   const changed = files.length === 0 ? "It changed no files." : `It changed ${shown}${more}.`;
   return `Finished "${title}" on \`${branch}\` (no "For the team" note). ${changed}`;
+}
+
+/** What TASK.md says when git refused the commit after the last run and may accept it once the files are fixed. */
+export function refusedText(why: string): string {
+  return `Git refused to commit your last changes, so they are still uncommitted in this folder. It said:\n\n${why.split("\n").map((l) => `    ${l}`).join("\n")}\n\nFix what it names, so the commit works.`;
 }
 
 export class RunError extends Error {
@@ -158,6 +166,9 @@ type Active = {
   model: string | null;
   effort: Effort | null;
 };
+
+/** The run a log line belongs to. */
+type LogTarget = Pick<Active, "taskId" | "tableId" | "runId">;
 
 /** Called when a run finished well and its task moved to Checking (the check loop, Step 9). */
 export type AfterRun = (taskId: number, runId: number) => void;
@@ -519,12 +530,14 @@ export class RunManager {
       );
       for (const note of wt.notes) this.log(entry, { kind: "status", text: note });
       setTaskWorktree(this.db, taskId, wt.path, wt.branch);
+      const refused = await this.commitEarlier(entry, task, wt.path);
+      if (refused?.setup) return this.commitRefused(entry, refused.error, { ran: false });
       setRunWorktree(this.db, runId, { path: wt.path, branch: wt.branch, baseSha: await headSha(wt.path) });
       this.tasksChanged(tableId);
       if (entry.stopped) return this.endStopped(entry);
 
       const run = getRun(this.db, runId);
-      const feedback = pendingFeedback(this.db, taskId);
+      const feedback = [pendingFeedback(this.db, taskId), refused && refusedText(refused.error)].filter(Boolean).join("\n\n") || null;
       writeRoundtableFile(
         wt.path,
         "TASK.md",
@@ -585,14 +598,15 @@ export class RunManager {
       const mergeLeft = !commit.committed && commit.reason === "failed" ? (commit.conflicts ?? []) : [];
       const committedLeft = mergeLeft.length === 0 ? await markersIn(wt.path, conflictFiles(feedback)) : [];
       if (commit.committed) this.log(entry, { kind: "status", text: `Committed the leftover changes (${commit.sha}).` });
-      else if (commit.reason === "failed" && mergeLeft.length === 0) this.fail(entry, `Couldn't commit the leftover changes: ${commit.error}`);
+      const refusedNow = !commit.committed && commit.reason === "failed" && mergeLeft.length === 0 ? commit.error : null;
+      if (refusedNow === null && mergeLeft.length === 0) clearCommitErrors(this.db, taskId);
       if (mergeLeft.length > 0 || committedLeft.length > 0) {
         await this.recordChanges(entry, wt.path, wt.branch, wt.startPoint);
         await this.recordStats(entry, wt.path, result, Date.now() - startedAt);
         this.conflictLeft(entry, task, driver.name, mergeLeft.length > 0 ? mergeLeft : committedLeft, mergeLeft.length > 0, exitCode, parser.result?.text ?? null);
         return;
       }
-      const files = await this.recordChanges(entry, wt.path, wt.branch, wt.startPoint);
+      const files = await this.recordChanges(entry, wt.path, wt.branch, wt.startPoint, refusedNow !== null);
       await this.recordStats(entry, wt.path, result, Date.now() - startedAt);
 
       // The shared note (A9): the seat's own "For the team" block, or, when a run that
@@ -610,7 +624,9 @@ export class RunManager {
       }
 
       const summary = result?.text ? clip(redactSecrets(result.text), 4000) : null;
-      if (exitCode === 0 && result?.ok) {
+      if (exitCode === 0 && result?.ok && refusedNow !== null) {
+        this.commitRefused(entry, refusedNow, { ran: true, exitCode, summary });
+      } else if (exitCode === 0 && result?.ok) {
         endRun(this.db, runId, { status: "finished", exitCode, summary });
         // Working → Checking (A7): the check loop takes it from here, or you are the check.
         const went = this.finished(taskId, runId);
@@ -624,6 +640,10 @@ export class RunManager {
             ? `${driver.name} exited with code ${exitCode ?? "none"}.`
             : `${driver.name} reported an error (${result.subtype}).${said}`;
         this.fail(entry, why);
+        if (refusedNow !== null) {
+          setCommitError(this.db, runId, refusedNow);
+          this.fail(entry, `Git refused to commit what it left, so that is only in ${wt.path}: ${refusedNow}`);
+        }
         endRun(this.db, runId, { status: "failed", exitCode, summary });
         moveTaskIf(this.db, taskId, "working", "failed");
         const hitLimit = this.checkLimit(entry, seat, limitEvidence(result, stderrTail));
@@ -655,6 +675,57 @@ export class RunManager {
   }
 
   /**
+   * Work an earlier run left that git refused to commit: try again before the seat
+   * starts, so it lands even when only the cause was fixed. Returns git's reason when
+   * it still says no, null when there is nothing left to commit.
+   */
+  private async commitEarlier(entry: Active, task: TaskInfo, worktree: string): Promise<{ error: string; setup: boolean } | null> {
+    if (!uncommittedRun(this.db, entry.taskId)) return null;
+    const commit = await commitLeftovers(worktree, `rt(${task.seat ?? "claude"}): ${task.title}`);
+    if (!commit.committed && commit.reason === "failed") return commit.conflicts ? null : { error: commit.error, setup: commit.setup === true };
+    clearCommitErrors(this.db, entry.taskId);
+    if (commit.committed) this.log(entry, { kind: "status", text: `Committed what the last run left (${commit.sha}).` });
+    return null;
+  }
+
+  /**
+   * Git won't commit the seat's work (a hook, signing, no name and email). A check would
+   * test files the pull request lacks, so the task waits in Needs you with git's reason.
+   */
+  private commitRefused(entry: Active, why: string, o: { ran: boolean; exitCode?: number | null; summary?: string | null }): void {
+    const { taskId, runId } = entry;
+    setCommitError(this.db, runId, why);
+    endRun(this.db, runId, { status: o.ran ? "finished" : "failed", exitCode: o.exitCode ?? null, summary: o.summary ?? null });
+    const what = o.ran ? "the finished work" : "the work from the last run";
+    this.fail(entry, `Git refused to commit ${what}, so nothing was checked or pushed. It is safe in ${taskWorktree(this.db, taskId).path ?? "the task's folder"}. Fix the cause, then press "Commit and check". Git said: ${why}`);
+    moveTaskIf(this.db, taskId, "working", "needs_you");
+  }
+
+  /**
+   * Commits work that git refused before, for Approve and "Commit and check". Does
+   * nothing when all of it is committed; throws with git's reason when it still says no.
+   */
+  async commitHeldBack(taskId: number): Promise<void> {
+    const held = uncommittedRun(this.db, taskId);
+    const task = getTask(this.db, taskId);
+    if (!held || !task) return;
+    const line = { taskId, tableId: task.tableId, runId: held.id };
+    const { path: worktree, branch } = taskWorktree(this.db, taskId);
+    if (!worktree || !branch || !existsSync(worktree)) throw new RunError("The task's folder is gone, so its work can't be committed. Start the task again.", 409);
+    const commit = await commitLeftovers(worktree, `rt(${held.seat}): ${task.title}`);
+    if (!commit.committed && commit.reason === "failed") {
+      setCommitError(this.db, held.id, commit.error);
+      this.log(line, { kind: "error", text: `Git still refuses to commit the work: ${commit.error}` });
+      throw new RunError(`Git still refuses to commit the work. It said: ${commit.error}`, 409);
+    }
+    clearCommitErrors(this.db, taskId);
+    this.log(line, { kind: "status", text: commit.committed ? `Committed the work (${commit.sha}).` : "The work is committed." });
+    const base = runBaseSha(this.db, held.id);
+    const head = await headSha(worktree);
+    if (base && head) setRunChanges(this.db, held.id, { headSha: head, files: await changedFiles(worktree, base, head) });
+  }
+
+  /**
    * A conflict fix ended with conflict markers still in files. Nothing is checked or
    * pushed. With the merge still open and a PR to watch, the task goes back to Review,
    * where the next look at the PR sends it back for the next try (or leaves it to you
@@ -679,6 +750,8 @@ export class RunManager {
       }
       return;
     }
+    // The unfinished merge is uncommitted work too: Approve has to commit it first, and can't while markers are left.
+    if (mergeOpen) setCommitError(this.db, runId, `Conflict markers are still in ${list}, so the merge isn't done.`);
     const how = mergeOpen ? "the merge isn't done" : "they were committed with the markers in";
     this.fail(entry, `${seatName} finished, but conflict markers are still in ${list}, so ${how}. Nothing was checked or pushed. Send feedback to try again, or fix it on GitHub.`);
     moveTaskIf(this.db, taskId, "working", "needs_you");
@@ -749,10 +822,10 @@ export class RunManager {
   }
 
   /** Saves which files the run changed, and logs the commit count. */
-  private async recordChanges(entry: Active, worktree: string, branch: string, startPoint: string): Promise<ChangedFile[]> {
+  private async recordChanges(entry: Active, worktree: string, branch: string, startPoint: string, uncommitted = false): Promise<ChangedFile[]> {
     const head = await headSha(worktree);
     const base = runBaseSha(this.db, entry.runId);
-    const files = base && head ? await changedFiles(worktree, base, head) : [];
+    const files = base && head ? await changedFiles(worktree, base, uncommitted ? null : head) : [];
     setRunChanges(this.db, entry.runId, { headSha: head, files });
     const ahead = await commitsAhead(worktree, startPoint);
     const commits = ahead === null ? "" : ` ${branch} has ${ahead === 0 ? "no new commits" : ahead === 1 ? "1 new commit" : `${ahead} new commits`}.`;
@@ -869,7 +942,7 @@ export class RunManager {
     return next;
   }
 
-  private log(entry: Active, event: RunEventData): void {
+  private log(entry: LogTarget, event: RunEventData): void {
     try {
       addRunEvent(this.db, entry.runId, event);
     } catch (err) {
@@ -880,7 +953,7 @@ export class RunManager {
   }
 
   /** Many events can arrive at once; the page hears about them in small batches. */
-  private schedulePublish(entry: Active): void {
+  private schedulePublish(entry: LogTarget): void {
     if (this.publishTimers.has(entry.runId)) return;
     const timer = setTimeout(() => {
       this.publishTimers.delete(entry.runId);

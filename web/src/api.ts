@@ -92,6 +92,7 @@ export const api = {
   startTask: (id: number, body: StartTaskRequest = {}) => request<StartTaskResponse>("POST", `/tasks/${id}/start`, body),
   stopTask: (id: number) => request<{ ok: true }>("POST", `/tasks/${id}/stop`),
   taskChecks: (taskId: number) => request<TaskChecksResponse>("GET", `/tasks/${taskId}/checks`).then((r): CheckInfo[] => r.checks),
+  commitTask: (id: number) => request<TaskInfo>("POST", `/tasks/${id}/commit`),
   approveTask: (id: number) => request<TaskInfo>("POST", `/tasks/${id}/approve`),
   sendFeedback: (id: number, text: string) => request<TaskInfo>("POST", `/tasks/${id}/feedback`, { text }),
   taskRuns: (taskId: number) => request<TaskRunsResponse>("GET", `/tasks/${taskId}/runs`).then((r): RunInfo[] => r.runs),
