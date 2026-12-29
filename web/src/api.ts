@@ -83,6 +83,7 @@ export const api = {
   init: (path: string) => request<ConnectResponse>("POST", "/tables/init", { path }),
   clone: (body: CloneRequest) => request<ConnectResponse>("POST", "/tables/clone", body),
   updateTable: (id: number, body: UpdateTableRequest) => request<TableInfo>("PATCH", `/tables/${id}`, body),
+  moveFolder: (id: number, path: string) => request<TableInfo>("POST", `/tables/${id}/folder`, { path }),
   checks: () => request<ChecksResponse>("GET", "/checks").then((r) => r.checks),
   check: (id: CheckId) => request<CheckItem>("GET", `/checks/${id}`),
   tasks: (tableId: number) => request<TasksResponse>("GET", `/tasks?tableId=${tableId}`).then((r) => r.tasks),

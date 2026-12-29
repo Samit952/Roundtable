@@ -14,11 +14,13 @@ import {
   type ChecksResponse,
   type ConnectResponse,
   type PickFolderResponse,
+  type TableInfo,
   type TablesResponse,
 } from "../../shared/types.js";
 import { EFFORT_LEVELS, ROUTING_MODES, isModelName } from "../../shared/models.js";
 import { createTable, getTable, listTables, updateTable } from "../db/tables.js";
 import { baseBranchProblem, cloneRepo, initRepo, inspectFolder } from "../git/repo.js";
+import { findMoved, moveTo, withFolder } from "../git/moved.js";
 import type { EventBus } from "../events.js";
 
 export type ApiDeps = {
@@ -81,6 +83,8 @@ function firstIssue(err: z.ZodError): string {
 async function connect(db: Database, folder: string): Promise<ConnectResponse> {
   const found = await inspectFolder(folder);
   if (found.kind === "not-repo") return { needsInit: true, path: found.path };
+  const moved = await findMoved(db, found.info);
+  if (moved) return { table: moved };
   const { table } = createTable(db, found.info, path.basename(found.info.root));
   return { table };
 }
@@ -88,14 +92,14 @@ async function connect(db: Database, folder: string): Promise<ConnectResponse> {
 export function tablesApi(db: Database, deps: ApiDeps, bus?: EventBus): Hono {
   const api = new Hono();
 
-  api.get("/tables", (c) => c.json<TablesResponse>({ tables: listTables(db) }));
+  api.get("/tables", (c) => c.json<TablesResponse>({ tables: listTables(db).map(withFolder) }));
 
   api.get("/tables/:id", (c) => {
     const table = getTable(db, Number(c.req.param("id")));
-    return table ? c.json(table) : c.json({ error: "No such table" }, 404);
+    return table ? c.json(withFolder(table)) : c.json({ error: "No such table" }, 404);
   });
 
-  for (const route of ["/tables", "/tables/init", "/tables/clone"]) {
+  for (const route of ["/tables", "/tables/init", "/tables/clone", "/tables/:id/folder"]) {
     api.post(route, async (c, next) => (deps.demo ? c.json({ error: DEMO_ONLY }, 403) : next()));
   }
 
@@ -121,6 +125,17 @@ export function tablesApi(db: Database, deps: ApiDeps, bus?: EventBus): Hono {
     return c.json<ConnectResponse>(await connect(db, folder));
   });
 
+  // The project's folder was moved or renamed: "Where is it now?".
+  api.post("/tables/:id/folder", async (c) => {
+    const table = getTable(db, Number(c.req.param("id")));
+    if (!table) return c.json({ error: "No such table" }, 404);
+    const body = connectBody.safeParse(await c.req.json().catch(() => null));
+    if (!body.success) return c.json({ error: firstIssue(body.error) }, 400);
+    const moved = await moveTo(db, table, body.data.path);
+    bus?.publish({ type: "table", tableId: moved.id });
+    return c.json<TableInfo>(moved);
+  });
+
   api.patch("/tables/:id", async (c) => {
     const id = Number(c.req.param("id"));
     const body = updateBody.safeParse(await c.req.json().catch(() => null));
@@ -138,7 +153,7 @@ export function tablesApi(db: Database, deps: ApiDeps, bus?: EventBus): Hono {
     }
     const table = updateTable(db, id, body.data);
     bus?.publish({ type: "table", tableId: id });
-    return c.json(table);
+    return c.json(table && withFolder(table));
   });
 
   // The checklist is about this computer, not one table, so it works before any table exists.

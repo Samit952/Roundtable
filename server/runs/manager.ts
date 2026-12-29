@@ -527,7 +527,7 @@ export class RunManager {
       if (!task || !table) throw new Error("The task or its table was deleted");
 
       this.log(entry, { kind: "status", text: "Getting the worktree ready." });
-      if (await refreshGithubRepo(this.db, table)) this.bus.publish({ type: "table", tableId });
+      if ((await refreshGithubRepo(this.db, table)) || !existsSync(table.path)) this.bus.publish({ type: "table", tableId });
       const prepare = (baseBranch: string) =>
         this.withTableLock(tableId, () => prepareWorktree({ repoPath: table.path, baseBranch, dataDir: this.opts.dataDir, tableId, taskId, title: task.title, existing: taskWorktree(this.db, taskId) }));
       const wt = await prepare(table.baseBranch).catch((err: unknown) => {

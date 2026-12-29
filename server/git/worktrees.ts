@@ -120,7 +120,7 @@ export class BaseBranchGone extends GitError {
 export async function prepareWorktree(o: PrepareOptions): Promise<PreparedWorktree> {
   const notes: string[] = [];
   const repo = o.repoPath;
-  if (!existsSync(repo)) throw new GitError(`The table's folder is gone: ${repo}`);
+  if (!existsSync(repo)) throw new GitError(`The project's folder isn't at ${repo} anymore. If you moved it, say where it is now at the top of the page`);
 
   // Fetch first so the branch starts from the latest base (A12).
   const remote = await git(["remote", "get-url", "origin"], { cwd: repo });

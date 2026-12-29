@@ -200,6 +200,8 @@ export type TableInfo = {
   issuesSync: boolean;
   /** The last Issues sync problem, shown as a small warning. Null = working (or off). */
   issuesError: string | null;
+  /** The project's folder isn't there anymore: moved, renamed or deleted. */
+  folderGone?: boolean;
   createdAt: string;
   seats: SeatConfig[];
 };

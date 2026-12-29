@@ -398,6 +398,7 @@ export function Welcome() {
                 <div className="table-card__body">
                   <span className="table-card__name">{t.name}</span>
                   <span className="path">{t.path}</span>
+                  {t.folderGone && <span className="error-text">This folder isn’t there anymore. Open the table to say where it is now.</span>}
                 </div>
                 <button type="button" className="btn" onClick={() => navigate(`/table/${t.id}`)}>
                   Open

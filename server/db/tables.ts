@@ -88,6 +88,28 @@ function findByPath(db: Database, p: string): TableRow | undefined {
   return db.prepare(sql).get(p) as TableRow | undefined;
 }
 
+/** The table connected at this folder. */
+export function tableAt(db: Database, folder: string): TableInfo | null {
+  const row = findByPath(db, folder);
+  return row ? toInfo(db, row) : null;
+}
+
+/** Nothing was ever done at this table: no task, note, chat or plan. */
+export function emptyTable(db: Database, id: number): boolean {
+  return ["tasks", "notes", "chat_messages", "plans", "issue_links"].every((t) => db.prepare(`SELECT 1 FROM ${t} WHERE table_id = ? LIMIT 1`).get(id) === undefined);
+}
+
+/** Gives a table its project's new folder. An empty table that is there already makes way. */
+export function moveTable(db: Database, id: number, repo: RepoInfo, name: string): void {
+  db.transaction(() => {
+    const other = findByPath(db, repo.root);
+    if (other && other.id !== id && emptyTable(db, other.id)) db.prepare("DELETE FROM tables WHERE id = ?").run(other.id);
+    db.prepare("UPDATE tables SET path = ?, name = ? WHERE id = ?").run(repo.root, name, id);
+    if (repo.githubRepo) setGithubRepo(db, id, repo.githubRepo);
+    if (repo.baseFromRemote) followDefaultBranch(db, id, repo.baseBranch);
+  })();
+}
+
 /**
  * Saves the GitHub address a project has now. Tasks made before that get no issues
  * there (issues_since), or every old one would be opened at once. A project's first

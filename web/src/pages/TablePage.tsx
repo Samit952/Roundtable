@@ -9,6 +9,7 @@ import { Gauge, ListTodo, Workflow as WorkflowIcon } from "lucide-react";
 import { api } from "../api.ts";
 import { useChat } from "../chairMutations.ts";
 import { HelpDialog, NewTaskDialog, SettingsDialog } from "../components/Dialogs.tsx";
+import { FolderGone } from "../components/FolderGone.tsx";
 import { Middle } from "../components/Middle.tsx";
 import { PlanEditor } from "../components/PlanReview.tsx";
 import { RightPanel } from "../components/RightPanel.tsx";
@@ -124,6 +125,7 @@ export function TablePage({ id, task, tab, plan }: { id: number; task: TaskRoute
         Skip to the workflow
       </a>
       <TopBar table={table.data} tables={tables.data} tasks={tasks.data} live={live} onSettings={() => setSettingsOpen(true)} onHelp={() => setHelpOpen(true)} />
+      <FolderGone table={table.data} />
 
       {wide ? (
         <div className="grid min-h-0 flex-1 grid-cols-[290px_minmax(0,1fr)_310px] xl:grid-cols-[320px_minmax(0,1fr)_340px]">
