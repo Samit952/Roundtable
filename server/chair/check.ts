@@ -111,6 +111,9 @@ const doneUnmerged = (t: TaskInfo) => t.state === "done" && t.prState !== "merge
 /** Outside Review a pull request rarely changes, so the timer looks at those only this often. The page getting focus always looks. */
 const OTHERS_MS = 5 * 60_000;
 
+/** How long GitHub may take to notice that a pull request has the latest base branch, before it needs you. */
+const STUCK_MS = 10 * 60_000;
+
 /** How often the timer tries again to open a pull request that couldn't be opened. */
 const PR_RETRY_MS = 2 * 60_000;
 
@@ -265,6 +268,8 @@ export class CheckLoop {
   private readonly expectCi = new Map<number, { sha: string; until: number }>();
   /** The commit each pull request in Review is at, and since when, as far as Roundtable saw. */
   private readonly headSeen = new Map<number, { sha: string; at: number }>();
+  /** The commit with the latest base branch in it that GitHub still calls conflicting or behind, and since when, per task. */
+  private readonly stuck = new Map<number, { sha: string; at: number }>();
   /** The pushed commit GitHub refused a pull request for, per task. */
   private readonly prRefused = new Map<number, string>();
   /** What GitHub's checks said for the card, per task. */
@@ -1207,7 +1212,16 @@ export class CheckLoop {
       if (taken.outcome !== "ready" || !taken.changed) this.endTurn(table.id, task.id);
       if (taken.outcome === "failed") return say(`GitHub says ${what}. ${taken.text}`);
       if (taken.outcome === "stopped") return;
-      if (taken.outcome === "ready" && !taken.changed) return say(`GitHub says ${what}. ${taken.text} GitHub may need a moment to notice.`);
+      if (taken.outcome === "ready" && !taken.changed) {
+        const since = this.stuck.get(task.id);
+        if (since?.sha !== taken.sha) this.stuck.set(task.id, { sha: taken.sha, at: Date.now() });
+        else if (Date.now() - since.at >= STUCK_MS) {
+          const text = `GitHub still ${state === "dirty" ? `says that the pull request conflicts with ${table.baseBranch}` : `wants the pull request updated with ${table.baseBranch} first`}, although it has the latest ${table.baseBranch}. It waits for you: look at it on GitHub, or send feedback.`;
+          if (this.conflictSaid.get(task.id) !== text) this.bus.publish({ type: "waits", tableId: table.id, taskId: task.id, text });
+          return say(text);
+        }
+        return say(`GitHub says ${what}. ${taken.text} GitHub may need a moment to notice.`);
+      }
       if (taken.outcome === "ready") {
         this.conflictSaid.delete(task.id);
         this.note(task, `GitHub said ${what}. ${taken.text} GitHub checks the pull request again now; Roundtable looks at it again within a minute.`);

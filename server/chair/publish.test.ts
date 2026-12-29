@@ -165,4 +165,40 @@ describe("bringing the base branch into an open pull request", () => {
     expect(git(w.origin, "ls-tree", "--name-only", pr.head)).toContain("news.txt");
     expect(w.prs).toHaveLength(1);
   });
+
+  it("says once that the push was refused, tells you, and stops trying", async () => {
+    const { w, id } = await behind();
+    writeFileSync(path.join(w.repo, ".git", "hooks", "pre-push"), "#!/bin/sh\necho 'No pushes today.'\nexit 1\n", { mode: 0o755 });
+    const told: string[] = [];
+    w.bus.subscribe((e) => void (e.type === "waits" && told.push(e.text)));
+    await w.checks.tick();
+    await w.settle(id);
+    const lines = w.log(id).split("\n").length;
+    expect(w.log(id)).toMatch(/couldn't push it, so the pull request is as it was\. [\s\S]*No pushes today\./);
+    for (let i = 0; i < 3; i++) {
+      await w.checks.tick();
+      await w.settle(id);
+    }
+    expect(w.log(id).split("\n")).toHaveLength(lines);
+    expect(told).toHaveLength(1);
+  });
+
+  it("says once, and tells you, when GitHub still isn't satisfied after it has everything", async () => {
+    const { w, id } = await behind();
+    const told: string[] = [];
+    w.bus.subscribe((e) => void (e.type === "waits" && told.push(e.text)));
+    vi.useFakeTimers({ toFake: ["Date"] });
+    try {
+      for (let i = 0; i < 5; i++) {
+        await w.checks.tick();
+        await w.settle(id);
+        vi.setSystemTime(Date.now() + 5 * 60_000);
+      }
+    } finally {
+      vi.useRealTimers();
+    }
+    expect(w.log(id).match(/GitHub may need a moment to notice/g)).toHaveLength(1);
+    expect(told).toHaveLength(1);
+    expect(told[0]).toMatch(/GitHub still wants the pull request updated with main first, although it has the latest main/);
+  });
 });
