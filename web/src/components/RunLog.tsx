@@ -65,7 +65,7 @@ function Line({ e }: { e: RunEvent }) {
     case "result":
       return (
         <Row e={e} tone={e.ok ? "text-good" : "text-danger"}>
-          {e.ok ? "Finished" : `Ended with an error (${e.subtype})`}
+          {e.ok ? "Finished" : `Ended with an error${e.subtype === "success" ? "" : ` (${e.subtype})`}`}
           {e.turns !== null ? ` after ${e.turns} ${e.turns === 1 ? "turn" : "turns"}` : ""}
           {e.durationMs !== null ? `, ${seconds(e.durationMs)}` : ""}.
         </Row>
