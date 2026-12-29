@@ -16,7 +16,7 @@ describe("roundOf", () => {
 
   it("has a capitalised form for the start of a sentence", () => {
     expect(roundAtStart(1, 3)).toBe("Round 1 of 3");
-    expect(roundAtStart(5, 3)).toBe("Round 5, one more than the 3 set for this table");
+    expect(roundAtStart(5, 3)).toBe("Round 5, more than the 3 set for this table");
   });
 });
 

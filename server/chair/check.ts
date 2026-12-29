@@ -521,7 +521,10 @@ export class CheckLoop {
       if (conflicts && wt.path) await abortMerge(wt.path);
       throw new RunError("Stopped. Your feedback wasn't sent, and no round started.", 409);
     };
-    if (table && task.prUrl && wt.path && isAutomaticSeat(task.seat)) {
+    // Without a pull request, a branch that waits to be merged by hand can conflict just the same.
+    const sent = task.prUrl !== null || (task.state === "review" && (task.result === "pushed" || task.result === "local"));
+    const there = task.result === "local" ? "" : "origin/";
+    if (table && sent && wt.path && isAutomaticSeat(task.seat)) {
       this.active.set(taskId, { done: Promise.resolve(), abort, kind: "check" });
       try {
         // Uncommitted work would block the merge. If git still refuses it, the run is told why.
@@ -533,9 +536,9 @@ export class CheckLoop {
         if (merge.outcome === "conflicts") {
           const from = merge.from ?? base;
           full = `${full}\n\n${conflictFeedback(from, merge.files, merge)}`;
-          this.note(task, `Merged origin/${from} into the branch first; these files conflict: ${fileList(merge.files)}. They're listed in the feedback.`);
+          this.note(task, `Merged ${there}${from} into the branch first; these files conflict: ${fileList(merge.files)}. They're listed in the feedback.`);
         } else if (merge.outcome === "merged") {
-          this.note(task, `Merged origin/${base} into the branch first, with no conflicts.`);
+          this.note(task, `Merged ${there}${base} into the branch first, with no conflicts.`);
         } else {
           this.note(task, `Couldn't merge ${base} into the branch first: ${merge.message}`);
         }

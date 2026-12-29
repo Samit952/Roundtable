@@ -17,7 +17,7 @@ export type BusyTask = Pick<TaskInfo, "id" | "title" | "seat" | "branch"> & { fi
  * the last round) "round 4, one more than the 3 set for this table".
  */
 export function roundOf(round: number, maxRounds: number): string {
-  return round <= maxRounds ? `round ${round} of ${maxRounds}` : `round ${round}, one more than the ${maxRounds} set for this table`;
+  return round <= maxRounds ? `round ${round} of ${maxRounds}` : `round ${round}, ${round === maxRounds + 1 ? "one " : ""}more than the ${maxRounds} set for this table`;
 }
 
 /** roundOf with a capital first letter, for the start of a sentence. */

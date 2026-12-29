@@ -28,6 +28,26 @@ async function conflicting(): Promise<number> {
   return id;
 }
 
+describe("feedback on a branch you merge by hand", () => {
+  it.each([["pushed to a place that isn't GitHub", true], ["in a project without a remote", false]])("%s has your main in it", async (_n, remote) => {
+    w = world({ github: null });
+    if (!remote) git(w.repo, "remote", "remove", "origin");
+    const id = w.task("Conflict me").id;
+    expect(await w.run(id, 'put("README.md", "mine\\n");')).toMatchObject({ state: "review", result: remote ? "pushed" : "local" });
+    writeFileSync(path.join(w.repo, "README.md"), "theirs\n");
+    git(w.repo, "commit", "-q", "-am", "other work");
+    if (remote) git(w.repo, "push", "-q", "origin", "main");
+    w.seat('put("asked.md", task); put("README.md", "both\\n");');
+    await w.checks.feedback(id, "It conflicts with main.");
+    const done = await w.settle(id);
+    expect(done).toMatchObject({ state: "review", round: 2 });
+    expect(git(w.repo, "show", `${done.branch}:asked.md`)).toMatch(/It conflicts with main\.[\s\S]*These files have conflict markers[\s\S]*- README\.md/);
+    expect(w.log(id)).toContain(`Merged ${remote ? "origin/" : ""}main into the branch first; these files conflict: README.md.`);
+    git(w.repo, "merge", "-q", done.branch ?? "");
+    expect(git(w.repo, "show", "main:README.md")).toBe("both");
+  });
+});
+
 describe("a conflict fix that broke off", () => {
   it("at the usage limit waits for the reset, and is no try", async () => {
     w = world();
