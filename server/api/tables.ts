@@ -19,7 +19,7 @@ import {
   type TablesResponse,
 } from "../../shared/types.js";
 import { EFFORT_LEVELS, ROUTING_MODES, isModelName } from "../../shared/models.js";
-import { createTable, getTable, listTables, moveTaskBases, updateTable } from "../db/tables.js";
+import { createTable, getTable, listTables, moveTaskBases, projectName, updateTable } from "../db/tables.js";
 import { baseBranchProblem, branchGone, cloneRepo, inspectFolder } from "../git/repo.js";
 import { makeRepo, needsFirstCommit } from "../git/first-commit.js";
 import { findMoved, moveTo, withFolder } from "../git/moved.js";
@@ -96,7 +96,7 @@ async function connect(db: Database, folder: string): Promise<ConnectResponse> {
   if (await needsFirstCommit(found.info.root)) return { needsInit: true, path: found.info.root, isRepo: true };
   const moved = await findMoved(db, found.info);
   if (moved) return { table: moved };
-  const { table } = createTable(db, found.info, path.basename(found.info.root));
+  const { table } = createTable(db, found.info, projectName(found.info.root, found.info.githubRepo));
   return { table };
 }
 

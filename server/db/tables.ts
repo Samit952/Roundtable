@@ -1,4 +1,5 @@
 // Queries for tables (connected projects) and their seats.
+import path from "node:path";
 import type { Database } from "better-sqlite3";
 import { CHAIR_DEFAULTS, isEffort, isRoutingMode, type Effort, type RoutingMode } from "../../shared/models.js";
 import { CHAIR_SEATS, LIMIT_RULES, SEAT_IDS, SEAT_INFO, type ChairSeat, type Checker, type LimitRule, type SeatConfig, type SeatConfigPatch, type SeatId, type TableInfo, type TaskInfo } from "../../shared/types.js";
@@ -49,10 +50,15 @@ function seatsFor(db: Database, tableId: number): SeatConfig[] {
   });
 }
 
+/** What a project is called: its folder, or for a whole drive (which has no name) its GitHub name, or the drive. */
+export function projectName(folder: string, githubRepo: string | null, names: Pick<typeof path, "basename"> = path): string {
+  return names.basename(folder) || githubRepo?.split("/").pop() || folder;
+}
+
 function toInfo(db: Database, row: TableRow): TableInfo {
   return {
     id: row.id,
-    name: row.name,
+    name: row.name || projectName(row.path, row.github_repo),
     path: row.path,
     githubRepo: row.github_repo,
     baseBranch: row.base_branch,

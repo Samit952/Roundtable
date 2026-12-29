@@ -2,10 +2,9 @@
 // new place. Which folder it is shows in git: only the moved one has the tasks' branches,
 // a fresh clone doesn't.
 import { existsSync } from "node:fs";
-import path from "node:path";
 import type { Database } from "better-sqlite3";
 import type { TableInfo } from "../../shared/types.js";
-import { emptyTable, getTable, listTables, moveTable, tableAt } from "../db/tables.js";
+import { emptyTable, getTable, listTables, moveTable, projectName, tableAt } from "../db/tables.js";
 import { GitError, git, inspectFolder, type RepoInfo } from "./repo.js";
 
 /** The table as the page gets it: with a flag when its folder isn't there anymore. */
@@ -25,7 +24,7 @@ async function holdsWork(db: Database, tableId: number, root: string): Promise<"
 }
 
 async function move(db: Database, table: TableInfo, info: RepoInfo): Promise<TableInfo> {
-  moveTable(db, table.id, info, table.name === path.basename(table.path) ? path.basename(info.root) : table.name);
+  moveTable(db, table.id, info, table.name === projectName(table.path, table.githubRepo) ? projectName(info.root, info.githubRepo) : table.name);
   // The tasks' own folders point at the old place: git writes the new one into them.
   await git(["worktree", "repair"], { cwd: info.root, timeoutMs: 60_000 });
   return getTable(db, table.id) as TableInfo;
