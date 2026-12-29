@@ -1,9 +1,11 @@
 // Runs cut off by a restart, a stop or a sleep: what still runs, what is picked up and
 // what isn't. Real git and real processes, with a scripted seat.
 import { spawn, type ChildProcess } from "node:child_process";
-import { chmodSync, existsSync, mkdirSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { runShell } from "../chair/check-command.js";
 import { createRun, getRun, listRunEvents, listRuns, setRunPid, setTaskWorktree } from "../db/runs.js";
 import { exists } from "../system/processes.js";
 import { git, world } from "../world.kit.js";
@@ -105,5 +107,50 @@ describe("Stop", () => {
     expect(w.prs).toEqual([]);
     // What the AI did is kept.
     expect(git(w.folder(id), "show", "HEAD:page.txt")).toBe("new");
+  });
+});
+
+describe("a server an AI started", () => {
+  /** Starts a server that holds none of the AI's output, and writes its number to `file`. */
+  const server = (file: string, detached: boolean) => `
+    const { spawn } = await import("node:child_process");
+    const s = spawn(process.execPath, ["-e", "setInterval(() => {}, 1000)", "server"], { stdio: "ignore", detached: ${detached} });
+    s.unref();
+    fs.writeFileSync(${JSON.stringify(file)}, String(s.pid));`;
+  const gone = (pid: number) => until(() => !exists(pid));
+
+  it("is ended with its run, before the work is checked", async () => {
+    for (const detached of [false, true]) {
+      w = world();
+      const file = path.join(w.root, "server.pid");
+      const mine = program("my own server");
+      const done = await w.run(w.task("Look at the site").id, `put("a.txt", "a"); ${server(file, detached)}`);
+      expect(done.state).toBe("review");
+      expect(exists(Number(readFileSync(file, "utf8")))).toBe(false);
+      expect(exists(mine)).toBe(true);
+      expect(w.log(done.id)).toMatch(detached ? /Ended what Claude Code left running: .*server/ : /A program Claude Code started was still running\. Roundtable ended it/);
+      expect(readFileSync(path.join(w.folder(done.id), ".roundtable", "TASK.md"), "utf8")).toMatch(/Stop every server, watcher or other program you start/);
+      if (!detached) w.close();
+    }
+  });
+
+  it("is ended when Roundtable is closed in the middle", async () => {
+    w = world();
+    const file = path.join(w.root, "server.pid");
+    w.seat(`${server(file, true)} await new Promise(() => setInterval(() => {}, 1000));`);
+    w.starter.start(w.task("Long").id);
+    await until(() => existsSync(file) && readFileSync(file, "utf8") !== "");
+    w.runs.shutdown();
+    await gone(Number(readFileSync(file, "utf8")));
+  });
+
+  it("is ended after a check command that left one", async () => {
+    const root = mkdtempSync(path.join(tmpdir(), "rt left "));
+    const files = ["a.pid", "b.pid"].map((f) => path.join(root, f));
+    writeFileSync(path.join(root, "check.mjs"), `import fs from "node:fs"; ${files.map((f, i) => `{ ${server(f, i === 1)} }`).join(" ")} console.log("ok");`);
+    expect(await runShell(`"${process.execPath}" check.mjs`, root, { timeoutMs: 20_000 })).toMatchObject({ passed: true });
+    for (const f of files) await gone(Number(readFileSync(f, "utf8")));
+    rmSync(root, { recursive: true, force: true });
+    w = world();
   });
 });

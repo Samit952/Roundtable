@@ -74,9 +74,9 @@ export async function listProcesses(): Promise<Proc[] | null> {
 }
 
 /** The same, waiting for it: at the start and the end of Roundtable. */
-export function listProcessesNow(): Proc[] | null {
+export function listProcessesNow(timeout = TIMEOUT): Proc[] | null {
   const { file, args } = listCommand();
-  const r = spawnSync(file, args, { encoding: "utf8", windowsHide: true, timeout: TIMEOUT, maxBuffer: 20_000_000, env: { ...process.env, LC_ALL: "C" } });
+  const r = spawnSync(file, args, { encoding: "utf8", windowsHide: true, timeout, maxBuffer: 20_000_000, env: { ...process.env, LC_ALL: "C" } });
   return read(r.status, r.stdout ?? "");
 }
 
@@ -163,6 +163,24 @@ export function marked(list: Proc[], mark: string, from: number): Proc[] {
   });
 }
 
-export function endAll(procs: readonly Proc[]): void {
-  for (const p of procs) killTree(p.pid);
+type Ended = { pid: number; from: number; to: number; folder: string; mark: string };
+
+function leftOf(list: Proc[] | null, o: Ended): Proc[] {
+  if (o.pid === 0) return [];
+  const left = list ? (process.platform === "linux" ? marked(list, o.mark, o.from) : leftBehind(list, o)) : [];
+  for (const p of left) killTree(p.pid);
+  return left;
+}
+
+/** Ends what a program that has ended left running, and returns it. Never throws. */
+export async function endLeftRunning(o: Ended): Promise<Proc[]> {
+  return leftOf(await listProcesses().catch(() => null), o);
+}
+
+/** The same, waiting for it: when Roundtable is closed. */
+export function endLeftRunningNow(o: Ended[]): void {
+  if (o.length === 0) return;
+  // Windows gives a closed terminal only a few seconds.
+  const list = listProcessesNow(4000);
+  for (const one of o) leftOf(list, one);
 }

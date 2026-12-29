@@ -75,7 +75,7 @@ import { buildContext } from "./context.js";
 import { heldRound, noteKind, notesForRun, notesText } from "./notes.js";
 import { taskMarkdown } from "./task-files.js";
 import { endOldPrograms, runMark } from "./old-programs.js";
-import { RUN_MARK, type Proc } from "../system/processes.js";
+import { RUN_MARK, endLeftRunning, endLeftRunningNow, type Proc } from "../system/processes.js";
 import { resumeDecision, type ResumeDecision, type ResumeReason } from "./resume.js";
 
 /**
@@ -172,6 +172,8 @@ type Active = {
   tableId: number;
   runId: number;
   child: ChildProcess | null;
+  /** The program going now, to find what it leaves running. */
+  program: { pid: number; from: number; folder: string; mark: string } | null;
   /** Stops the program and hears when it is done. */
   ending: Ending | null;
   stopped: boolean;
@@ -239,6 +241,8 @@ type SeatDriver = {
   args: (o: RunArgs) => string[];
   spawn: (cmd: SeatCommand, args: string[], cwd: string, opts: { env: NodeJS.ProcessEnv }) => ChildProcess;
 };
+
+type SeatOutcome = { exitCode: number | null; parser: SeatParser; stderrTail: string };
 
 /** stderr lines kept per run; a runaway program can't flood the log. */
 const MAX_STDERR_LINES = 200;
@@ -362,6 +366,7 @@ export class RunManager {
       tableId: task.tableId,
       runId: run.id,
       child: null,
+      program: null,
       ending: null,
       stopped: false,
       done: Promise.resolve(),
@@ -530,6 +535,8 @@ export class RunManager {
       entry.stopped = true;
       entry.ending?.stop();
     }
+    const to = Date.now();
+    endLeftRunningNow([...this.active.values()].flatMap((e) => (e.program ? [{ ...e.program, to }] : [])));
   }
 
   // ---- internals ----
@@ -905,9 +912,13 @@ export class RunManager {
     return files;
   }
 
-  /** Runs the seat's program to its end, and waits until all it said is saved. */
-  private async runSeat(...args: Parameters<RunManager["startSeat"]>): ReturnType<RunManager["startSeat"]> {
-    const outcome = await this.startSeat(...args);
+  /** Runs the seat's program to its end, ends what it left running, and waits until all it said is saved. */
+  private async runSeat(entry: Active, driver: SeatDriver, cmd: SeatCommand, cwd: string, settings: RunArgs): Promise<SeatOutcome> {
+    entry.program = { pid: 0, from: Date.now(), folder: cwd, mark: runMark(entry.runId, cwd) };
+    const outcome = await this.startSeat(entry, driver, cmd, cwd, settings);
+    const left = await endLeftRunning({ ...entry.program, to: Date.now() });
+    if (left.length > 0) this.log(entry, { kind: "status", text: `Ended what ${driver.name} left running: ${left.slice(0, 3).map((p) => clip(p.command ?? `process ${p.pid}`, 120)).join(", ")}${left.length > 3 ? `, and ${left.length - 3} more` : ""}.` });
+    entry.program = null;
     await this.saver.idle();
     return outcome;
   }
@@ -919,7 +930,7 @@ export class RunManager {
     cmd: SeatCommand,
     cwd: string,
     settings: RunArgs,
-  ): Promise<{ exitCode: number | null; parser: SeatParser; stderrTail: string }> {
+  ): Promise<SeatOutcome> {
     const parser = driver.parser();
     const lastErr: string[] = [];
     return new Promise((done) => {
@@ -936,6 +947,7 @@ export class RunManager {
       entry.lastOutputAt = Date.now();
       const { pid } = child;
       if (pid !== undefined) {
+        if (entry.program) entry.program.pid = pid;
         const at = new Date().toISOString();
         this.saver.save(() => setRunPid(this.db, entry.runId, pid, at));
       }

@@ -3,10 +3,12 @@
 // table's settings (like `npm.cmd run check`), so it goes through the shell:
 // `cmd.exe /d /s /c "<line>"` on Windows. Never task text, never from a seat.
 import { spawn, type ChildProcess } from "node:child_process";
+import { randomUUID } from "node:crypto";
 import { configParameters, trustOwnCopy } from "../git/repo.js";
 import { redactSecrets } from "../secrets.js";
 import { awakeTimeout } from "../system/awake.js";
 import { OWN_GROUP, trackGroup, watchEnd } from "../system/ending.js";
+import { RUN_MARK, endLeftRunning } from "../system/processes.js";
 import { freshEnv } from "../system/which.js";
 
 const isWin = process.platform === "win32";
@@ -27,7 +29,9 @@ export function tailOf(text: string, max = MAX_CHECK_OUTPUT): string {
 export function runShell(line: string, cwd: string, opts: { timeoutMs: number; signal?: AbortSignal }): Promise<CommandResult> {
   return new Promise((resolve) => {
     let child: ChildProcess;
-    const env = freshEnv(configParameters(trustOwnCopy(cwd)));
+    const from = Date.now();
+    const mark = `check ${randomUUID()}`;
+    const env = { ...freshEnv(configParameters(trustOwnCopy(cwd))), [RUN_MARK]: mark };
     try {
       child = isWin
         ? spawn(process.env.ComSpec ?? "cmd.exe", ["/d", "/s", "/c", `"${line}"`], { cwd, env, windowsHide: true, windowsVerbatimArguments: true, stdio: ["ignore", "pipe", "pipe"] })
@@ -61,7 +65,10 @@ export function runShell(line: string, cwd: string, opts: { timeoutMs: number; s
       resolve({ passed: code === 0 && !timedOut, code, output: tailOf(redactSecrets(out + extra + note)), timedOut, ...(timer.slept() ? { slept: true } : {}) });
     };
     child.on("error", (err) => finish(null, `\n${err.message}`));
-    const ending = watchEnd(child, (code, leftBehind) => finish(code, leftBehind && !timedOut && !opts.signal?.aborted ? "\n[A program it started was still running. Roundtable ended that program and went on.]" : ""));
+    const ending = watchEnd(child, (code, leftBehind) => {
+      void endLeftRunning({ pid: child.pid ?? 0, from, to: Date.now(), folder: cwd, mark });
+      finish(code, leftBehind && !timedOut && !opts.signal?.aborted ? "\n[A program it started was still running. Roundtable ended that program and went on.]" : "");
+    });
     if (opts.signal?.aborted) kill();
     else opts.signal?.addEventListener("abort", kill);
   });

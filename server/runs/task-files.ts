@@ -60,6 +60,7 @@ export function taskMarkdown(task: TaskInfo, opts: { seat: SeatId; branch: strin
     ...(opts.seat === "codex" && (opts.platform ?? process.platform) === "win32"
       ? ["- This is Windows PowerShell: run `npm.cmd` and `npx.cmd`, not `npm` and `npx` (for example `npm.cmd test`). The plain names can be blocked here."]
       : []),
+    "- Stop every server, watcher or other program you start before you finish: what still runs then is ended.",
     "- Don't edit anything in `.roundtable/`, and don't add it to an ignore file. If a tool complains about a file in there, go on: Roundtable takes that folder out before its own check.",
     "- Other seats work on the same project at the same time, on their own branches, and all of it gets merged. To keep merges clean, put new code in new files where you can, and add to shared files in small pieces (a new function, an import, a line) instead of rewriting, moving or reformatting what is there.",
     "- Files another seat is changing (CONTEXT.md lists them) are taken: don't edit them. If your task needs a change in one, do everything else first, then add a `## Waiting on files` block to your reply, one line per file: `- path/to/file: what you need there`. Roundtable saves your work, waits until that seat's work is merged, brings it into your branch, and gives you the file back to finish.",

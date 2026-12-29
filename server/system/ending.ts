@@ -35,11 +35,12 @@ export function trackGroup(child: ChildProcess): void {
   child.once("close", () => groups.delete(pid));
 }
 
-function kill(pid: number): void {
+/** False when there was nothing to kill. */
+function kill(pid: number): boolean {
   try {
-    process.kill(pid, "SIGKILL");
+    return process.kill(pid, "SIGKILL");
   } catch {
-    // already gone
+    return false;
   }
 }
 
@@ -95,7 +96,7 @@ export type Ending = {
 
 /**
  * Calls `onEnd` once when the program is done: its exit code, and whether something
- * it started was still holding its output. Attach right after starting it.
+ * it started was still running, and was ended. Attach right after starting it.
  * `leftovers: "leave"` is for git and gh, whose background helpers may stay.
  */
 export function watchEnd(child: ChildProcess, onEnd: (code: number | null, leftBehind: boolean) => void, opts: { leftovers?: "end" | "leave"; graceMs?: number } = {}): Ending {
@@ -128,9 +129,12 @@ export function watchEnd(child: ChildProcess, onEnd: (code: number | null, leftB
     exitedAt = Date.now();
     if (!done) within(opts.graceMs ?? CLOSE_GRACE_MS);
   });
-  child.once("close", (c) => {
+  // First, while trackGroup still knows the group.
+  child.prependOnceListener("close", (c) => {
     code = c;
-    finish(false);
+    // Its output has ended, but a server that writes to a file or nowhere may still run.
+    const left = !done && opts.leftovers !== "leave" && !isWin && child.pid !== undefined && groups.has(child.pid) && kill(-child.pid);
+    finish(left);
   });
   return {
     stop: () => {

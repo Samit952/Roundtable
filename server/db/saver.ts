@@ -30,6 +30,8 @@ export class Saver {
 
   /** Saves now, or as soon as the database takes it, after what waits already. Never throws. */
   save(what: () => void): void {
+    // Closed: Roundtable is ending, and picks its runs up from what was saved.
+    if (!this.db.open) return;
     if (this.waiting.length > 0) {
       if (this.waiting.length < MAX_WAITING) this.waiting.push(what);
       return;
@@ -60,7 +62,6 @@ export class Saver {
   }
 
   private retry(): void {
-    // Closed: Roundtable is ending, and picks its runs up from what was saved.
     if (!this.db.open) return;
     // A locked file makes every write wait, and the page with it: these tries wait only a moment.
     const wait = this.db.pragma("busy_timeout", { simple: true }) as number;

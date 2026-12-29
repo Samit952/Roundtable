@@ -306,6 +306,7 @@ Design notes: limits and alert levels are per seat for the whole app (`seat_limi
 - **Never put the task text on the command line.** Windows command lines have length and quoting limits. The prompt is always the same short line: `Read .roundtable/TASK.md and .roundtable/CONTEXT.md, then do the task.` The real content lives in those files. The Chair, which has no tools and so can't read a file, gets its whole request on stdin instead; its command line is fixed flags only (no `--json-schema` or `--system-prompt` text, which a `.cmd` shim couldn't pass).
 - Paths with spaces (`OneDrive\Desktop\My Projects\...`): always quote, and test with such a path.
 - Kill a run's whole process tree with `taskkill /pid <pid> /T /F`.
+- What an AI or a check command leaves running (a dev server) is ended with it and at shutdown (`server/system/processes.ts`): off Windows its process group, on Linux also everything with the run's mark in its environment, on Windows what was started while it ran, has no living parent, and is its child or names the task's folder. Anything with your own terminal above it stays.
 - npm 12 blocks package install scripts unless `allowScripts` in package.json allows them. `better-sqlite3` 13 ships prebuilt binaries (win32-x64 included), so its `node-gyp rebuild` fallback is denied there on purpose (no Visual Studio Build Tools needed). esbuild's postinstall is allowed.
 
 **Folders**
