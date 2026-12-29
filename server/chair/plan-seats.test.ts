@@ -38,6 +38,7 @@ beforeEach(() => {
   chair = new Chair(db, bus, {
     dataDir: dir,
     usage,
+    limits,
     call: ({ input }) => {
       asked.push(input);
       const task = { key: "t1", title: "Fix the footer", details: "Fix it", kind: "feature", difficulty: "medium", seat: "claude", why_this_seat: "Fits", acceptance: ["Works"], depends_on: [], ...answer };
@@ -116,8 +117,21 @@ describe("a quick task for one AI", () => {
     expect(reply("codex")).toBe("Added #1 for Codex CLI. It starts as soon as Codex CLI is free.");
     found("agy", "signed-out");
     expect(reply("agy")).toBe("Added #2 for Antigravity CLI. It starts by itself once Antigravity CLI is signed in.");
+  });
+
+  it("says what the table's limit rule does with it when that AI is out of usage", () => {
+    found("agy", "missing");
     limits.setOut("claude", inHours(1));
-    expect(reply("claude")).toMatch(/^Added #3 for Claude Code\. Claude Code is out of usage until .*, so it follows the table's limit rule\.$/);
+    const reply = (limitFallback: "ask" | "wait" | "move") => {
+      updateTable(db, tableId, { limitFallback });
+      chair.ask(tableId, "@claude fix the footer");
+      return latestMessages(db, tableId).at(-1)?.text.replace(/until .*?, so/, "until later, so");
+    };
+    expect(reply("ask")).toBe("Added #1 for Claude Code. Claude Code is out of usage until later, so it waits in Waiting for limit. Move it to another AI there, or let it wait.");
+    expect(reply("wait")).toBe("Added #2 for Claude Code. Claude Code is out of usage until later, so it waits and starts by itself then.");
+    expect(reply("move")).toBe("Added #3 for Claude Code. Claude Code is out of usage until later, so Codex CLI takes it.");
+    limits.setOut("codex", inHours(1));
+    expect(reply("move")).toBe("Added #4 for Claude Code. Claude Code is out of usage until later, so it waits until an AI has room.");
   });
 });
 

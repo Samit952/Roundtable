@@ -58,7 +58,11 @@ export type ChairOptions = {
   /** Live usage, so the Chair picks seats with room left (A8). Without it the Chair sees runs today only. */
   usage?: UsageService;
   /** Marks the Chair's seat out when its error is a usage limit. */
-  limits?: { markOut: (seat: SeatId, text: string) => string | null };
+  limits?: {
+    markOut: (seat: SeatId, text: string) => string | null;
+    /** Who "Move it" would give a task to. */
+    moveTarget?: (taskId: number, from: SeatId) => SeatId | null;
+  };
 };
 
 const NOW = "strftime('%Y-%m-%dT%H:%M:%fZ', 'now')";
@@ -212,18 +216,25 @@ export class Chair {
     const problem = seatProblem(seat, table, now);
     if (problem?.why === "missing") throw new ChairError(problemText(problem), 400);
     const name = SEAT_INFO[seat].name;
-    const when =
-      problem?.why === "signed-out"
-        ? `It starts by itself once ${name} is signed in.`
-        : problem?.why === "out"
-          ? `${name} is out of usage until ${whenText(now?.out[seat]?.until ?? null)}, so it follows the table's limit rule.`
-          : `It starts as soon as ${name} is free.`;
+    const when = (taskId: number) => {
+      if (problem?.why === "signed-out") return `It starts by itself once ${name} is signed in.`;
+      if (problem?.why !== "out") return `It starts as soon as ${name} is free.`;
+      const to = table.limitFallback === "move" ? this.opts.limits?.moveTarget?.(taskId, seat) : null;
+      const then = to
+        ? `${SEAT_INFO[to].name} takes it`
+        : table.limitFallback === "move"
+          ? "it waits until an AI has room"
+          : table.limitFallback === "wait"
+            ? "it waits and starts by itself then"
+            : "it waits in Waiting for limit. Move it to another AI there, or let it wait";
+      return `${name} is out of usage until ${whenText(now?.out[seat]?.until ?? null)}, so ${then}.`;
+    };
     const draft = quickDraft(text, seat);
     const { message, task } = this.db.transaction(() => {
       const created = createTask(this.db, { tableId: table.id, ...draft });
       this.db.prepare(`UPDATE tasks SET queued = 1, updated_at = ${NOW} WHERE id = ?`).run(created.id);
       const message = addMessage(this.db, { tableId: table.id, role: "user", text: `@${seat} ${text}`, taskId: created.id });
-      const reply = `Added #${created.id} for ${name}. ${when}`;
+      const reply = `Added #${created.id} for ${name}. ${when(created.id)}`;
       addMessage(this.db, { tableId: table.id, role: "chair", text: reply, taskId: created.id });
       return { message, task: created };
     })();
