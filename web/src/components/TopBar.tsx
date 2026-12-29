@@ -1,11 +1,12 @@
 // The table screen's top bar: table menu, branch,
 // open pull requests, live status, shortcuts, theme and settings.
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { ChevronDown, GitBranch, Keyboard, Settings } from "lucide-react";
 import { api } from "../api.ts";
 import type { TableInfo, TaskInfo } from "../../../shared/types.ts";
 import { prIsOpen } from "../lib/finished.ts";
+import { focusNext, moveIn } from "../lib/focus.ts";
 import { cx } from "../lib/meta.ts";
 import { tableLabel } from "../lib/tableNames.ts";
 import { navigate, tableUrl } from "../router.ts";
@@ -34,8 +35,10 @@ export function TopBar({ table, tables, tasks, live, onSettings, onHelp }: Props
   useEffect(() => {
     if (!open) return;
     const close = (e: MouseEvent | KeyboardEvent) => {
+      if (e instanceof KeyboardEvent && e.key === "Escape" && menuRef.current?.contains(document.activeElement)) focusNext("#table-menu");
       if (e instanceof KeyboardEvent ? e.key === "Escape" : !menuRef.current?.contains(e.target as Node)) setOpen(false);
     };
+    (menuRef.current?.querySelector<HTMLElement>("[role=menuitemradio][aria-checked=true]") ?? menuRef.current?.querySelector<HTMLElement>("[role=menu] button"))?.focus();
     document.addEventListener("mousedown", close);
     document.addEventListener("keydown", close);
     return () => {
@@ -43,6 +46,15 @@ export function TopBar({ table, tables, tasks, live, onSettings, onHelp }: Props
       document.removeEventListener("keydown", close);
     };
   }, [open]);
+
+  const onMenuKey = (e: ReactKeyboardEvent<HTMLElement>) => {
+    if (e.key === "Tab") return setOpen(false);
+    const entries = [...e.currentTarget.querySelectorAll<HTMLElement>("button")];
+    const to = moveIn(e.key, entries.indexOf(document.activeElement as HTMLElement), entries.length, true);
+    if (to === null) return;
+    e.preventDefault();
+    entries[to]?.focus();
+  };
 
   return (
     <header className="flex h-14 shrink-0 items-center gap-3 border-b border-line px-3 sm:px-4">
@@ -61,6 +73,7 @@ export function TopBar({ table, tables, tasks, live, onSettings, onHelp }: Props
       <div ref={menuRef} className="relative">
         <button
           type="button"
+          id="table-menu"
           aria-haspopup="menu"
           aria-expanded={open}
           disabled={!table}
@@ -74,16 +87,18 @@ export function TopBar({ table, tables, tasks, live, onSettings, onHelp }: Props
           <ChevronDown size={14} className="text-ink-3" aria-hidden="true" />
         </button>
         {open && table && (
-          <div role="menu" className="anim-fade-up absolute top-11 left-0 z-50 w-64 rounded-md border border-line bg-raised p-1 shadow-[var(--shadow)]">
+          <div role="menu" aria-labelledby="table-menu" onKeyDown={onMenuKey} className="anim-fade-up absolute top-11 left-0 z-50 w-64 rounded-md border border-line bg-raised p-1 shadow-[var(--shadow)]">
             {(tables ?? [table]).map((t) => (
               <button
                 key={t.id}
                 type="button"
                 role="menuitemradio"
+                tabIndex={-1}
                 aria-checked={t.id === table.id}
                 className={cx("flex w-full items-center justify-between gap-2 rounded px-2.5 py-2 text-left text-sm hover:bg-sunken", t.id === table.id && "font-medium")}
                 onClick={() => {
                   setOpen(false);
+                  focusNext("#table-menu");
                   if (t.id !== table.id) navigate(tableUrl(t.id));
                 }}
               >
@@ -99,6 +114,7 @@ export function TopBar({ table, tables, tasks, live, onSettings, onHelp }: Props
                 <button
                   type="button"
                   role="menuitem"
+                  tabIndex={-1}
                   className="w-full rounded px-2.5 py-2 text-left text-sm text-ink-2 hover:bg-sunken"
                   onClick={() => {
                     setOpen(false);

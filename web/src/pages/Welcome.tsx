@@ -3,10 +3,12 @@ import { CHAIR_DEFAULTS, modelLabel } from "../../../shared/models.ts";
 import { CHAIR_SEATS, SEAT_INFO, type ChairSeat, type CheckId, type ConnectResponse, type SeatConfig, type TableInfo } from "../../../shared/types.ts";
 import { api, ApiError } from "../api.ts";
 import { Checklist, type ChecksState } from "../components/Checklist.tsx";
+import { moveIn } from "../lib/focus.ts";
 import { startingChair } from "../lib/seats.ts";
 import { navigate } from "../router.ts";
 
-type Mode = "folder" | "github";
+const MODES = ["folder", "github"] as const;
+type Mode = (typeof MODES)[number];
 
 function message(err: unknown): string {
   return err instanceof ApiError || err instanceof Error ? err.message : "Something went wrong";
@@ -96,10 +98,19 @@ function ConnectStep({ onConnected }: { onConnected: (t: TableInfo, leftOut: str
       else onConnected(res.table, res.leftOut ?? []);
     } catch (err) {
       setError(message(err));
-      window.setTimeout(() => formRef.current?.querySelector<HTMLInputElement>("input")?.focus(), 0);
     } finally {
       setBusy(null);
     }
+  };
+
+  // A box that is switched off can't take the focus, so this waits for the answer to be in.
+  useEffect(() => {
+    if (error !== null && busy === null) formRef.current?.querySelector("input")?.focus();
+  }, [error, busy]);
+
+  const pick = (m: Mode) => {
+    setMode(m);
+    setError(null);
   };
 
   const submit = (e: FormEvent) => {
@@ -153,10 +164,16 @@ function ConnectStep({ onConnected }: { onConnected: (t: TableInfo, leftOut: str
             type="button"
             role="tab"
             className="tab"
+            id={`connect-${m}`}
             aria-selected={mode === m}
-            onClick={() => {
-              setMode(m);
-              setError(null);
+            tabIndex={mode === m ? 0 : -1}
+            onClick={() => pick(m)}
+            onKeyDown={(e) => {
+              const to = moveIn(e.key, MODES.indexOf(m), MODES.length, true);
+              if (to === null) return;
+              e.preventDefault();
+              pick(MODES[to]!);
+              document.getElementById(`connect-${MODES[to]!}`)?.focus();
             }}
           >
             {label}

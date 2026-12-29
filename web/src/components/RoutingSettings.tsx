@@ -28,7 +28,7 @@ import {
 import { api } from "../api.ts";
 import { cx, errorText } from "../lib/meta.ts";
 import { keys } from "../useTableEvents.ts";
-import { InlineError, LinkButton } from "./ui.tsx";
+import { InlineError, LinkButton, Segmented } from "./ui.tsx";
 
 const MODE_HINTS: Record<RoutingMode, string> = {
   save: `Lightest models that pass about ${Math.round(QUALITY_FLOOR.save * 100)}% of the time; more rounds, less usage`,
@@ -182,26 +182,14 @@ export function RoutingSettingsSection({
       </div>
 
       <Line label="Pick for" hint={MODE_HINTS[table.routingMode]}>
-        <div
-          className="flex flex-1 rounded-md bg-sunken p-1"
-          role="radiogroup"
-          aria-label="Pick for"
-        >
-          {ROUTING_MODES.map((m) => (
-            <button
-              key={m}
-              type="button"
-              role="radio"
-              aria-checked={table.routingMode === m}
-              className={seg(table.routingMode === m)}
-              onClick={() =>
-                table.routingMode !== m && save.mutate({ routingMode: m })
-              }
-            >
-              {ROUTING_MODE_NAMES[m]}
-            </button>
-          ))}
-        </div>
+        <Segmented
+          label="Pick for"
+          className="flex-1"
+          value={table.routingMode}
+          options={ROUTING_MODES.map((m) => [m, ROUTING_MODE_NAMES[m]] as const)}
+          seg={seg}
+          onChange={(v) => save.mutate({ routingMode: v as RoutingMode })}
+        />
       </Line>
 
       {canChair && (

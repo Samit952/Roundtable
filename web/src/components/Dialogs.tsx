@@ -15,7 +15,7 @@ import { NotifySettingsSection } from "./NotifySettings.tsx";
 import { PowerSettingsSection } from "./PowerSettings.tsx";
 import { RoutingSettingsSection } from "./RoutingSettings.tsx";
 import { UsageSettingsSection } from "./UsageSettings.tsx";
-import { Button, Dialog, InlineError, Kbd, Unsaved } from "./ui.tsx";
+import { Button, Dialog, InlineError, Kbd, Segmented, Unsaved } from "./ui.tsx";
 
 /* "+ New task": one big box, the rest under "More options" (A6). */
 export function NewTaskDialog({ open, table, tasks, onClose, onCreated }: { open: boolean; table: TableInfo | undefined; tasks: TaskInfo[] | undefined; onClose: () => void; onCreated: (id: number) => void }) {
@@ -299,32 +299,6 @@ function TextRow({ id, label, hint, tableId, value, placeholder, mono = true, on
       {dirty && !draft.sending && !draft.error && <Unsaved onUndo={() => draft.set(undefined)} />}
       {draft.error && <InlineError>{draft.error}</InlineError>}
     </form>
-  );
-}
-
-function Segmented({
-  label,
-  value,
-  options,
-  seg,
-  disabled = false,
-  onChange,
-}: {
-  label: string;
-  value: string;
-  options: readonly (readonly [string, string])[];
-  seg: (active: boolean) => string;
-  disabled?: boolean;
-  onChange: (v: string) => void;
-}) {
-  return (
-    <div className={cx("flex rounded-md bg-sunken p-1", disabled && "opacity-50")} role="radiogroup" aria-label={label}>
-      {options.map(([v, l]) => (
-        <button key={v} type="button" role="radio" aria-checked={value === v} disabled={disabled} className={seg(value === v)} onClick={() => value !== v && onChange(v)}>
-          {l}
-        </button>
-      ))}
-    </div>
   );
 }
 

@@ -1,5 +1,5 @@
 // Buttons, badges, meters and the dialog.
-import { forwardRef, useEffect, useRef, useState, type AnchorHTMLAttributes, type ButtonHTMLAttributes, type ReactNode } from "react";
+import { forwardRef, useEffect, useId, useRef, useState, type AnchorHTMLAttributes, type ButtonHTMLAttributes, type ReactNode } from "react";
 import { X } from "lucide-react";
 import { seatLabel, shownPct, type SeatId, type TaskState } from "../../../shared/types.ts";
 import { cx, seatColor, stateMeta, tooLong, toneText } from "../lib/meta.ts";
@@ -197,6 +197,35 @@ export function Dialog({ open, onClose, title, children, width = 560 }: { open: 
         </div>
       )}
     </dialog>
+  );
+}
+
+/** One choice out of a few, side by side. Real radio buttons, so the arrow keys pick too. `seg` styles a choice. */
+export function Segmented({
+  label,
+  value,
+  options,
+  seg,
+  className,
+  onChange,
+}: {
+  label: string;
+  value: string;
+  options: readonly (readonly [string, string])[];
+  seg: (active: boolean) => string;
+  className?: string;
+  onChange: (v: string) => void;
+}) {
+  const name = useId();
+  return (
+    <div className={cx("flex rounded-md bg-sunken p-1", className)} role="radiogroup" aria-label={label}>
+      {options.map(([v, l]) => (
+        <label key={v} className={cx(seg(value === v), "relative flex cursor-pointer items-center justify-center text-center has-focus-visible:outline-2 has-focus-visible:outline-offset-2 has-focus-visible:outline-ring")}>
+          <input type="radio" name={name} value={v} checked={value === v} onChange={() => onChange(v)} className="visually-hidden" />
+          {l}
+        </label>
+      ))}
+    </div>
   );
 }
 
