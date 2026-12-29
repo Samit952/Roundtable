@@ -176,8 +176,10 @@ function TaskCard({ task: t, tasks, maxRounds, selected, onSelect }: { task: Tas
   );
 }
 
-function subline(t: TaskInfo, all: TaskInfo[]): { text: string; tone: string } | null {
+/** The line under a task in the list. */
+export function subline(t: TaskInfo, all: TaskInfo[]): { text: string; tone: string } | null {
   if (t.chairFills && t.state === "todo") return { text: "Chair will fill in the details", tone: "text-ink-3 italic" };
+  if (t.state === "needs_you" && t.uncommitted) return { text: "Git refused to commit the work", tone: "text-attention" };
   if (t.state === "needs_you" && t.pushHold) return { text: "Not pushed. Look at what it found", tone: "text-attention" };
   if (t.state === "needs_you") return { text: t.round > 0 ? `The Chair wants your call on round ${t.round}` : "Waiting for your call", tone: "text-attention" };
   if (t.state === "waiting_for_limit") return { text: "Waiting for the seat's limit to reset", tone: "text-ink-3" };

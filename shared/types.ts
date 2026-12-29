@@ -279,6 +279,8 @@ export type TaskInfo = {
   result: TaskResult | null;
   /** Set while a push waits for your word, because of what the look before it found. */
   pushHold: PushHold | null;
+  /** Git refused to commit the last run's work, so it is only in the task's folder. */
+  uncommitted?: boolean;
   /** The task's GitHub issue (A12 Issues sync), when it has one. */
   issueUrl: string | null;
   /** A one-line task: the Chair fills in the title, details, seat and done-when later. */

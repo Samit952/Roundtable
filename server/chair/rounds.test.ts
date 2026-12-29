@@ -197,7 +197,7 @@ describe("when git refuses to commit a seat's work", () => {
     refuseCommits();
     const t = await run(newTask("Refused"));
 
-    expect(t).toMatchObject({ state: "needs_you", round: 1, prUrl: null });
+    expect(t).toMatchObject({ state: "needs_you", round: 1, prUrl: null, uncommitted: true });
     expect(seatCalls()).toHaveLength(1);
     expect(chairAsked).toHaveLength(0);
     expect(getRun(db, t.runId ?? 0)?.commitError).toContain("lint: README.md needs a title");
@@ -237,7 +237,7 @@ describe("when git refuses to commit a seat's work", () => {
     allowCommits();
     await checks.commitAndCheck(t.id);
     t = await settle(t.id);
-    expect(t).toMatchObject({ state: "review", round: 1 });
+    expect(t).toMatchObject({ state: "review", round: 1, uncommitted: false });
     expect(seatCalls()).toHaveLength(1);
     expect(chairAsked).toHaveLength(1);
     expect(chairAsked[0]).toContain("round-0.txt");

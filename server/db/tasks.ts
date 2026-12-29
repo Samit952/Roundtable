@@ -36,6 +36,7 @@ type TaskRow = {
   running: number;
   result: string | null;
   changed: number;
+  uncommitted: number;
   created_at: string;
   updated_at: string;
 };
@@ -98,6 +99,7 @@ function toInfo(row: TaskRow, deps: number[]): TaskInfo {
     prUrl: row.pr_url,
     result: resultOf(row),
     pushHold: parseHold(row.push_hold),
+    uncommitted: row.uncommitted === 1,
     issueUrl: row.issue_url ?? null,
     chairFills: row.chair_fills === 1,
     queued: row.queued === 1,
@@ -115,7 +117,8 @@ function toInfo(row: TaskRow, deps: number[]): TaskInfo {
 const SELECT_TASK = `SELECT t.*,
   (SELECT MAX(r.id) FROM runs r WHERE r.task_id = t.id) AS run_id,
   EXISTS (SELECT 1 FROM runs r WHERE r.task_id = t.id AND r.status = 'running' AND r.seat IN ${AUTOMATIC_SEATS_SQL}) AS running,
-  EXISTS (SELECT 1 FROM runs r WHERE r.task_id = t.id AND r.files <> '[]') AS changed
+  EXISTS (SELECT 1 FROM runs r WHERE r.task_id = t.id AND r.files <> '[]') AS changed,
+  EXISTS (SELECT 1 FROM runs r WHERE r.task_id = t.id AND r.commit_error IS NOT NULL) AS uncommitted
   FROM tasks t`;
 
 function depsOf(db: Database, taskId: number): number[] {

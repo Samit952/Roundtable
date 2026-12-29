@@ -143,7 +143,7 @@ export function buildTaskFlow({ task: t, all, maxRounds, checks, lastRun, checkC
         : lastCheck.pass === null
           ? `Round ${lastCheck.round}: your call`
           : `Round ${lastCheck.round}: ${lastCheck.pass ? "passed" : "not a pass"}`
-      : "Not a pass";
+      : "Not checked yet";
     checkBadge = `${t.round} of ${maxRounds} rounds`;
   } else if (at("review")) {
     checkStatus = "done";
