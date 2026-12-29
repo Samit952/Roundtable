@@ -85,6 +85,21 @@ describe("a task's folder after a check", () => {
     expect(git(folder, "status", "--porcelain")).toBe("");
   });
 
+  it("has its submodules as they were too", async () => {
+    start({ "a.txt": "a\n" });
+    const lib = makeRepo(path.join(root, "lib"), { "lib.txt": "lib\n" }).repo;
+    git(folder, "-c", "protocol.file.allow=always", "submodule", "--quiet", "add", lib, "libs/one");
+    git(folder, "commit", "-q", "-m", "with a library");
+    const r = await check(() => {
+      put("libs/one/dist/out.js", "x");
+      put("libs/one/lib.txt", "formatted");
+      put("report.xml", "x");
+    });
+    expect(git(folder, "status", "--porcelain")).toBe("");
+    expect(git(path.join(folder, "libs/one"), "status", "--porcelain")).toBe("");
+    expect(r).toMatchObject({ restored: ["libs/one/lib.txt"], removed: ["libs/one/dist/out.js", "report.xml"] });
+  });
+
   // Git for Windows looks through a junction, so it names files behind one.
   it("deletes a new link, and never what is behind it", () => {
     start();

@@ -8,7 +8,7 @@ import { cpSync, existsSync, lstatSync, readdirSync, renameSync, rmSync, rmdirSy
 import path from "node:path";
 import { isPublicEnvFile, isSecretFile } from "../secrets.js";
 import { resetTracked } from "./base.js";
-import { newPackages, packageFolder } from "./nested.js";
+import { newPackages, packageFolder, submodulePaths } from "./nested.js";
 import { git } from "./repo.js";
 import { RT_DIR, headSha, parsePorcelainZ } from "./worktrees.js";
 
@@ -203,17 +203,22 @@ function removeEmpty(dir: string, top: string): void {
 }
 
 /**
- * Runs `work` in a task's folder and puts the folder back after it, however it ends.
- * When git can't say how the folder was, nothing is touched.
+ * Runs `work` in a task's folder and puts the folder back after it, however it ends, with
+ * the submodules in it. When git can't say how one was, nothing there is touched.
  */
 export async function inCleanFolder<T>(worktree: string, work: () => Promise<T>): Promise<{ value: T } & PutBack> {
-  const before = await look(worktree);
-  let back: PutBack = { restored: [], removed: [], secrets: [] };
+  const inside = [...(await submodulePaths(worktree))].filter((p) => existsSync(path.join(worktree, p, ".git")));
+  const before = await Promise.all([...inside, ""].map(async (p) => ({ p, was: await look(path.join(worktree, p)) })));
+  const back: PutBack = { restored: [], removed: [], secrets: [] };
   let value: T;
   try {
     value = await work();
   } finally {
-    if (before) back = await putBack(worktree, before);
+    for (const { p, was } of before) {
+      if (!was || !existsSync(path.join(worktree, p, ".git"))) continue;
+      const r = await putBack(path.join(worktree, p), was);
+      for (const k of ["restored", "removed", "secrets"] as const) back[k].push(...r[k].map((f) => (p ? `${p}/${f}` : f)));
+    }
   }
   return { value, ...back };
 }
