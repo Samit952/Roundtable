@@ -1,9 +1,10 @@
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
-import { openDb } from "./index.js";
-import { loadMigrations, migrate } from "./migrate.js";
+import BetterSqlite3 from "better-sqlite3";
+import { BEFORE_UPDATE_FILE, openDb } from "./index.js";
+import { NewerDatabase, loadMigrations, migrate } from "./migrate.js";
 import { migrationsDir } from "../paths.js";
 
 const A15_TABLES = [
@@ -75,6 +76,44 @@ describe("migrations", () => {
       const db = openDb(path.join(dir, "nested folder", "roundtable.db"));
       expect(db.pragma("journal_mode", { simple: true })).toBe("wal");
       db.close();
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("leaves a database from a newer version alone, and says what to do", () => {
+    const dir = mkdtempSync(path.join(tmpdir(), "rt newer "));
+    try {
+      const file = path.join(dir, "roundtable.db");
+      const db = openDb(file);
+      db.prepare("INSERT INTO schema_migrations (version, name) VALUES (999, 'later')").run();
+      db.close();
+      const before = readFileSync(file);
+      expect(() => openDb(file)).toThrow(NewerDatabase);
+      expect(() => openDb(file)).toThrow(/made by a newer Roundtable[\s\S]*Get the newest version/);
+      expect(readFileSync(file).equals(before)).toBe(true);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("copies the database before an update changes it, and only then", () => {
+    const dir = mkdtempSync(path.join(tmpdir(), "rt copy "));
+    const steps = path.join(dir, "steps");
+    const file = path.join(dir, "roundtable.db");
+    const copy = path.join(dir, BEFORE_UPDATE_FILE);
+    try {
+      mkdirSync(steps);
+      writeFileSync(path.join(steps, "001_a.sql"), "CREATE TABLE a (id INTEGER); INSERT INTO a VALUES (7);");
+      openDb(file, steps).close();
+      openDb(file, steps).close();
+      expect(existsSync(copy)).toBe(false);
+      writeFileSync(path.join(steps, "002_b.sql"), "DROP TABLE a;");
+      openDb(file, steps).close();
+      const old = new BetterSqlite3(copy, { readonly: true });
+      expect(old.prepare("SELECT id FROM a").get()).toEqual({ id: 7 });
+      old.close();
+      expect(existsSync(`${copy}.part`)).toBe(false);
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }

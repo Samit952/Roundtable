@@ -2,6 +2,7 @@ import path from "node:path";
 import { serve } from "@hono/node-server";
 import { AUTH_PATH, createApp } from "./app.js";
 import { openDb } from "./db/index.js";
+import { NewerDatabase } from "./db/migrate.js";
 import { countTaskFolders } from "./db/tasks.js";
 import { EventBus } from "./events.js";
 import { RunManager } from "./runs/manager.js";
@@ -80,8 +81,17 @@ function startDemo(folder: string): ReturnType<typeof resetDemo> {
     process.exit(1);
   }
 }
+function openOrExit(file: string): ReturnType<typeof openDb> {
+  try {
+    return openDb(file);
+  } catch (err) {
+    if (!(err instanceof NewerDatabase)) throw err;
+    console.error(err.message);
+    process.exit(1);
+  }
+}
 const dbFile = path.join(dir, "roundtable.db");
-const db = openDb(dbFile);
+const db = openOrExit(dbFile);
 countTaskFolders(db, dir);
 if (demoFiles) seedDemo(db, demoFiles.repo);
 // Before anything reads a title: it goes into issues, pull requests, commits and phone pushes.
