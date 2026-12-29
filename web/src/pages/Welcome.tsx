@@ -247,7 +247,7 @@ function ConnectedTable({ table, leftOut, onChange }: { table: TableInfo; leftOu
   );
 }
 
-function ChairStep({ chair, setChair, checks, seats }: { chair: ChairSeat; setChair: (c: ChairSeat) => void; checks: ChecksState; seats: SeatConfig[] }) {
+export function ChairStep({ chair, setChair, checks, seats, table }: { chair: ChairSeat; setChair: (c: ChairSeat) => void; checks: ChecksState; seats: SeatConfig[]; table: Pick<TableInfo, "chairSeat" | "planModel" | "checkModel"> }) {
   return (
     <fieldset className="choices">
       <legend className="visually-hidden">Pick your Chair</legend>
@@ -256,12 +256,14 @@ function ChairStep({ chair, setChair, checks, seats }: { chair: ChairSeat; setCh
         const missing = check?.status === "missing";
         const signedOut = check?.status === "signed-out";
         const off = seats.find((s) => s.seat === id)?.enabled === false;
+        // Another Chair starts with its usual models.
+        const models = table.chairSeat === id ? { plan: table.planModel, check: table.checkModel } : CHAIR_DEFAULTS[id];
         return (
           <label className="choice" key={id}>
             <input type="radio" name="chair" value={id} checked={chair === id} disabled={missing || off} onChange={() => setChair(id)} />
             <span className="choice__name">{SEAT_INFO[id].name}</span>
             <span className="choice__note">
-              {missing ? "Not installed on this computer" : off ? "Turned off below" : signedOut ? "Not signed in yet. It can't plan or check until you sign in" : `Recommended. Plans with ${modelLabel(id, CHAIR_DEFAULTS[id].plan)}, checks with ${modelLabel(id, CHAIR_DEFAULTS[id].check)}`}
+              {missing ? "Not installed on this computer" : off ? "Turned off below" : signedOut ? "Not signed in yet. It can't plan or check until you sign in" : `Recommended. Plans with ${modelLabel(id, models.plan)}, checks with ${modelLabel(id, models.check)}`}
             </span>
           </label>
         );
@@ -458,7 +460,7 @@ export function Welcome() {
               <h2 id="step-chair">Pick your Chair</h2>
             </div>
             <p className="step__note">The Chair splits goals into tasks and checks the work. Roundtable picks each task's seat by cost and past results, so the Chair doesn't favor itself. Claude and Codex are both recommended; you can change models in Settings.</p>
-            <ChairStep chair={chairSeat} setChair={(c) => (setChair(c), setChairChosen(true))} checks={checks} seats={seats} />
+            <ChairStep chair={chairSeat} setChair={(c) => (setChair(c), setChairChosen(true))} checks={checks} seats={seats} table={table} />
           </section>
 
           <section className="step" aria-labelledby="step-roles">
