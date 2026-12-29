@@ -44,8 +44,9 @@ function PowerForm({ saved }: { saved: PowerSettings }) {
           role="switch"
           aria-checked={saved.keepAwake}
           aria-label="Keep awake while working"
-          disabled={save.isPending || !saved.supported}
-          onClick={() => save.mutate({ keepAwake: !saved.keepAwake })}
+          disabled={!saved.supported}
+          aria-disabled={save.isPending || undefined}
+          onClick={() => !save.isPending && save.mutate({ keepAwake: !saved.keepAwake })}
           className={cx("relative mt-0.5 h-5 w-9 shrink-0 rounded-full transition-colors disabled:opacity-50", saved.keepAwake ? "bg-invert" : "bg-line-strong")}
         >
           <span className={cx("absolute top-0.5 left-0.5 size-4 rounded-full bg-surface transition-transform duration-200", saved.keepAwake && "translate-x-4")} />

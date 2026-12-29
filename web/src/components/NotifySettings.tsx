@@ -75,8 +75,8 @@ function NotifyForm({ saved }: { saved: NotifySettings }) {
           role="switch"
           aria-checked={saved.on}
           aria-label="Phone notifications"
-          disabled={save.isPending}
-          onClick={() => save.mutate({ on: !saved.on })}
+          aria-disabled={save.isPending || undefined}
+          onClick={() => !save.isPending && save.mutate({ on: !saved.on })}
           className={cx("relative mt-0.5 h-5 w-9 shrink-0 rounded-full transition-colors", saved.on ? "bg-invert" : "bg-line-strong")}
         >
           <span className={cx("absolute top-0.5 left-0.5 size-4 rounded-full bg-surface transition-transform duration-200", saved.on && "translate-x-4")} />
@@ -152,7 +152,7 @@ function NotifyForm({ saved }: { saved: NotifySettings }) {
         <legend className="mb-1 text-ink-2">Push me when</legend>
         {NOTIFY_EVENTS.map((e) => (
           <label key={e} className="flex items-center gap-2 text-sm text-ink">
-            <input type="checkbox" checked={saved.events[e]} disabled={save.isPending} onChange={(ev) => save.mutate({ events: { [e]: ev.target.checked } })} />
+            <input type="checkbox" checked={saved.events[e]} aria-disabled={save.isPending || undefined} onChange={(ev) => !save.isPending && save.mutate({ events: { [e]: ev.target.checked } })} />
             {NOTIFY_LABELS[e]}
           </label>
         ))}

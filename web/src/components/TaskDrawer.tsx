@@ -26,6 +26,7 @@ import {
 } from "../../../shared/types.ts";
 import { api } from "../api.ts";
 import { editKey, getDraft, sendDraft, setDraft, useDraft } from "../lib/drafts.ts";
+import { focusNext } from "../lib/focus.ts";
 import { useUsage } from "../lib/hooks.ts";
 import { prIsOpen } from "../lib/finished.ts";
 import { cx, errorText, prNumber } from "../lib/meta.ts";
@@ -277,10 +278,15 @@ export function Overview({
         busy={draft.sending}
         error={draft.error}
         onSave={() => {
-          if (Object.keys(patch).length === 0) draft.set(undefined);
-          else void sendDraft(key, edits, () => save.mutateAsync(patch));
+          if (Object.keys(patch).length === 0) {
+            draft.set(undefined);
+            focusNext("#task-edit");
+          } else void sendDraft(key, edits, () => save.mutateAsync(patch)).then((saved) => focusNext(saved ? "#task-edit" : "#drawer-panel [type=submit]"));
         }}
-        onCancel={() => draft.set(undefined)}
+        onCancel={() => {
+          draft.set(undefined);
+          focusNext("#task-edit");
+        }}
       />
     );
   }
@@ -431,7 +437,15 @@ export function Overview({
               >
                 Delete
               </Button>
-              <Button onClick={() => setConfirmDelete(false)}>Keep it</Button>
+              <Button
+                id="task-keep"
+                onClick={() => {
+                  setConfirmDelete(false);
+                  focusNext("#task-delete");
+                }}
+              >
+                Keep it
+              </Button>
             </div>
             {remove.error && (
               <InlineError>{errorText(remove.error)}</InlineError>
@@ -439,12 +453,24 @@ export function Overview({
           </div>
         ) : (
           <div className="flex flex-wrap gap-2">
-            <Button onClick={() => draft.set({})}>Edit</Button>
             <Button
+              id="task-edit"
+              onClick={() => {
+                draft.set({});
+                focusNext("#drawer-panel [name=title]");
+              }}
+            >
+              Edit
+            </Button>
+            <Button
+              id="task-delete"
               variant="ghost"
               disabled={busy !== null}
               title={busy ? `Stop ${busy} first` : undefined}
-              onClick={() => setConfirmDelete(true)}
+              onClick={() => {
+                setConfirmDelete(true);
+                focusNext("#task-keep");
+              }}
             >
               Delete
             </Button>
@@ -465,12 +491,15 @@ function Pick({
   label,
   value,
   disabled,
+  saving,
   onChange,
   children,
 }: {
   label: string;
   value: string;
   disabled: boolean;
+  /** Keeps the focus while the last pick is saved. */
+  saving: boolean;
   onChange: (v: string) => void;
   children: ReactNode;
 }) {
@@ -479,8 +508,9 @@ function Pick({
       aria-label={label}
       value={value}
       disabled={disabled}
-      onChange={(e) => onChange(e.target.value)}
-      className="h-8 w-full min-w-0 rounded border border-line bg-raised px-1.5 text-sm text-ink-2 disabled:opacity-50"
+      aria-disabled={saving || undefined}
+      onChange={(e) => !saving && onChange(e.target.value)}
+      className="h-8 w-full min-w-0 rounded border border-line bg-raised px-1.5 text-sm text-ink-2 disabled:opacity-50 aria-disabled:opacity-50"
     >
       {children}
     </select>
@@ -493,7 +523,6 @@ function Pick({
  */
 function Routing({ table, task: t }: { table: TableInfo; task: TaskInfo }) {
   const save = useUpdateTask(table, t.id);
-  const busy = save.isPending || t.running;
   const seatId = t.seat;
   const seat = table.seats.find((s) => s.seat === seatId);
   const seatSays = (v: string | undefined, label: (x: string) => string) =>
@@ -506,7 +535,8 @@ function Routing({ table, task: t }: { table: TableInfo; task: TaskInfo }) {
         <Pick
           label="Kind"
           value={t.kind ?? ""}
-          disabled={busy}
+          disabled={t.running}
+              saving={save.isPending}
           onChange={(v) => save.mutate({ kind: isTaskKind(v) ? v : null })}
         >
           <option value="">Kind: guess</option>
@@ -519,7 +549,8 @@ function Routing({ table, task: t }: { table: TableInfo; task: TaskInfo }) {
         <Pick
           label="Difficulty"
           value={t.difficulty ?? ""}
-          disabled={busy}
+          disabled={t.running}
+              saving={save.isPending}
           onChange={(v) =>
             save.mutate({ difficulty: isDifficulty(v) ? v : null })
           }
@@ -536,7 +567,8 @@ function Routing({ table, task: t }: { table: TableInfo; task: TaskInfo }) {
             <Pick
               label="Model"
               value={t.model ?? ""}
-              disabled={busy}
+              disabled={t.running}
+              saving={save.isPending}
               onChange={(v) => save.mutate({ model: v || null, effort: null })}
             >
               <option value="">
@@ -556,7 +588,8 @@ function Routing({ table, task: t }: { table: TableInfo; task: TaskInfo }) {
             <Pick
               label="Effort"
               value={t.effort ?? ""}
-              disabled={busy}
+              disabled={t.running}
+              saving={save.isPending}
               onChange={(v) => save.mutate({ effort: isEffort(v) ? v : null })}
             >
               <option value="">

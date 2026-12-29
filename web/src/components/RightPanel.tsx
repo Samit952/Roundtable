@@ -9,6 +9,7 @@ import { needsSetup, seatProblem, type SeatProblem } from "../../../shared/usabl
 import { whenText } from "../../../shared/when.ts";
 import { api } from "../api.ts";
 import { sendDraft, useTextDraft } from "../lib/drafts.ts";
+import { focusNext } from "../lib/focus.ts";
 import { githubLines } from "../lib/github-lines.ts";
 import { useTicking } from "../lib/hooks.ts";
 import { ago, cx, errorText, seatColor, tooLong } from "../lib/meta.ts";
@@ -207,8 +208,8 @@ export function SeatCard({
             aria-checked={s.enabled}
             aria-label={`${info.name} seat`}
             title={s.enabled ? "On at this table" : "Off at this table"}
-            disabled={toggle.isPending}
-            onClick={() => toggle.mutate()}
+            aria-disabled={toggle.isPending || undefined}
+            onClick={() => !toggle.isPending && toggle.mutate()}
             className={cx("relative mt-0.5 h-5 w-9 shrink-0 rounded-full transition-colors", s.enabled ? "bg-invert" : "bg-line-strong")}
           >
             <span className={cx("absolute top-0.5 left-0.5 size-4 rounded-full bg-surface transition-transform duration-200", s.enabled && "translate-x-4")} />
@@ -371,10 +372,11 @@ export function Notes({ table }: { table: TableInfo }) {
     if (!words || tooLong(words, MAX_NOTE)) return;
     if (await sendDraft(key, draft.text, (text) => api.addNote(table.id, text.trim()))) {
       setAdding(false);
+      focusNext("#add-note");
       refresh();
     }
   };
-  const remove = useMutation({ mutationFn: (id: number) => api.deleteNote(id), onSettled: refresh });
+  const remove = useMutation({ mutationFn: (id: number) => api.deleteNote(id), onSuccess: () => focusNext("#add-note"), onSettled: refresh });
   const agents = useMutation({ mutationFn: () => api.writeAgents(table.id) });
   const list = notes.data?.notes ?? [];
   const total = notes.data?.total ?? 0;
@@ -384,7 +386,7 @@ export function Notes({ table }: { table: TableInfo }) {
     <section aria-label="Shared notes" className="space-y-2">
       <div className="flex items-center justify-between">
         <h2 className="text-sm font-semibold text-ink-2">Notes</h2>
-        <Button size="sm" variant="ghost" icon={<Plus size={14} />} onClick={() => setAdding((a) => !a)} aria-expanded={adding}>
+        <Button id="add-note" size="sm" variant="ghost" icon={<Plus size={14} />} onClick={() => setAdding((a) => !a)} aria-expanded={adding}>
           Add a note
         </Button>
       </div>
@@ -406,7 +408,11 @@ export function Notes({ table }: { table: TableInfo }) {
             rows={2}
             value={draft.text}
             onChange={(e) => draft.set(e.target.value)}
-            onKeyDown={(e) => e.key === "Escape" && setAdding(false)}
+            onKeyDown={(e) => {
+              if (e.key !== "Escape") return;
+              setAdding(false);
+              focusNext("#add-note");
+            }}
             placeholder="Something every seat should know"
             className="w-full resize-y rounded-md border border-line bg-raised p-2.5 text-base text-ink placeholder:text-ink-3"
           />
@@ -421,6 +427,7 @@ export function Notes({ table }: { table: TableInfo }) {
               onClick={() => {
                 draft.set("");
                 setAdding(false);
+                focusNext("#add-note");
               }}
             >
               Cancel

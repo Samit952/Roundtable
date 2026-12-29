@@ -68,8 +68,8 @@ function ModelPicker({ table }: { table: TableInfo }) {
         <select
           aria-label="Planning model"
           value={value}
-          disabled={save.isPending}
-          onChange={(e) => save.mutate(e.target.value)}
+          aria-disabled={save.isPending || undefined}
+          onChange={(e) => !save.isPending && save.mutate(e.target.value)}
           className="h-7 appearance-none rounded border border-line bg-raised pr-6 pl-2 text-xs text-ink-2"
         >
           {!models.some((m) => m.id === value) && <option value={value}>{value}</option>}
