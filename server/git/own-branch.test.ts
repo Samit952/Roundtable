@@ -36,8 +36,20 @@ describe("a seat that leaves the task's branch", () => {
     if (!commit) expect(git(w.repo, "rev-parse", "main")).toBe(main);
   });
 
-  it("keeps what earlier rounds did", async () => {
+  it("keeps its work when the project's post-checkout hook fails", async () => {
     w = world();
+    onDev();
+    const t = await w.run(w.task("Work").id, `put("one.txt", "1");`);
+    writeFileSync(path.join(w.repo, ".git/hooks/post-checkout"), "#!/bin/sh\nexit 2\n", { mode: 0o755 });
+    w.seat(`spawnSync("git", ["checkout", "-q", "main"]); put("two.txt", "2");`);
+    await w.checks.feedback(t.id, "More.");
+    expect(await w.settle(t.id)).toMatchObject({ state: "review" });
+    expect(files(w.origin, t.branch ?? "")).toEqual(["README.md", "one.txt", "two.txt"]);
+  });
+
+  it.each([["", "true"], [", also when your git only takes a fast-forward", "only"]])("keeps what earlier rounds did%s", async (_n, ff) => {
+    w = world();
+    git(w.repo, "config", "merge.ff", ff);
     onDev();
     const t = await w.run(w.task("Work").id, `put("one.txt", "1");`);
     w.seat(`sh("checkout", "-q", "main"); put("two.txt", "2");`);

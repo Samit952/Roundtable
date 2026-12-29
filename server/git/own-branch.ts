@@ -5,7 +5,7 @@
 import { existsSync } from "node:fs";
 import path from "node:path";
 import { abortMerge } from "./base.js";
-import { mergeHead, unmergedFiles } from "./conflict-files.js";
+import { MERGE_SETTINGS, mergeHead, unmergedFiles } from "./conflict-files.js";
 import { commitText } from "./github-text.js";
 import { git, gitSaid } from "./repo.js";
 import { takeSubmodulesAlong } from "./submodules.js";
@@ -75,11 +75,12 @@ export async function bringBack(worktree: string, branch: string, away: Away): P
   // By its commit, not its name: git's log of HEAD must go on saying where the seat left the branch.
   const open = (commit: string) => takeSubmodulesAlong(worktree, () => git(["checkout", "--quiet", "--detach", commit], { cwd: worktree, timeoutMs: 60_000 }));
   const there = await open(tip);
-  if (there.code !== 0) return { problem: `git can't open ${branch} again: ${gitSaid(there)}` };
+  // Git ends with the code of the project's post-checkout hook, which runs when the commit is open already.
+  if (there.code !== 0 && (await out(worktree, "rev-parse", "HEAD")) !== tip) return { problem: `git can't open ${branch} again: ${gitSaid(there)}` };
   if (made === 0) return goOnFrom(worktree, branch, tip, tip, away.on);
   // Commits below the seat's own aren't the task's (yours on main, say), so then only the seat's are copied.
-  const step = others === 0 ? ["merge", "--no-edit", "-m", `Bring in the work from ${away.on}`, head] : ["cherry-pick", "--keep-redundant-commits", `${away.from}..${head}`];
-  const r = await takeSubmodulesAlong(worktree, () => git(["-c", "merge.conflictStyle=merge", ...step], { cwd: worktree, timeoutMs: 2 * 60_000 }));
+  const step = others === 0 ? ["merge", "--no-edit", "--ff", "-m", `Bring in the work from ${away.on}`, head] : ["cherry-pick", "--keep-redundant-commits", `${away.from}..${head}`];
+  const r = await takeSubmodulesAlong(worktree, () => git([...MERGE_SETTINGS, ...step], { cwd: worktree, timeoutMs: 2 * 60_000 }));
   if (r.code === 0) return goOnFrom(worktree, branch, tip, await out(worktree, "rev-parse", "HEAD"), away.on);
   const files = await unmergedFiles(worktree);
   if (others === 0) await abortMerge(worktree);
