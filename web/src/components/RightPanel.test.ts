@@ -2,8 +2,43 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
-import type { SeatOut } from "../../../shared/types.ts";
-import { LimitRow } from "./RightPanel.tsx";
+import { SEAT_INFO, type SeatOut, type TableInfo } from "../../../shared/types.ts";
+import type { SeatProblem } from "../../../shared/usable.ts";
+import { LimitRow, SeatCard } from "./RightPanel.tsx";
+
+describe("the card of an AI that isn't signed in", () => {
+  const card = (problem: SeatProblem | null, chairSeat = "codex") =>
+    renderToStaticMarkup(
+      createElement(
+        QueryClientProvider,
+        { client: new QueryClient() },
+        createElement(SeatCard, {
+          table: { id: 1, chairSeat } as TableInfo,
+          config: { seat: "claude", role: SEAT_INFO.claude.defaultRole, enabled: true, model: "auto", effort: "auto" },
+          tasks: [],
+          problem,
+          runsToday: 0,
+          reading: null,
+          out: null,
+          alertAt: 75,
+          stopAt: 90,
+          onSelect: () => undefined,
+        }),
+      ),
+    );
+
+  it("says so with the command, and never OK", () => {
+    const html = card({ why: "signed-out", text: "Claude Code isn't signed in.", fix: "claude auth login", fixIsCommand: true });
+    expect(html).toContain("Not signed in.");
+    expect(html).toContain("claude auth login");
+    expect(html).not.toMatch(/OK|I hit the limit/);
+    expect(card(null)).toContain("OK");
+  });
+
+  it("says what the table can't do without it when it is the Chair", () => {
+    expect(card({ why: "signed-out", text: "" }, "claude")).toContain("It can&#x27;t plan or check");
+  });
+});
 
 describe("a seat that is out of usage", () => {
   const row = (out: SeatOut) => renderToStaticMarkup(createElement(QueryClientProvider, { client: new QueryClient() }, createElement(LimitRow, { seat: "claude", out })));

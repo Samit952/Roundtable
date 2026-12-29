@@ -3,6 +3,7 @@ import { CHAIR_DEFAULTS, modelLabel } from "../../../shared/models.ts";
 import { CHAIR_SEATS, SEAT_INFO, type ChairSeat, type CheckId, type ConnectResponse, type SeatConfig, type TableInfo } from "../../../shared/types.ts";
 import { api, ApiError } from "../api.ts";
 import { Checklist, type ChecksState } from "../components/Checklist.tsx";
+import { startingChair } from "../lib/seats.ts";
 import { navigate } from "../router.ts";
 
 type Mode = "folder" | "github";
@@ -253,13 +254,14 @@ function ChairStep({ chair, setChair, checks, seats }: { chair: ChairSeat; setCh
       {CHAIR_SEATS.map((id) => {
         const check = checks.kind === "ready" ? checks.checks.find((c) => c.id === id) : undefined;
         const missing = check?.status === "missing";
+        const signedOut = check?.status === "signed-out";
         const off = seats.find((s) => s.seat === id)?.enabled === false;
         return (
           <label className="choice" key={id}>
             <input type="radio" name="chair" value={id} checked={chair === id} disabled={missing || off} onChange={() => setChair(id)} />
             <span className="choice__name">{SEAT_INFO[id].name}</span>
             <span className="choice__note">
-              {missing ? "Not installed on this computer" : off ? "Turned off below" : `Recommended. Plans with ${modelLabel(id, CHAIR_DEFAULTS[id].plan)}, checks with ${modelLabel(id, CHAIR_DEFAULTS[id].check)}`}
+              {missing ? "Not installed on this computer" : off ? "Turned off below" : signedOut ? "Not signed in yet. It can't plan or check until you sign in" : `Recommended. Plans with ${modelLabel(id, CHAIR_DEFAULTS[id].plan)}, checks with ${modelLabel(id, CHAIR_DEFAULTS[id].check)}`}
             </span>
           </label>
         );
@@ -320,6 +322,7 @@ export function Welcome() {
   const [leftOut, setLeftOut] = useState<string[]>([]);
   const [checks, setChecks] = useState<ChecksState>({ kind: "loading" });
   const [chair, setChair] = useState<ChairSeat>("claude");
+  const [chairChosen, setChairChosen] = useState(false);
   const [seats, setSeats] = useState<SeatConfig[]>([]);
   const [saving, setSaving] = useState(false);
   const [saveError, setSaveError] = useState<string | null>(null);
@@ -365,10 +368,13 @@ export function Welcome() {
     setExisting((list) => (list.some((x) => x.id === t.id) ? list : [...list, t]));
   };
 
-  // If the picked Chair's seat is missing or turned off, use one that works.
-  const usable = (id: ChairSeat) =>
-    (checks.kind !== "ready" || checks.checks.find((c) => c.id === id)?.status !== "missing") && seats.find((s) => s.seat === id)?.enabled !== false;
-  const chairSeat = usable(chair) ? chair : (CHAIR_SEATS.find(usable) ?? chair);
+  // If the Chair's seat is missing, signed out or turned off, use one that works.
+  const chairSeat = startingChair(
+    chair,
+    chairChosen,
+    (id) => (checks.kind === "ready" ? checks.checks.find((c) => c.id === id)?.status : undefined),
+    (id) => seats.find((s) => s.seat === id)?.enabled !== false,
+  );
 
   const ready = checks.kind === "ready" ? checks.checks.filter((c) => c.status === "ok").length : 0;
   const total = checks.kind === "ready" ? checks.checks.length : 0;
@@ -452,7 +458,7 @@ export function Welcome() {
               <h2 id="step-chair">Pick your Chair</h2>
             </div>
             <p className="step__note">The Chair splits goals into tasks and checks the work. Roundtable picks each task's seat by cost and past results, so the Chair doesn't favor itself. Claude and Codex are both recommended; you can change models in Settings.</p>
-            <ChairStep chair={chairSeat} setChair={setChair} checks={checks} seats={seats} />
+            <ChairStep chair={chairSeat} setChair={(c) => (setChair(c), setChairChosen(true))} checks={checks} seats={seats} />
           </section>
 
           <section className="step" aria-labelledby="step-roles">

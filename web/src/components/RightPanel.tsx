@@ -5,6 +5,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
 import { AlertTriangle, BellRing, Crown, FileText, Plus, Trash2, X } from "lucide-react";
 import { SEAT_INFO, seatLabel, type AgentsResponse, type SeatConfig, type SeatId, type SeatOut, type SeatUsage, type TableInfo, type TaskInfo, type UsageWindow } from "../../../shared/types.ts";
+import { needsSetup, seatProblem, type SeatProblem } from "../../../shared/usable.ts";
 import { api } from "../api.ts";
 import { ago, cx, errorText, seatColor } from "../lib/meta.ts";
 import { keys } from "../useTableEvents.ts";
@@ -82,13 +83,10 @@ function Alerts() {
 
 function Seats({ table, tasks, onSelect }: { table: TableInfo; tasks: TaskInfo[]; onSelect: (id: number) => void }) {
   const usage = useQuery({ queryKey: keys.usage, queryFn: api.usage });
-  // Which AIs are on this computer. While one is missing, look again when you come back to the window.
-  const computer = useQuery({
-    queryKey: keys.computer,
-    queryFn: api.checks,
-    staleTime: Infinity,
-    refetchOnWindowFocus: (q) => (q.state.data?.some((c) => c.status === "missing") ? "always" : false),
-  });
+  // While an AI is missing or not signed in, look again when you come back to the window:
+  // the server hears the answer, and the usage numbers come with it.
+  const unset = table.seats.some((s) => needsSetup(seatProblem(s.seat, table, usage.data)));
+  useQuery({ queryKey: keys.computer, queryFn: api.checks, enabled: unset, staleTime: Infinity, refetchOnWindowFocus: "always" });
   // Seats that are on first, each group in A5 order.
   const seats = [...table.seats.filter((s) => s.enabled), ...table.seats.filter((s) => !s.enabled)];
   return (
@@ -101,7 +99,7 @@ function Seats({ table, tasks, onSelect }: { table: TableInfo; tasks: TaskInfo[]
               table={table}
               config={s}
               tasks={tasks}
-              missing={computer.data?.find((c) => c.id === s.seat)?.status === "missing"}
+              problem={seatProblem(s.seat, { seats: [{ seat: s.seat, enabled: true }] }, usage.data)}
               runsToday={usage.data?.runsToday[s.seat]}
               reading={usage.data ? usage.data.seats[s.seat] : undefined}
               out={usage.data?.out[s.seat] ?? null}
@@ -116,11 +114,11 @@ function Seats({ table, tasks, onSelect }: { table: TableInfo; tasks: TaskInfo[]
   );
 }
 
-function SeatCard({
+export function SeatCard({
   table,
   config: s,
   tasks,
-  missing,
+  problem,
   runsToday,
   reading,
   out,
@@ -131,8 +129,8 @@ function SeatCard({
   table: TableInfo;
   config: SeatConfig;
   tasks: TaskInfo[];
-  /** The AI isn't installed on this computer, so the Chair skips it. */
-  missing: boolean;
+  /** What is in the way of using it besides the table's switch. Not installed or signed in: it gets no tasks. */
+  problem: SeatProblem | null;
   runsToday: number | undefined;
   /** undefined while loading, null when the seat hasn't reported usage. */
   reading: SeatUsage | null | undefined;
@@ -144,6 +142,8 @@ function SeatCard({
   const qc = useQueryClient();
   const info = SEAT_INFO[s.seat];
   const isChair = s.seat === table.chairSeat;
+  const missing = problem?.why === "missing";
+  const signedOut = s.enabled && problem?.why === "signed-out";
   const busy = tasks.find((t) => t.seat === s.seat && (t.running || t.state === "checking"));
   const toggle = useMutation({
     mutationFn: () => api.updateTable(table.id, { seats: [{ ...s, enabled: !s.enabled }] }),
@@ -185,7 +185,15 @@ function SeatCard({
         )}
       </div>
 
-      {s.enabled && !missing && (
+      {signedOut && problem && (
+        <div className="mt-2 pl-[19px] text-xs text-ink-2">
+          <p>
+            <span className="font-medium text-attention">Not signed in.</span> {isChair ? "It can't plan or check, and gets no tasks, until you sign in." : "It gets no tasks until you sign in."}
+          </p>
+          {problem.fix && <p className="mt-1">{problem.fixIsCommand ? <>Run this in a terminal: <code className="font-mono break-all text-ink select-all">{problem.fix}</code></> : `${problem.fix}.`}</p>}
+        </div>
+      )}
+      {s.enabled && !missing && !signedOut && (
         <div className="mt-3 space-y-2.5 pl-[19px]">
           <UsageMeters seat={s.seat} reading={reading} alertAt={alertAt} stopAt={stopAt} />
           <p className="tabular text-xs text-ink-3">{runsToday === undefined ? "Counting runs" : `${runsToday} ${runsToday === 1 ? "run" : "runs"} today`}</p>

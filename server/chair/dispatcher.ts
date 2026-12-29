@@ -6,6 +6,7 @@
 // user makes by hand are never queued: they start only when Start is pressed.
 import type { Database } from "better-sqlite3";
 import type { TaskInfo } from "../../shared/types.js";
+import { needsSetup, seatProblem, type SeatView } from "../../shared/usable.js";
 import { getTable, listTables } from "../db/tables.js";
 import { listTasks } from "../db/tasks.js";
 import type { EventBus } from "../events.js";
@@ -38,6 +39,8 @@ export class Dispatcher {
     private readonly runs: Pick<Starter, "isActive" | "start">,
     bus: EventBus,
     private readonly delayMs = 50,
+    /** What is known about each AI. A task whose AI isn't installed or signed in stays queued. */
+    private readonly view?: () => SeatView,
   ) {
     // Every task change (an approval, a run ending, a hand move to Done) may free a seat or a task,
     // and a table change may turn a seat on.
@@ -55,7 +58,8 @@ export class Dispatcher {
   tick(tableId: number): number {
     const table = getTable(this.db, tableId);
     if (!table) return 0;
-    const enabled = table.seats.filter((s) => s.enabled).map((s) => s.seat);
+    const view = this.view?.();
+    const enabled = table.seats.filter((s) => s.enabled && !needsSetup(seatProblem(s.seat, table, view))).map((s) => s.seat);
     let started = 0;
     const tried = new Set<number>();
     // One at a time, looking again after each: a start can move a task to another seat and make that one busy.

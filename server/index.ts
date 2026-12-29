@@ -115,7 +115,11 @@ setup.onChange(() => bus.publish({ type: "usage" }));
 runs.setUsageReader(() => usage.snapshot().seats);
 // Usage limits (A10): a seat out of usage holds or moves its tasks, and alerts fire once per window.
 const limits = new LimitService(db, bus, usage);
-runs.setLimitHook((taskId, seat, text) => limits.runFailed(taskId, seat, text));
+runs.setLimitHook((taskId, seat, text) => {
+  // It may have failed because the AI isn't signed in anymore.
+  void setup.look([seat]);
+  return limits.runFailed(taskId, seat, text);
+});
 const starter = makeStarter(runs, checks, limits);
 // Interrupted runs start again through the starter, so the usage limits still apply.
 runs.setResumer((taskId, why) => {
@@ -138,7 +142,8 @@ checks.watch();
 const chair = new Chair(db, bus, demo ? { dataDir: dir, usage, call: demoChairCall } : { dataDir: dir, usage });
 chair.recover();
 // Starts queued tasks (approved plans, "@seat ...") once they are ready.
-const dispatcher = new Dispatcher(db, starter, bus);
+const dispatcher = new Dispatcher(db, starter, bus, undefined, () => usage.snapshot());
+setup.onChange(() => dispatcher.tickAll());
 
 const app = createApp({
   token,

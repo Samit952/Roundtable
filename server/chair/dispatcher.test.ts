@@ -1,12 +1,13 @@
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import type { Database } from "better-sqlite3";
-import type { SeatId } from "../../shared/types.js";
+import type { CheckStatus, SeatId } from "../../shared/types.js";
 import { openDb } from "../db/index.js";
 import { createTable, updateTable } from "../db/tables.js";
 import { createTask, getTask, updateTask } from "../db/tasks.js";
 import { EventBus } from "../events.js";
 import type { RunManager } from "../runs/manager.js";
 import { makeStarter } from "../runs/starter.js";
+import { SetupWatch } from "../seats/setup.js";
 import { LimitService } from "../usage/limits.js";
 import { UsageService } from "../usage/service.js";
 import { Dispatcher } from "./dispatcher.js";
@@ -15,6 +16,7 @@ let db: Database;
 let bus: EventBus;
 let limits: LimitService;
 let dispatcher: Dispatcher;
+let setup: SetupWatch;
 let tableId: number;
 /** Every start, as "task id, seat". */
 let started: [number, SeatId | null][];
@@ -23,7 +25,8 @@ beforeEach(() => {
   db = openDb(":memory:");
   bus = new EventBus();
   started = [];
-  const usage = new UsageService(db, bus, { readAgy: async () => null, codexSessionsDir: null });
+  setup = new SetupWatch(() => Promise.reject(new Error("no looking in tests")));
+  const usage = new UsageService(db, bus, { readAgy: async () => null, codexSessionsDir: null, setup });
   limits = new LimitService(db, bus, usage, { intervalMs: 0 });
   const runs = {
     isActive: () => false,
@@ -33,7 +36,7 @@ beforeEach(() => {
       bus.publish({ type: "tasks", tableId });
     },
   } as unknown as RunManager;
-  dispatcher = new Dispatcher(db, makeStarter(runs, undefined, limits), bus, 1);
+  dispatcher = new Dispatcher(db, makeStarter(runs, undefined, limits), bus, 1, () => usage.snapshot());
   tableId = createTable(db, { root: "C:/Code/Site", githubRepo: null, baseBranch: "main" }, "Site").table.id;
 });
 afterEach(() => {
@@ -59,6 +62,20 @@ describe("the dispatcher", () => {
     bus.publish({ type: "table", tableId });
     await settled();
     expect(started).toEqual([[id, "codex"]]);
+  });
+
+  it("keeps tasks queued while their AI isn't installed or signed in", () => {
+    on("claude", "codex");
+    const found = (id: SeatId, status: CheckStatus) => setup.note([{ id, label: id, optional: false, status, detail: "" }]);
+    found("claude", "signed-out");
+    found("codex", "missing");
+    const id = queued("claude");
+    queued("codex");
+    expect(dispatcher.tick(tableId)).toBe(0);
+    expect(getTask(db, id)).toMatchObject({ state: "todo", queued: true });
+    found("claude", "ok");
+    expect(dispatcher.tickAll()).toBe(1);
+    expect(started).toEqual([[id, "claude"]]);
   });
 
   it("starts tasks that move to another AI one at a time", async () => {
