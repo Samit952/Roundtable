@@ -1,6 +1,6 @@
 // Queries for checks (A8): one row per round, plus the user's own feedback.
 import type { Database } from "better-sqlite3";
-import type { CheckInfo, Checker } from "../../shared/types.js";
+import type { CheckInfo, Checker, SeatId } from "../../shared/types.js";
 import type { NoteRow } from "../runs/notes.js";
 
 type CheckRow = {
@@ -90,15 +90,19 @@ export function listChecks(db: Database, taskId: number): CheckInfo[] {
   return (db.prepare("SELECT * FROM checks WHERE task_id = ? ORDER BY id DESC").all(taskId) as CheckRow[]).map(toCheck);
 }
 
-/** A task's checks, oldest first, with what became of the note in each (runs/notes.ts picks from them). */
-export function noteRows(db: Database, taskId: number): NoteRow[] {
+/**
+ * A task's checks, oldest first, with what became of the note in each (runs/notes.ts picks
+ * from them). `seat`: who asks, so a note that another AI had counts as new to this one.
+ */
+export function noteRows(db: Database, taskId: number, seat: SeatId | null = null): NoteRow[] {
   const rows = db
     .prepare(
-      `SELECT c.*, c.told_run_id IS NOT NULL AND NOT EXISTS (SELECT 1 FROM runs r WHERE r.id = c.told_run_id AND r.status <> 'finished') AS told
+      `SELECT c.*, c.told_run_id IS NOT NULL AND NOT EXISTS (SELECT 1 FROM runs r WHERE r.id = c.told_run_id AND r.status <> 'finished') AS told,
+        (SELECT r.seat FROM runs r WHERE r.id = c.told_run_id) AS told_seat
         FROM checks c WHERE c.task_id = ? ORDER BY c.id`,
     )
-    .all(taskId) as (CheckRow & { told: number; outdated: number })[];
-  return rows.map((r) => ({ ...toCheck(r), told: r.told === 1, outdated: r.outdated === 1 }));
+    .all(taskId) as (CheckRow & { told: number; told_seat: string | null; outdated: number })[];
+  return rows.map((r) => ({ ...toCheck(r), told: r.told === 1, toldOther: seat !== null && r.told_seat !== null && r.told_seat !== seat, outdated: r.outdated === 1 }));
 }
 
 /** These notes are in this run's TASK.md. They count as told once the run finishes. */

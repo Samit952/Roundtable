@@ -13,6 +13,8 @@ export const WAIT_FEEDBACK = "You set some files aside because another task was 
 export type NoteRow = CheckInfo & {
   /** A finished run had it in its TASK.md. */
   told: boolean;
+  /** ... but it was another AI's run, so a session this AI goes on with doesn't know it. */
+  toldOther?: boolean;
   /** The task's text was changed, or the work was approved, after it. */
   outdated: boolean;
 };
@@ -66,7 +68,7 @@ export function notesForRun(rows: NoteRow[], fresh: boolean): NoteRow[] {
     if (r.pass !== false) return false;
     switch (noteKind(r)) {
       case "user":
-        return !r.told || again.has(r);
+        return !r.told || r.toldOther === true || again.has(r);
       case "chair":
         // A newer verdict replaces an older one.
         return r === verdict && (!r.told || fresh);

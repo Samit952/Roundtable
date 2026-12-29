@@ -1,4 +1,9 @@
 import { describe, expect, it } from "vitest";
+import { createCheck, noteRows, tellRun } from "../db/checks.js";
+import { openDb } from "../db/index.js";
+import { createRun, endRun } from "../db/runs.js";
+import { createTable } from "../db/tables.js";
+import { createTask } from "../db/tasks.js";
 import { HOLD_FEEDBACK } from "../git/before-push.js";
 import { nestedFeedback } from "../git/nested.js";
 import { conflictFeedback, conflictFiles } from "./conflicts.js";
@@ -44,6 +49,20 @@ describe("notesForRun", () => {
     const wait = row({ feedback: "You set some files aside because another task was changing them.", told: true });
     expect(notesForRun([first, verdict, wait], true)).toEqual([first, verdict]);
     expect(notesForRun([first, { ...verdict, outdated: true }, wait], true)).toEqual([first]);
+  });
+
+  it("gives an AI your words that only another AI had, also when it goes on in its old session", () => {
+    const db = openDb(":memory:");
+    const table = createTable(db, { root: "/demo", githubRepo: null, baseBranch: "main" }, "Demo").table.id;
+    const task = createTask(db, { tableId: table, title: "Page", details: "", seat: "claude", acceptance: [], dependsOn: [] }).id;
+    const said = createCheck(db, { taskId: task, runId: null, round: 1, checker: "me", source: "user", pass: false, feedback: "Make it blue." });
+    const run = createRun(db, { taskId: task, seat: "codex", round: 2 });
+    tellRun(db, run.id, [said]);
+    endRun(db, run.id, { status: "finished" });
+    const words = (seat: "claude" | "codex") => notesForRun(noteRows(db, task, seat), false).map((n) => n.feedback);
+    expect(words("codex")).toEqual([]);
+    expect(words("claude")).toEqual(["Make it blue."]);
+    db.close();
   });
 
   it("names only the newest conflict's files", () => {

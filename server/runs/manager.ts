@@ -552,7 +552,7 @@ export class RunManager {
       const round = getRun(this.db, runId)?.round ?? 1;
       /** Writes TASK.md with the notes this session hasn't had; a fresh session hasn't had any. Returns them. */
       const writeTask = (fresh: boolean): string | null => {
-        const notes = notesForRun(noteRows(this.db, taskId), fresh);
+        const notes = notesForRun(noteRows(this.db, taskId, seat), fresh);
         const feedback = [notesText(notes), refused && refusedText(refused.error)].filter(Boolean).join("\n\n") || null;
         writeRoundtableFile(wt.path, "TASK.md", taskMarkdown(task, { seat, branch: wt.branch, round, maxRounds: table.maxRounds, feedback, interrupted: entry.interrupted !== null, leftOut: leftOutFiles(wt.path), guides: seat === "claude" ? projectGuides(wt.path) : [] }));
         tellRun(this.db, runId, notes);
