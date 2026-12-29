@@ -4,7 +4,7 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState, type ReactNode } from "react";
 import { ArrowRight, ArrowUpRight, Check, Hourglass, Play, ScanSearch, Sparkles } from "lucide-react";
-import { SEAT_INFO, type RunInfo, type SeatId, type SeatUsage, type TableInfo, type TaskInfo } from "../../../shared/types.ts";
+import { SEAT_INFO, type PushHold, type RunInfo, type SeatId, type SeatUsage, type TableInfo, type TaskInfo } from "../../../shared/types.ts";
 import { api } from "../api.ts";
 import { useChat, useFill } from "../chairMutations.ts";
 import { cx, errorText, prNumber } from "../lib/meta.ts";
@@ -81,6 +81,20 @@ export function CommitRefused({ run }: { run: RunInfo }) {
   );
 }
 
+/** What stopped a push, one line per file. */
+export function PushHoldList({ hold }: { hold: PushHold }) {
+  return (
+    <ul className="mt-3 max-h-60 space-y-1 overflow-y-auto rounded-md border border-line bg-raised p-3 text-sm text-ink-2">
+      {hold.items.map((i, n) => (
+        <li key={n}>
+          <code className="font-mono text-xs break-all text-ink">{i.file}</code>
+          {i.line === null ? "" : `, line ${i.line}`}: {i.what}
+        </li>
+      ))}
+    </ul>
+  );
+}
+
 /* The check loop asks for your call (A8). */
 function ApprovalCard({ table, task: t }: { table: TableInfo; task: TaskInfo }) {
   const checks = useTaskChecks(t.id);
@@ -90,18 +104,21 @@ function ApprovalCard({ table, task: t }: { table: TableInfo; task: TaskInfo }) 
   const refresh = useRefresh(table, t.id);
   const [text, setText] = useState("");
   const commit = useMutation({ mutationFn: () => api.commitTask(t.id), onSettled: refresh });
-  const approve = useMutation({ mutationFn: () => api.approveTask(t.id), onSuccess: refresh });
+  const approve = useMutation({ mutationFn: (pushAnyway?: string) => api.approveTask(t.id, pushAnyway), onSuccess: refresh });
   const feedback = useMutation({ mutationFn: () => api.sendFeedback(t.id, text.trim()), onSuccess: () => (setText(""), refresh()) });
   const busy = approve.isPending || feedback.isPending || commit.isPending;
   const seatName = t.seat ? SEAT_INFO[t.seat].name : "the seat";
   const mine = (t.checker ?? table.checker) === "me";
+  const hold = t.pushHold;
   const title = refused
     ? "Git refused to commit the work."
-    : last?.error
-      ? `The Chair couldn't check round ${last.round}. Your call.`
-      : mine
-        ? `Round ${t.round} is ready for you to check.`
-        : `Round ${t.round} of ${table.maxRounds} is done. The Chair wants your call.`;
+    : hold
+      ? "Not pushed: the branch holds what looks like a secret."
+      : last?.error
+        ? `The Chair couldn't check round ${last.round}. Your call.`
+        : mine
+          ? `Round ${t.round} is ready for you to check.`
+          : `Round ${t.round} of ${table.maxRounds} is done. The Chair wants your call.`;
 
   return (
     <Card tone="attention" title={title}>
@@ -109,7 +126,7 @@ function ApprovalCard({ table, task: t }: { table: TableInfo; task: TaskInfo }) 
         <CommitRefused run={refused} />
       ) : (
         <p className="mt-1 text-sm text-ink-2">
-          {mine ? "The Checker for this task is you." : t.round >= table.maxRounds ? "That was the last round, so nothing runs until you choose." : "Nothing runs until you choose."}
+          {hold ? "Nothing left your computer. Send feedback to have it taken out, or push it as it is if it isn't a real secret." : mine ? "The Checker for this task is you." : t.round >= table.maxRounds ? "That was the last round, so nothing runs until you choose." : "Nothing runs until you choose."}
         </p>
       )}
       {!refused && last && (last.command || last.problems.length > 0 || last.feedback || last.error) && (
@@ -143,15 +160,22 @@ function ApprovalCard({ table, task: t }: { table: TableInfo; task: TaskInfo }) 
           )}
         </div>
       )}
+      {hold && <PushHoldList hold={hold} />}
       <div className="mt-3 flex flex-wrap items-center gap-2">
         {refused && (
           <Button variant="primary" icon={<Check size={16} />} disabled={busy} aria-busy={commit.isPending ? "true" : undefined} onClick={() => commit.mutate()}>
             {commit.isPending ? "Committing" : "Commit and check"}
           </Button>
         )}
-        <Button variant={refused ? "secondary" : "primary"} icon={refused ? undefined : <Check size={16} />} disabled={busy} aria-busy={approve.isPending ? "true" : undefined} onClick={() => approve.mutate()}>
-          {approve.isPending ? "Opening the pull request" : "Approve and open the PR"}
-        </Button>
+        {hold ? (
+          <Button variant="danger" disabled={busy} aria-busy={approve.isPending ? "true" : undefined} onClick={() => approve.mutate(hold.key)}>
+            {approve.isPending ? "Opening the pull request" : "Push it anyway"}
+          </Button>
+        ) : (
+          <Button variant={refused ? "secondary" : "primary"} icon={refused ? undefined : <Check size={16} />} disabled={busy} aria-busy={approve.isPending ? "true" : undefined} onClick={() => approve.mutate(undefined)}>
+            {approve.isPending ? "Opening the pull request" : "Approve and open the PR"}
+          </Button>
+        )}
         <span className="text-sm text-ink-3">or send feedback for round {t.round + 1}</span>
       </div>
       {(commit.error ?? approve.error) && <div className="mt-2"><InlineError>{errorText(commit.error ?? approve.error)}</InlineError></div>}

@@ -3,8 +3,10 @@
 // only when the table's auto-merge opt-in is on (A14 rule 3). PR text goes to `gh api --input <file>`, never on a command line (A15).
 import { existsSync, mkdirSync, writeFileSync } from "node:fs";
 import path from "node:path";
+import type { PushHold } from "../../shared/types.js";
 import { isSecretFile, redactSecrets } from "../secrets.js";
 import { runProgram, which, type RunResult } from "../system/which.js";
+import { beforePush } from "./before-push.js";
 import { git } from "./repo.js";
 import { RT_DIR, filesWithConflictMarkers, uncommittedFiles } from "./worktrees.js";
 
@@ -126,11 +128,13 @@ export async function branchDiff(worktree: string, baseBranch: string): Promise<
 // ---- Push and pull request ----
 
 export type PublishResult = {
-  /** "pr": a PR is open. "pushed": pushed, but no PR (no gh, or gh failed). "nothing": no commits to merge. "local": no remote. "failed": the push failed. */
-  outcome: "pr" | "pushed" | "nothing" | "local" | "failed";
+  /** "pr": a PR is open. "pushed": pushed, but no PR (no gh, or gh failed). "nothing": no commits to merge. "local": no remote. "failed": the push failed. "held": the look before the push found something you have to decide on. */
+  outcome: "pr" | "pushed" | "nothing" | "local" | "failed" | "held";
   prUrl: string | null;
   /** Plain words for the log. */
   messages: string[];
+  /** With "held": what was found. */
+  hold?: PushHold;
 };
 
 export type PublishOptions = {
@@ -142,6 +146,8 @@ export type PublishOptions = {
   title: string;
   body: string;
   gh: GhRunner;
+  /** The key of an earlier hold that you chose to push anyway. */
+  pushAnyway?: string | null;
 };
 
 type Json = Record<string, unknown>;
@@ -177,6 +183,11 @@ export async function publishBranch(o: PublishOptions): Promise<PublishResult> {
   if (remote.code !== 0) {
     return { outcome: "local", prUrl: null, messages: [`This project has no remote, so nothing was pushed. Merge ${o.branch} into ${o.baseBranch} yourself when you're happy.`] };
   }
+
+  // What would go out is looked through first, every time (see before-push.ts).
+  const look = await beforePush({ worktree: o.worktree, branch: o.branch, base: ref, anyway: o.pushAnyway ?? null });
+  if (!look.ok) return { outcome: look.hold ? "held" : "failed", prUrl: null, messages: [look.reason], ...(look.hold ? { hold: look.hold } : {}) };
+  messages.push(...look.messages);
 
   // An explicit refspec: only ever refs/heads/rt/..., never the base branch.
   const push = await git(["push", "--porcelain", "origin", `HEAD:refs/heads/${o.branch}`], { cwd: o.worktree, timeoutMs: 2 * 60_000 });

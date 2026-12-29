@@ -1,0 +1,125 @@
+// A small throwaway world for tests of what goes to GitHub: real git with a bare repo
+// as origin, a scripted seat (a line of JavaScript per run), a Chair that passes
+// everything unless told otherwise, and a made-up `gh`. Nothing leaves the temp folder.
+import { spawnSync } from "node:child_process";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import type { TaskInfo } from "../shared/types.js";
+import { CheckLoop } from "./chair/check.js";
+import type { ChairCall } from "./chair/runner.js";
+import { openDb } from "./db/index.js";
+import { listRunEvents, listRuns, taskWorktree } from "./db/runs.js";
+import { createTable, updateTable } from "./db/tables.js";
+import { createTask, getTask } from "./db/tasks.js";
+import { EventBus } from "./events.js";
+import type { GhRunner } from "./git/github.js";
+import { RunManager } from "./runs/manager.js";
+import { makeStarter } from "./runs/starter.js";
+
+export function git(cwd: string, ...args: string[]): string {
+  const r = spawnSync("git", args, { cwd, encoding: "utf8" });
+  if (r.status !== 0) throw new Error(`git ${args.join(" ")}: ${r.stderr}`);
+  return r.stdout.trim();
+}
+
+/** A repo with one commit on main, pushed to a bare origin beside it. */
+export function makeRepo(root: string, files: Record<string, string> = {}): { repo: string; origin: string } {
+  const origin = path.join(root, "origin.git");
+  const repo = path.join(root, "Demo Site");
+  spawnSync("git", ["init", "-q", "--bare", "-b", "main", origin]);
+  spawnSync("git", ["init", "-q", "-b", "main", repo]);
+  for (const [k, v] of [["user.name", "Test"], ["user.email", "test@example.com"], ["core.autocrlf", "false"]] as const) git(repo, "config", k, v);
+  for (const [f, text] of Object.entries({ "README.md": "# Demo\n", ...files })) {
+    mkdirSync(path.dirname(path.join(repo, f)), { recursive: true });
+    writeFileSync(path.join(repo, f), text);
+  }
+  git(repo, "add", "-A");
+  git(repo, "commit", "-q", "-m", "init");
+  git(repo, "remote", "add", "origin", origin);
+  git(repo, "push", "-q", "-u", "origin", "main");
+  return { repo, origin };
+}
+
+const SEAT_START = `import { execFileSync, spawnSync } from "node:child_process";
+import fs from "node:fs";
+import path from "node:path";
+const sh = (...a) => execFileSync("git", a, { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }).trim();
+const put = (f, text) => { fs.mkdirSync(path.dirname(f), { recursive: true }); fs.writeFileSync(f, text); };
+const task = fs.readFileSync(".roundtable/TASK.md", "utf8");
+void sh; void put; void task; void spawnSync;
+console.log(JSON.stringify({ type: "system", subtype: "init", session_id: "s1" }));
+`;
+const SEAT_END = `
+console.log(JSON.stringify({ type: "result", subtype: "success", is_error: false, result: "Done.\\n\\n## For the team\\nDone.", num_turns: 1, session_id: "s1" }));
+`;
+
+export function world(o: { checkCommand?: string; files?: Record<string, string>; maxRounds?: number; github?: string | null } = {}) {
+  const root = mkdtempSync(path.join(tmpdir(), "rt world "));
+  const { repo, origin } = makeRepo(root, o.files);
+  const dataDir = path.join(root, "data dir");
+  const db = openDb(":memory:");
+  const bus = new EventBus();
+  const seatFile = path.join(root, "seat.mjs");
+  const seat = (js: string) => writeFileSync(seatFile, SEAT_START + js + SEAT_END);
+  seat("");
+  const runs = new RunManager(db, bus, { dataDir, findClaude: () => ({ file: process.execPath, prefixArgs: [seatFile] }), findAgy: () => null, findCodex: () => null, publishDelayMs: 5 });
+  /** What the Chair was asked, and its answers in order (the last one repeats). */
+  const asked: string[] = [];
+  const answers: object[] = [{ pass: true, problems: [], feedback_for_seat: "" }];
+  const call: ChairCall = (r) => {
+    asked.push(r.input);
+    return Promise.resolve({ ok: true, text: JSON.stringify(answers[Math.min(asked.length, answers.length) - 1]) });
+  };
+  const prs: { number: number; head: string; base: string; html_url: string; state: string; merged: boolean }[] = [];
+  const said = (v: unknown) => ({ code: 0, stdout: JSON.stringify(v), stderr: "", timedOut: false });
+  const github = { mergeable: "clean" };
+  const gh: GhRunner = (args) => {
+    const at = args.find((a) => a.startsWith("repos/")) ?? "";
+    const open = /pulls\?state=open&head=[^:]+:(.+)$/.exec(at);
+    if (open) return Promise.resolve(said(prs.filter((p) => p.head === open[1] && p.state === "open")));
+    if (/\/pulls$/.test(at)) {
+      const body = JSON.parse(spawnSync(process.execPath, ["-p", "fs.readFileSync(process.argv[1], 'utf8')", args.at(-1) ?? ""], { encoding: "utf8" }).stdout) as { head: string; base: string };
+      const number = prs.length + 1;
+      prs.push({ number, head: body.head, base: body.base, html_url: `https://github.com/me/demo/pull/${number}`, state: "open", merged: false });
+      return Promise.resolve(said(prs.at(-1)));
+    }
+    const one = prs[Number(/\/pulls\/(\d+)$/.exec(at)?.[1] ?? 0) - 1];
+    if (one) return Promise.resolve(said({ ...one, mergeable_state: github.mergeable, head: { sha: git(origin, "rev-parse", one.head) } }));
+    return Promise.resolve({ code: 1, stdout: "", stderr: "not here", timedOut: false });
+  };
+  const checks = new CheckLoop(db, bus, runs, { dataDir, call, gh });
+  const starter = makeStarter(runs, checks);
+  checks.attach(starter);
+  const tableId = createTable(db, { root: repo, githubRepo: o.github === undefined ? "me/demo" : o.github, baseBranch: "main" }, "Demo Site").table.id;
+  updateTable(db, tableId, { checkCommand: o.checkCommand ?? null, installFirst: false, maxRounds: o.maxRounds ?? 3 });
+
+  const get = (id: number) => getTask(db, id) as TaskInfo;
+  const settle = async (id: number): Promise<TaskInfo> => {
+    const until = Date.now() + 40_000;
+    for (;;) {
+      await runs.whenDone(id);
+      await checks.whenDone(id);
+      const t = get(id);
+      if (t.state !== "working" && t.state !== "checking" && !runs.isActive(id) && !checks.isChecking(id)) return t;
+      if (Date.now() > until) throw new Error(`still ${t.state}`);
+      await new Promise((r) => setTimeout(r, 20));
+    }
+  };
+  return {
+    root, repo, origin, dataDir, db, bus, runs, checks, starter, tableId, asked, answers, prs, github, seat, get, settle,
+    task: (title: string) => createTask(db, { tableId, title, details: "", seat: "claude", acceptance: [], dependsOn: [] }),
+    /** Runs a task to its next stop with this seat script. */
+    run: (id: number, js: string) => (seat(js), starter.start(id), settle(id)),
+    log: (id: number) => listRuns(db, id).reverse().flatMap((r) => listRunEvents(db, r.id)).map((e) => ("text" in e ? e.text : "")).join("\n"),
+    folder: (id: number) => taskWorktree(db, id).path ?? "",
+    /** Every file name in every commit of a branch on "GitHub". */
+    published: (branch: string) => git(origin, "log", "--format=", "--name-only", branch).split("\n").filter(Boolean),
+    close: () => {
+      checks.shutdown();
+      runs.shutdown();
+      db.close();
+      rmSync(root, { recursive: true, force: true });
+    },
+  };
+}

@@ -18,6 +18,7 @@ import type { Starter } from "../runs/starter.js";
 
 const id = z.coerce.number().int().positive();
 const startBody = z.object({ seat: z.enum(SEAT_IDS).optional() }).optional().default({});
+const approveBody = z.object({ pushAnyway: z.string().max(64).optional() });
 const feedbackBody = z.object({ text: z.string() });
 const after = z.coerce.number().int().min(0).optional().default(0);
 
@@ -35,8 +36,10 @@ export function runsApi(db: Database, runs: Starter, checks?: CheckLoop): Hono {
     const taskId = id.safeParse(c.req.param("id"));
     if (!taskId.success || !getTask(db, taskId.data)) return c.json({ error: "No such task" }, 404);
     if (!checks) return c.json({ error: "The check loop isn't running here" }, 400);
+    const body = approveBody.safeParse(await c.req.json().catch(() => ({})));
+    if (!body.success) return c.json({ error: "Invalid request" }, 400);
     try {
-      return c.json<TaskInfo>(await checks.approve(taskId.data));
+      return c.json<TaskInfo>(await checks.approve(taskId.data, body.data.pushAnyway));
     } catch (err) {
       if (err instanceof RunError) return c.json({ error: err.message }, err.status);
       throw err;

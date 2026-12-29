@@ -11,10 +11,11 @@ export function gitBinary(): string {
   return git;
 }
 
-export async function git(args: string[], opts: { cwd?: string; timeoutMs?: number } = {}): Promise<RunResult> {
+export async function git(args: string[], opts: { cwd?: string; timeoutMs?: number; maxOutput?: number } = {}): Promise<RunResult> {
   return runProgram(gitBinary(), args, {
     timeoutMs: opts.timeoutMs ?? 15_000,
     ...(opts.cwd ? { cwd: opts.cwd } : {}),
+    ...(opts.maxOutput ? { maxOutput: opts.maxOutput } : {}),
     // Never hang waiting for a username on a terminal nobody sees. Git Credential Manager still shows its window.
     env: { ...process.env, GIT_TERMINAL_PROMPT: "0" },
   });

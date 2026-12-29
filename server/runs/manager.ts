@@ -340,7 +340,7 @@ export class RunManager {
     const run = this.db.transaction(() => {
       // Start skips the Chair, so a one-line task stops waiting for it.
       this.db
-        .prepare("UPDATE tasks SET seat = ?, state = 'working', chair_fills = 0, queued = 0, round = ?, updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now') WHERE id = ?")
+        .prepare("UPDATE tasks SET seat = ?, state = 'working', chair_fills = 0, queued = 0, push_hold = NULL, round = ?, updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now') WHERE id = ?")
         .run(seat, round, taskId);
       return createRun(this.db, { taskId, seat, round, resumedAfter: opts.interrupted ?? null, model: pick.model, effort: pick.effort, routeWhy: pick.why });
     })();
@@ -599,6 +599,7 @@ export class RunManager {
       const mergeLeft = !commit.committed && commit.reason === "failed" ? (commit.conflicts ?? []) : [];
       const committedLeft = mergeLeft.length === 0 ? await markersIn(wt.path, conflictFiles(feedback)) : [];
       if (commit.committed) this.log(entry, { kind: "status", text: `Committed the leftover changes (${commit.sha}).` });
+      if (commit.leftOut) this.log(entry, { kind: "status", text: `Left ${commit.leftOut.join(", ")} out of the commit: .env files stay on this computer, and the pull request doesn't have them.` });
       const refusedNow = !commit.committed && commit.reason === "failed" && mergeLeft.length === 0 ? commit.error : null;
       if (refusedNow === null && mergeLeft.length === 0) clearCommitErrors(this.db, taskId);
       if (mergeLeft.length > 0 || committedLeft.length > 0) {

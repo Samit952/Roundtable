@@ -3,7 +3,7 @@
 // folder is never touched: `git worktree add` only adds refs and a folder elsewhere.
 import { appendFileSync, existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
 import path from "node:path";
-import { redactSecrets } from "../secrets.js";
+import { isLocalEnvFile, redactSecrets } from "../secrets.js";
 import { GitError, git } from "./repo.js";
 
 const FETCH_TIMEOUT = 2 * 60_000;
@@ -149,11 +149,15 @@ export function writeRoundtableFile(worktree: string, name: string, content: str
   return file;
 }
 
-export type CommitResult =
+export type CommitResult = (
   | { committed: true; sha: string }
   | { committed: false; reason: "clean" }
   /** `conflicts`: files that still hold markers. `setup`: git on this computer has to be set up first; no seat can fix that. */
-  | { committed: false; reason: "failed"; error: string; conflicts?: string[]; setup?: boolean };
+  | { committed: false; reason: "failed"; error: string; conflicts?: string[]; setup?: boolean }
+) & {
+  /** New .env files that stay in the worktree, uncommitted. */
+  leftOut?: string[];
+};
 
 /** Paths from `git status --porcelain -z`. A rename lists the new path (the old one follows it and is skipped). */
 export function parsePorcelainZ(output: string): string[] {
@@ -208,6 +212,12 @@ export async function commitLeftovers(worktree: string, message: string): Promis
   }
   const add = await git(["add", "-A"], { cwd: worktree, timeoutMs: GIT_TIMEOUT });
   if (add.code !== 0) return { committed: false, reason: "failed", error: lastLine(add) };
+  const envFiles = await unstageNewEnvFiles(worktree, merging.code === 0);
+  const leftOut = envFiles.length > 0 ? { leftOut: envFiles } : {};
+  if (envFiles.length > 0 && merging.code !== 0) {
+    const staged = await git(["diff", "--cached", "--quiet"], { cwd: worktree });
+    if (staged.code === 0) return { committed: false, reason: "clean", ...leftOut };
+  }
   const msgFile = writeRoundtableFile(worktree, "COMMIT_MSG", `${message}\n`);
   const commit = await git(["commit", "-F", msgFile], { cwd: worktree, timeoutMs: COMMIT_TIMEOUT });
   if (commit.code !== 0) {
@@ -218,13 +228,26 @@ export async function commitLeftovers(worktree: string, message: string): Promis
         reason: "failed",
         error: 'git doesn\'t know your name and email yet. Run: git config --global user.name "Your Name" and git config --global user.email "you@example.com"',
         setup: true,
+        ...leftOut,
       };
     }
     const signing = /failed to sign|gpg failed|signing failed|user\.signingkey/i.test(text);
-    return { committed: false, reason: "failed", error: commitProblem(commit), ...(signing ? { setup: true } : {}) };
+    return { committed: false, reason: "failed", error: commitProblem(commit), ...(signing ? { setup: true } : {}), ...leftOut };
   }
   const sha = await git(["rev-parse", "--short", "HEAD"], { cwd: worktree });
-  return { committed: true, sha: sha.stdout.trim() };
+  return { committed: true, sha: sha.stdout.trim(), ...leftOut };
+}
+
+/** Takes new .env files out of the next commit (the files themselves stay). Ones the base branch brings in are left as they are. */
+async function unstageNewEnvFiles(worktree: string, merging: boolean): Promise<string[]> {
+  const added = await git(["diff", "--cached", "--name-only", "-z", "--no-renames", "--diff-filter=A"], { cwd: worktree, maxOutput: 64_000_000 });
+  const files = added.stdout.split("\0").filter((f) => f && isLocalEnvFile(f));
+  const out: string[] = [];
+  for (const f of files) {
+    if (merging && (await git(["cat-file", "-e", `MERGE_HEAD:${f}`], { cwd: worktree })).code === 0) continue;
+    if ((await git(["--literal-pathspecs", "rm", "--cached", "--force", "--quiet", "--", f], { cwd: worktree })).code === 0) out.push(f);
+  }
+  return out;
 }
 
 /** Files in a merge's conflicted paths that still hold a conflict marker line. */

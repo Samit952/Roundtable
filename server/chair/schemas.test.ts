@@ -125,6 +125,7 @@ function taskInfo(id: number, extra: Partial<TaskInfo> = {}): TaskInfo {
     round: 0,
     branch: null,
     prUrl: null,
+    pushHold: null,
     chairFills: false,
     queued: true,
     planId: null,

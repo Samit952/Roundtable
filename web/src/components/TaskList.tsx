@@ -177,6 +177,7 @@ function TaskCard({ task: t, tasks, maxRounds, selected, onSelect }: { task: Tas
 
 function subline(t: TaskInfo, all: TaskInfo[]): { text: string; tone: string } | null {
   if (t.chairFills && t.state === "todo") return { text: "Chair will fill in the details", tone: "text-ink-3 italic" };
+  if (t.state === "needs_you" && t.pushHold) return { text: "Not pushed. It may hold a secret", tone: "text-attention" };
   if (t.state === "needs_you") return { text: t.round > 0 ? `The Chair wants your call on round ${t.round}` : "Waiting for your call", tone: "text-attention" };
   if (t.state === "waiting_for_limit") return { text: "Waiting for the seat's limit to reset", tone: "text-ink-3" };
   if (t.state === "review" && t.prUrl) return { text: "Ready to merge on GitHub", tone: "text-good" };

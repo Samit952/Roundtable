@@ -235,6 +235,12 @@ export type PickFolderResponse = { path: string | null };
 
 // ---- Tasks (Step 3) ----
 
+/** One thing the look before a push found. `line` is null when the whole file is meant. */
+export type PushHoldItem = { file: string; line: number | null; what: string };
+
+/** Why a finished branch wasn't pushed: what looks like a secret in it. `key` stands for exactly these items. */
+export type PushHold = { key: string; items: PushHoldItem[] };
+
 export type TaskInfo = {
   id: number;
   tableId: number;
@@ -257,6 +263,8 @@ export type TaskInfo = {
   round: number;
   branch: string | null;
   prUrl: string | null;
+  /** Set while a push waits for your word, because something in the branch looks like a secret. */
+  pushHold: PushHold | null;
   /** The task's GitHub issue (A12 Issues sync), when it has one. */
   issueUrl: string | null;
   /** A one-line task: the Chair fills in the title, details, seat and done-when later. */

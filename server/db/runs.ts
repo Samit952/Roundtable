@@ -1,7 +1,7 @@
 // Queries for runs, their log events, and shared notes.
 import type { Database } from "better-sqlite3";
 import { isEffort, type Effort } from "../../shared/models.js";
-import { RETIRED_SEAT_IDS, SEAT_IDS, STARTABLE_SEATS, type AnySeatId, type ChangedFile, type NoteInfo, type RunEvent, type RunEventData, type RunInfo, type RunStatus, type SeatId, type TokenUsage } from "../../shared/types.js";
+import { RETIRED_SEAT_IDS, SEAT_IDS, STARTABLE_SEATS, type AnySeatId, type ChangedFile, type NoteInfo, type PushHold, type RunEvent, type RunEventData, type RunInfo, type RunStatus, type SeatId, type TokenUsage } from "../../shared/types.js";
 import type { NoteLine } from "../runs/task-files.js";
 
 type RunRow = {
@@ -247,6 +247,11 @@ export function taskWorktree(db: Database, taskId: number): { path: string | nul
     | { worktree_path: string | null; branch: string | null }
     | undefined;
   return { path: row?.worktree_path ?? null, branch: row?.branch ?? null };
+}
+
+/** Saves (or clears) what stopped a push. */
+export function setPushHold(db: Database, taskId: number, hold: PushHold | null): void {
+  db.prepare(`UPDATE tasks SET push_hold = ?, updated_at = ${NOW} WHERE id = ?`).run(hold ? JSON.stringify(hold) : null, taskId);
 }
 
 /**

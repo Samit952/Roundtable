@@ -1,7 +1,7 @@
 // Queries for tasks and their dependencies (task_deps: "task_id waits for depends_on").
 import type { Database } from "better-sqlite3";
 import { AUTOMATIC_SEATS_SQL } from "./runs.js";
-import { SEAT_IDS, TASK_STATES, type Checker, type LimitRule, type SeatId, type TaskInfo, type TaskState } from "../../shared/types.js";
+import { SEAT_IDS, TASK_STATES, type Checker, type LimitRule, type PushHold, type SeatId, type TaskInfo, type TaskState } from "../../shared/types.js";
 import { asLimitRule } from "./tables.js";
 import { isDifficulty, isEffort, isTaskKind, type Difficulty, type Effort, type TaskKind } from "../../shared/models.js";
 
@@ -21,6 +21,7 @@ type TaskRow = {
   round: number;
   branch: string | null;
   pr_url: string | null;
+  push_hold: string | null;
   issue_url: string | null;
   chair_fills: number;
   queued: number;
@@ -52,6 +53,15 @@ function parseList(json: string): string[] {
   }
 }
 
+function parseHold(json: string | null): PushHold | null {
+  try {
+    const v = json ? (JSON.parse(json) as Partial<PushHold>) : null;
+    return v && typeof v.key === "string" && Array.isArray(v.items) ? { key: v.key, items: v.items } : null;
+  } catch {
+    return null;
+  }
+}
+
 function toInfo(row: TaskRow, deps: number[]): TaskInfo {
   return {
     id: row.id,
@@ -70,6 +80,7 @@ function toInfo(row: TaskRow, deps: number[]): TaskInfo {
     round: row.round,
     branch: row.branch,
     prUrl: row.pr_url,
+    pushHold: parseHold(row.push_hold),
     issueUrl: row.issue_url ?? null,
     chairFills: row.chair_fills === 1,
     queued: row.queued === 1,

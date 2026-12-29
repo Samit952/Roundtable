@@ -9,10 +9,11 @@ import path from "node:path";
 import type { Database } from "better-sqlite3";
 import { SEAT_INFO, isAutomaticSeat, seatLabel, type CheckInfo, type RunEventData, type TableInfo, type TaskInfo } from "../../shared/types.js";
 import { createCheck, getCheck, listChecks, setVerdict } from "../db/checks.js";
-import { addRunEvent, getRun, moveTaskIf, taskWorktree, uncommittedRun } from "../db/runs.js";
+import { addRunEvent, getRun, moveTaskIf, setPushHold, taskWorktree, uncommittedRun } from "../db/runs.js";
 import { getTable, listTables } from "../db/tables.js";
 import { getTask, listTasks } from "../db/tasks.js";
 import type { EventBus } from "../events.js";
+import { holdFeedback } from "../git/before-push.js";
 import { branchDiff, ciState, mergeBaseIntoBranch, mergePr, parsePrUrl, prDetails, publishBranch, realGh, removeWorktree, type GhRunner, type PrDetails } from "../git/github.js";
 import { RunError, type RunManager } from "../runs/manager.js";
 import type { Starter } from "../runs/starter.js";
@@ -60,6 +61,10 @@ export const NO_CHANGES_NEEDED = /\bno (?:file |code |further |more )?changes? (
 
 // The conflict feedback lives in runs/conflicts.ts (the run manager reads it too); re-exported for the tests.
 export { CONFLICT_FEEDBACK, MAX_CONFLICT_FIXES, conflictFeedback };
+
+/** What to do about a stopped push. */
+const HELD =
+  "It waits in Needs you. Send feedback to have it taken out of the files; the push then goes through, without the earlier commits. If it isn't a real secret, choose Push it anyway.";
 
 /** The start of the feedback a task waiting on another's files gets, so a waiting task can be found. */
 export const WAIT_FEEDBACK = "You set some files aside because another task was changing them.";
@@ -145,8 +150,9 @@ export class CheckLoop {
   /**
    * "Approve" from Needs you (A7 Needs you → Review): push the branch and open
    * the PR. Runs while the request waits, so the page can show what happened.
+   * `pushAnyway` is the key of a stopped push you looked at and want to send as it is.
    */
-  async approve(taskId: number): Promise<TaskInfo> {
+  async approve(taskId: number, pushAnyway?: string): Promise<TaskInfo> {
     const task = this.guard(taskId);
     if (task.state !== "needs_you") throw new RunError("Only a task in Needs you can be approved here.", 400);
     const table = getTable(this.db, task.tableId);
@@ -160,7 +166,7 @@ export class CheckLoop {
       // Your verdict on the run, for learning which seat and model work (run_outcomes).
       if (runId !== null) recordOutcome(this.db, runId, "user_approved");
       const check = latest ? getCheck(this.db, latest.id) : null;
-      await this.publish(task, table, runId, check, "needs_you");
+      await this.publish(task, table, runId, check, "needs_you", pushAnyway);
     };
     const abort = new AbortController();
     const done = approved();
@@ -213,7 +219,7 @@ export class CheckLoop {
     if (task.state !== "needs_you" && task.state !== "review") throw new RunError("Feedback goes to a task in Needs you or Review.", 400);
     if (!task.seat) throw new RunError("Pick a seat first", 400);
     if (!this.starter) throw new RunError("Runs aren't available here", 400);
-    let full = words;
+    let full = task.pushHold ? `${words}\n\n${holdFeedback(task.pushHold)}` : words;
     const table = getTable(this.db, task.tableId);
     const wt = taskWorktree(this.db, taskId);
     if (table && task.prUrl && wt.path && isAutomaticSeat(task.seat)) {
@@ -223,7 +229,7 @@ export class CheckLoop {
         await this.runs.commitHeldBack(taskId).catch(() => undefined);
         const merge = await mergeBaseIntoBranch(wt.path, table.baseBranch);
         if (merge.outcome === "conflicts") {
-          full = `${words}\n\n${conflictFeedback(table.baseBranch, merge.files)}`;
+          full = `${full}\n\n${conflictFeedback(table.baseBranch, merge.files)}`;
           this.note(task, `Merged origin/${table.baseBranch} into the branch first; these files conflict: ${merge.files.join(", ")}. They're listed in the feedback.`);
         } else if (merge.outcome === "merged") {
           this.note(task, `Merged origin/${table.baseBranch} into the branch first, with no conflicts.`);
@@ -422,6 +428,13 @@ export class CheckLoop {
       this.conflictSaid.delete(task.id);
       this.note(task, `GitHub said ${what}. Roundtable merged origin/${table.baseBranch} into the branch with no conflicts.`);
       for (const m of result.messages) this.note(task, m);
+      if (result.hold) {
+        setPushHold(this.db, task.id, result.hold);
+        moveTaskIf(this.db, task.id, "review", "needs_you");
+        this.note(task, HELD);
+        this.tasksChanged(table.id);
+        return;
+      }
       this.note(task, "GitHub checks the pull request again now; Roundtable looks at it again within a minute.");
       return;
     }
@@ -701,7 +714,7 @@ export class CheckLoop {
   }
 
   /** Pushes the branch and opens the PR, then moves the task to Review. A failed push leaves it in Needs you. */
-  private async publish(task: TaskInfo, table: TableInfo, runId: number | null, check: CheckInfo | null, from: "checking" | "needs_you"): Promise<void> {
+  private async publish(task: TaskInfo, table: TableInfo, runId: number | null, check: CheckInfo | null, from: "checking" | "needs_you", pushAnyway?: string): Promise<void> {
     const say = (text: string) => (runId ? this.log(task.id, runId, { kind: "status", text }) : undefined);
     const wt = taskWorktree(this.db, task.id);
     if (!wt.path || !wt.branch) {
@@ -718,12 +731,19 @@ export class CheckLoop {
       title: task.title.replace(/[\r\n]+/g, " ").trim(),
       body: prBody(task, check, note, table.maxRounds),
       gh: this.gh,
+      pushAnyway: pushAnyway ?? null,
     });
     for (const m of result.messages) say(m);
     if (result.prUrl) this.db.prepare(`UPDATE tasks SET pr_url = ?, updated_at = ${NOW} WHERE id = ?`).run(result.prUrl, task.id);
     if (result.outcome === "failed") {
       if (from === "checking") moveTaskIf(this.db, task.id, "checking", "needs_you");
       say("It waits in Needs you. Fix the problem above, then press Approve to push again.");
+      return;
+    }
+    setPushHold(this.db, task.id, result.hold ?? null);
+    if (result.outcome === "held") {
+      if (from === "checking") moveTaskIf(this.db, task.id, "checking", "needs_you");
+      say(HELD);
       return;
     }
     moveTaskIf(this.db, task.id, from, "review");

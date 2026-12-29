@@ -42,7 +42,7 @@ export function taskMarkdown(task: TaskInfo, opts: { seat: SeatId; branch: strin
     `- You are the ${SEAT_INFO[opts.seat].name} seat at a Roundtable. This folder is your own copy of the project, on the branch \`${opts.branch}\`.`,
     "- Work only inside this folder. Don't switch branches, push, or merge; Roundtable and the user do that.",
     "- Commit your work on this branch if you like. Anything left uncommitted is committed for you when you finish.",
-    "- Never read, print or copy `.env` files or other secrets.",
+    "- Never read, print, copy or commit `.env` files or other secrets, and never write a real key into the code.",
     // Codex runs commands in Windows PowerShell, which often blocks npm.ps1 and npx.ps1 (A15).
     ...(opts.seat === "codex" && (opts.platform ?? process.platform) === "win32"
       ? ["- This is Windows PowerShell: run `npm.cmd` and `npx.cmd`, not `npm` and `npx` (for example `npm.cmd test`). The plain names can be blocked here."]
