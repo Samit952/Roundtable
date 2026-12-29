@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { CheckInfo, PrState, TableInfo, TaskInfo } from "../../../shared/types.ts";
 import { buildTaskFlow } from "../components/flow/buildFlow.ts";
-import { doneText, finishedText, mergeCommand, reviewText } from "./finished.ts";
+import { doneText, finishedText, mergeCommand, prIsOpen, reviewText } from "./finished.ts";
 
 const table = { baseBranch: "main", githubRepo: null } as TableInfo;
 const task = (t: Partial<TaskInfo>) => ({ id: 2, title: "T", seat: "claude", state: "review", round: 1, dependsOn: [], planId: null, prUrl: null, branch: "rt/2-footer", result: "local", ...t }) as TaskInfo;
@@ -56,7 +56,7 @@ describe("the Review card of a task with a pull request", () => {
     expect(text.title).toBe("You approved round 3. PR #5 is ready to merge.");
     expect(text.text).toMatch(/^Auto-merge leaves this one to you, because its last check didn't pass/);
     const check = { id: 1, source: "check", round: 3, pass: false, checker: "chair", problems: ["a"] } as unknown as CheckInfo;
-    const { nodes } = buildTaskFlow({ task: task(pr), all: [], maxRounds: 3, checks: [check], lastRun: undefined, checkCommand: null, vertical: false });
+    const { nodes } = buildTaskFlow({ task: task(pr), all: [], maxRounds: 3, checks: [check], lastRun: undefined, checkCommand: null, mine: false, autoMerge: false, github: true, vertical: false });
     expect(nodes.find((n) => n.id === "check")?.data).toMatchObject({ subtitle: "Round 3: not a pass, you went on", badge: "Not a pass" });
   });
 });
@@ -83,7 +83,7 @@ describe("the state of a task's pull request", () => {
   });
 
   it("shows on the map", () => {
-    const step = (t: Partial<TaskInfo>) => buildTaskFlow({ task: task({ result: "pr", ...t }), all: [], maxRounds: 3, checks: [], lastRun: undefined, checkCommand: null, vertical: false }).nodes.find((n) => n.id === "pr")?.data;
+    const step = (t: Partial<TaskInfo>) => buildTaskFlow({ task: task({ result: "pr", ...t }), all: [], maxRounds: 3, checks: [], lastRun: undefined, checkCommand: null, mine: false, autoMerge: false, github: true, vertical: false }).nodes.find((n) => n.id === "pr")?.data;
     expect(step(pr("closed"))).toMatchObject({ subtitle: "Closed on GitHub without merging", badge: "Closed" });
     expect(step(pr("conflicts"))).toMatchObject({ badge: "Conflicts" });
     expect(step(pr("open"))).toMatchObject({ badge: "Open" });
@@ -92,7 +92,7 @@ describe("the state of a task's pull request", () => {
 
 describe("the task's map without a pull request", () => {
   const steps = (t: Partial<TaskInfo>) => {
-    const { nodes } = buildTaskFlow({ task: task(t), all: [], maxRounds: 3, checks: [], lastRun: undefined, checkCommand: null, vertical: false });
+    const { nodes } = buildTaskFlow({ task: task(t), all: [], maxRounds: 3, checks: [], lastRun: undefined, checkCommand: null, mine: false, autoMerge: false, github: true, vertical: false });
     const at = (id: string) => nodes.find((n) => n.id === id)?.data;
     return { pr: at("pr"), merge: at("merge") };
   };
@@ -105,5 +105,17 @@ describe("the task's map without a pull request", () => {
   it("says 'no code changed' only when that is so", () => {
     expect(steps({ result: "nothing" })).toMatchObject({ pr: { title: "Result", subtitle: "Saved as a note, no code changed" }, merge: { title: "Done" } });
     expect(steps({ result: "pr", prUrl: "https://github.com/me/demo/pull/5" })).toMatchObject({ pr: { title: "Pull request #5" }, merge: { title: "Merged on GitHub" } });
+  });
+});
+
+describe("prIsOpen", () => {
+  it("counts a pull request while its task is in another round, and no finished one", () => {
+    const prUrl = "https://github.com/me/x/pull/5";
+    expect(prIsOpen(task({ prUrl, prState: "open", state: "working" }))).toBe(true);
+    expect(prIsOpen(task({ prUrl, prState: null }))).toBe(true);
+    expect(prIsOpen(task({ prUrl, prState: "merged" }))).toBe(false);
+    expect(prIsOpen(task({ prUrl, prState: "closed" }))).toBe(false);
+    expect(prIsOpen(task({ prUrl, prState: null, state: "done" }))).toBe(false);
+    expect(prIsOpen(task({}))).toBe(false);
   });
 });

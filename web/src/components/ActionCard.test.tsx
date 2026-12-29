@@ -4,7 +4,7 @@ import { describe, expect, it } from "vitest";
 import type { CheckInfo, TableInfo, TaskInfo } from "../../../shared/types.ts";
 import { setDraft } from "../lib/drafts.ts";
 import { keys } from "../useTableEvents.ts";
-import { ActionCard } from "./ActionCard.tsx";
+import { ActionCard, CheckingNote } from "./ActionCard.tsx";
 
 const table = { id: 1, checker: "chair", maxRounds: 3, chairSeat: "claude", baseBranch: "main", seats: [] } as unknown as TableInfo;
 const task = { id: 4, tableId: 1, title: "T", seat: "claude", state: "needs_you", round: 1, runId: 1, checker: null, prUrl: null, pushHold: null, dependsOn: [] } as unknown as TaskInfo;
@@ -129,5 +129,16 @@ describe("the feedback box", () => {
     expect(html).toContain("1 character too many. 8,000 is the most.");
     expect(html).toMatch(/<button[^>]*disabled=""[^>]*>(?:(?!<\/button>).)*Send feedback/);
     setDraft("feedback:4", undefined);
+  });
+});
+
+describe("the card of a task being checked", () => {
+  const note = (t: Partial<TableInfo>) => renderToStaticMarkup(<CheckingNote table={{ ...table, ...t }} task={{ ...task, state: "checking" }} />);
+
+  it("is a whole sentence with and without a check command", () => {
+    expect(note({ checkCommand: null })).toContain(">The Chair reviews the result.<");
+    expect(note({ checkCommand: null, checker: "me" })).toContain(">It comes to you.<");
+    expect(note({ checkCommand: "npm test" })).toContain(">npm test runs first, then the Chair reviews the result.<");
+    expect(note({ checkCommand: "npm test", checker: "me" })).toContain(">npm test runs first, then it comes to you.<");
   });
 });

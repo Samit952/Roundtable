@@ -7,6 +7,7 @@ import { newTaskKey, useDraft } from "../lib/drafts.ts";
 import { hasWords, type TaskEdits } from "../lib/taskEdits.ts";
 import { cx, errorText, prNumber, stateMeta, stateOrder, toneText } from "../lib/meta.ts";
 import { PR_WORDS, onBranch } from "../lib/finished.ts";
+import { youCheck } from "../lib/calls.ts";
 import { useUsage } from "../lib/hooks.ts";
 import { heldBack } from "../lib/seats.ts";
 import { isPending } from "../taskMutations.ts";
@@ -152,7 +153,7 @@ export function TaskList({ table, tasks, error, selected, onSelect, onNew }: Pro
                   <ul className="space-y-1.5">
                     {g.tasks.map((t) => (
                       <li key={t.id}>
-                        <TaskCard task={t} tasks={tasks} held={table ? heldBack(t, table, usage) : null} maxRounds={table?.maxRounds ?? 3} selected={t.id === selected} onSelect={() => onSelect(t.id)} />
+                        <TaskCard task={t} tasks={tasks} held={table ? heldBack(t, table, usage) : null} mine={table !== undefined && youCheck(t, table)} maxRounds={table?.maxRounds ?? 3} selected={t.id === selected} onSelect={() => onSelect(t.id)} />
                       </li>
                     ))}
                   </ul>
@@ -165,9 +166,9 @@ export function TaskList({ table, tasks, error, selected, onSelect, onNew }: Pro
   );
 }
 
-function TaskCard({ task: t, tasks, held, maxRounds, selected, onSelect }: { task: TaskInfo; tasks: TaskInfo[]; held: { short: string } | null; maxRounds: number; selected: boolean; onSelect: () => void }) {
+function TaskCard({ task: t, tasks, held, mine, maxRounds, selected, onSelect }: { task: TaskInfo; tasks: TaskInfo[]; held: { short: string } | null; mine: boolean; maxRounds: number; selected: boolean; onSelect: () => void }) {
   const pending = isPending(t);
-  const sub = subline(t, tasks, held);
+  const sub = subline(t, tasks, held, mine);
   const round = !["done", "todo"].includes(t.state) ? roundText(t.round, maxRounds) : null;
   const pr = prNumber(t.prUrl);
   return (
@@ -204,11 +205,11 @@ function TaskCard({ task: t, tasks, held, maxRounds, selected, onSelect }: { tas
 }
 
 /** The line under a task in the list. */
-export function subline(t: TaskInfo, all: TaskInfo[], held: { short: string } | null = null): { text: string; tone: string } | null {
+export function subline(t: TaskInfo, all: TaskInfo[], held: { short: string } | null = null, mine = false): { text: string; tone: string } | null {
   if (t.chairFills && t.state === "todo") return { text: "Chair will fill in the details", tone: "text-ink-3 italic" };
   if (t.state === "needs_you" && t.uncommitted) return { text: "Git refused to commit the work", tone: "text-attention" };
   if (t.state === "needs_you" && t.pushHold) return { text: "Not pushed. Look at what it found", tone: "text-attention" };
-  if (t.state === "needs_you") return { text: t.round > 0 ? `The Chair wants your call on round ${t.round}` : "Waiting for your call", tone: "text-attention" };
+  if (t.state === "needs_you") return { text: t.round > 0 ? (mine ? `Round ${t.round} is ready for you to check` : `Waiting for your call on round ${t.round}`) : "Waiting for your call", tone: "text-attention" };
   if (t.state === "waiting_for_limit") return { text: "Waiting for the seat's limit to reset", tone: "text-ink-3" };
   if (t.state === "review" && t.prUrl) {
     const pr = PR_WORDS[t.prState ?? "open"];

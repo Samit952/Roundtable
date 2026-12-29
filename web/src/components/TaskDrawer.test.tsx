@@ -2,7 +2,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 import type { TableInfo, TaskChanges, TaskInfo } from "../../../shared/types.ts";
-import { ChangeList, Overview } from "./TaskDrawer.tsx";
+import { ChangeList, Changes, Overview } from "./TaskDrawer.tsx";
 
 const files = [{ status: "M", path: "README.md" }, { status: "A", path: "two.txt" }];
 const text = (c: Partial<TaskChanges>, running = false) =>
@@ -18,6 +18,23 @@ describe("the Changes tab", () => {
   it("says that a running round counts later", () => {
     expect(text({}, true)).toContain("What the run is changing now is counted when it ends.");
     expect(text({ files: [] })).toContain("No files changed.");
+  });
+});
+
+describe("the pull request in the Changes tab", () => {
+  const changes = (t: Partial<TaskInfo>) =>
+    renderToStaticMarkup(
+      <QueryClientProvider client={new QueryClient()}>
+        <Changes table={{} as TableInfo} task={{ id: 4, runId: null, prUrl: "https://github.com/me/x/pull/5", issueUrl: "https://github.com/me/x/issues/3", prState: null, ...t } as TaskInfo} />
+      </QueryClientProvider>,
+    ).replace(/<!-- -->|<[^>]+>/g, "");
+
+  it("is called open only while it is", () => {
+    expect(changes({ state: "review" })).toContain("Pull request #5 is open on GitHub.");
+    expect(changes({ state: "done", prState: "merged" })).toContain("Pull request #5 is merged.");
+    const old = changes({ state: "done" });
+    expect(old).toContain("Pull request #5 is on GitHub.");
+    expect(old).toContain("Issue #3 is on GitHub.");
   });
 });
 

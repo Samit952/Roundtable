@@ -10,7 +10,7 @@ import { api } from "../api.ts";
 import { useChat, useFill } from "../chairMutations.ts";
 import { feedbackKey, getDraft, sendDraft, useTextDraft } from "../lib/drafts.ts";
 import { finishedText, onBranch, reviewText, doneText } from "../lib/finished.ts";
-import { callTitle, youCheck } from "../lib/calls.ts";
+import { callTitle, stoppedText, youCheck } from "../lib/calls.ts";
 import { useUsage } from "../lib/hooks.ts";
 import { cx, errorText, tooLong } from "../lib/meta.ts";
 import { heldBack, seatChoices, suggestedSeat } from "../lib/seats.ts";
@@ -393,7 +393,7 @@ function FailedCard({ table, task: t }: { table: TableInfo; task: TaskInfo }) {
   const last = runs.data?.[0];
   return (
     <Card tone="danger" title="This task failed">
-      <p className="mt-1 text-sm whitespace-pre-wrap text-ink-2">{last?.error ?? (last?.status === "stopped" ? "You stopped the run." : "The run ended without finishing.")}</p>
+      <p className="mt-1 text-sm whitespace-pre-wrap text-ink-2">{stoppedText(last)}</p>
       <StartControls table={table} task={t} label="Retry" variant="secondary" />
     </Card>
   );
@@ -603,12 +603,12 @@ function DoneCard({ table, task: t }: { table: TableInfo; task: TaskInfo }) {
 
 /** While a check runs: what it's doing. Stop sits in the task's header. */
 export function CheckingNote({ table, task }: { table: TableInfo; task: TaskInfo }) {
-  const mine = (task.checker ?? table.checker) === "me";
+  const mine = youCheck(task, table);
   return (
     <Card tone="neutral" icon={<ScanSearch size={18} className="anim-pulse text-ink-2" />} title="Checking the work">
       <p className="mt-1 text-sm text-ink-2">
-        {table.checkCommand ? `${table.checkCommand} runs first, then ` : ""}
-        {mine ? "it comes to you." : "the Chair reviews the result."}
+        {table.checkCommand ? `${table.checkCommand} runs first, then ${mine ? "it" : "the Chair"} ` : mine ? "It " : "The Chair "}
+        {mine ? "comes to you." : "reviews the result."}
       </p>
     </Card>
   );

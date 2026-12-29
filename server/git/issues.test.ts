@@ -140,7 +140,7 @@ describe("the sync", () => {
     const open = calls.find((c) => c.args.includes("repos/o/r/issues") && c.args.includes("POST"));
     expect(open?.body).toMatchObject({ title: "Fix the header", labels: ["roundtable", "seat:claude"] });
     expect(open?.args.join(" ")).not.toContain("Fix the header"); // the text goes through a file
-    expect(getTask(db, t.id)?.issueUrl).toBe("https://github.com/o/r/issues/40");
+    expect(getTask(db, t.id)).toMatchObject({ issueUrl: "https://github.com/o/r/issues/40", fromIssue: false });
     calls = [];
     await sync.sync(tableId, { importIssues: false });
     expect(calls).toHaveLength(0); // labels are known and nothing new to open
@@ -191,6 +191,7 @@ describe("the sync", () => {
       ["Add dark mode", "claude", true, "https://github.com/o/r/issues/5"],
       ["Tidy CSS", null, false, "https://github.com/o/r/issues/6"],
     ]);
+    expect(tasks[0]?.fromIssue).toBe(true);
     expect(tasks[0]?.details).toBe("Please.\n\nFrom GitHub issue #5.");
     // Imported issues already have a link, so they aren't opened again, and a deleted task's issue stays known.
     deleteTask(db, tasks[1]!.id);

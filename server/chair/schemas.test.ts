@@ -151,7 +151,7 @@ function taskInfo(id: number, extra: Partial<TaskInfo> = {}): TaskInfo {
     planId: null,
     checker: null,
     limitFallback: null,
-    issueUrl: null,
+    issueUrl: null, fromIssue: false,
     runId: null,
     running: false,
     kind: null,

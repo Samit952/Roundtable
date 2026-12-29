@@ -27,6 +27,7 @@ import {
 import { api } from "../api.ts";
 import { editKey, getDraft, sendDraft, setDraft, useDraft } from "../lib/drafts.ts";
 import { useUsage } from "../lib/hooks.ts";
+import { prIsOpen } from "../lib/finished.ts";
 import { cx, errorText, prNumber } from "../lib/meta.ts";
 import { heldBack } from "../lib/seats.ts";
 import { taskPatch, type TaskEdits } from "../lib/taskEdits.ts";
@@ -663,7 +664,7 @@ export function ChangeList({ changes, baseBranch, running }: { changes: TaskChan
 }
 
 /** What the task's branch changes, its issue and the pull request. */
-function Changes({ table, task: t }: { table: TableInfo; task: TaskInfo }) {
+export function Changes({ table, task: t }: { table: TableInfo; task: TaskInfo }) {
   const changes = useQuery({
     queryKey: keys.changes(t.id),
     queryFn: () => api.taskChanges(t.id),
@@ -676,7 +677,7 @@ function Changes({ table, task: t }: { table: TableInfo; task: TaskInfo }) {
         <div className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-line bg-raised px-3 py-2.5">
           <span className="text-ink-2">
             {pr !== null ? `Pull request #${pr}` : "The pull request"}{" "}
-            {t.prState === "merged" ? "is merged." : t.prState === "closed" ? "was closed without merging." : "is open on GitHub."}
+            {t.prState === "merged" ? "is merged." : t.prState === "closed" ? "was closed without merging." : prIsOpen(t) ? "is open on GitHub." : "is on GitHub."}
           </span>
           <LinkButton
             size="sm"
@@ -695,7 +696,7 @@ function Changes({ table, task: t }: { table: TableInfo; task: TaskInfo }) {
             {issueNumber(t.issueUrl) !== null
               ? `Issue #${issueNumber(t.issueUrl)}`
               : "The issue"}{" "}
-            on GitHub closes when this task is done.
+            {t.state === "done" ? "is on GitHub." : "on GitHub closes when this task is done."}
           </span>
           <LinkButton
             size="sm"

@@ -315,6 +315,8 @@ export type TaskInfo = {
   uncommitted?: boolean;
   /** The task's GitHub issue (A12 Issues sync), when it has one. */
   issueUrl: string | null;
+  /** Made from an issue somebody opened on GitHub. */
+  fromIssue: boolean;
   /** A one-line task: the Chair fills in the title, details, seat and done-when later. */
   chairFills: boolean;
   /** Starts by itself once what it waits for is Done and its seat is free (approved plans, "@seat ..."). */

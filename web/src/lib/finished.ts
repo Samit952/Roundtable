@@ -27,6 +27,19 @@ export const PR_WORDS: Record<PrState, { line: string; badge: string; tone: "goo
   merged: { line: "Merged on GitHub", badge: "Merged", tone: "good" },
 };
 
+/** What the last check couldn't show the Chair in full, without files nobody writes by hand. */
+const unseenFiles = (last: Partial<Pick<CheckInfo, "unseen" | "checker">> | undefined): string[] => (last?.checker === "chair" ? (last.unseen ?? []).filter((f) => !isGenerated(f)) : []);
+
+/** Does Roundtable merge this pull request by itself, as far as the page can tell? */
+export function mergesItself(t: Pick<TaskInfo, "prState">, table: Pick<TableInfo, "autoMerge">, last: Partial<Pick<CheckInfo, "pass" | "checker" | "unseen">> | undefined): boolean {
+  return table.autoMerge && last?.pass === true && unseenFiles(last).length === 0 && (t.prState === null || PR_WORDS[t.prState].tone !== "attention");
+}
+
+/** Is this task's pull request open on GitHub? One in Done with nothing known about it was merged before Roundtable kept that. */
+export function prIsOpen(t: Pick<TaskInfo, "prUrl" | "prState" | "state">): boolean {
+  return t.prUrl !== null && (t.prState === null ? t.state !== "done" : t.prState !== "closed" && t.prState !== "merged");
+}
+
 /** The Review card of a task with a pull request. `last` is its newest check, not your feedback. */
 export function reviewText(t: Pick<TaskInfo, "prUrl" | "prState">, table: Pick<TableInfo, "autoMerge" | "baseBranch">, last: (Pick<CheckInfo, "pass" | "checker" | "round"> & Partial<Pick<CheckInfo, "unseen">>) | undefined): ReviewText {
   const pr = prNumber(t.prUrl);
@@ -41,7 +54,7 @@ export function reviewText(t: Pick<TaskInfo, "prUrl" | "prState">, table: Pick<T
     case "blocked":
       return { ready: false, title: `GitHub wants something before ${name} can be merged.`, text: "That can be a review, a branch rule, or taking it out of draft. The pull request says what is missing." };
   }
-  const unseen = last?.checker === "chair" ? (last.unseen ?? []).filter((f) => !isGenerated(f)) : [];
+  const unseen = unseenFiles(last);
   if (last?.pass === true && unseen.length > 0) {
     const files = `${unseen.slice(0, 5).join(", ")}${unseen.length > 5 ? ` and ${unseen.length - 5} more` : ""}`;
     return { ready: true, title: `${approvedBy(last)}, but not all of it was seen. Look at ${name} before you merge.`, text: `The changes were too long to show the Chair all of ${files}.${table.autoMerge ? " Auto-merge leaves this one to you." : ""}` };

@@ -5,6 +5,7 @@ import { useQuery } from "@tanstack/react-query";
 import { ChevronDown, GitBranch, Keyboard, Settings2 } from "lucide-react";
 import { api } from "../api.ts";
 import type { TableInfo, TaskInfo } from "../../../shared/types.ts";
+import { prIsOpen } from "../lib/finished.ts";
 import { cx } from "../lib/meta.ts";
 import { navigate, tableUrl } from "../router.ts";
 import type { LiveStatus } from "../lib/live.ts";
@@ -26,7 +27,7 @@ type Props = {
 export function TopBar({ table, tables, tasks, live, onSettings, onHelp }: Props) {
   const [open, setOpen] = useState(false);
   const menuRef = useRef<HTMLDivElement>(null);
-  const openPrs = (tasks ?? []).filter((t) => t.state === "review" && t.prUrl && t.prState !== "closed" && t.prState !== "merged").length;
+  const openPrs = (tasks ?? []).filter(prIsOpen).length;
   const health = useQuery({ queryKey: keys.health, queryFn: api.health, staleTime: Infinity });
 
   useEffect(() => {

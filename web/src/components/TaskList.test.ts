@@ -10,11 +10,15 @@ describe("a task whose work git refused to commit", () => {
 
   it("says so in the list, not that the Chair wants something", () => {
     expect(subline(refused, [])?.text).toBe("Git refused to commit the work");
-    expect(subline(task, [])?.text).toBe("The Chair wants your call on round 1");
+    expect(subline(task, [])?.text).toBe("Waiting for your call on round 1");
+  });
+
+  it("asks you to check when you are the Checker", () => {
+    expect(subline(task, [], null, true)?.text).toBe("Round 1 is ready for you to check");
   });
 
   it("isn't shown as checked", () => {
-    const { nodes } = buildTaskFlow({ task: refused, all: [refused], maxRounds: 3, checks: [], lastRun: undefined, checkCommand: null, vertical: false });
+    const { nodes } = buildTaskFlow({ task: refused, all: [refused], maxRounds: 3, checks: [], lastRun: undefined, checkCommand: null, mine: false, autoMerge: false, github: true, vertical: false });
     expect(nodes.find((n) => n.id === "check")?.data.subtitle).toBe("Not checked yet");
   });
 });

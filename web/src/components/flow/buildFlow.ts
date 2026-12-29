@@ -4,7 +4,8 @@
 import type { CSSProperties } from "react";
 import { MarkerType, Position, type Edge, type Node } from "@xyflow/react";
 import { SEAT_INFO, STATE_LABELS, type CheckInfo, type PlanTask, type RunInfo, type TaskInfo, type TaskState } from "../../../../shared/types.ts";
-import { PR_WORDS, approvedBy, onBranch } from "../../lib/finished.ts";
+import { roundText, stoppedText } from "../../lib/calls.ts";
+import { PR_WORDS, approvedBy, mergesItself, onBranch, prIsOpen } from "../../lib/finished.ts";
 import { prNumber, seatColor } from "../../lib/meta.ts";
 
 export type StepStatus = "done" | "active" | "needs" | "blocked" | "upcoming" | "failed" | "draft";
@@ -43,18 +44,27 @@ export type TaskFlowInput = {
   checks: CheckInfo[];
   lastRun: RunInfo | undefined;
   checkCommand: string | null;
+  /** You check this task yourself, not the Chair. */
+  mine: boolean;
+  /** The table's auto-merge is on. */
+  autoMerge: boolean;
+  /** The project is on GitHub, so work ends in a pull request. */
+  github: boolean;
   vertical: boolean;
   /** Why it stays queued, when its AI can't start it (heldBack). */
   held?: { short: string } | null;
 };
 
-export function buildTaskFlow({ task: t, all, maxRounds, checks, lastRun, checkCommand, vertical, held }: TaskFlowInput) {
+export function buildTaskFlow({ task: t, all, maxRounds, checks, lastRun, checkCommand, mine, autoMerge, github, vertical, held }: TaskFlowInput) {
   const color = seatColor(t.seat);
   const nodes: StepNode[] = [];
   const edges: Edge[] = [];
   const s = t.state;
   const lastCheck = checks.find((c) => c.source === "check");
   const pr = prNumber(t.prUrl);
+  const round = roundText(Math.max(1, t.round), maxRounds)?.replace(/^r/, "R") ?? "";
+  // A finished run in a failed task: it was the check that you stopped.
+  const checkStopped = s === "failed" && lastRun?.status === "finished";
 
   let i = 0;
   const add = (id: string, data: StepFields) => {
@@ -94,7 +104,7 @@ export function buildTaskFlow({ task: t, all, maxRounds, checks, lastRun, checkC
   add("chair", {
     kind: "chair",
     title: "Chair",
-    subtitle: t.chairFills ? "Will fill in the details and pick a seat" : t.planId !== null ? "Planned it and picked the seat" : "Made by you, seat picked by you",
+    subtitle: t.chairFills ? "Will fill in the details and pick a seat" : t.planId !== null ? "Planned it and picked the seat" : `${t.fromIssue ? "Made from a GitHub issue" : "Made by you"}${t.seat === null ? ", no seat picked yet" : t.fromIssue || t.whyThisSeat ? "" : ", seat picked by you"}`,
     status: t.chairFills ? "upcoming" : "done",
     color: "var(--seat-chair)",
     badge: t.chairFills ? "Waiting" : "Done",
@@ -111,13 +121,13 @@ export function buildTaskFlow({ task: t, all, maxRounds, checks, lastRun, checkC
     runBadge = "Waiting for limit";
   } else if (s === "working") {
     runStatus = "active";
-    runSub = `Round ${t.round} of ${maxRounds}, running`;
+    runSub = `${round}, running`;
     runBadge = "Working";
-  } else if (s === "failed") {
+  } else if (s === "failed" && !checkStopped) {
     runStatus = "failed";
-    runSub = lastRun?.error ?? "Stopped with an error";
+    runSub = stoppedText(lastRun);
     runBadge = "Failed";
-  } else if (at("checking")) {
+  } else if (at("checking") || checkStopped) {
     runStatus = "done";
     runSub = `${t.round} round${t.round === 1 ? "" : "s"} so far`;
     runBadge = "Done";
@@ -129,36 +139,41 @@ export function buildTaskFlow({ task: t, all, maxRounds, checks, lastRun, checkC
   link("chair", "run", t.chairFills || s === "todo" || s === "waiting_for_limit" ? "idle" : "done");
 
   // The check
-  const commandText = checkCommand ? "Check command, then the Chair reviews" : "The Chair reviews the work";
+  const commandText = checkCommand ? `Check command, then ${mine ? "you look at it" : "the Chair reviews"}` : mine ? "You check the work" : "The Chair reviews the work";
   let checkStatus: StepStatus = "upcoming";
   let checkSub = commandText;
   let checkBadge = "Later";
   if (s === "checking") {
     checkStatus = "active";
-    checkSub = checkCommand ? `Running ${checkCommand}` : "The Chair is reviewing";
+    // Its row is there once the check command is done.
+    const ran = lastCheck?.runId === t.runId && lastCheck?.pass === null && !lastCheck.error;
+    checkSub = checkCommand && !ran ? `Running ${checkCommand}` : mine ? "It comes to you next" : "The Chair is reviewing";
     checkBadge = "Checking";
+  } else if (checkStopped) {
+    checkStatus = "failed";
+    checkSub = stoppedText(lastRun);
+    checkBadge = "Stopped";
   } else if (s === "needs_you") {
     checkStatus = "done";
-    checkSub = lastCheck
+    checkSub = lastCheck && lastCheck.runId === t.runId
       ? lastCheck.problems.length > 0
         ? `Round ${lastCheck.round}: ${lastCheck.problems.length} open point${lastCheck.problems.length === 1 ? "" : "s"}`
         : lastCheck.pass === null
-          ? `Round ${lastCheck.round}: your call`
+          ? `Round ${lastCheck.round}: ${lastCheck.error ? "couldn't be checked" : "your call"}`
           : `Round ${lastCheck.round}: ${lastCheck.pass ? "passed" : "not a pass"}`
       : "Not checked yet";
-    checkBadge = `${t.round} of ${maxRounds} rounds`;
+    checkBadge = round;
   } else if (at("review")) {
     checkStatus = "done";
     checkSub = lastCheck ? (lastCheck.pass === true ? approvedBy(lastCheck) : `Round ${lastCheck.round}: not a pass, you went on`) : commandText;
     checkBadge = lastCheck && lastCheck.pass !== true ? "Not a pass" : "Passed";
   }
   add("check", { kind: "check", title: "Check", subtitle: checkSub, status: checkStatus, color: "var(--seat-chair)", badge: checkBadge, loop: "source" });
-  link("run", "check", s === "checking" ? "active" : at("checking") && s !== "failed" ? "done" : s === "working" ? "active" : "idle");
+  link("run", "check", s === "checking" ? "active" : at("checking") || checkStopped ? "done" : s === "working" ? "active" : "idle");
 
-  // The loop back: a failed check sends feedback to the same session.
-  const failedRounds = checks.filter((c) => c.source === "check" && c.pass === false).length + checks.filter((c) => c.source === "user").length;
-  if (failedRounds > 0 || t.round > 1) {
-    const rounds = Math.max(failedRounds, t.round - 1);
+  // The loop back: every round after the first one started with feedback.
+  const rounds = t.round - 1;
+  if (rounds > 0) {
     edges.push({
       id: "loop",
       source: "check",
@@ -184,23 +199,39 @@ export function buildTaskFlow({ task: t, all, maxRounds, checks, lastRun, checkC
   // A pass with no commits (research, an answer) goes to Review with no pull request.
   const branch = onBranch(t) ? t.branch : null;
   const noCode = at("review") && !t.prUrl && !branch;
+  // No pull request comes: no GitHub, so its branch is what you get.
+  const local = !github && !t.prUrl && !noCode;
   const prWords = t.prUrl && t.prState ? PR_WORDS[t.prState] : null;
+  const prLine = prWords && !(prIsOpen(t) && s !== "review") ? prWords.line : t.prUrl ? (prIsOpen(t) ? "Open on GitHub" : "On GitHub") : null;
   add("pr", {
     kind: "pr",
-    title: branch ? "Branch" : noCode ? "Result" : pr !== null ? `Pull request #${pr}` : "Pull request",
-    subtitle: branch ?? (noCode ? "Saved as a note, no code changed" : prWords ? prWords.line : t.prUrl ? "Open on GitHub" : "Opened when the check passes"),
+    title: branch || local ? "Branch" : noCode ? "Result" : pr !== null ? `Pull request #${pr}` : "Pull request",
+    subtitle: branch ?? (noCode ? "Saved as a note, no code changed" : (prLine ?? (local ? "Yours to merge once the check passes" : mine ? "Opened when you approve" : "Opened when the check passes"))),
     status: s === "review" ? "active" : s === "done" ? "done" : "upcoming",
     badge: s === "review" ? (prWords?.badge ?? (t.prUrl ? "Open" : "Review")) : s === "done" ? "Done" : "Later",
     color: prWords?.tone === "attention" ? "var(--attention)" : "var(--good)",
   });
   link(prPrev, "pr", s === "review" || s === "done" ? "done" : "idle");
 
+  // Auto-merge leaves some to you: a check you overruled, changes nobody saw, a pull request GitHub holds back.
+  const byItself = s === "review" ? t.prUrl !== null && mergesItself(t, { autoMerge }, lastCheck) : autoMerge && github;
   add("merge", {
     kind: "merge",
-    title: branch ? "Merged by you" : noCode || (s === "done" && prWords && t.prState !== "merged") ? "Done" : "Merged on GitHub",
-    subtitle: s === "done" ? (prWords && t.prState !== "merged" ? "Marked done by you" : "Done") : branch ? "Merge the branch, then mark it done" : noCode || !t.prUrl ? "You mark it done" : "You merge. Roundtable never does",
-    status: s === "done" ? "done" : s === "review" ? "needs" : "upcoming",
-    badge: s === "done" ? "Done" : s === "review" ? "Your move" : "Later",
+    title: branch || local ? "Merged by you" : noCode || (s === "done" && prWords && t.prState !== "merged") ? "Done" : "Merged on GitHub",
+    subtitle:
+      s === "done"
+        ? prWords && t.prState !== "merged" ? "Marked done by you" : "Done"
+        : branch || local
+          ? "Merge the branch, then mark it done"
+          : noCode
+            ? "You mark it done"
+            : byItself
+              ? "Auto-merge is on, so Roundtable merges it"
+              : autoMerge && github
+                ? "Auto-merge leaves this one to you"
+                : "You merge it on GitHub",
+    status: s === "done" ? "done" : s === "review" ? (byItself ? "active" : "needs") : "upcoming",
+    badge: s === "done" ? "Done" : s === "review" ? (byItself ? "Auto-merge" : "Your move") : "Later",
     color: "var(--good)",
   });
   link("pr", "merge", s === "done" ? "done" : s === "review" ? "active" : "idle");

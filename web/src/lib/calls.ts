@@ -20,7 +20,7 @@ export function callTitle(t: Pick<TaskInfo, "round" | "runId" | "checker">, tabl
   if (last?.error) return last.commandPassed === false ? `Round ${last.round} couldn't be tested. Your call.` : `The Chair couldn't check round ${last.round}. Your call.`;
   if (last?.pass === true) return last.checker === "me" ? `You approved round ${last.round}, but it isn't finished yet.` : `Round ${last.round} passed, but it isn't finished yet.`;
   if (youCheck(t, table)) return `Round ${t.round} is ready for you to check.`;
-  const done = `Round ${t.round} of ${table.maxRounds} is done.`;
+  const done = `R${roundText(Math.max(1, t.round), table.maxRounds)?.slice(1)} is done.`;
   return last?.pass === false && last.kind !== "wait" && last.kind !== "conflict" ? `${done} The Chair wants your call.` : `${done} Your call.`;
 }
 

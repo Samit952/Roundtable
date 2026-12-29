@@ -62,6 +62,7 @@ export function useCreateTask(table: TableInfo) {
         checker: null,
         limitFallback: null,
         issueUrl: null,
+        fromIssue: false,
         runId: null,
         running: false,
         kind: null,

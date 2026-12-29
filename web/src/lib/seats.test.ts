@@ -42,7 +42,7 @@ describe("a queued task whose AI can't start it", () => {
   const everywhere = (held: ReturnType<typeof heldBack>) => [
     subline(task, [], held)?.text,
     queuedText(task, [], held),
-    buildTaskFlow({ task, all: [task], maxRounds: 3, checks: [], lastRun: undefined, checkCommand: null, vertical: false, held }).nodes.find((n) => n.id === "run")?.data.subtitle,
+    buildTaskFlow({ task, all: [task], maxRounds: 3, checks: [], lastRun: undefined, checkCommand: null, mine: false, autoMerge: false, github: true, vertical: false, held }).nodes.find((n) => n.id === "run")?.data.subtitle,
   ];
 
   it("says what is in the way instead of promising a start", () => {
