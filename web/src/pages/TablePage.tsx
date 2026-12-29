@@ -6,7 +6,7 @@
 import { useQuery } from "@tanstack/react-query";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Gauge, ListTodo, Workflow as WorkflowIcon } from "lucide-react";
-import { api } from "../api.ts";
+import { NO_SESSION, api } from "../api.ts";
 import { useChat } from "../chairMutations.ts";
 import { HelpDialog, NewTaskDialog, SettingsDialog } from "../components/Dialogs.tsx";
 import { FolderGone } from "../components/FolderGone.tsx";
@@ -127,6 +127,12 @@ export function TablePage({ id, task, tab, plan }: { id: number; task: TaskRoute
       </a>
       <TopBar table={table.data} tables={tables.data} tasks={tasks.data} live={live} onSettings={() => setSettingsOpen(true)} onHelp={() => setHelpOpen(true)} />
       <FolderGone table={table.data} />
+      {live === "signed-out" && (
+        <p className="shrink-0 border-b border-line bg-danger-soft px-4 py-2 text-sm text-ink" role="alert">
+          {NO_SESSION}
+        </p>
+      )}
+
       {wide ? (
         <div className="grid min-h-0 flex-1 grid-cols-[290px_minmax(0,1fr)_310px] xl:grid-cols-[320px_minmax(0,1fr)_340px]">
           <div className="min-h-0 border-r border-line" data-tour="tasks">

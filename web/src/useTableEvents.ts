@@ -1,11 +1,9 @@
-// Live updates: one EventSource per open table. Each event just tells the page
-// what to refetch, so a missed event can never leave stale data behind.
+// Live updates of the open table: which data each event makes stale. The line itself is in lib/live.ts.
 import { useQueryClient } from "@tanstack/react-query";
 import { useEffect, useState } from "react";
 import type { ServerEvent } from "../../shared/types.ts";
-import { api } from "./api.ts";
-
-export type LiveStatus = "connecting" | "live" | "reconnecting";
+import { ApiError, api } from "./api.ts";
+import { keepLive, type LiveStatus } from "./lib/live.ts";
 
 export const keys = {
   tables: ["tables"] as const,
@@ -33,8 +31,6 @@ export function useTableEvents(tableId: number): LiveStatus {
   const [status, setStatus] = useState<LiveStatus>("connecting");
 
   useEffect(() => {
-    // The session cookie rides along; EventSource can't send headers.
-    const source = new EventSource(`/api/events?tableId=${tableId}`);
     const refetchAll = () => {
       void qc.invalidateQueries({ queryKey: keys.tasks(tableId) });
       void qc.invalidateQueries({ queryKey: keys.table(tableId) });
@@ -46,16 +42,13 @@ export function useTableEvents(tableId: number): LiveStatus {
       void qc.invalidateQueries({ queryKey: ["runs"] });
       void qc.invalidateQueries({ queryKey: ["checks"] });
       void qc.invalidateQueries({ queryKey: keys.notes(tableId) });
+      void qc.invalidateQueries({ queryKey: keys.power });
+      void qc.invalidateQueries({ queryKey: keys.tables });
     };
-    // "ready" arrives on every (re)connect: refetch, since events sent while we were away are gone.
-    source.addEventListener("ready", () => {
-      setStatus("live");
-      refetchAll();
-    });
-    source.addEventListener("change", (e) => {
+    const onChange = (data: string) => {
       let event: ServerEvent;
       try {
-        event = JSON.parse((e as MessageEvent<string>).data) as ServerEvent;
+        event = JSON.parse(data) as ServerEvent;
       } catch {
         return;
       }
@@ -83,24 +76,39 @@ export function useTableEvents(tableId: number): LiveStatus {
         void qc.invalidateQueries({ queryKey: keys.table(event.tableId) });
         void qc.invalidateQueries({ queryKey: keys.tables });
       }
+    };
+    const live = keepLive({
+      // The session cookie rides along; EventSource can't send headers.
+      open: () => new EventSource(`/api/events?tableId=${tableId}`),
+      ask: () => api.health().then(() => "ok" as const, (err: unknown) => (err instanceof ApiError && err.status === 401 ? "signed-out" : "gone")),
+      refetchAll,
+      onChange,
+      onStatus: setStatus,
+      visible: () => document.visibilityState === "visible",
     });
-    // The browser retries on its own; we only report it.
-    source.onerror = () => setStatus("reconnecting");
 
     // Coming back to the tab (say, from merging on GitHub): ask GitHub about the PRs in
     // Review right away. A merge moves its task to Done and the "tasks" event updates the page.
     let lastAsk = 0;
     const askGitHub = () => {
-      if (document.visibilityState !== "visible" || Date.now() - lastAsk < 10_000) return;
+      if (Date.now() - lastAsk < 10_000) return;
       lastAsk = Date.now();
       void api.refreshPrs().catch(() => undefined);
     };
-    window.addEventListener("focus", askGitHub);
-    document.addEventListener("visibilitychange", askGitHub);
+    const back = () => {
+      if (document.visibilityState !== "visible") return;
+      live.wake();
+      askGitHub();
+    };
+    window.addEventListener("focus", back);
+    document.addEventListener("visibilitychange", back);
+    // Two windows side by side: a press says which one you use.
+    window.addEventListener("pointerdown", live.wake);
     return () => {
-      source.close();
-      window.removeEventListener("focus", askGitHub);
-      document.removeEventListener("visibilitychange", askGitHub);
+      live.stop();
+      window.removeEventListener("focus", back);
+      document.removeEventListener("visibilitychange", back);
+      window.removeEventListener("pointerdown", live.wake);
     };
   }, [tableId, qc]);
 

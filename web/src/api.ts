@@ -48,6 +48,7 @@ import type {
   UpdateTaskRequest,
   UsageResponse,
 } from "../../shared/types.ts";
+import { atMost } from "./lib/atMost.ts";
 
 export class ApiError extends Error {
   constructor(
@@ -57,6 +58,9 @@ export class ApiError extends Error {
     super(message);
   }
 }
+
+/** Roundtable was restarted, or this page was opened without its link. */
+export const NO_SESSION = "No session. Open Roundtable with the link printed in the terminal.";
 
 async function request<T>(method: string, url: string, body?: unknown): Promise<T> {
   let res: Response;
@@ -70,12 +74,13 @@ async function request<T>(method: string, url: string, body?: unknown): Promise<
     throw new ApiError("Can't reach the Roundtable server. Is it still running?", 0);
   }
   const json = (await res.json().catch(() => null)) as { error?: string } | null;
-  if (!res.ok) {
-    const fallback = res.status === 401 ? "No session. Open Roundtable with the link printed in the terminal." : `Request failed (${res.status})`;
-    throw new ApiError(json?.error ?? fallback, res.status);
-  }
+  if (res.status === 401) throw new ApiError(NO_SESSION, 401);
+  if (!res.ok) throw new ApiError(json?.error ?? `Request failed (${res.status})`, res.status);
   return json as T;
 }
+
+/** Calls that wait for GitHub or a git hook. */
+const slow = atMost(2);
 
 export const api = {
   tables: () => request<TablesResponse>("GET", "/tables").then((r) => r.tables),
@@ -95,9 +100,9 @@ export const api = {
   startTask: (id: number, body: StartTaskRequest = {}) => request<StartTaskResponse>("POST", `/tasks/${id}/start`, body),
   stopTask: (id: number) => request<{ ok: true }>("POST", `/tasks/${id}/stop`),
   taskChecks: (taskId: number) => request<TaskChecksResponse>("GET", `/tasks/${taskId}/checks`).then((r): CheckInfo[] => r.checks),
-  commitTask: (id: number) => request<TaskInfo>("POST", `/tasks/${id}/commit`),
-  approveTask: (id: number, pushAnyway?: string) => request<TaskInfo>("POST", `/tasks/${id}/approve`, pushAnyway ? { pushAnyway } : {}),
-  sendFeedback: (id: number, text: string) => request<TaskInfo>("POST", `/tasks/${id}/feedback`, { text }),
+  commitTask: (id: number) => slow(() => request<TaskInfo>("POST", `/tasks/${id}/commit`)),
+  approveTask: (id: number, pushAnyway?: string) => slow(() => request<TaskInfo>("POST", `/tasks/${id}/approve`, pushAnyway ? { pushAnyway } : {})),
+  sendFeedback: (id: number, text: string) => slow(() => request<TaskInfo>("POST", `/tasks/${id}/feedback`, { text })),
   taskRuns: (taskId: number) => request<TaskRunsResponse>("GET", `/tasks/${taskId}/runs`).then((r): RunInfo[] => r.runs),
   notes: (tableId: number) => request<NotesResponse>("GET", `/notes?tableId=${tableId}`).then((r): NoteInfo[] => r.notes),
   addNote: (tableId: number, text: string) => request<NoteInfo>("POST", "/notes", { tableId, text } satisfies CreateNoteRequest),
@@ -116,7 +121,7 @@ export const api = {
   waitForLimit: (taskId: number) => request<TaskInfo>("POST", `/tasks/${taskId}/wait`),
   usageBridge: () => request<UsageBridgeInfo>("GET", "/usage/bridge"),
   setUsageBridge: (on: boolean) => request<UsageBridgeInfo>(on ? "POST" : "DELETE", "/usage/bridge"),
-  syncIssues: (tableId: number) => request<TableInfo>("POST", `/tables/${tableId}/issues/sync`),
+  syncIssues: (tableId: number) => slow(() => request<TableInfo>("POST", `/tables/${tableId}/issues/sync`)),
   notify: () => request<NotifySettings>("GET", "/notify"),
   saveNotify: (body: UpdateNotifySettingsRequest) => request<NotifySettings>("PUT", "/notify", body),
   testNotify: () => request<NotifySettings>("POST", "/notify/test"),
@@ -125,7 +130,7 @@ export const api = {
   power: () => request<PowerSettings>("GET", "/power"),
   savePower: (body: UpdatePowerRequest) => request<PowerSettings>("PUT", "/power", body),
   /** Ask GitHub about the PRs in Review now (merged ones move to Done). */
-  refreshPrs: () => request<{ merged: number }>("POST", "/prs/refresh"),
+  refreshPrs: () => request<{ ok: true }>("POST", "/prs/refresh"),
   chat: (tableId: number) => request<ChatResponse>("GET", `/chat?tableId=${tableId}`),
   sendChat: (tableId: number, text: string) => request<ChatReply>("POST", "/chat", { tableId, text }),
   fill: (tableId: number, taskIds?: number[]) => request<{ plan: PlanInfo }>("POST", "/plans/fill", taskIds ? { tableId, taskIds } : { tableId }),

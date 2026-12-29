@@ -74,10 +74,11 @@ export function runsApi(db: Database, runs: Starter, checks?: CheckLoop): Hono {
   });
 
   // Look at the PRs in Review now (the page calls this when it gets focus), so a PR
-  // merged on GitHub moves to Done without waiting for the next timed look.
-  api.post("/prs/refresh", async (c) => {
-    const merged = checks ? await checks.tick() : 0;
-    return c.json({ merged });
+  // merged on GitHub moves to Done without waiting for the next timed look. It answers
+  // at once: GitHub can take minutes, and the page hears of a merge by its "tasks" event.
+  api.post("/prs/refresh", (c) => {
+    void checks?.tick().catch((err: unknown) => console.error("Couldn't look at the pull requests:", err));
+    return c.json({ ok: true }, 202);
   });
 
   api.post("/tasks/:id/start", async (c) => {

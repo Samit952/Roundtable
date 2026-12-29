@@ -159,6 +159,25 @@ describe("tasks API", () => {
     expect(bus.listenerCount()).toBe(before);
   });
 
+  it("keeps three streams open and tells the oldest page to look by itself", async () => {
+    const before = bus.listenerCount();
+    const open = async () => ((await app.request(`/api/events?tableId=${tableId}`, { headers })).body as ReadableStream<Uint8Array>).getReader();
+    const next = async (r: ReadableStreamDefaultReader<Uint8Array>) => {
+      const late = new Promise<string>((resolve) => setTimeout(() => resolve("nothing"), 200));
+      return Promise.race([late, r.read().then((x) => (x.done ? "ended" : new TextDecoder().decode(x.value).trim()))]);
+    };
+    const tabs = [await open(), await open(), await open()];
+    for (const t of tabs) expect(await next(t)).toContain("event: ready");
+    tabs.push(await open());
+    // The browser has six connections for all its tabs, so the oldest line goes back to it.
+    expect(await next(tabs[0]!)).toContain("event: rest");
+    expect(await next(tabs[0]!)).toBe("ended");
+    await newTask({ title: "For the others" });
+    expect(await next(tabs[1]!)).toContain("event: change");
+    expect(bus.listenerCount()).toBe(before + 3);
+    for (const t of tabs.slice(1)) await t.cancel();
+  });
+
   it("needs the token for the stream too", async () => {
     const res = await app.request("/api/events", { headers: { host: "127.0.0.1:4545" } });
     expect(res.status).toBe(401);

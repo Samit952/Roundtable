@@ -294,7 +294,7 @@ Design notes: limits and alert levels are per seat for the whole app (`seat_limi
 
 **Stack**
 - Node.js 22 LTS or newer, TypeScript (strict), npm.
-- Server: Hono on `@hono/node-server`. Live updates to the page over Server-Sent Events.
+- Server: Hono on `@hono/node-server`. Live updates to the page over Server-Sent Events. A browser has six connections for all its tabs, so at most three pages have a live line; the others look by themselves every 5 seconds and get a line when you use them (`web/src/lib/live.ts`). The page sends at most two calls that wait for GitHub at a time, and it never waits for the internet itself.
 - Database: `better-sqlite3` (has prebuilt Windows binaries) with plain SQL migrations. Validation with `zod`.
 - Web: Vite + React + Tailwind CSS, `@xyflow/react` for the workflow graph, TanStack Query for data.
 - Child processes: Node `child_process.spawn`.

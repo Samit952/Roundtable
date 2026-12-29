@@ -64,6 +64,14 @@ function firstIssue(err: z.ZodError): string {
 /** How often the stream sends a comment so proxies and the browser keep it open. */
 export const HEARTBEAT_MS = 20_000;
 
+/**
+ * How many pages get live updates over an open line. A browser allows six connections
+ * to one address, shared by all its tabs, and buttons need some of them. The page that
+ * has had its line the longest gives it up ("rest") and looks by itself from time to
+ * time; it gets a line again when you use it.
+ */
+export const MAX_STREAMS = 3;
+
 export type TaskRunHooks = {
   /** Is a seat process working on this task right now? Such a task can't be moved or deleted until it stops. */
   isRunning: (taskId: number) => boolean;
@@ -161,6 +169,8 @@ export function tasksApi(db: Database, bus: EventBus, opts: TaskRunHooks = NO_RU
     return c.json({ ok: true });
   });
 
+  const lines = new Set<() => void>();
+
   // Live updates. ?tableId= limits the stream to one table.
   api.get("/events", (c) => {
     const only = id.safeParse(c.req.query("tableId"));
@@ -168,18 +178,36 @@ export function tasksApi(db: Database, bus: EventBus, opts: TaskRunHooks = NO_RU
     return streamSSE(c, async (stream) => {
       const queue: ServerEvent[] = [];
       let wake: (() => void) | null = null;
+      let resting = false;
+      const rest = () => {
+        resting = true;
+        wake?.();
+      };
+      lines.add(rest);
+      if (lines.size > MAX_STREAMS) {
+        const oldest = [...lines][0];
+        if (oldest) {
+          lines.delete(oldest);
+          oldest();
+        }
+      }
       const unsubscribe = bus.subscribe((event) => {
         if (tableId !== null && "tableId" in event && event.tableId !== tableId) return;
         queue.push(event);
         wake?.();
       });
       stream.onAbort(() => {
+        lines.delete(rest);
         unsubscribe();
         wake?.();
       });
 
       await stream.writeSSE({ event: "ready", data: "{}" });
       while (!stream.aborted) {
+        if (resting) {
+          await stream.writeSSE({ event: "rest", data: "{}" });
+          break;
+        }
         const event = queue.shift();
         if (event) {
           await stream.writeSSE({ event: "change", data: JSON.stringify(event) });
@@ -194,8 +222,9 @@ export function tasksApi(db: Database, bus: EventBus, opts: TaskRunHooks = NO_RU
           };
         });
         wake = null;
-        if (!stream.aborted && queue.length === 0) await stream.write(": heartbeat\n\n");
+        if (!stream.aborted && !resting && queue.length === 0) await stream.write(": heartbeat\n\n");
       }
+      lines.delete(rest);
       unsubscribe();
     });
   });

@@ -7,11 +7,12 @@ import { api } from "../api.ts";
 import type { TableInfo, TaskInfo } from "../../../shared/types.ts";
 import { cx } from "../lib/meta.ts";
 import { navigate, tableUrl } from "../router.ts";
-import { keys, type LiveStatus } from "../useTableEvents.ts";
+import type { LiveStatus } from "../lib/live.ts";
+import { keys } from "../useTableEvents.ts";
 import { ThemeButton, Wordmark } from "./Shell.tsx";
 import { IconButton } from "./ui.tsx";
 
-const LIVE_TEXT: Record<LiveStatus, string> = { connecting: "connecting", live: "live", reconnecting: "reconnecting" };
+const LIVE_TEXT: Record<LiveStatus, string> = { connecting: "connecting", live: "live", reconnecting: "reconnecting", "signed-out": "signed out" };
 
 type Props = {
   table: TableInfo | undefined;
