@@ -82,6 +82,13 @@ export function clip(text: string, max: number): string {
   return text.length > max ? `${text.slice(0, max - 1).trimEnd()}…` : text;
 }
 
+/** A seat's whole reply, cut in the middle: what others need from it (the team's note, the files it waits for) comes last. */
+export function clipReply(text: string, max = MAX_TEXT_CHARS): string {
+  if (text.length <= max) return text;
+  const end = Math.floor(max * 0.4);
+  return `${text.slice(0, max - end - 20).trimEnd()}\n\n[... cut ...]\n\n${text.slice(-end)}`;
+}
+
 /** A path relative to the worktree when it's inside it, with forward slashes. */
 function shortPath(file: string, cwd: string | null): string {
   const norm = file.replace(/\\/g, "/");
@@ -261,7 +268,7 @@ export class ClaudeStreamParser {
         kind: "result",
         ok,
         subtype,
-        text: clip(redactSecrets(text), MAX_TEXT_CHARS),
+        text: clipReply(redactSecrets(text)),
         turns: num(e.num_turns),
         durationMs: num(e.duration_ms),
         denied,

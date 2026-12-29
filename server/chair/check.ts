@@ -197,7 +197,7 @@ function passWithProblems(v: CheckVerdict, command: CheckRequest["command"]): bo
 /** Files the run was refused to write and didn't change another way, when `asked` (what the check wants) is about them. */
 function refusedFiles(db: Database, run: RunInfo, asked: string): string[] {
   const changed = new Set(run.files.map((f) => f.path));
-  const files = listRunEvents(db, run.id).flatMap((e) => (e.kind === "result" ? (e.refusedFiles ?? []) : []));
+  const files = listRunEvents(db, run.id, 0, -1).flatMap((e) => (e.kind === "result" ? (e.refusedFiles ?? []) : []));
   const text = asked.toLowerCase().replace(/\\/g, "/");
   return [...new Set(files)].filter((f) => !changed.has(f) && (text.includes(f.toLowerCase()) || text.includes(path.posix.basename(f).toLowerCase())));
 }
@@ -1296,13 +1296,8 @@ export class CheckLoop {
    * wait on one that waits on it, also through others.
    */
   private async waitForFiles(task: TaskInfo, table: TableInfo, runId: number, signal: AbortSignal): Promise<boolean> {
-    const row = this.db.prepare("SELECT data FROM run_events WHERE run_id = ? AND kind = 'result' ORDER BY id DESC LIMIT 1").get(runId) as { data: string } | undefined;
-    let text: string;
-    try {
-      text = row ? String((JSON.parse(row.data) as { text?: unknown }).text ?? "") : "";
-    } catch {
-      text = "";
-    }
+    // Claude Code can answer more than once in a run (after work in the background).
+    const text = listRunEvents(this.db, runId, 0, -1).flatMap((e) => (e.kind === "result" && e.ok ? [e.text] : [])).join("\n\n");
     const wt = taskWorktree(this.db, task.id).path;
     const waits = extractWaitingOnFiles(text, [wt ?? "", table.path]);
     if (waits.length === 0) return false;

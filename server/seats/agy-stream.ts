@@ -16,7 +16,7 @@
 // No process code here: this is pure and tested with recorded output.
 import type { RunEventData } from "../../shared/types.js";
 import { isSecretFile, mentionsSecretFile, redactSecrets } from "../secrets.js";
-import { LineSplitter, MAX_RESULT_CHARS, clip, tokenUsage, type SeatResult } from "./claude-stream.js";
+import { LineSplitter, MAX_RESULT_CHARS, clip, clipReply, tokenUsage, type SeatResult } from "./claude-stream.js";
 
 const MAX_SUMMARY_CHARS = 200;
 const MAX_TEXT_CHARS = 20_000;
@@ -191,7 +191,7 @@ export class AgyStreamParser {
         kind: "result",
         ok,
         subtype: status.toLowerCase(),
-        text: clip(redactSecrets(shown), MAX_TEXT_CHARS),
+        text: clipReply(redactSecrets(shown)),
         turns: num(r.num_turns),
         durationMs,
         denied,

@@ -172,6 +172,16 @@ describe("a task that waits for another one's file", () => {
     }
   });
 
+  it("also waits when it says so at the end of a very long reply", async () => {
+    w = world({ files: { "a.txt": "a\n" } });
+    const [a, b] = [w.task("A").id, w.task("B").id];
+    await w.run(a, 'put("a.txt", "changed");');
+    const reply = `${"A long line about the work.\n".repeat(1000)}\n## Waiting on files\n- a.txt: my line\n`;
+    await w.run(b, `put("b.txt", "b"); console.log(JSON.stringify({ type: "result", subtype: "success", is_error: false, result: ${JSON.stringify(reply)}, num_turns: 1 }));`);
+    expect(w.get(b)).toMatchObject({ state: "todo", dependsOn: [a] });
+    expect(w.log(b)).toContain("- a.txt: my line");
+  });
+
   it("doesn't start by itself again once you put it back in To do", async () => {
     w = world();
     const other = w.task("Other").id;
