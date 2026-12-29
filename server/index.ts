@@ -23,6 +23,7 @@ import { allowedHosts, generateToken } from "./security.js";
 import { openBrowser } from "./system/open-browser.js";
 import { WakeDetector } from "./system/wake.js";
 import { KeepAwake } from "./system/keep-awake.js";
+import { lockDataDir, portFree } from "./system/data-lock.js";
 import { DEMO_PORT, demoAgyUsage, demoChairCall, demoCheck, demoChecks, demoDir, demoSeat, isDemo, resetDemo, seedDemo } from "./demo/demo.js";
 import type { SeatId } from "../shared/types.js";
 
@@ -48,7 +49,23 @@ const token = process.env.ROUNDTABLE_TOKEN || generateToken();
 
 // Demo mode keeps everything in its own folder, so your real tables are never touched.
 const dir = demo ? demoDir(dataDir()) : dataDir();
+// Both before the demo is reset and the database is opened: a copy that can't stay must not change anything.
+const lock = lockDataDir(dir);
+if (!lock) {
+  console.error(
+    demo
+      ? "Demo mode is already running in another window. Close that one (Ctrl+C) first, or open its link again."
+      : `Roundtable is already running with this data folder: ${dir}\nUse the window that is open, or close it (Ctrl+C) and start again.`,
+  );
+  process.exit(1);
+}
+if (!(await portFree(port, HOST))) portTaken();
 const demoFiles = demo ? startDemo(dir) : null;
+
+function portTaken(): never {
+  console.error(`Port ${port} is already in use by another program. Close that program, or set ROUNDTABLE_PORT to use another port.`);
+  process.exit(1);
+}
 
 function startDemo(folder: string): ReturnType<typeof resetDemo> {
   try {
@@ -167,10 +184,9 @@ const server = serve({ fetch: app.fetch, hostname: HOST, port }, () => {
 
 server.on("error", (err: NodeJS.ErrnoException) => {
   if (err.code === "EADDRINUSE") {
-    console.error(`Port ${port} is already in use. Is Roundtable already running? Set ROUNDTABLE_PORT to use another port.`);
-  } else {
-    console.error(err);
+    portTaken();
   }
+  console.error(err);
   process.exit(1);
 });
 
@@ -186,6 +202,7 @@ function shutdown(): void {
   runs.shutdown();
   server.close();
   db.close();
+  lock?.release();
   process.exit(0);
 }
 process.on("SIGINT", shutdown);
