@@ -3,7 +3,7 @@
 // seat is back, and the usage alerts (each level once per window).
 import type { Database } from "better-sqlite3";
 import { SEAT_INFO, type LimitRule, type SeatId, type SeatOut, type UsageAlert, type UsageSettings } from "../../shared/types.js";
-import { activeAlerts, addAlert, clearLimitStops, countLimitStop, dismissAlert, dismissOutAlerts, getUsageSettings, saveUsageSettings, setSavedOut } from "../db/limits.js";
+import { activeAlerts, addAlert, clearLimitStops, countLimitStop, dismissAlert, dismissOutAlerts, getUsageSettings, saveUsageSettings, setSavedOut, setSeatBack } from "../db/limits.js";
 import { addRunError, getRun } from "../db/runs.js";
 import { getTable } from "../db/tables.js";
 import { getTask } from "../db/tasks.js";
@@ -108,6 +108,7 @@ export class LimitService {
       setSavedOut(this.db, seat, { until, reason, manual });
     } else {
       setSavedOut(this.db, seat, null);
+      setSeatBack(this.db, seat, now.toISOString());
       if (dismissOutAlerts(this.db, seat) > 0) this.bus.publish({ type: "alerts" });
     }
     this.bus.publish({ type: "usage" });

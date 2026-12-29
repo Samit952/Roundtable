@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Database } from "better-sqlite3";
 import type { ServerEvent, UsageAlert } from "../../shared/types.js";
 import { openDb } from "../db/index.js";
@@ -226,6 +226,30 @@ describe("a task that keeps hitting a limit", () => {
       limits.tick(at(n * 61 + 60));
     }
     expect(n).toBe(9);
+  });
+});
+
+describe("It's back while the meter says 100%", () => {
+  it("frees the seat until a newer reading says otherwise", () => {
+    claudeReports(100, later(140));
+    expect(limits.out("claude", NOW)).toMatchObject({ reason: "5-hour usage at 100%", manual: false });
+    const t = task();
+    expect(() => limits.gate(t.id, undefined, NOW)).toThrow(LimitWait);
+
+    const soon = new Date(later(0.1));
+    expect(limits.setOut("claude", null, undefined, true, soon)).toBeNull();
+    expect(getTask(db, t.id)).toMatchObject({ state: "todo", queued: true });
+    expect(usage.full(soon)).toEqual([]);
+
+    db.prepare("UPDATE run_events SET ts = ?").run(later(0.2));
+    expect(limits.out("claude", new Date(later(0.3)))).toMatchObject({ until: later(140) });
+  });
+
+  it("works for a reading with no reset time", () => {
+    const reading = { fiveHour: null, weekly: { pct: 100, resetsAt: null, reset: false }, readAt: NOW.toISOString(), source: "test" };
+    vi.spyOn(usage, "codex").mockReturnValue(reading);
+    expect(limits.out("codex", NOW)).toEqual({ until: null, reason: "Weekly usage at 100%", manual: false });
+    expect(limits.setOut("codex", null, undefined, true, NOW)).toBeNull();
   });
 });
 

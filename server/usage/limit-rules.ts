@@ -39,6 +39,16 @@ export function madeProgress(run: { files: readonly unknown[]; startedAt: string
 const PLAN_LIMIT = "(?:usage|rate|session|daily|weekly|monthly|hourly|(?:5|five)[- ]hours?|(?:7|seven)[- ]days?|spend(?:ing)?|individual|organi[sz]ation(?:'s)?|workspace|team|account(?:'s)?|plan(?:'s)?|request|claude(?:'s)?|opus|sonnet|haiku|fable|codex|gemini|antigravity|pro|max|plus|free|extra|current|model|ai)";
 
 /**
+ * A reading from before you said "It's back" (a new plan, an early reset): its full
+ * windows count as reset until a newer reading arrives.
+ */
+export function sinceBack(usage: SeatUsage | null, backAt: string | undefined): SeatUsage | null {
+  if (!usage || !backAt || usage.readAt > backAt) return usage;
+  const free = (w: UsageWindow | null) => (w && w.pct >= 100 ? { ...w, reset: true, resetsAt: null } : w);
+  return { ...usage, fiveHour: free(usage.fiveHour), weekly: free(usage.weekly) };
+}
+
+/**
  * How each CLI says that the plan or account has nothing left. Kept close to their real
  * messages, because a match holds every task of that seat:
  *   Claude Code  "You've hit your session limit", "Claude AI usage limit reached|<time>", "5-hour limit

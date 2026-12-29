@@ -21,7 +21,7 @@ export function cleanLevels(levels: unknown): number[] {
   return [...new Set(ok.filter((n) => n >= 1 && n <= 100))].sort((a, b) => a - b);
 }
 
-type LimitRow = { seat: string; alert_levels: string; out_until: string | null; out_reason: string | null; out_manual: number };
+type LimitRow = { seat: string; alert_levels: string; out_until: string | null; out_reason: string | null; out_manual: number; back_at: string | null };
 
 function limitRows(db: Database): Map<SeatId, LimitRow> {
   const rows = db.prepare("SELECT * FROM seat_limits").all() as LimitRow[];
@@ -87,6 +87,19 @@ export function setSavedOut(db: Database, seat: SeatId, out: SavedOut | null): v
     out?.manual ? 1 : 0,
     seat,
   );
+}
+
+/** You said the seat is back: what its meter said until now no longer holds it. */
+export function setSeatBack(db: Database, seat: SeatId, at: string): void {
+  ensureRow(db, seat);
+  db.prepare("UPDATE seat_limits SET back_at = ? WHERE seat = ?").run(at, seat);
+}
+
+/** When you last said each seat is back. */
+export function seatsBack(db: Database): Partial<Record<SeatId, string>> {
+  const back: Partial<Record<SeatId, string>> = {};
+  for (const [seat, r] of limitRows(db)) if (r.back_at) back[seat] = r.back_at;
+  return back;
 }
 
 /** Counts a limit stop. `progress`: the run got something done first, so the count starts over. Returns the stops in a row. */

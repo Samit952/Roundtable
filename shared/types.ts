@@ -539,7 +539,7 @@ export type SeatOut = {
   until: string | null;
   /** In plain words: "You said so", "A run hit its limit", "Weekly at 100%". */
   reason: string;
-  /** You ("I hit the limit") or a run's limit message set it, so "It's back" clears it. A full meter clears when its window resets. */
+  /** You ("I hit the limit") or a run's limit message set it, not a meter at 100%. "It's back" clears both. */
   manual: boolean;
 };
 

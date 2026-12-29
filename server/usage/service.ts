@@ -4,11 +4,11 @@
 import { readFileSync, statSync } from "node:fs";
 import type { Database } from "better-sqlite3";
 import { SEAT_IDS, type SeatId, type SeatOut, type SeatUsage, type UsageResponse } from "../../shared/types.js";
-import { DEFAULT_STOP_AT, getUsageSettings, savedOuts } from "../db/limits.js";
+import { DEFAULT_STOP_AT, getUsageSettings, savedOuts, seatsBack } from "../db/limits.js";
 import { runsToday } from "../db/usage.js";
 import type { EventBus } from "../events.js";
 import { runProgram, which } from "../system/which.js";
-import { seatOut } from "./limit-rules.js";
+import { seatOut, sinceBack } from "./limit-rules.js";
 import { codexSessionsDir, findCodexRollout, readCodexTokenLines } from "./codex-sessions.js";
 import { agyUsage, claudeStatusUsage, claudeUsage, codexUsage, highestUse } from "./readings.js";
 
@@ -163,6 +163,8 @@ export class UsageService {
     seats.claude = this.claude(now);
     seats.agy = this.agy ? { ...this.agy, ...rereset(this.agy, now) } : null;
     seats.codex = this.codex(now);
+    const back = seatsBack(this.db);
+    for (const s of SEAT_IDS) seats[s] = sinceBack(seats[s], back[s]);
     const settings = getUsageSettings(this.db);
     const saved = savedOuts(this.db);
     const out = Object.fromEntries(SEAT_IDS.map((s) => [s, seatOut(seats[s], saved[s], now)])) as Record<SeatId, SeatOut | null>;

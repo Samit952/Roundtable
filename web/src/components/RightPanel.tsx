@@ -217,7 +217,7 @@ function when(iso: string): string {
 
 function windowSub(w: UsageWindow | null): string | undefined {
   if (!w) return undefined;
-  if (w.reset) return `Reset at ${w.resetsAt ? when(w.resetsAt) : "its reset time"}. New number after the next run`;
+  if (w.reset) return w.resetsAt ? `Reset at ${when(w.resetsAt)}. New number after the next run` : "You said it's back. New number after the next run";
   return w.resetsAt ? `Resets ${when(w.resetsAt)}` : undefined;
 }
 
@@ -251,7 +251,7 @@ const RETURN_TIMES = [
  * "I hit the limit" (A10): tell Roundtable a seat is out and when it comes back. Its
  * tasks then follow the table's limit rule, and waiting ones start once it is back.
  */
-function LimitRow({ seat, out }: { seat: SeatId; out: SeatOut | null }) {
+export function LimitRow({ seat, out }: { seat: SeatId; out: SeatOut | null }) {
   const qc = useQueryClient();
   const [picking, setPicking] = useState(false);
   const set = useMutation({
@@ -268,11 +268,9 @@ function LimitRow({ seat, out }: { seat: SeatId; out: SeatOut | null }) {
         <span className="font-medium text-danger" title={out.reason}>
           Out until {out.until ? when(out.until) : "its limit resets"}
         </span>
-        {out.manual && (
-          <Button size="sm" variant="ghost" disabled={set.isPending} onClick={() => set.mutate(null)}>
-            It's back
-          </Button>
-        )}
+        <Button size="sm" variant="ghost" disabled={set.isPending} onClick={() => set.mutate(null)}>
+          It's back
+        </Button>
       </div>
     );
   } else if (picking) {
