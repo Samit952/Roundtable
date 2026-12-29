@@ -24,7 +24,8 @@ import { commitHandEdits, handEdits } from "../git/hand-edits.js";
 import { fileList, keepLeftOut, leftOutFiles } from "../git/left-out.js";
 import { nestedFeedback, nestedRepos } from "../git/nested.js";
 import { mergeOwnBranch, wasPushed } from "../git/remote-branch.js";
-import { headSha, uncommittedFiles } from "../git/worktrees.js";
+import { git } from "../git/repo.js";
+import { headSha, prepareWorktree, uncommittedFiles } from "../git/worktrees.js";
 import { refreshGithubRepo } from "../git/address.js";
 import { RunError, checkStart, type RunManager, type StartOptions } from "../runs/manager.js";
 import { LimitWait, whenText } from "../usage/limits.js";
@@ -499,6 +500,7 @@ export class CheckLoop {
       try {
         // Uncommitted work would block the merge. If git still refuses it, the run is told why.
         await this.runs.commitHeldBack(taskId).catch(() => undefined);
+        await this.folderBack(table, task);
         const { base, mergedHead } = await this.baseFor(task, table);
         const merge = await mergeBaseIntoBranch(wt.path, base, mergedHead);
         await stopped(merge.outcome === "conflicts" && !merge.resumed);
@@ -1132,6 +1134,11 @@ export class CheckLoop {
     const round = Math.max(1, task.round) + 1;
     let sendBack = false;
     await this.hold(task, async (signal, goOn) => {
+      const gone = await this.folderBack(table, task);
+      if (gone) {
+        this.endTurn(table.id, task.id);
+        return say(`GitHub says ${what}. ${gone} Fix it on GitHub.`);
+      }
       const taken = await this.takeInBase(table, task, latest, { path: folder, branch }, signal, goOn);
       if (taken.outcome !== "ready" || !taken.changed) this.endTurn(table.id, task.id);
       if (taken.outcome === "failed") return say(`GitHub says ${what}. ${taken.text}`);
@@ -1600,6 +1607,12 @@ export class CheckLoop {
       table = tableFor(this.db, task) ?? table;
       this.bus.publish({ type: "table", tableId: table.id });
     }
+    const gone = await this.folderBack(table, task);
+    if (gone) {
+      moveTaskIf(this.db, task.id, "checking", "needs_you");
+      say(`Nothing was pushed. ${gone}`);
+      return;
+    }
     const merged = await this.mergedPr(task, table);
     if (stopped()) return;
     if (merged && !(await this.goOnAfterMerge(table, { ...task, state: from }, check, wt.path, merged, from))) return;
@@ -1682,6 +1695,25 @@ export class CheckLoop {
     } else this.note(task, taken.text);
     moveTaskIf(this.db, task.id, "checking", "needs_you");
     return false;
+  }
+
+  /**
+   * Makes the task's folder again from its branch when somebody deleted it: the branch holds
+   * all the committed work. Returns what is wrong when that can't be done, else null.
+   */
+  private async folderBack(table: TableInfo, task: TaskInfo): Promise<string | null> {
+    const existing = taskWorktree(this.db, task.id);
+    const { path: folder, branch } = existing;
+    if (!folder || !branch || existsSync(folder)) return null;
+    const there = await git(["rev-parse", "--verify", "--quiet", `refs/heads/${branch}^{commit}`], { cwd: table.path });
+    if (there.code !== 0) return `The task's folder is gone, and so is its branch ${branch} in your project.`;
+    try {
+      await this.runs.withTableLock(table.id, () => prepareWorktree({ repoPath: table.path, baseBranch: table.baseBranch, dataDir: this.opts.dataDir, tableId: table.id, taskId: task.id, title: task.title, existing }));
+    } catch (err) {
+      return `The task's folder is gone, and Roundtable couldn't make it again from ${branch}: ${err instanceof Error ? err.message : String(err)}`;
+    }
+    this.note(task, `The task's folder was gone. Roundtable made it again from ${branch}.`);
+    return null;
   }
 
   /** A line in the task's latest run log. */

@@ -44,10 +44,11 @@ export async function baseRef(worktree: string, baseBranch: string): Promise<str
   return remote.code === 0 ? `origin/${baseBranch}` : baseBranch;
 }
 
-export async function commitsAheadOf(worktree: string, ref: string): Promise<number> {
-  const r = await git(["rev-list", "--count", `${ref}..HEAD`], { cwd: worktree });
+/** How many commits the branch has beyond `ref`, or why git can't say. */
+export async function commitsAheadOf(worktree: string, ref: string): Promise<number | { problem: string }> {
+  const r = await git(["rev-list", "--count", `${ref}..HEAD`], { cwd: worktree, timeoutMs: 60_000 });
   const n = Number(r.stdout.trim());
-  return r.code === 0 && Number.isInteger(n) ? n : 0;
+  return r.code === 0 && r.stdout.trim() !== "" && Number.isInteger(n) ? n : { problem: lastLine(r) || "no answer" };
 }
 
 /**
@@ -258,6 +259,7 @@ export async function publishBranch(o: PublishOptions): Promise<PublishResult> {
   if (back.note) messages.push(back.note);
   let ref = await baseRef(o.worktree, o.baseBranch);
   const ahead = await commitsAheadOf(o.worktree, ref);
+  if (typeof ahead !== "number") return { outcome: "failed", prUrl: null, messages: [...messages, `Couldn't push ${o.branch}: git can't read the task's folder ${o.worktree} (${ahead.problem}).`] };
   if (ahead === 0) return { outcome: "nothing", prUrl: null, messages: [...messages, `${o.branch} has no commits beyond ${ref}, so there is nothing to merge and no pull request.`] };
   if (remote.url === null) {
     return { outcome: "local", prUrl: null, messages: [`${remote.several ? "This project has several remotes and none of them is called origin" : "This project has no remote"}, so nothing was pushed. Merge ${o.branch} into ${o.baseBranch} yourself when you're happy.`] };
