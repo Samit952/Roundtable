@@ -166,6 +166,18 @@ describe("tables API", () => {
     expect((await call<ConnectResponse>("POST", "/tables", { path: dir })).json).toMatchObject({ table: { name: "Only git init" } });
   });
 
+  it("leaves secrets out of it that you had added already", async () => {
+    const dir = path.join(root, "Added");
+    mkdirSync(path.join(dir, "node_modules", "a"), { recursive: true });
+    for (const f of ["index.html", ".env", "node_modules/a/i.js", "node_modules/a/ca.pem"]) writeFileSync(path.join(dir, f), "KEY=x");
+    const git = (...args: string[]) => spawnSync("git", ["-C", dir, ...args], { encoding: "utf8" }).stdout.trim();
+    gitInit(dir);
+    git("add", "-A");
+    expect((await call<ConnectResponse>("POST", "/tables/init", { path: dir })).json).toMatchObject({ leftOut: [".env"] });
+    expect(git("ls-tree", "-r", "--name-only", "HEAD")).toBe("index.html");
+    expect([existsSync(path.join(dir, ".env")), existsSync(path.join(dir, "node_modules", "a", "i.js")), git("status", "--porcelain")]).toEqual([true, true, ""]);
+  });
+
   it("says what to do when git doesn't know you, and the click works after that", async () => {
     const dir = path.join(root, "Nameless");
     mkdirSync(dir);

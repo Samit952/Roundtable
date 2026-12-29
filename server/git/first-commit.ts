@@ -33,8 +33,19 @@ function asPattern(file: string): string {
   return `/${file.replace(/[\\*?[\]!#]/g, "\\$&").replace(/ $/, "\\ ")}`;
 }
 
-async function untracked(root: string): Promise<string[]> {
-  const r = await git(["ls-files", "--others", "--exclude-standard", "-z"], { cwd: root, timeoutMs: 120_000, maxOutput: 64_000_000 });
+/** The first folder on a path that a tool made. */
+const TOOL_FOLDER = new RegExp(`^((?:.*?/)?(?:${TOOL_FOLDERS.map((f) => f.slice(0, -1).replace(/\./g, "\\.")).join("|")}))/`);
+
+/** Takes files off the list of what goes into the next commit. They stay in the folder. */
+async function forget(root: string, files: string[]): Promise<void> {
+  for (let i = 0; i < files.length; i += 100) {
+    const r = await git(["--literal-pathspecs", "rm", "--cached", "-r", "--force", "--quiet", "--", ...files.slice(i, i + 100)], { cwd: root, timeoutMs: 120_000 });
+    if (r.code !== 0) throw new GitError(`git couldn't leave out ${files[i]}: ${gitSaid(r)}`);
+  }
+}
+
+async function list(root: string, which: string[]): Promise<string[]> {
+  const r = await git(["ls-files", ...which, "-z"], { cwd: root, timeoutMs: 120_000, maxOutput: 64_000_000 });
   if (r.code !== 0) throw new GitError(`git couldn't list the files: ${r.stderr.trim() || r.error || "timed out"}`);
   return r.stdout.split("\0").filter(Boolean);
 }
@@ -48,7 +59,11 @@ async function firstCommit(root: string): Promise<string[]> {
   const leaveOut = (lines: string[]) => appendFileSync(exclude, `\n# Left out of the first commit by Roundtable\n${lines.join("\n")}\n`);
   leaveOut(TOOL_FOLDERS);
   const nested = await untrackedRepos(root);
-  const files = await untracked(root);
+  // Files you added before (git add) count too: a secret or a tool's folder among them comes off that list again.
+  const added = await list(root, ["--cached"]);
+  const tools = added.flatMap((f) => TOOL_FOLDER.exec(f)?.[1] ?? []);
+  await forget(root, [...new Set(tools), ...added.filter((f) => !TOOL_FOLDER.test(f) && holdsSecret(root, f))]);
+  const files = [...new Set([...(await list(root, ["--others", "--exclude-standard"])), ...added.filter((f) => !TOOL_FOLDER.test(f))])];
   const secret = files.filter((f) => holdsSecret(root, f));
   const out = [...secret, ...nested];
   if (out.length > 0) leaveOut([...secret.map(asPattern), ...nested.map((f) => `${asPattern(f)}/`)]);
