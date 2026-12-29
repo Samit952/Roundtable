@@ -3,8 +3,8 @@
 // seat is back, and the usage alerts (each level once per window).
 import type { Database } from "better-sqlite3";
 import { modelLabel } from "../../shared/models.js";
-import { SEAT_INFO, STARTABLE_STATES, type LimitRule, type SeatId, type SeatOut, type TaskState, type UsageAlert, type UsageSettings } from "../../shared/types.js";
-import { activeAlerts, addAlert, clearLimitStops, countLimitStop, dismissAlert, dismissOutAlerts, getUsageSettings, saveUsageSettings, setSavedOut, setSeatBack } from "../db/limits.js";
+import { SEAT_IDS, SEAT_INFO, STARTABLE_STATES, type LimitRule, type SeatId, type SeatOut, type TaskState, type UsageAlert, type UsageSettings, type UsageWindow } from "../../shared/types.js";
+import { activeAlerts, addAlert, clearLimitStops, countLimitStop, dismissAlert, dismissOutAlerts, getUsageSettings, saveOutAlert, saveUsageSettings, savedOuts, setSavedOut, setSeatBack, settleAlerts } from "../db/limits.js";
 import { addRunError, getRun } from "../db/runs.js";
 import { getTable } from "../db/tables.js";
 import { getTask, listTasks } from "../db/tasks.js";
@@ -325,15 +325,18 @@ export class LimitService {
     const snap = this.usage.snapshot(now);
     const fromText = limitResetFromText(text, now);
     const u = snap.seats[seat];
-    const windowReset = [u?.fiveHour, u?.weekly]
-      .filter((w) => w && !w.reset && w.resetsAt && w.pct >= 90)
-      .map((w) => w?.resetsAt as string)
-      .sort()
-      .pop();
+    // The used-up window says when; with two, the last to reset. With none, the fullest one.
+    const near = [u?.fiveHour, u?.weekly].filter((w) => !!w && !w.reset && !!w.resetsAt && w.pct >= 90) as (UsageWindow & { resetsAt: string })[];
+    const windowReset = near.sort((a, b) => a.pct - b.pct || (a.resetsAt < b.resetsAt ? -1 : 1)).pop()?.resetsAt;
     const soonest = new Date(now.getTime() + MIN_OUT_MS).toISOString();
     const said = fromText ?? windowReset ?? new Date(now.getTime() + UNKNOWN_RETURN_MS).toISOString();
     const until = said < soonest ? soonest : said;
     const known = fromText ? "" : windowReset ? " (its usage window's reset time)" : " (a guess: the message gave no time)";
+    const before = savedOuts(this.db)[seat];
+    // When the message names no time, a later one that you gave or that is known from before stays.
+    if (before && !fromText && before.until > until && (before.manual || !windowReset)) {
+      return `${SEAT_INFO[seat].name} hit its usage limit. Out until ${whenText(before.until, now)} (${before.manual ? "the time you gave" : "known from before"}).`;
+    }
     setSavedOut(this.db, seat, { until, reason: "A run hit its limit", manual: false });
     this.bus.publish({ type: "usage" });
     this.checkAlerts(now);
@@ -348,14 +351,26 @@ export class LimitService {
     return MAX_LIMIT_STOPS * Math.max(1, seats);
   }
 
-  /** Fires the alerts the latest numbers call for; each level once per window. */
+  /** Fires the alerts the latest numbers call for, each level once per window, and ends the ones that are over. */
   checkAlerts(now: Date = new Date()): UsageAlert[] {
     const snap = this.usage.snapshot(now);
-    const fired = dueAlerts(snap.seats, snap.out, snap.alertLevels)
-      .map((a) => addAlert(this.db, a))
-      .filter((a): a is UsageAlert => a !== null);
-    if (fired.length === 0) return [];
-    this.bus.publish({ type: "alerts" });
+    let changed = false;
+    for (const seat of SEAT_IDS) {
+      const u = snap.seats[seat];
+      dismissOutAlerts(this.db, seat, now);
+      // Without a reading (agy isn't read yet) nothing says that it is back.
+      if (u && !snap.out[seat] && dismissOutAlerts(this.db, seat) > 0) changed = true;
+      for (const [period, w] of [["five_hour", u?.fiveHour], ["seven_day", u?.weekly]] as const) {
+        if (w && !w.reset && settleAlerts(this.db, seat, period, w.pct, now)) changed = true;
+      }
+    }
+    const fired: UsageAlert[] = [];
+    for (const due of dueAlerts(snap.seats, snap.out, snap.alertLevels)) {
+      const { alert, changed: moved } = due.period === "out" ? saveOutAlert(this.db, due, now) : { alert: addAlert(this.db, due), changed: false };
+      if (alert) fired.push(alert);
+      if (alert || moved) changed = true;
+    }
+    if (changed) this.bus.publish({ type: "alerts" });
     // Two levels passed at once (75 and 90): only the higher one is still shown, so only it is pushed.
     const shown = new Set(activeAlerts(this.db, now).map((a) => a.id));
     const news = fired.filter((a) => shown.has(a.id));

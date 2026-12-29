@@ -1,6 +1,6 @@
 // What the Chair is told (A8). The whole request goes to the Chair's CLI on
 // standard input, never on the command line (A15). Pure code, tested directly.
-import { SEAT_INFO, STATE_LABELS, seatLabel, type AnySeatId, type PlanInfo, type SeatId, type SeatOut, type SeatUsage, type TableInfo, type TaskInfo, type UsageWindow } from "../../shared/types.js";
+import { SEAT_INFO, STATE_LABELS, seatLabel, shownPct, type AnySeatId, type PlanInfo, type SeatId, type SeatOut, type SeatUsage, type TableInfo, type TaskInfo, type UsageWindow } from "../../shared/types.js";
 import { DIFFICULTIES, TASK_KINDS } from "../../shared/models.js";
 import { assignableSeats, seatProblem, type SeatView } from "../../shared/usable.js";
 import type { EarlierAsk, UserNote } from "../runs/notes.js";
@@ -36,7 +36,7 @@ function windowText(label: string, w: UsageWindow | null): string | null {
   if (!w) return null;
   if (w.reset) return `${label} reset since the last reading`;
   const when = w.resetsAt ? `, resets ${w.resetsAt}` : "";
-  return `${label} ${Math.round(w.pct)}% used${when}`;
+  return `${label} ${shownPct(w.pct)}% used${when}`;
 }
 
 function usageText(u: SeatUsage | null | undefined): string {

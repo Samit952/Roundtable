@@ -286,6 +286,33 @@ describe("a run that hit its limit", () => {
   });
 });
 
+describe("how long an AI stays out when the message names no time", () => {
+  const TEXT = "You've hit your session limit";
+  const reads = (five: number, weekly: number) =>
+    vi.spyOn(usage, "claude").mockReturnValue({
+      fiveHour: { pct: five, resetsAt: later(0.5), reset: false },
+      weekly: { pct: weekly, resetsAt: later(140), reset: false },
+      readAt: NOW.toISOString(),
+      source: "test",
+    });
+
+  it("goes by the window that is used up, else by the fullest", () => {
+    for (const [five, weekly, until] of [[100, 92, later(0.5)], [97, 91, later(0.5)], [95, 99, later(140)], [100, 100, later(140)]] as const) {
+      reads(five, weekly);
+      limits.markOut("claude", TEXT, NOW);
+      expect(usage.snapshot(NOW).out.claude?.until).toBe(until);
+    }
+  });
+
+  it("keeps the later time you gave, until a message names one", () => {
+    limits.setOut("claude", later(24), "You said it hit its limit", true, NOW);
+    expect(limits.markOut("claude", TEXT, NOW)).toMatch(/\(the time you gave\)\.$/);
+    expect(usage.snapshot(NOW).out.claude).toMatchObject({ until: later(24), reason: "You said it hit its limit" });
+    limits.markOut("claude", `Claude AI usage limit reached|${Math.floor(new Date(later(3)).getTime() / 1000)}`, NOW);
+    expect(usage.snapshot(NOW).out.claude?.until).toBe(later(3));
+  });
+});
+
 describe("a task that keeps hitting a limit", () => {
   /** A run that just failed on a limit after `minutes`, having changed `files`. */
   function stoppedRun(taskId: number, at: Date, minutes = 0, files: string[] = []): void {
@@ -415,6 +442,44 @@ describe("alerts", () => {
     expect(limits.alerts(NOW).map((a) => [a.seat, a.level])).toEqual([["codex", 100]]);
     limits.setOut("codex", null, undefined, true, NOW);
     expect(limits.alerts(NOW)).toEqual([]);
+  });
+
+  const outAlerts = (now = NOW) => limits.alerts(now).filter((a) => a.period === "out");
+  const reads = (pct: number, resetsAt: string | null, at = NOW) =>
+    vi.spyOn(usage, "codex").mockReturnValue({ fiveHour: null, weekly: { pct, resetsAt, reset: false }, readAt: at.toISOString(), source: "test" });
+
+  it("another return time changes the alert that is there", () => {
+    const pushed: UsageAlert[] = [];
+    limits.onAlert((a) => pushed.push(a));
+    limits.setOut("claude", later(1), "x", true, NOW);
+    limits.setOut("claude", later(5), "x", true, NOW);
+    expect(outAlerts().map((a) => a.expiresAt)).toEqual([later(5)]);
+    limits.setOut("claude", later(4.5), "x", true, NOW);
+    expect(outAlerts().map((a) => a.expiresAt)).toEqual([later(4.5)]);
+    expect(pushed).toHaveLength(1);
+  });
+
+  it("running out again within the hour after coming back alerts again", () => {
+    limits.setOut("claude", later(0.3), "x", true, NOW);
+    limits.tick(new Date(later(0.35)));
+    limits.setOut("claude", later(1.1), "x", true, new Date(later(0.6)));
+    expect(outAlerts(new Date(later(0.6)))).toHaveLength(1);
+  });
+
+  it("an out alert goes away once the meter has room again", () => {
+    for (const reset of [later(40), null]) {
+      reads(100, reset);
+      expect(limits.checkAlerts(NOW).map((a) => a.period)).toContain("out");
+      reads(40, reset);
+      limits.checkAlerts(NOW);
+      expect(limits.alerts(NOW)).toEqual([]);
+    }
+    reads(100, null);
+    expect(limits.checkAlerts(NOW).map((a) => a.period)).toContain("out");
+    // Not read yet after a restart: nothing says that it is back.
+    vi.spyOn(usage, "codex").mockReturnValue(null);
+    limits.checkAlerts(NOW);
+    expect(outAlerts()).toHaveLength(1);
   });
 
   it("running out again after It's back alerts again, even with the same return time", () => {

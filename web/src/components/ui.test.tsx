@@ -2,6 +2,13 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 import { Meter, SeatBadge, TooLong, backdropPress } from "./ui.tsx";
 
+describe("a usage meter", () => {
+  it("shows 100% only when nothing is left", () => {
+    const shown = (pct: number) => /(\d+)%<\/span>/.exec(renderToStaticMarkup(<Meter label="Weekly" pct={pct} />))?.[1];
+    expect([99.6, 100, 89.6, 0.4].map(shown)).toEqual(["99", "100", "89", "0"]);
+  });
+});
+
 describe("a click beside a dialog", () => {
   const dialog = {}, inside = {};
   const press = (down: object, up: object) => {

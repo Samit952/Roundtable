@@ -1,7 +1,7 @@
 // The usage-limit decisions (A10), as pure code tested directly: is a seat out
 // of usage, when does a limit message say it comes back, which seat takes a
 // moved task, and which alert levels are due.
-import { SEAT_IDS, SEAT_INFO, type SeatId, type SeatOut, type SeatUsage, type UsageWindow } from "../../shared/types.js";
+import { SEAT_IDS, SEAT_INFO, shownPct, type SeatId, type SeatOut, type SeatUsage, type UsageAlert, type UsageWindow } from "../../shared/types.js";
 import type { SavedOut } from "../db/limits.js";
 
 const WINDOW_NAMES = { fiveHour: "5-hour", weekly: "weekly" } as const;
@@ -114,21 +114,20 @@ export function pickMoveSeat(
 }
 
 /** One alert that should fire now (A10): a level a window passed, or "out of usage". */
-export type DueAlert = { seat: SeatId; period: string; periodKey: string; level: number; text: string; expiresAt: string | null };
+export type DueAlert = { seat: SeatId; period: UsageAlert["period"]; periodKey: string; level: number; text: string; expiresAt: string | null };
 
-function windowAlerts(seat: SeatId, key: "fiveHour" | "weekly", w: UsageWindow | null, levels: number[], readAt: string): DueAlert[] {
+function windowAlerts(seat: SeatId, key: "fiveHour" | "weekly", w: UsageWindow | null, levels: number[]): DueAlert[] {
   if (!w || w.reset) return [];
   const passed = levels.filter((l) => w.pct >= l);
   if (passed.length === 0) return [];
   const name = WINDOW_NAMES[key];
-  // A window with no reset time is told apart by the day it was read.
-  const periodKey = w.resetsAt ?? `read-${readAt.slice(0, 10)}`;
+  const periodKey = w.resetsAt ?? "unknown";
   return passed.map((level) => ({
     seat,
     period: key === "fiveHour" ? "five_hour" : "seven_day",
     periodKey,
     level,
-    text: `${SEAT_INFO[seat].name} has used ${Math.round(w.pct)}% of its ${name} limit (alert at ${level}%).`,
+    text: `${SEAT_INFO[seat].name} has used ${shownPct(w.pct)}% of its ${name} limit (alert at ${level}%).`,
     expiresAt: w.resetsAt,
   }));
 }
@@ -141,7 +140,7 @@ export function dueAlerts(
 ): DueAlert[] {
   return SEAT_IDS.flatMap((seat) => {
     const u = usage[seat];
-    const list = u ? [...windowAlerts(seat, "fiveHour", u.fiveHour, levels[seat], u.readAt), ...windowAlerts(seat, "weekly", u.weekly, levels[seat], u.readAt)] : [];
+    const list = u ? [...windowAlerts(seat, "fiveHour", u.fiveHour, levels[seat]), ...windowAlerts(seat, "weekly", u.weekly, levels[seat])] : [];
     const o = out[seat];
     if (o) {
       list.push({

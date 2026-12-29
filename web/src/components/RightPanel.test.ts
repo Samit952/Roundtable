@@ -5,7 +5,7 @@ import { describe, expect, it } from "vitest";
 import { SEAT_INFO, type SeatOut, type SeatUsage, type TableInfo } from "../../../shared/types.ts";
 import type { SeatProblem } from "../../../shared/usable.ts";
 import { keys } from "../useTableEvents.ts";
-import { LimitRow, Notes, SeatCard, todayText } from "./RightPanel.tsx";
+import { LimitRow, Notes, RETURN_TIMES, SeatCard, todayText } from "./RightPanel.tsx";
 
 describe("the card of an AI", () => {
   const card = (problem: SeatProblem | null, chairSeat = "codex", reading: SeatUsage | null = null, alertAt = 75) =>
@@ -59,6 +59,14 @@ describe("todayText", () => {
 
 describe("a seat that is out of usage", () => {
   const row = (out: SeatOut) => renderToStaticMarkup(createElement(QueryClientProvider, { client: new QueryClient() }, createElement(LimitRow, { seat: "claude", out })));
+
+  it("can be out for a weekly limit, up to what the server takes, with the date", () => {
+    const days = RETURN_TIMES.map((r) => r.ms / 86_400_000);
+    expect(days.filter((d) => d > 1)).toEqual([3, 7]);
+    const until = new Date(Date.now() + 7 * 86_400_000);
+    const day = until.toLocaleDateString(undefined, { month: "short", day: "numeric" });
+    expect(row({ until: until.toISOString(), reason: "", manual: true })).toMatch(new RegExp(`Out until .*${day}`));
+  });
 
   it("offers It's back, whether you, a run or a full meter says it is out", () => {
     expect(row({ until: "2027-01-04T21:00:00.000Z", reason: "You said it hit its limit", manual: true })).toContain("It&#x27;s back");

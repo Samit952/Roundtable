@@ -1,7 +1,7 @@
 // Buttons, badges, meters and the dialog.
 import { forwardRef, useEffect, useRef, useState, type AnchorHTMLAttributes, type ButtonHTMLAttributes, type ReactNode } from "react";
 import { X } from "lucide-react";
-import { seatLabel, type SeatId, type TaskState } from "../../../shared/types.ts";
+import { seatLabel, shownPct, type SeatId, type TaskState } from "../../../shared/types.ts";
 import { cx, seatColor, stateMeta, tooLong, toneText } from "../lib/meta.ts";
 
 type Variant = "primary" | "secondary" | "ghost" | "danger" | "attention";
@@ -108,7 +108,7 @@ export function Meter({ pct, label, sub, alertAt = 75, stopAt = 90, emptyText = 
       <div className="flex items-baseline justify-between gap-2 text-xs">
         <span className="text-ink-2">{label}</span>
         <span className={cx("tabular", known ? "font-medium" : "text-ink-3")} style={known ? { color: tone === "var(--ink-2)" ? "var(--ink)" : tone } : undefined}>
-          {known ? `${Math.round(value)}%` : emptyText}
+          {known ? `${shownPct(value)}%` : emptyText}
         </span>
       </div>
       <div

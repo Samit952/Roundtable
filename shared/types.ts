@@ -591,6 +591,11 @@ export type UsageWindow = {
   reset: boolean;
 };
 
+/** A used % as people read it. Rounded down, since the limits go by the exact number: 100% is only shown when it is used up. */
+export function shownPct(pct: number): number {
+  return Math.floor(pct);
+}
+
 export type SeatUsage = {
   fiveHour: UsageWindow | null;
   weekly: UsageWindow | null;
@@ -653,6 +658,8 @@ export type HitLimitRequest = { until: string | null };
 export type UsageAlert = {
   id: number;
   seat: SeatId;
+  /** Which limit it is about; "out" = the seat is out of usage. */
+  period: "five_hour" | "seven_day" | "out";
   /** The level in % it passed; 100 for "out of usage". */
   level: number;
   text: string;

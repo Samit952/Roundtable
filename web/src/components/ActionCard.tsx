@@ -4,7 +4,7 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState, type ReactNode } from "react";
 import { ArrowRight, ArrowUpRight, Check, Hourglass, Play, ScanSearch, Sparkles } from "lucide-react";
-import { SEAT_INFO, holdKind, type PushHold, type PushHoldItem, type RunInfo, type SeatId, type TableInfo, type TaskInfo } from "../../../shared/types.ts";
+import { SEAT_INFO, holdKind, shownPct, type PushHold, type PushHoldItem, type RunInfo, type SeatId, type TableInfo, type TaskInfo } from "../../../shared/types.ts";
 import { highestUse, seatProblem } from "../../../shared/usable.ts";
 import { whenText } from "../../../shared/when.ts";
 import { api } from "../api.ts";
@@ -517,7 +517,7 @@ function LimitCard({ table, task: t }: { table: TableInfo; task: TaskInfo }) {
                       {i === 0 && <span className="ml-2 text-xs font-normal text-ink-3">Suggested</span>}
                     </span>
                     <span className="block text-xs text-ink-2">
-                      {o.s.role || SEAT_INFO[o.s.seat].defaultRole}. {o.used === null ? "Doesn't report its usage." : `${Math.round(o.used)}% used.`}
+                      {o.s.role || SEAT_INFO[o.s.seat].defaultRole}. {o.used === null ? "Doesn't report its usage." : `${shownPct(o.used)}% used.`}
                     </span>
                   </span>
                   <ArrowRight size={16} className="text-ink-3" aria-hidden="true" />

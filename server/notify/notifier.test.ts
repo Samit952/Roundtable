@@ -222,10 +222,12 @@ describe("the notifier", () => {
 
   it("sends usage alerts and out-of-usage as their own events", async () => {
     const base = { id: 1, seat: "agy" as const, createdAt: "", expiresAt: null };
-    notifier.alert({ ...base, level: 90, text: "Antigravity CLI has used 91% of its 5-hour limit (alert at 90%)." });
-    notifier.alert({ ...base, id: 2, level: 100, text: "Antigravity CLI is out of usage until 4:00 PM." });
+    notifier.alert({ ...base, period: "five_hour", level: 90, text: "Antigravity CLI has used 91% of its 5-hour limit (alert at 90%)." });
+    notifier.alert({ ...base, id: 2, period: "out", level: 100, text: "Antigravity CLI is out of usage until 4:00 PM." });
+    // An alert you set at 100% is a usage alert like the others.
+    notifier.alert({ ...base, id: 3, period: "seven_day", level: 100, text: "Antigravity CLI has used 100% of its weekly limit (alert at 100%)." });
     await notifier.idle();
-    expect(sent.map((s) => s.body.title)).toEqual(["Usage alert: Antigravity CLI", "Antigravity CLI is out of usage"]);
+    expect(sent.map((s) => s.body.title)).toEqual(["Usage alert: Antigravity CLI", "Antigravity CLI is out of usage", "Usage alert: Antigravity CLI"]);
   });
 
   it("keeps the last failure for Settings and never throws", async () => {

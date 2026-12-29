@@ -275,10 +275,13 @@ function UsageMeters({ seat, reading, alertAt, stopAt }: { seat: SeatConfig["sea
 }
 
 /** When "I hit the limit" says the seat comes back. */
-const RETURN_TIMES = [
+export const RETURN_TIMES = [
   { label: "in 1 h", ms: 3_600_000 },
   { label: "in 5 h", ms: 5 * 3_600_000 },
   { label: "tomorrow", ms: 24 * 3_600_000 },
+  // A weekly limit.
+  { label: "in 3 days", ms: 3 * 24 * 3_600_000 },
+  { label: "in 7 days", ms: 7 * 24 * 3_600_000 },
 ] as const;
 
 /**

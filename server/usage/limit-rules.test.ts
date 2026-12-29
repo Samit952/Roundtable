@@ -192,6 +192,10 @@ describe("dueAlerts", () => {
     expect(due[1]?.text).toBe("Claude Code has used 92% of its 5-hour limit (alert at 90%).");
   });
 
+  it("rounds down, so it never names a level that wasn't reached", () => {
+    expect(dueAlerts({ ...none, claude: usage(89.6, 10) }, none, levels).map((a) => a.text)).toEqual(["Claude Code has used 89% of its 5-hour limit (alert at 75%)."]);
+  });
+
   it("adds an out-of-usage alert, and nothing for a window that reset", () => {
     const reset = usage(95, null);
     if (reset.fiveHour) reset.fiveHour.reset = true;

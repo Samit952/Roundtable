@@ -114,10 +114,10 @@ export function waitsPush(task: TaskInfo, tableName: string, text: string): { ev
   };
 }
 
-/** The push for a usage alert: an "out" alert (level 100) is its own event. */
+/** The push for a usage alert: "out of usage" is its own event, also beside an alert at 100%. */
 export function alertPush(alert: UsageAlert): { event: NotifyEvent; push: Push } {
   const seat = SEAT_INFO[alert.seat].name;
-  return alert.level >= 100
+  return alert.period === "out"
     ? { event: "seat_out", push: { title: `${seat} is out of usage`, message: alert.text, tags: ["hourglass"], priority: 4 } }
     : { event: "usage_alert", push: { title: `Usage alert: ${seat}`, message: alert.text, tags: ["warning"] } };
 }

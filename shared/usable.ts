@@ -1,6 +1,6 @@
 // Can an AI be used right now? One answer for everything that asks: Start, the next
 // round, a conflict fix, "Move it", plans, the queue and the page. Pure, tested directly.
-import { SEAT_IDS, SEAT_INFO, type SeatConfig, type SeatId, type SeatUsage, type UsageResponse, type UsageWindow } from "./types.js";
+import { SEAT_IDS, SEAT_INFO, shownPct, type SeatConfig, type SeatId, type SeatUsage, type UsageResponse, type UsageWindow } from "./types.js";
 
 /** Why an AI can't be used, or for "full" why it gets no new work while another one has room. */
 export type SeatProblem = {
@@ -33,7 +33,7 @@ export function seatProblem(seat: SeatId, table: Seats, view: SeatView | null | 
   if (setup.status === "signed-out") return { why: "signed-out", text: `${name} isn't signed in.`, ...fix };
   if (view.out[seat]) return { why: "out", text: `${name} is out of usage.` };
   const used = highestUse(view.seats[seat]) ?? 0;
-  if (used >= view.stopAt) return { why: "full", text: `${name} has used ${Math.round(used)}% of its limit.` };
+  if (used >= view.stopAt) return { why: "full", text: `${name} has used ${shownPct(used)}% of its limit.` };
   return null;
 }
 
