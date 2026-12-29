@@ -76,14 +76,14 @@ function FolderField({
   );
 }
 
-function ConnectStep({ onConnected }: { onConnected: (t: TableInfo) => void }) {
+function ConnectStep({ onConnected }: { onConnected: (t: TableInfo, leftOut: string[]) => void }) {
   const [mode, setMode] = useState<Mode>("folder");
   const [folder, setFolder] = useState("");
   const [url, setUrl] = useState("");
   const [parent, setParent] = useState("");
   const [busy, setBusy] = useState<null | "connect" | "init" | "clone">(null);
   const [error, setError] = useState<string | null>(null);
-  const [needsInit, setNeedsInit] = useState<string | null>(null);
+  const [needsInit, setNeedsInit] = useState<{ path: string; isRepo?: boolean } | null>(null);
   const formRef = useRef<HTMLFormElement>(null);
 
   const handle = async (kind: "connect" | "init" | "clone", call: () => Promise<ConnectResponse>) => {
@@ -91,8 +91,8 @@ function ConnectStep({ onConnected }: { onConnected: (t: TableInfo) => void }) {
     setError(null);
     try {
       const res = await call();
-      if ("needsInit" in res) setNeedsInit(res.path);
-      else onConnected(res.table);
+      if ("needsInit" in res) setNeedsInit(res);
+      else onConnected(res.table, res.leftOut ?? []);
     } catch (err) {
       setError(message(err));
       window.setTimeout(() => formRef.current?.querySelector<HTMLInputElement>("input")?.focus(), 0);
@@ -111,9 +111,9 @@ function ConnectStep({ onConnected }: { onConnected: (t: TableInfo) => void }) {
     return (
       <div className="notice notice--ask">
         <p>
-          This folder isn’t a git repo yet. Roundtable needs one, so each AI can work on its own branch.
+          {needsInit.isRepo ? "This project has no commits yet. Tasks need a first one to start from." : "This folder isn’t a git repo yet. Roundtable needs one, so each AI can work on its own branch."}
         </p>
-        <p className="path">{needsInit}</p>
+        <p className="path">{needsInit.path}</p>
         {error && (
           <p className="error-text" role="alert">
             {error}
@@ -125,15 +125,15 @@ function ConnectStep({ onConnected }: { onConnected: (t: TableInfo) => void }) {
             className="btn btn--primary"
             disabled={busy !== null}
             aria-busy={busy === "init"}
-            onClick={() => void handle("init", () => api.init(needsInit))}
+            onClick={() => void handle("init", () => api.init(needsInit.path))}
           >
-            {busy === "init" ? "Setting it up" : "Make this a git repo"}
+            {busy === "init" ? "Setting it up" : needsInit.isRepo ? "Make the first commit" : "Make this a git repo"}
           </button>
           <button type="button" className="btn btn--text" onClick={() => setNeedsInit(null)} disabled={busy !== null}>
             Choose another folder
           </button>
         </div>
-        <p className="step__note">This runs git init in that folder. Your files stay as they are.</p>
+        <p className="step__note">This {needsInit.isRepo ? "saves" : "runs git init in that folder and saves"} your files as the first commit. Your files stay as they are, and secret ones like .env are left out of it.</p>
       </div>
     );
   }
@@ -222,7 +222,7 @@ function ConnectStep({ onConnected }: { onConnected: (t: TableInfo) => void }) {
   );
 }
 
-function ConnectedTable({ table, onChange }: { table: TableInfo; onChange: () => void }) {
+function ConnectedTable({ table, leftOut, onChange }: { table: TableInfo; leftOut: string[]; onChange: () => void }) {
   return (
     <div className="panel table-card">
       <div className="table-card__body">
@@ -232,6 +232,12 @@ function ConnectedTable({ table, onChange }: { table: TableInfo; onChange: () =>
           <span className="chip chip--cool">Base branch {table.baseBranch}</span>
           <span className="chip">{table.githubRepo ? `GitHub ${table.githubRepo}` : "Local only"}</span>
         </div>
+        {leftOut.length > 0 && (
+          <span className="step__note">
+            Not in the first commit, so the AIs don’t see {leftOut.length === 1 ? "it" : "them"}: {leftOut.slice(0, 5).join(", ")}
+            {leftOut.length > 5 && `, and ${leftOut.length - 5} more`}
+          </span>
+        )}
       </div>
       <button type="button" className="btn" onClick={onChange}>
         Connect a different one
@@ -311,6 +317,7 @@ function RolesStep({ seats, setSeats }: { seats: SeatConfig[]; setSeats: (s: Sea
 export function Welcome() {
   const [existing, setExisting] = useState<TableInfo[]>([]);
   const [table, setTable] = useState<TableInfo | null>(null);
+  const [leftOut, setLeftOut] = useState<string[]>([]);
   const [checks, setChecks] = useState<ChecksState>({ kind: "loading" });
   const [chair, setChair] = useState<ChairSeat>("claude");
   const [seats, setSeats] = useState<SeatConfig[]>([]);
@@ -350,8 +357,9 @@ export function Welcome() {
     }
   };
 
-  const connected = (t: TableInfo) => {
+  const connected = (t: TableInfo, notCommitted: string[]) => {
     setTable(t);
+    setLeftOut(notCommitted);
     setChair(t.chairSeat);
     setSeats(t.seats);
     setExisting((list) => (list.some((x) => x.id === t.id) ? list : [...list, t]));
@@ -414,7 +422,7 @@ export function Welcome() {
           <span className="step__num" aria-hidden="true">01</span>
           <h2 id="step-connect">Pick the project</h2>
         </div>
-        {table ? <ConnectedTable table={table} onChange={() => setTable(null)} /> : <ConnectStep onConnected={connected} />}
+        {table ? <ConnectedTable table={table} leftOut={leftOut} onChange={() => setTable(null)} /> : <ConnectStep onConnected={connected} />}
       </section>
 
       <section className="step" aria-labelledby="step-checks">

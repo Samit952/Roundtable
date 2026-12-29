@@ -19,7 +19,8 @@ import {
 } from "../../shared/types.js";
 import { EFFORT_LEVELS, ROUTING_MODES, isModelName } from "../../shared/models.js";
 import { createTable, getTable, listTables, updateTable } from "../db/tables.js";
-import { baseBranchProblem, cloneRepo, initRepo, inspectFolder } from "../git/repo.js";
+import { baseBranchProblem, cloneRepo, inspectFolder } from "../git/repo.js";
+import { makeRepo, needsFirstCommit } from "../git/first-commit.js";
 import { findMoved, moveTo, withFolder } from "../git/moved.js";
 import type { EventBus } from "../events.js";
 
@@ -83,6 +84,7 @@ function firstIssue(err: z.ZodError): string {
 async function connect(db: Database, folder: string): Promise<ConnectResponse> {
   const found = await inspectFolder(folder);
   if (found.kind === "not-repo") return { needsInit: true, path: found.path };
+  if (await needsFirstCommit(found.info.root)) return { needsInit: true, path: found.info.root, isRepo: true };
   const moved = await findMoved(db, found.info);
   if (moved) return { table: moved };
   const { table } = createTable(db, found.info, path.basename(found.info.root));
@@ -110,12 +112,12 @@ export function tablesApi(db: Database, deps: ApiDeps, bus?: EventBus): Hono {
     return c.json<ConnectResponse>(await connect(db, body.data.path));
   });
 
-  // "Make this a git repo": git init, only after the user clicked.
+  // "Make this a git repo": git init and a first commit, only after the user clicked.
   api.post("/tables/init", async (c) => {
     const body = connectBody.safeParse(await c.req.json().catch(() => null));
     if (!body.success) return c.json({ error: firstIssue(body.error) }, 400);
-    await initRepo(body.data.path);
-    return c.json<ConnectResponse>(await connect(db, body.data.path));
+    const leftOut = await makeRepo(body.data.path);
+    return c.json<ConnectResponse>({ ...(await connect(db, body.data.path)), ...(leftOut.length > 0 ? { leftOut } : {}) });
   });
 
   api.post("/tables/clone", async (c) => {

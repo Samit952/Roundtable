@@ -1,14 +1,15 @@
 import { spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, rmSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { afterAll, describe, expect, it } from "vitest";
+import { afterAll, describe, expect, it, vi } from "vitest";
 import type { CheckItem, ConnectResponse, TableInfo, TablesResponse } from "../../shared/types.js";
 import { createApp } from "../app.js";
 import { openDb } from "../db/index.js";
 import { listTables } from "../db/tables.js";
 import { parsePrUrl } from "../git/github.js";
 import { parseGithubRepo, githubRepoFromRemote } from "../git/repo.js";
+import { prepareWorktree } from "../git/worktrees.js";
 import { TOKEN_HEADER, allowedHosts, generateToken } from "../security.js";
 
 const token = generateToken();
@@ -136,6 +137,45 @@ describe("tables API", () => {
     expect(init.status).toBe(200);
     if (!("table" in init.json)) throw new Error("expected a table");
     expect(init.json.table).toMatchObject({ name: "Plain Folder", githubRepo: null, baseBranch: "main" });
+  });
+
+  it("makes a folder a repo that tasks can start in, without its secrets and tool folders", async () => {
+    const dir = path.join(root, "Plain Site");
+    for (const [f, text] of Object.entries({ "index.html": "<h1>Hi</h1>", ".env": "KEY=x", ".env.example": "KEY=", "certs/my key [1].pem": "x", ".npmrc": "legacy-peer-deps=true\n", "api/.npmrc": "//registry.npmjs.org/:_authToken=x", "node_modules/a/index.js": "1", "lib/tool/README.md": "x" })) {
+      mkdirSync(path.dirname(path.join(dir, f)), { recursive: true });
+      writeFileSync(path.join(dir, f), text);
+    }
+    spawnSync("git", ["init", "-q", path.join(dir, "lib", "tool")]);
+    const r = await call<ConnectResponse>("POST", "/tables/init", { path: dir });
+    expect(r.json).toMatchObject({ table: { name: "Plain Site", baseBranch: "main" }, leftOut: [".env", "api/.npmrc", "certs/my key [1].pem", "lib/tool"] });
+    const git = (...args: string[]) => spawnSync("git", ["-C", dir, ...args], { encoding: "utf8" }).stdout.trim();
+    expect(git("ls-tree", "-r", "--name-only", "HEAD").split("\n")).toEqual([".env.example", ".npmrc", "index.html"]);
+    // The folder looks the same: nothing new in it, nothing waiting to be added.
+    expect(git("status", "--porcelain")).toBe("");
+    expect(readdirSync(dir).sort()).toEqual([".env", ".env.example", ".git", ".npmrc", "api", "certs", "index.html", "lib", "node_modules"]);
+    if (!("table" in r.json)) throw new Error("expected a table");
+    const wt = await prepareWorktree({ repoPath: r.json.table.path, baseBranch: "main", dataDir: path.join(root, "data"), tableId: r.json.table.id, taskId: 1, title: "Footer" });
+    expect(existsSync(path.join(wt.path, "index.html"))).toBe(true);
+  });
+
+  it("offers the first commit for a repo that has none", async () => {
+    const dir = path.join(root, "Only git init");
+    gitInit(dir);
+    expect((await call<ConnectResponse>("POST", "/tables", { path: dir })).json).toMatchObject({ needsInit: true, isRepo: true });
+    expect((await call<ConnectResponse>("POST", "/tables/init", { path: dir })).json).toMatchObject({ table: { name: "Only git init" } });
+    expect((await call<ConnectResponse>("POST", "/tables", { path: dir })).json).toMatchObject({ table: { name: "Only git init" } });
+  });
+
+  it("says what to do when git doesn't know you, and the click works after that", async () => {
+    const dir = path.join(root, "Nameless");
+    mkdirSync(dir);
+    vi.stubEnv("GIT_CONFIG_PARAMETERS", "'user.useConfigOnly=true' 'user.email='");
+    vi.stubEnv("GIT_CONFIG_GLOBAL", path.join(root, "no-settings"));
+    const r = await call<{ error: string }>("POST", "/tables/init", { path: dir });
+    vi.unstubAllEnvs();
+    expect([r.status, r.json.error]).toEqual([400, expect.stringMatching(/doesn't know your name and email yet/)]);
+    expect(existsSync(path.join(dir, ".git"))).toBe(false);
+    expect((await call("POST", "/tables/init", { path: dir })).status).toBe(200);
   });
 
   it("rejects a missing folder and a relative path", async () => {
