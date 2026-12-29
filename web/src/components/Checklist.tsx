@@ -1,5 +1,6 @@
 import { useState } from "react";
 import { CHECK_IDS, type CheckId, type CheckItem, type CheckStatus } from "../../../shared/types.ts";
+import { canDoWithout } from "../lib/seats.ts";
 
 export type ChecksState = { kind: "loading" } | { kind: "error"; message: string } | { kind: "ready"; checks: CheckItem[] };
 
@@ -41,17 +42,17 @@ function CopyButton({ text, label }: { text: string; label: string }) {
   );
 }
 
-function CheckRow({ item, busy, onRecheck }: { item: CheckItem; busy: boolean; onRecheck: () => void }) {
+function CheckRow({ item, optional, busy, onRecheck }: { item: CheckItem; optional: boolean; busy: boolean; onRecheck: () => void }) {
   const needsFix = item.status !== "ok" && item.fix;
   return (
-    <li className="check" data-status={item.status} data-optional={item.optional} aria-busy={busy}>
+    <li className="check" data-status={item.status} data-optional={optional} aria-busy={busy}>
       <span className="check__mark" role="img" aria-label={STATUS_WORDS[item.status]}>
         <StatusIcon status={item.status} />
       </span>
       <div className="check__body">
         <div className="check__title">
           <span>{item.label}</span>
-          {item.optional && <span className="check__optional">optional</span>}
+          {optional && <span className="check__optional">optional</span>}
           {item.version && <span className="check__version">v{item.version}</span>}
         </div>
         <p className="check__detail">{item.detail}</p>
@@ -129,7 +130,7 @@ export function Checklist({
     <ul className="checks panels" aria-label="Setup checklist" aria-live="polite">
       {state.kind === "loading"
         ? CHECK_IDS.map((id) => <SkeletonRow key={id} />)
-        : state.checks.map((item) => <CheckRow key={item.id} item={item} busy={busy.has(item.id)} onRecheck={() => void recheck(item.id)} />)}
+        : state.checks.map((item) => <CheckRow key={item.id} item={item} optional={canDoWithout(item, state.checks)} busy={busy.has(item.id)} onRecheck={() => void recheck(item.id)} />)}
     </ul>
   );
 }

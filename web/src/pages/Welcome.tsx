@@ -447,7 +447,7 @@ export function Welcome() {
           </div>
         </div>
         <Checklist state={checks} onRecheckAll={runChecks} onRecheckOne={recheckOne} />
-        <p className="step__note">Roundtable only starts the official programs. It never reads your sign-ins.</p>
+        <p className="step__note">You need Git, and Claude Code or Codex CLI. Roundtable only starts the official programs. It never reads your sign-ins.</p>
       </section>
 
       {table && (

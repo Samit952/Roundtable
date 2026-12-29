@@ -46,8 +46,8 @@ describe("detectAll", () => {
     expect(byId.git).toMatchObject({ status: "missing", fix: FIX.git });
     expect(byId.gh).toMatchObject({ status: "missing", fix: FIX.ghMissing, optional: true });
     expect(byId.claude).toMatchObject({ status: "missing", fix: FIX.claudeMissing });
-    expect(byId.agy).toMatchObject({ status: "missing", fix: FIX.agyMissing });
-    expect(byId.codex).toMatchObject({ status: "missing", fix: FIX.codexMissing, fixIsCommand: true, optional: true });
+    expect(byId.agy).toMatchObject({ status: "missing", fix: FIX.agyMissing, optional: true });
+    expect(byId.codex).toMatchObject({ status: "missing", fix: FIX.codexMissing, fixIsCommand: true, optional: false });
   });
 
   it("everything installed and signed in", async () => {

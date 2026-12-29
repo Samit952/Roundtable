@@ -169,12 +169,13 @@ type CheckDef = {
   detect: (probe: Probe) => Promise<DetectResult>;
 };
 
+/** Claude Code and Codex CLI stand in for each other (one is the Chair), so neither is optional by itself: see canDoWithout. */
 export const CHECKS: Record<CheckId, CheckDef> = {
   git: { label: "Git", optional: false, needsSignIn: false, detect: detectGit },
   gh: { label: "GitHub CLI", optional: true, needsSignIn: true, detect: detectGh },
   claude: { label: SEAT_INFO.claude.name, optional: false, needsSignIn: true, detect: detectClaude },
-  agy: { label: SEAT_INFO.agy.name, optional: false, needsSignIn: true, detect: detectAgy },
-  codex: { label: SEAT_INFO.codex.name, optional: true, needsSignIn: true, detect: detectCodex },
+  agy: { label: SEAT_INFO.agy.name, optional: true, needsSignIn: true, detect: detectAgy },
+  codex: { label: SEAT_INFO.codex.name, optional: false, needsSignIn: true, detect: detectCodex },
 };
 
 /** Turns a detect result into one checklist row with plain-words detail. */

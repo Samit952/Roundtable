@@ -1,6 +1,13 @@
 // What the page offers and says about AIs, from the one answer in shared/usable.ts.
-import { CHAIR_SEATS, SEAT_INFO, type ChairSeat, type CheckStatus, type SeatConfig, type SeatId, type TableInfo, type TaskInfo, type UsageResponse } from "../../../shared/types.ts";
+import { CHAIR_SEATS, SEAT_INFO, type ChairSeat, type CheckItem, type CheckStatus, type SeatConfig, type SeatId, type TableInfo, type TaskInfo, type UsageResponse } from "../../../shared/types.ts";
 import { needsSetup, seatProblem } from "../../../shared/usable.ts";
+
+/** Can the setup go on without this one? Of Claude Code and Codex CLI you need one, so either is optional once the other works. */
+export function canDoWithout(item: CheckItem, all: readonly CheckItem[]): boolean {
+  const other = item.id === "claude" ? "codex" : item.id === "codex" ? "claude" : null;
+  if (item.optional || other === null) return item.optional;
+  return item.status !== "ok" && all.some((c) => c.id === other && c.status === "ok");
+}
 
 type Seats = Pick<TableInfo, "seats">;
 export type SeatChoice = { seat: SeatId; text: string };

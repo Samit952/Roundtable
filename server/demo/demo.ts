@@ -164,7 +164,7 @@ export function demoAgyUsage(now: Date = new Date()): string {
 /** Every setup check passes in the demo. */
 export function demoCheck(id: CheckId): CheckItem {
   const labels: Record<CheckId, string> = { git: "Git", gh: "GitHub CLI", claude: "Claude Code", agy: "Antigravity CLI", codex: "Codex CLI" };
-  return { id, label: labels[id], optional: id === "gh", status: "ok", version: "demo", detail: "Demo mode: pretend it's installed and signed in." };
+  return { id, label: labels[id], optional: id === "gh" || id === "agy", status: "ok", version: "demo", detail: "Demo mode: pretend it's installed and signed in." };
 }
 
 export const demoChecks = (): CheckItem[] => CHECK_IDS.map(demoCheck);

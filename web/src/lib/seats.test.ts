@@ -1,9 +1,9 @@
 import { describe, expect, it } from "vitest";
-import type { CheckStatus, SeatConfig, SeatId, TaskInfo, UsageResponse } from "../../../shared/types.ts";
+import type { CheckItem, CheckStatus, SeatConfig, SeatId, TaskInfo, UsageResponse } from "../../../shared/types.ts";
 import { queuedText } from "../components/bits.tsx";
 import { buildTaskFlow } from "../components/flow/buildFlow.ts";
 import { subline } from "../components/TaskList.tsx";
-import { heldBack, seatChoices, startingChair, suggestedSeat } from "./seats.ts";
+import { canDoWithout, heldBack, seatChoices, startingChair, suggestedSeat } from "./seats.ts";
 
 const table = (...on: SeatId[]) => ({ seats: (["claude", "agy", "codex"] as const).map((seat): SeatConfig => ({ seat, role: "", enabled: on.includes(seat), model: "auto", effort: "auto" })) });
 const usage = (setup: Partial<Record<SeatId, CheckStatus>> = {}, out: SeatId[] = []) =>
@@ -13,6 +13,20 @@ const usage = (setup: Partial<Record<SeatId, CheckStatus>> = {}, out: SeatId[] =
     setup: Object.fromEntries((["claude", "agy", "codex"] as const).map((s) => [s, { status: setup[s] ?? "ok" }])),
     stopAt: 90,
   }) as UsageResponse;
+
+describe("the setup list", () => {
+  const list = (claude: CheckStatus, codex: CheckStatus): CheckItem[] =>
+    (["git", "gh", "claude", "agy", "codex"] as const).map((id) => ({ id, label: id, optional: id === "gh" || id === "agy", status: { git: "ok", gh: "missing", claude, agy: "missing", codex }[id] as CheckStatus, detail: "" }));
+  const optional = (items: CheckItem[]) => items.filter((c) => canDoWithout(c, items)).map((c) => c.id);
+
+  it("calls an AI optional only when you can do without it", () => {
+    expect(optional(list("missing", "ok"))).toEqual(["gh", "claude", "agy"]);
+    expect(optional(list("ok", "missing"))).toEqual(["gh", "agy", "codex"]);
+    expect(optional(list("missing", "missing"))).toEqual(["gh", "agy"]);
+    expect(optional(list("signed-out", "missing"))).toEqual(["gh", "agy"]);
+    expect(optional(list("ok", "ok"))).toEqual(["gh", "agy"]);
+  });
+});
 
 describe("the AIs a list offers", () => {
   const all = table("claude", "agy", "codex");

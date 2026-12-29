@@ -183,7 +183,7 @@ How many points each limit went up, shown as 5-hour / weekly:
 
 ## Quick start
 
-**You need:** Windows, [Node.js](https://nodejs.org) 22 or newer, [Git](https://git-scm.com/download/win), and **at least one** of the AIs below, signed in once the normal way (see [What it costs](#what-it-costs)). Git also has to know your name and email, which go into every commit: `git config --global user.name "Your Name"` and `git config --global user.email "you@example.com"`.
+**You need:** Windows, [Node.js](https://nodejs.org) 22 or newer, [Git](https://git-scm.com/download/win), and **Claude Code or Codex CLI** (Antigravity CLI is an extra), signed in once the normal way (see [What it costs](#what-it-costs)). Git also has to know your name and email, which go into every commit: `git config --global user.name "Your Name"` and `git config --global user.email "you@example.com"`.
 
 | AI | How to sign in once |
 |---|---|
@@ -259,7 +259,7 @@ Roundtable is free and open source. Each AI uses your existing plan (Claude Pro 
 <details>
 <summary><b>Do I need all three AIs?</b></summary>
 
-No. One is enough to start. Any AI that isn't installed or signed in says so on its card and gets skipped.
+No. Claude Code or Codex CLI is enough to start; Antigravity CLI is an extra, since it can't be the Chair. Any AI that isn't installed or signed in says so on its card and gets skipped.
 </details>
 
 <details>
