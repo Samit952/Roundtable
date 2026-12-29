@@ -64,8 +64,15 @@ export const POLL_MS = 30_000;
 
 const NOW = "strftime('%Y-%m-%dT%H:%M:%fZ', 'now')";
 
-/** Words a Chair uses when its own feedback says the files are fine as they are. */
-export const NO_CHANGES_NEEDED = /\bno (?:file |code |further |more )?changes? (?:is |are )?(?:needed|required|necessary)\b|\bnothing (?:needs|has) to (?:change|be changed)\b/i;
+/** "No (file) changes (are) needed", "nothing needs to change", with a reason after it at most. */
+const NO_CHANGES_NEEDED = /^(?:there (?:are|is) )?(?:no (?:file |code |further |more )*changes? (?:is |are )?(?:needed|required|necessary)|nothing (?:needs|has) to (?:change|be changed))\s*(?:$|[.!]|[:;,(]|because\b|since\b|as\b)/i;
+
+/** Does the Chair's feedback say that nothing needs to change, and nothing else? Next to anything to fix, it is about something else. */
+export function saysNothingToChange(feedback: string): boolean {
+  const text = feedback.trim().replace(/[.!]+$/, "");
+  if (!NO_CHANGES_NEEDED.test(text)) return false;
+  return !/[.!?]\s|\n|\b(?:but|except|however|only|must|should|fix|apart from|other than|besides)\b/i.test(text);
+}
 
 // The conflict feedback lives in runs/conflicts.ts (the run manager reads it too); re-exported for the tests.
 export { CONFLICT_FEEDBACK, MAX_CONFLICT_FIXES, conflictFeedback };
@@ -109,6 +116,11 @@ export function waitFeedback(owners: number[], baseBranch: string, waits: FileWa
     "",
     "Build on what is in those files now; keep the other task's changes.",
   ].join("\n");
+}
+
+/** A fail that says there is nothing to fix. A failed check command is something to fix. */
+function contradicts(v: CheckVerdict, command: CheckRequest["command"]): boolean {
+  return !v.pass && saysNothingToChange(v.feedback_for_seat) && command?.passed !== false;
 }
 
 /** The pull request's text (A12): task, done-when, check results, the seat's note, and the Roundtable line. */
@@ -1054,13 +1066,9 @@ export class CheckLoop {
     const v = verdict.value;
     const problems = [...v.problems];
     let pass = v.pass;
+    // The Chair was asked about this already (askChair) and stands by it.
+    const nothingToChange = contradicts(v, command);
     if (v.minor.length > 0) say(`The Chair's small notes (not a reason to fail): ${v.minor.map((m) => `- ${m}`).join(" ")}`);
-    // A fail whose own feedback says nothing needs to change can't be fixed by another round (the PC test's check 20).
-    const nothingToChange = !pass && NO_CHANGES_NEEDED.test(v.feedback_for_seat) && !(command && !command.passed);
-    if (nothingToChange && problems.length === 0) {
-      pass = true;
-      say("The Chair said no changes are needed and listed no problems, so it counts as a pass.");
-    }
     if (pass && command && !command.passed) {
       pass = false;
       problems.push(`The check command \`${command.line}\` failed.`);
@@ -1080,7 +1088,7 @@ export class CheckLoop {
     say(`The check failed in round ${round}.${list}`);
     if (nothingToChange) {
       moveTaskIf(this.db, taskId, "checking", "needs_you");
-      say("The Chair also said no file changes are needed, so another round wouldn't fix this. It waits for you: Approve, or send feedback.");
+      say("The Chair said twice that nothing needs to change, so another round wouldn't fix it. It waits for you: Approve, or send feedback.");
       return;
     }
     if (!isAutomaticSeat(run.seat)) {
@@ -1119,7 +1127,13 @@ export class CheckLoop {
     const first = await ask(checkPrompt(req));
     if (!first.ok) return first;
     const read = readCheckAnswer(first.text);
-    if (read.ok) return read;
+    if (read.ok && !contradicts(read.value, req.command)) return read;
+    if (read.ok) {
+      // A fail with nothing to fix. Only the Chair can say which half it meant.
+      const second = await ask(checkPrompt(req, { answer: first.text, problem: "pass is false, but feedback_for_seat says that nothing needs to change. If the work meets the \"done when\" list, pass it. If it doesn't, say exactly what the seat must change." }));
+      const settled = second.ok ? readCheckAnswer(second.text) : null;
+      return settled?.ok ? settled : read;
+    }
     const retry: Retry = { answer: first.text, problem: read.error };
     const second = await ask(checkPrompt(req, retry));
     if (!second.ok) return second;

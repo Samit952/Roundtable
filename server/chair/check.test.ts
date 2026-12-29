@@ -19,7 +19,7 @@ import { RunManager } from "../runs/manager.js";
 import { makeStarter } from "../runs/starter.js";
 import { TOKEN_HEADER, allowedHosts, generateToken } from "../security.js";
 import type { RunResult } from "../system/which.js";
-import { CheckLoop, prBody } from "./check.js";
+import { CheckLoop, prBody, saysNothingToChange } from "./check.js";
 import { checkPrompt } from "./prompts.js";
 import { readCheckAnswer } from "./schemas.js";
 import { claudeChairCall } from "./runner.js";
@@ -297,24 +297,44 @@ describe("the check loop", () => {
     ciRuns = [];
   });
 
-  it("a fail that says no changes are needed passes, or waits for you when it lists problems, instead of another round", async () => {
+  it("never turns a fail into a pass: one that says only that nothing needs to change is asked about once, then waits for you", async () => {
     db.prepare("UPDATE tasks SET state = 'done' WHERE state = 'review'").run();
     updateTable(db, tableId, { checkCommand: null, checker: "chair", maxRounds: 3, autoMerge: false });
-    answers([verdict({ pass: false, problems: [], feedback_for_seat: "No file changes needed: the work already does this.", minor: ["The README could mention it."] })]);
+    const noChange = { pass: false, problems: [], feedback_for_seat: "No file changes needed: the work already does this.", minor: ["The README could mention it."] };
+
+    // The Chair meant a pass, and says so when asked.
+    let dir = answers([verdict(noChange), verdict({ ...noChange, pass: true, feedback_for_seat: "" })]);
     const a = newTask("Nothing to change");
     runs.start(a.id);
     const passed = await settle(a.id);
     expect(passed).toMatchObject({ state: "review", round: 1 });
     expect(logText(passed.runId ?? 0)).toMatch(/The Chair's small notes \(not a reason to fail\): - The README could mention it\./);
-    expect(logText(passed.runId ?? 0)).toMatch(/said no changes are needed and listed no problems, so it counts as a pass/);
+    const again = JSON.parse(readFileSync(path.join(dir, "call-1.json"), "utf8")) as { input: string };
+    expect(again.input).toMatch(/pass is false, but feedback_for_seat says that nothing needs to change/);
 
-    answers([verdict({ pass: false, problems: ["The done-when list expects 7, the code gives 8."], feedback_for_seat: "No code changes are needed; the list is wrong." })]);
+    // It stands by the fail: no round could fix that, so you decide.
+    dir = answers([verdict({ ...noChange, problems: ["The done-when list expects 7, the code gives 8."] })]);
     const b = newTask("Wrong list");
     runs.start(b.id);
     const waits = await settle(b.id);
     expect(waits).toMatchObject({ state: "needs_you", round: 1 });
-    expect(logText(waits.runId ?? 0)).toMatch(/no file changes are needed, so another round wouldn't fix this\. It waits for you/);
+    expect(checks.checks(b.id)[0]?.pass).toBe(false);
+    expect(existsSync(path.join(dir, "call-1.json"))).toBe(true);
+    expect(existsSync(path.join(dir, "call-2.json"))).toBe(false);
+    expect(logText(waits.runId ?? 0)).toMatch(/twice that nothing needs to change, so another round wouldn't fix it\. It waits for you/);
     db.prepare("UPDATE tasks SET state = 'done' WHERE id IN (?, ?)").run(a.id, b.id);
+  });
+
+  it("a fail that says no changes are needed about something else goes back to the seat as usual", async () => {
+    updateTable(db, tableId, { checkCommand: null, checker: "chair", maxRounds: 3, autoMerge: false });
+    const dir = answers([verdict({ pass: false, problems: [], feedback_for_seat: "login.ts never checks the password. No changes are needed in README.md." }), verdict({ pass: true, problems: [], feedback_for_seat: "" })]);
+    const task = newTask("Check the password");
+    runs.start(task.id);
+    expect(await settle(task.id)).toMatchObject({ state: "review", round: 2 });
+    expect(checks.checks(task.id).map((c) => c.pass)).toEqual([true, false]);
+    // One call per round: the Chair wasn't asked again.
+    expect(existsSync(path.join(dir, "call-2.json"))).toBe(false);
+    db.prepare("UPDATE tasks SET state = 'done' WHERE id = ?").run(task.id);
   });
 
   it("a PR that conflicts after another merge goes back to its seat with the conflicted files, then says when it merges cleanly", async () => {
@@ -464,6 +484,11 @@ describe("the check loop", () => {
 });
 
 describe("check helpers", () => {
+  it("reads 'nothing needs to change' only when that is all the feedback says", () => {
+    for (const text of ["No changes needed.", "No file changes needed: the work already does this.", "No further changes are required", "There are no code changes needed.", "Nothing needs to change.", "No code changes are needed; the list is wrong."]) expect([text, saysNothingToChange(text)]).toEqual([text, true]);
+    for (const text of ["", "Fix login.ts. No further changes are needed.", "No changes are needed in README.md", "No changes needed except in login.ts.", "No changes are needed: only login.ts must check the password.", "No changes needed to the page, but login.ts is wrong", "No changes needed.\nFix login.ts", "Say why no changes are needed"]) expect([text, saysNothingToChange(text)]).toEqual([text, false]);
+  });
+
   it("with no check command, tells the Chair not to fail work only because test results can't be shown", () => {
     const table = { maxRounds: 3 } as Parameters<typeof checkPrompt>[0]["table"];
     const task = { id: 1, title: "T", details: "", acceptance: ["ruff and pytest pass"] } as unknown as TaskInfo;
