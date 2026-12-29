@@ -7,10 +7,10 @@ import { TaskForm } from "./TaskForm.tsx";
 
 const table = { id: 1, seats: [{ seat: "claude", role: "", enabled: true }] } as unknown as TableInfo;
 const task = { id: 4, title: "T", details: "D", seat: "claude", state: "todo", running: false, acceptance: [], dependsOn: [] } as unknown as TaskInfo;
-const form = (t: TaskInfo) =>
+const form = (t: TaskInfo, others: TaskInfo[] = []) =>
   renderToStaticMarkup(
     <QueryClientProvider client={new QueryClient()}>
-      <TaskForm table={table} tasks={[t]} task={t} edits={{}} onEdit={() => undefined} busy={false} error={null} onSave={() => undefined} onCancel={() => undefined} />
+      <TaskForm table={table} tasks={[t, ...others]} task={t} edits={{}} onEdit={() => undefined} busy={false} error={null} onSave={() => undefined} onCancel={() => undefined} />
     </QueryClientProvider>,
   );
 
@@ -40,5 +40,13 @@ describe("a new task without a seat", () => {
     const whole = added({ request: "Add a dark mode", details: "With a switch in the header" });
     expect(whole).toContain(">Pick when it starts<");
     expect(whole).not.toContain("Chair");
+  });
+});
+
+describe("what a task can wait for", () => {
+  it("is every open task, and a finished one only when it is ticked already", () => {
+    const other = (id: number, state: TaskInfo["state"]) => ({ ...task, id, title: `Task ${id}`, state }) as TaskInfo;
+    const html = form({ ...task, dependsOn: [6] }, [other(5, "done"), other(6, "done"), other(7, "review"), other(8, "todo")]);
+    expect([...html.matchAll(/#(\d+)<\/span>/g)].map((m) => Number(m[1]))).toEqual([6, 7, 8]);
   });
 });

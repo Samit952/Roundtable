@@ -49,7 +49,8 @@ export function TaskForm({ table, tasks, task, edits, onEdit, busy, error, onSav
 
   // A task can't wait for itself or for anything that already waits for it.
   const blocked = task ? new Set([task.id, ...dependents(tasks, task.id)]) : new Set<number>();
-  const choices = tasks.filter((t) => !blocked.has(t.id) && !isPending(t));
+  // Nothing has to wait for a finished one.
+  const choices = tasks.filter((t) => !blocked.has(t.id) && !isPending(t) && (t.state !== "done" || dependsOn.includes(t.id)));
   const seatOff = seat !== null && table.seats.find((s) => s.seat === seat)?.enabled === false;
   const titleTooLong = tooLong(title.trim(), MAX_TITLE);
 

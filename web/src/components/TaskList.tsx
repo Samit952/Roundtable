@@ -1,7 +1,7 @@
 // Left column (A6): tasks grouped by state, backed by the real task list.
 import { useMemo, useRef, useState, type KeyboardEvent } from "react";
 import { ChevronRight, GitPullRequest, Plus, Sparkles } from "lucide-react";
-import type { TableInfo, TaskInfo } from "../../../shared/types.ts";
+import type { TableInfo, TaskInfo, TaskState } from "../../../shared/types.ts";
 import { useChat, useFill } from "../chairMutations.ts";
 import { newTaskKey, useDraft } from "../lib/drafts.ts";
 import { hasWords, type TaskEdits } from "../lib/taskEdits.ts";
@@ -84,11 +84,21 @@ type Props = {
   onNew: () => void;
 };
 
+/** The tasks by state, in the list's order. In Done the last one that finished comes first. */
+export function taskGroups(tasks: TaskInfo[]): { state: TaskState; tasks: TaskInfo[] }[] {
+  return stateOrder
+    .map((s) => {
+      const group = tasks.filter((t) => t.state === s);
+      return { state: s, tasks: s === "done" ? group.sort((a, b) => b.updatedAt.localeCompare(a.updatedAt) || b.id - a.id) : group };
+    })
+    .filter((g) => g.tasks.length > 0);
+}
+
 export function TaskList({ table, tasks, error, selected, onSelect, onNew }: Props) {
   const usage = useUsage();
   const [doneOpen, setDoneOpen] = useState(false);
   const listRef = useRef<HTMLDivElement>(null);
-  const groups = useMemo(() => stateOrder.map((s) => ({ state: s, tasks: (tasks ?? []).filter((t) => t.state === s) })).filter((g) => g.tasks.length), [tasks]);
+  const groups = useMemo(() => taskGroups(tasks ?? []), [tasks]);
 
   // Up and Down move between cards, like a list.
   const onKey = (e: KeyboardEvent) => {
