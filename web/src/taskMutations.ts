@@ -53,6 +53,7 @@ export function useCreateTask(table: TableInfo) {
         round: 0,
         branch: null,
         prUrl: null,
+        result: null,
         pushHold: null,
         chairFills: draft.chairFills ?? false,
         queued: false,

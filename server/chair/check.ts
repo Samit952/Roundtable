@@ -10,7 +10,7 @@ import path from "node:path";
 import type { Database } from "better-sqlite3";
 import { SEAT_INFO, isAutomaticSeat, seatLabel, type CheckInfo, type PushHold, type RunEventData, type TableInfo, type TaskInfo } from "../../shared/types.js";
 import { createCheck, getCheck, listChecks, noteRows, outdateChecks, setCheckedCommit, setVerdict, untellRun } from "../db/checks.js";
-import { addRunEvent, getRun, listRuns, moveTaskIf, setPushHold, taskWorktree, uncommittedRun } from "../db/runs.js";
+import { addRunEvent, getRun, listRuns, moveTaskIf, setPushHold, setTaskResult, taskWorktree, uncommittedRun } from "../db/runs.js";
 import { getTable, listTables } from "../db/tables.js";
 import { getTask, listTasks } from "../db/tasks.js";
 import type { EventBus } from "../events.js";
@@ -1146,6 +1146,7 @@ export class CheckLoop {
     const say = (text: string) => (runId ? this.log(task.id, runId, { kind: "status", text }) : undefined);
     const wt = taskWorktree(this.db, task.id);
     if (!wt.path || !wt.branch) {
+      setTaskResult(this.db, task.id, "nothing");
       moveTaskIf(this.db, task.id, from, "review");
       say("This task has no branch to push. It waits in Review: move it to Done when you've used the result.");
       return;
@@ -1183,6 +1184,7 @@ export class CheckLoop {
       if (result.hold) say(heldText(result.hold));
       return;
     }
+    setTaskResult(this.db, task.id, result.outcome);
     moveTaskIf(this.db, task.id, from, "review");
     if (result.outcome === "pr") {
       say(

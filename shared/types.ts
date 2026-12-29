@@ -243,6 +243,9 @@ export type PushHoldItem = { kind: "secret" | "missing"; file: string; line: num
 /** Why a finished branch wasn't pushed. `key` stands for exactly these items. */
 export type PushHold = { key: string; items: PushHoldItem[] };
 
+/** How finished work left Roundtable: a pull request, a pushed branch without one, a branch only in your project, or no changed files. */
+export type TaskResult = "pr" | "pushed" | "local" | "nothing";
+
 export type TaskInfo = {
   id: number;
   tableId: number;
@@ -265,6 +268,8 @@ export type TaskInfo = {
   round: number;
   branch: string | null;
   prUrl: string | null;
+  /** Null until the task is in Review or Done. */
+  result: TaskResult | null;
   /** Set while a push waits for your word, because of what the look before it found. */
   pushHold: PushHold | null;
   /** The task's GitHub issue (A12 Issues sync), when it has one. */

@@ -616,3 +616,37 @@ describe("a pull request merged on GitHub while its task is somewhere else than 
     expect((await w.api("PATCH", `/tasks/${b}`, { state: "done" })).status).toBe(200);
   });
 });
+
+describe("what the page is told about finished work", () => {
+  const seat = 'if (id === 1) fs.writeFileSync("a.txt", "a\\n"); say(end);';
+
+  it("tells a branch you merge yourself from a task that changed nothing, with and without GitHub", async () => {
+    const local = await world({ seat, remote: false });
+    const [code, answer] = [local.add("Code"), local.add("Question")];
+    expect(await local.work(code)).toMatchObject({ state: "review", prUrl: null, result: "local" });
+    expect(await local.work(answer)).toMatchObject({ state: "review", prUrl: null, result: "nothing" });
+
+    const noGh = await world({ seat, gh: false });
+    expect(await noGh.work(noGh.add("Code"))).toMatchObject({ state: "review", prUrl: null, result: "pushed" });
+    const github = await world({ seat });
+    const id = github.add("Code");
+    expect(await github.work(id)).toMatchObject({ prUrl: "https://github.com/me/demo/pull/5", result: "pr" });
+    // Another round starts: nothing is finished until it is pushed again.
+    github.gh.before = () => sleep(100);
+    void github.checks.feedback(id, "More.");
+    await vi.waitFor(() => expect(github.get(id).state).toBe("working"), { timeout: 10_000 });
+    expect(github.get(id).result).toBeNull();
+    await github.settle(id);
+  });
+
+  it("reads it from the files that changed for tasks finished before it was saved", async () => {
+    const w = await world({ seat, remote: false });
+    const [code, answer] = [w.add("Code"), w.add("Question")];
+    await w.work(code);
+    await w.work(answer);
+    w.db.prepare("UPDATE tasks SET result = NULL").run();
+    expect([w.get(code).result, w.get(answer).result]).toEqual(["local", "nothing"]);
+    w.db.prepare("UPDATE tasks SET state = 'needs_you'").run();
+    expect(w.get(code).result).toBeNull();
+  });
+});

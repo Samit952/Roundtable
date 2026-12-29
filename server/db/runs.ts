@@ -1,7 +1,7 @@
 // Queries for runs, their log events, and shared notes.
 import type { Database } from "better-sqlite3";
 import { isEffort, type Effort } from "../../shared/models.js";
-import { RETIRED_SEAT_IDS, SEAT_IDS, STARTABLE_SEATS, type AnySeatId, type ChangedFile, type NoteInfo, type PushHold, type RunEvent, type RunEventData, type RunInfo, type RunStatus, type SeatId, type TokenUsage } from "../../shared/types.js";
+import { RETIRED_SEAT_IDS, SEAT_IDS, STARTABLE_SEATS, type AnySeatId, type ChangedFile, type NoteInfo, type PushHold, type RunEvent, type RunEventData, type RunInfo, type RunStatus, type SeatId, type TaskResult, type TokenUsage } from "../../shared/types.js";
 import type { NoteLine } from "../runs/task-files.js";
 
 type RunRow = {
@@ -240,6 +240,11 @@ export function resumeStreak(db: Database, taskId: number): number {
 
 export function setTaskWorktree(db: Database, taskId: number, worktreePath: string, branch: string): void {
   db.prepare(`UPDATE tasks SET worktree_path = ?, branch = ?, updated_at = ${NOW} WHERE id = ?`).run(worktreePath, branch, taskId);
+}
+
+/** How the task's finished work left Roundtable, for the page. */
+export function setTaskResult(db: Database, taskId: number, result: TaskResult): void {
+  db.prepare("UPDATE tasks SET result = ? WHERE id = ?").run(result, taskId);
 }
 
 export function taskWorktree(db: Database, taskId: number): { path: string | null; branch: string | null } {

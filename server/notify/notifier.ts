@@ -52,7 +52,7 @@ export function taskPush(task: TaskInfo, tableName: string, state: TaskState, fa
       if (!task.prUrl) {
         return {
           event: "pr_ready",
-          push: { title: `Ready to look over: ${title}`, message: `${tableName}: ${seat}'s work ${passed}. There's no pull request for it, so look it over in Roundtable.`, tags: ["white_check_mark"] },
+          push: { title: `Ready to look over: ${title}`, message: `${tableName}: ${seat}'s work ${passed}. ${task.result === "nothing" ? "There's no pull request for it, so look it over in Roundtable." : "It has no pull request: Roundtable says which branch to merge."}`, tags: ["white_check_mark"] },
         };
       }
       if (facts.prSeenBefore) {

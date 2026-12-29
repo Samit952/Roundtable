@@ -4,6 +4,7 @@ import { ChevronRight, GitPullRequest, Plus, Sparkles } from "lucide-react";
 import type { TableInfo, TaskInfo } from "../../../shared/types.ts";
 import { useChat, useFill } from "../chairMutations.ts";
 import { cx, errorText, prNumber, stateMeta, stateOrder, toneText } from "../lib/meta.ts";
+import { onBranch } from "../lib/finished.ts";
 import { isPending } from "../taskMutations.ts";
 import { roundText } from "./bits.tsx";
 import { Button, Kbd, SeatBadge } from "./ui.tsx";
@@ -181,6 +182,7 @@ function subline(t: TaskInfo, all: TaskInfo[]): { text: string; tone: string } |
   if (t.state === "needs_you") return { text: t.round > 0 ? `The Chair wants your call on round ${t.round}` : "Waiting for your call", tone: "text-attention" };
   if (t.state === "waiting_for_limit") return { text: "Waiting for the seat's limit to reset", tone: "text-ink-3" };
   if (t.state === "review" && t.prUrl) return { text: "Ready to merge on GitHub", tone: "text-good" };
+  if (t.state === "review" && onBranch(t)) return { text: "Merge its branch, then mark it done", tone: "text-good" };
   if (t.state === "review") return { text: "Passed. Mark it done when you're happy", tone: "text-good" };
   if (t.state === "failed") return { text: "Failed. Open it to retry", tone: "text-danger" };
   if (t.state === "todo" && t.dependsOn.length) {

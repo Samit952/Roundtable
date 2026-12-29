@@ -7,6 +7,7 @@ import { ArrowRight, ArrowUpRight, Check, Hourglass, Play, ScanSearch, Sparkles 
 import { SEAT_INFO, type PushHold, type RunInfo, type SeatId, type SeatUsage, type TableInfo, type TaskInfo } from "../../../shared/types.ts";
 import { api } from "../api.ts";
 import { useChat, useFill } from "../chairMutations.ts";
+import { finishedText } from "../lib/finished.ts";
 import { cx, errorText, prNumber } from "../lib/meta.ts";
 import { navigate, planUrl } from "../router.ts";
 import { useStartTask, useUpdateTask } from "../taskMutations.ts";
@@ -176,7 +177,7 @@ function ApprovalCard({ table, task: t }: { table: TableInfo; task: TaskInfo }) 
           </Button>
         ) : (
           <Button variant={refused ? "secondary" : "primary"} icon={refused ? undefined : <Check size={16} />} disabled={busy} aria-busy={approve.isPending ? "true" : undefined} onClick={() => approve.mutate(undefined)}>
-            {approve.isPending ? "Opening the pull request" : "Approve and open the PR"}
+            {table.githubRepo === null ? (approve.isPending ? "Approving" : "Approve") : approve.isPending ? "Opening the pull request" : "Approve and open the PR"}
           </Button>
         )}
         <span className="text-sm text-ink-3">or send feedback for round {t.round + 1}</span>
@@ -231,13 +232,25 @@ function ReviewCard({ table, task: t }: { table: TableInfo; task: TaskInfo }) {
     </form>
   );
 
-  if (!t.prUrl)
+  if (!t.prUrl) {
+    const f = finishedText(t, table, checks.data?.[0]);
     return (
-      <Card tone="good" icon={<Check size={18} className="text-good" />} title="The Chair passed the answer">
-        <p className="mt-1 text-sm text-ink-2">No pull request for this one. Its answer is in the runs and the notes. Mark it done once you've used it.</p>
+      <Card tone="good" icon={<Check size={18} className="text-good" />} title={f.title}>
+        <p className="mt-1 text-sm text-ink-2 [overflow-wrap:anywhere]">{f.text}</p>
+        {f.command && (
+          <p className="mt-2 text-sm text-ink-2">
+            In {table.path}, on {table.baseBranch}: <code className="rounded-sm bg-raised px-1.5 py-0.5 font-mono text-xs break-all text-ink select-all">{f.command}</code>
+          </p>
+        )}
         <div className="mt-3 flex flex-wrap gap-2">
-          <Button variant="primary" icon={<Check size={16} />} disabled={done.isPending} onClick={() => done.mutate({ state: "done" })}>
-            Mark it done
+          {f.openPr && (
+            <LinkButton variant="primary" href={f.openPr} target="_blank" rel="noopener noreferrer">
+              Open the pull request
+              <ArrowUpRight size={16} aria-hidden="true" />
+            </LinkButton>
+          )}
+          <Button variant={f.openPr ? "secondary" : "primary"} icon={<Check size={16} />} disabled={done.isPending} onClick={() => done.mutate({ state: "done" })}>
+            {f.doneLabel}
           </Button>
           <Button onClick={() => setChanges((c) => !c)} aria-expanded={changes}>
             Ask for changes
@@ -247,6 +260,7 @@ function ReviewCard({ table, task: t }: { table: TableInfo; task: TaskInfo }) {
         {(done.error ?? feedback.error) && <div className="mt-2"><InlineError>{errorText(done.error ?? feedback.error)}</InlineError></div>}
       </Card>
     );
+  }
 
   return (
     <Card tone="good" icon={<Check size={18} className="text-good" />} title={`Passed${passed ? ` in round ${passed.round}` : ""}. ${pr !== null ? `PR #${pr}` : "The pull request"} is ready to merge.`}>

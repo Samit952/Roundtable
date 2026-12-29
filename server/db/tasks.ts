@@ -4,7 +4,7 @@ import path from "node:path";
 import type { Database } from "better-sqlite3";
 import { outdateChecks } from "./checks.js";
 import { AUTOMATIC_SEATS_SQL } from "./runs.js";
-import { SEAT_IDS, TASK_STATES, type Checker, type LimitRule, type PushHold, type SeatId, type TaskInfo, type TaskState } from "../../shared/types.js";
+import { SEAT_IDS, TASK_STATES, type Checker, type LimitRule, type PushHold, type SeatId, type TaskInfo, type TaskResult, type TaskState } from "../../shared/types.js";
 import { asLimitRule } from "./tables.js";
 import { redactSecrets } from "../secrets.js";
 import { isDifficulty, isEffort, isTaskKind, type Difficulty, type Effort, type TaskKind } from "../../shared/models.js";
@@ -34,6 +34,8 @@ type TaskRow = {
   limit_fallback: string | null;
   run_id: number | null;
   running: number;
+  result: string | null;
+  changed: number;
   created_at: string;
   updated_at: string;
 };
@@ -66,6 +68,16 @@ function parseHold(json: string | null): PushHold | null {
   }
 }
 
+const TASK_RESULTS: readonly string[] = ["pr", "pushed", "local", "nothing"] satisfies TaskResult[];
+
+/** A task finished before results were saved, or moved to Review by hand: the files its runs changed tell a branch from an answer. */
+function resultOf(row: TaskRow): TaskResult | null {
+  if (row.state !== "review" && row.state !== "done") return null;
+  if (row.pr_url) return "pr";
+  if (row.result !== null && row.result !== "pr" && TASK_RESULTS.includes(row.result)) return row.result as TaskResult;
+  return row.branch !== null && row.changed === 1 ? "local" : "nothing";
+}
+
 function toInfo(row: TaskRow, deps: number[]): TaskInfo {
   return {
     id: row.id,
@@ -84,6 +96,7 @@ function toInfo(row: TaskRow, deps: number[]): TaskInfo {
     round: row.round,
     branch: row.branch,
     prUrl: row.pr_url,
+    result: resultOf(row),
     pushHold: parseHold(row.push_hold),
     issueUrl: row.issue_url ?? null,
     chairFills: row.chair_fills === 1,
@@ -101,7 +114,8 @@ function toInfo(row: TaskRow, deps: number[]): TaskInfo {
 /** Task columns plus its latest run and whether a run is going. */
 const SELECT_TASK = `SELECT t.*,
   (SELECT MAX(r.id) FROM runs r WHERE r.task_id = t.id) AS run_id,
-  EXISTS (SELECT 1 FROM runs r WHERE r.task_id = t.id AND r.status = 'running' AND r.seat IN ${AUTOMATIC_SEATS_SQL}) AS running
+  EXISTS (SELECT 1 FROM runs r WHERE r.task_id = t.id AND r.status = 'running' AND r.seat IN ${AUTOMATIC_SEATS_SQL}) AS running,
+  EXISTS (SELECT 1 FROM runs r WHERE r.task_id = t.id AND r.files <> '[]') AS changed
   FROM tasks t`;
 
 function depsOf(db: Database, taskId: number): number[] {
