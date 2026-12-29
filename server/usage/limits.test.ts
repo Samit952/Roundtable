@@ -138,6 +138,13 @@ describe("coming back", () => {
     expect(getTask(db, t.id)).toMatchObject({ state: "todo", queued: true });
   });
 
+  it("releases a task that was put there by hand in an older version too", () => {
+    const t = task();
+    updateTask(db, t.id, { state: "waiting_for_limit" });
+    limits.release(NOW);
+    expect(getTask(db, t.id)).toMatchObject({ state: "todo", queued: true });
+  });
+
   it("a passed return time releases them on the next tick", () => {
     const t = task();
     limits.setOut("claude", later(1), "x", true, NOW);

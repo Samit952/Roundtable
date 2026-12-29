@@ -82,6 +82,11 @@ describe("tasks API", () => {
     const byHand = await call<{ error: string }>("PATCH", `/tasks/${t.id}`, { state: "working", seat: "agy" });
     expect(byHand.status).toBe(400);
     expect(byHand.json.error).toMatch(/Use Start/);
+    // A start does this when the AI is out of usage. By hand, nothing would start the task again.
+    expect(handMoves("todo")).toEqual([]);
+    const parked = await call<{ error: string }>("PATCH", `/tasks/${t.id}`, { state: "waiting_for_limit" });
+    expect(parked.status).toBe(400);
+    expect(parked.json.error).toMatch(/Use Start/);
     updateTask(db, t.id, { state: "working" }); // as the runner would
     // Working can't jump straight to Done.
     const bad = await call<{ error: string }>("PATCH", `/tasks/${t.id}`, { state: "done" });

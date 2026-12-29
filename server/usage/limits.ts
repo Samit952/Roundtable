@@ -261,7 +261,7 @@ export class LimitService {
    * a task whose seat is still out moves as soon as another seat can take it.
    */
   release(now: Date = new Date()): number {
-    const waiting = this.db.prepare("SELECT id, table_id, seat FROM tasks WHERE state = 'waiting_for_limit' AND queued = 1").all() as {
+    const waiting = this.db.prepare("SELECT id, table_id, seat FROM tasks WHERE state = 'waiting_for_limit'").all() as {
       id: number;
       table_id: number;
       seat: string | null;

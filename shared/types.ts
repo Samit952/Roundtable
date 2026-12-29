@@ -106,10 +106,11 @@ export const TASK_TRANSITIONS: Record<TaskState, readonly TaskState[]> = {
 
 /**
  * The moves you make by hand. The runner alone puts a task to work (Start), and only a pass or
- * Approve brings it to Review, because they push the branch and open the pull request.
+ * Approve brings it to Review, because they push the branch and open the pull request. Waiting
+ * for limit is where a start goes when the AI is out of usage.
  */
 export function handMoves(from: TaskState): TaskState[] {
-  return TASK_TRANSITIONS[from].filter((s) => s !== "working" && s !== "review");
+  return TASK_TRANSITIONS[from].filter((s) => s !== "working" && s !== "review" && s !== "waiting_for_limit");
 }
 
 export function canMove(from: TaskState, to: TaskState): boolean {
