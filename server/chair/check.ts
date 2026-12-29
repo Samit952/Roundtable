@@ -8,9 +8,9 @@
 import { existsSync } from "node:fs";
 import path from "node:path";
 import type { Database } from "better-sqlite3";
-import { SEAT_INFO, holdKind, isAutomaticSeat, seatLabel, type CheckInfo, type PushHold, type RunEventData, type TableInfo, type TaskInfo } from "../../shared/types.js";
+import { SEAT_INFO, holdKind, isAutomaticSeat, seatLabel, type CheckInfo, type PushHold, type RunEventData, type RunInfo, type TableInfo, type TaskInfo } from "../../shared/types.js";
 import { createCheck, failedRounds, firstTry, getCheck, listChecks, noteRows, outdateChecks, setCheckedCommit, setVerdict, untellRun } from "../db/checks.js";
-import { addRunEvent, getRun, latestNotes, listRuns, moveTaskIf, runBaseSha, setPushHold, setTaskResult, taskWorktree, uncommittedRun } from "../db/runs.js";
+import { addRunEvent, getRun, latestNotes, listRunEvents, listRuns, moveTaskIf, runBaseSha, setPushHold, setTaskResult, taskWorktree, uncommittedRun } from "../db/runs.js";
 import { getTable, listTables } from "../db/tables.js";
 import { getTask, listTasks, wouldCycle } from "../db/tasks.js";
 import { saverFor, savingProblem, type Saver } from "../db/saver.js";
@@ -151,6 +151,14 @@ function readWaitFeedback(note: string): { owners: number[]; waits: FileWait[] }
 /** A fail that says there is nothing to fix. A failed check command is something to fix. */
 function contradicts(v: CheckVerdict, command: CheckRequest["command"]): boolean {
   return !v.pass && saysNothingToChange(v.feedback_for_seat) && command?.passed !== false;
+}
+
+/** Files the run was refused to write and didn't change another way, when `asked` (what the check wants) is about them. */
+function refusedFiles(db: Database, run: RunInfo, asked: string): string[] {
+  const changed = new Set(run.files.map((f) => f.path));
+  const files = listRunEvents(db, run.id).flatMap((e) => (e.kind === "result" ? (e.refusedFiles ?? []) : []));
+  const text = asked.toLowerCase().replace(/\\/g, "/");
+  return [...new Set(files)].filter((f) => !changed.has(f) && (text.includes(f.toLowerCase()) || text.includes(path.posix.basename(f).toLowerCase())));
 }
 
 /** The pull request's text (A12): task, done-when, check results, the seat's note, and the Roundtable line. */
@@ -1279,6 +1287,12 @@ export class CheckLoop {
     if (nothingToChange) {
       moveTaskIf(this.db, taskId, "checking", "needs_you");
       say("The Chair said twice that nothing needs to change, so another round wouldn't fix it. It waits for you: Approve, or send feedback.");
+      return;
+    }
+    const refused = refusedFiles(this.db, run, [...problems, v.feedback_for_seat].join("\n"));
+    if (refused.length > 0) {
+      moveTaskIf(this.db, taskId, "checking", "needs_you");
+      say(`${seatLabel(run.seat)} protects ${fileList(refused)} and doesn't change ${refused.length === 1 ? "it" : "them"} without asking, which it can't do here, so another round wouldn't fix this. Give the task to another AI, or approve it and make that change yourself.`);
       return;
     }
     if (!isAutomaticSeat(run.seat)) {

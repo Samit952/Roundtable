@@ -482,6 +482,8 @@ export type RunEventData =
       durationMs: number | null;
       /** Tools the seat tried but wasn't allowed to use. */
       denied: string[];
+      /** Files in its own folder the seat's program didn't let it write (Claude Code protects .husky, .vscode, .npmrc and others). */
+      refusedFiles?: string[];
       /** Tokens used, when the seat reports them. */
       usage?: TokenUsage | null;
     }

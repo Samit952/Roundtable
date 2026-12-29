@@ -141,6 +141,28 @@ describe("ClaudeStreamParser edge cases", () => {
     expect(parser.result?.ok).toBe(false);
   });
 
+  it("keeps the answer when something it left running ends later and gets a line of its own", () => {
+    const result = (text: string, more: object = {}) => line({ type: "result", subtype: "success", is_error: false, result: text, num_turns: 3, ...more });
+    const answer = "Added the page.\n\n## For the team\nThe page is /about.";
+    const { parser } = parseAll(result(answer) + result("The dev server has stopped."));
+    expect(parser.result).toMatchObject({ ok: true, text: `${answer}\n\nThe dev server has stopped.` });
+    expect(extractForTheTeam(parser.lastText ?? "")).toContain("The page is /about.");
+    // The last one still says how the run ended, in its own words.
+    const failed = parseAll(result(answer) + result("Rate limited", { is_error: true, subtype: "error_during_execution" }));
+    expect(failed.parser.result).toMatchObject({ ok: false, text: "Rate limited" });
+  });
+
+  it("says what a refused tool was for, and which of its own files it couldn't write", () => {
+    const denials = [
+      { tool_name: "Write", tool_input: { file_path: "C:\\work\\Demo Site\\.husky\\pre-commit" } },
+      { tool_name: "Edit", tool_input: { file_path: "C:\\work\\other\\a.ts" } },
+      { tool_name: "Bash", tool_input: { command: "pytest -q" } },
+    ];
+    const { parser, events } = parseAll(line({ type: "system", subtype: "init", session_id: "s", cwd: "C:\\work\\Demo Site" }) + line({ type: "result", subtype: "success", is_error: false, result: "x", permission_denials: denials }));
+    expect(parser.result?.deniedWhat).toEqual(["Write .husky/pre-commit", "Edit C:/work/other/a.ts", "Bash: pytest -q"]);
+    expect(events.at(-1)).toMatchObject({ refusedFiles: [".husky/pre-commit"] });
+  });
+
   it("never logs what a secret file holds", () => {
     const { events } = parseAll(
       line({ type: "system", subtype: "init", session_id: "s", cwd: "C:\\work\\Demo Site" }) +

@@ -594,8 +594,8 @@ export class RunManager {
       const result = parser.result;
 
       if (result && result.denied.length > 0) {
-        const names = [...new Set(result.denied)].join(", ");
-        this.log(entry, { kind: "status", text: `Not allowed: ${names}. Seats may read and edit files and run git, npm and node.` });
+        const names = [...new Set(result.deniedWhat ?? result.denied)];
+        this.log(entry, { kind: "status", text: `Not allowed: ${names.slice(0, 5).join(", ")}${names.length > 5 ? `, and ${names.length - 5} more` : ""}. Seats may read and edit the files in their folder and run git, npm, node and the check command.` });
       }
       const taken = await stashProblem(wt.path, writeRoundtableFile);
       if (taken) {

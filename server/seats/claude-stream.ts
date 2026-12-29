@@ -45,6 +45,10 @@ export type SeatResult = {
   subtype: string;
   text: string;
   denied: string[];
+  /** The same with what each was for: "Write .husky/pre-commit", "Bash: pytest -q". */
+  deniedWhat?: string[];
+  /** Files in its own folder the seat's program didn't let it write. */
+  refusedFiles?: string[];
   /** Tokens it used, when the seat reports them. */
   usage?: TokenUsage | null;
   turns?: number | null;
@@ -108,6 +112,8 @@ export class ClaudeStreamParser {
 
   sessionId: string | null = null;
   result: ClaudeResult | null = null;
+  /** The seat's answers so far. Something it left running can end later and give it one more turn, with a result of its own. */
+  private readonly answers: string[] = [];
   /** The last thing the seat said, for when there's no result line. */
   lastText: string | null = null;
 
@@ -222,9 +228,8 @@ export class ClaudeStreamParser {
   private finish(e: Json): RunEventData[] {
     const subtype = str(e.subtype) ?? "unknown";
     const text = (str(e.result) ?? "").trim();
-    const denied = Array.isArray(e.permission_denials)
-      ? e.permission_denials.map((d) => (isObj(d) ? (str(d.tool_name) ?? "a tool") : "a tool"))
-      : [];
+    const denials = Array.isArray(e.permission_denials) ? e.permission_denials.map((d) => this.denial(d)) : [];
+    const denied = denials.map((d) => d.tool);
     const ok = e.is_error !== true && subtype === "success";
     const u = isObj(e.usage) ? e.usage : {};
     const fresh = (num(u.input_tokens) ?? 0) + (num(u.cache_creation_input_tokens) ?? 0);
@@ -234,8 +239,23 @@ export class ClaudeStreamParser {
       cached: u.cache_read_input_tokens,
       costUsd: e.total_cost_usd,
     });
-    this.result = { ok, subtype, text, denied, usage, turns: num(e.num_turns), durationMs: num(e.duration_ms) };
-    if (text) this.lastText = text;
+    if (ok && text && !this.answers.includes(text)) this.answers.push(text);
+    const whole = ok ? this.answers.join("\n\n") : text;
+    const before = this.result;
+    const deniedWhat = [...new Set([...(before?.deniedWhat ?? []), ...denials.map((d) => d.what)])];
+    const refusedFiles = [...new Set([...(before?.refusedFiles ?? []), ...denials.flatMap((d) => d.file ?? [])])];
+    this.result = {
+      ok,
+      subtype,
+      text: whole,
+      denied: [...(before?.denied ?? []), ...denied],
+      ...(deniedWhat.length > 0 ? { deniedWhat } : {}),
+      ...(refusedFiles.length > 0 ? { refusedFiles } : {}),
+      usage,
+      turns: num(e.num_turns),
+      durationMs: num(e.duration_ms),
+    };
+    if (whole) this.lastText = whole;
     return [
       {
         kind: "result",
@@ -245,9 +265,20 @@ export class ClaudeStreamParser {
         turns: num(e.num_turns),
         durationMs: num(e.duration_ms),
         denied,
+        ...(refusedFiles.length > 0 ? { refusedFiles } : {}),
         usage,
       },
     ];
+  }
+
+  private denial(d: unknown): { tool: string; what: string; file: string | null } {
+    const tool = (isObj(d) && str(d.tool_name)) || "a tool";
+    const input = isObj(d) && isObj(d.tool_input) ? d.tool_input : {};
+    const summary = this.summary(tool, input);
+    const file = str(input.file_path) ?? str(input.notebook_path);
+    const short = file && /^(?:Write|Edit|MultiEdit|NotebookEdit)$/.test(tool) ? shortPath(file, this.cwd).replace(/^\.\//, "") : null;
+    const inside = short !== null && !/^(?:[A-Za-z]:|\/|~|\.\.(?:\/|$))/.test(short);
+    return { tool, what: summary ? `${tool}${file ? " " : ": "}${summary}` : tool, file: inside ? short : null };
   }
 }
 
