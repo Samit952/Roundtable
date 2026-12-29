@@ -115,8 +115,9 @@ export class IssueSync {
   private readonly intervalMs: number;
   private readonly log: (line: string) => void;
   private readonly labelsReady = new Set<string>();
-  private readonly busy = new Set<number>();
-  private readonly again = new Set<number>();
+  private readonly running = new Map<number, Promise<void>>();
+  /** The pass that runs after the one that is going, for everybody who asked meanwhile. */
+  private readonly next = new Map<number, { importIssues: boolean; done: Promise<void> }>();
   /** After a failed pass, task changes don't call GitHub again for a while; the timer still retries. */
   private readonly failedAt = new Map<number, number>();
   private timer: NodeJS.Timeout | null = null;
@@ -157,17 +158,36 @@ export class IssueSync {
 
   /**
    * One pass for one table: labels, new issues, closed issues, then (unless told
-   * not to) imported ones. Never throws. A pass asked for while one runs runs once after it.
+   * not to) imported ones. Never throws. A pass asked for while one runs runs once after
+   * it, and who asked waits for that one.
    */
-  async sync(tableId: number, opts: { importIssues?: boolean } = {}): Promise<void> {
+  sync(tableId: number, opts: { importIssues?: boolean } = {}): Promise<void> {
+    const importIssues = opts.importIssues !== false;
+    const running = this.running.get(tableId);
+    let next = this.next.get(tableId);
+    if (!running && !next) return this.start(tableId, importIssues);
+    if (!next) {
+      const mine = { importIssues, done: Promise.resolve() };
+      mine.done = (running ?? Promise.resolve()).catch(() => undefined).then(() => {
+        this.next.delete(tableId);
+        return this.start(tableId, mine.importIssues);
+      });
+      this.next.set(tableId, (next = mine));
+    }
+    next.importIssues ||= importIssues;
+    return next.done;
+  }
+
+  private start(tableId: number, importIssues: boolean): Promise<void> {
+    const pass = this.pass(tableId, importIssues).finally(() => this.running.delete(tableId));
+    this.running.set(tableId, pass);
+    return pass;
+  }
+
+  private async pass(tableId: number, importIssues: boolean): Promise<void> {
     const table = getTable(this.db, tableId);
     if (!table || !table.issuesSync || !table.githubRepo || !this.gh) return;
-    if (opts.importIssues === false && Date.now() - (this.failedAt.get(tableId) ?? 0) < 5 * 60_000) return;
-    if (this.busy.has(tableId)) {
-      this.again.add(tableId);
-      return;
-    }
-    this.busy.add(tableId);
+    if (!importIssues && Date.now() - (this.failedAt.get(tableId) ?? 0) < 5 * 60_000) return;
     let error: string | null = null;
     let changed = false;
     // One issue GitHub says no to is named in the warning, and the others go on.
@@ -179,11 +199,9 @@ export class IssueSync {
       await this.ensureLabels(table);
       changed = (await this.openIssues(table, skipped)) || changed;
       await this.closeIssues(table, skipped);
-      if (opts.importIssues !== false) changed = (await this.importIssues(table, skipped)) || changed;
+      if (importIssues) changed = (await this.importIssues(table, skipped)) || changed;
     } catch (err) {
       error = err instanceof Error ? err.message : String(err);
-    } finally {
-      this.busy.delete(tableId);
     }
     if (error) this.failedAt.set(tableId, Date.now());
     else this.failedAt.delete(tableId);
@@ -193,7 +211,6 @@ export class IssueSync {
       if (error) this.log(`GitHub Issues sync for ${table.name}: ${error}`);
     }
     if (changed) this.bus.publish({ type: "tasks", tableId });
-    if (this.again.delete(tableId)) await this.sync(tableId, { importIssues: false });
   }
 
   private async gh_(table: TableInfo, args: string[]): Promise<unknown> {

@@ -361,6 +361,25 @@ describe("the list of labeled issues", () => {
   });
 });
 
+describe("Sync now", () => {
+  it("reads GitHub also when another pass is going, and answers once it has", async () => {
+    let let_go = () => {};
+    const slow: GhRunner = async (args, cwd) => {
+      if (args[1]?.includes("/labels?")) await new Promise<void>((r) => (let_go = r));
+      return (await fakeGh?.(args, cwd)) as RunResult;
+    };
+    const s = new IssueSync(db, bus, { gh: slow, dataDir: dir, intervalMs: 0, log: () => undefined });
+    const first = s.sync(tableId, { importIssues: false });
+    openIssues = [issue(5, "Just made")];
+    const now = Promise.all([s.sync(tableId, { importIssues: false }), s.sync(tableId), s.sync(tableId, { importIssues: false })]);
+    let_go();
+    await first;
+    expect(listTasks(db, tableId)).toHaveLength(0);
+    await now;
+    expect(listTasks(db, tableId).map((t) => t.title)).toEqual(["Just made"]);
+  });
+});
+
 describe("an issue's text", () => {
   it("comes in as long as a task can hold, and says when there is more", async () => {
     const long = "word ".repeat(3000).trim();
