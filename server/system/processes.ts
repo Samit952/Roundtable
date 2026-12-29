@@ -115,46 +115,72 @@ export function isSavedSeat(p: Proc | undefined, savedAt: number): "yes" | "no" 
   return p.startedAt === null ? "unknown" : "yes";
 }
 
+/** The program of a command line: the first word, without its folder. */
+function programName(command: string | null): string {
+  const m = /^\s*(?:"([^"]+)"|(\S+))/.exec(command ?? "");
+  return (m?.[1] ?? m?.[2] ?? "").split(/[\\/]/).pop() ?? "";
+}
+
 /** Programs that run servers and watchers. Anything else in the task's folder may be your own editor. */
-const RUNTIME = /(?:^|[\\/"\s])(?:node|bun|deno|npm|npx|python[\d.]*|py|ruby|php|java|go|cargo|dotnet|esbuild|cmd|powershell|pwsh|bash|sh)(?:\.exe|\.cmd)?(?=["\s]|$)/i;
+const RUNTIME = /^(?:node|bun|deno|npm|npx|python[\d.]*|py|ruby|php|java|go|cargo|dotnet|esbuild|cmd|powershell|pwsh|bash|sh)(?:\.exe|\.cmd)?$/i;
+
+const isRuntime = (command: string | null) => RUNTIME.test(programName(command));
 
 const sameSlashes = (s: string) => s.replace(/\\/g, "/").toLowerCase();
+
+/** Does a command name this folder, or something in it? "task-1" isn't "task-12". */
+function namesFolder(command: string | null, folder: string): boolean {
+  const text = sameSlashes(command ?? "");
+  const f = sameSlashes(folder);
+  for (let at = text.indexOf(f); at >= 0; at = text.indexOf(f, at + 1)) if (!/[\w-]/.test(text[at + f.length] ?? "")) return true;
+  return false;
+}
 
 /**
  * What a program that has ended left running, going by the list alone. Each of these was
  * started while it ran, and nothing alive started it: its line of parents ends at the
  * program, or (when the ones between are gone too) its command names the task's folder.
- * A server you started yourself has your terminal above it, so it isn't one.
+ * A server you started yourself has your terminal or editor above it, so it isn't one.
  */
 export function leftBehind(list: Proc[], o: { pid: number; from: number; to: number; folder: string }): Proc[] {
   const byPid = new Map(list.map((p) => [p.pid, p]));
   const during = (p: Proc) => p.startedAt !== null && p.startedAt >= o.from - 1000 && p.startedAt <= o.to + 1000;
-  const folder = sameSlashes(o.folder);
   return list.filter((p) => {
     if (p.pid === o.pid || !during(p)) return false;
     let top = p;
     let named = false;
+    // On a Mac a terminal or editor you opened ends the line too: only runtimes may be in it.
+    let onlyRuntimes = true;
     const seen = new Set<number>();
     for (;;) {
       seen.add(top.pid);
-      named ||= top.command !== null && RUNTIME.test(top.command) && sameSlashes(top.command).includes(folder);
+      onlyRuntimes &&= isRuntime(top.command);
+      named ||= namesFolder(top.command, o.folder);
       if (top.parent === o.pid) return true;
       const above = byPid.get(top.parent);
       // Off Windows, a program whose parent is gone moves to number 1.
-      if (!above || (!isWin && above.pid === 1)) return named;
+      if (!above || (!isWin && above.pid === 1)) return named && onlyRuntimes;
       // A later program that got the parent's number isn't the parent.
-      if ((above.startedAt ?? 0) > (top.startedAt ?? 0)) return named;
+      if ((above.startedAt ?? 0) > (top.startedAt ?? 0)) return named && onlyRuntimes;
       if (!during(above) || seen.has(above.pid)) return false;
       top = above;
     }
   });
 }
 
-/** Linux only: the programs that carry a run's mark. git's own upkeep is left alone. */
+/** Browsers and editors with a window. One that a dev server opened ("open": true) may be the only one you have, with your own tabs in it. */
+const DESKTOP = /^(?:(?:google-)?chrome|chromium|brave|msedge|microsoft-edge|firefox|opera|vivaldi|epiphany|falkon|code|codium|cursor|windsurf|zed|subl|sublime_text|gedit|kate|idea|webstorm|pycharm)(?:-[\w-]+)?$/i;
+const NO_WINDOW = /\s(?:--?headless|--remote-debugging-|-juggler)/;
+
+export function hasYourWindow(command: string | null): boolean {
+  return DESKTOP.test(programName(command)) && !NO_WINDOW.test(command ?? "");
+}
+
+/** Linux only: the programs that carry a run's mark. git's own upkeep and what has a window are left alone. */
 export function marked(list: Proc[], mark: string, from: number): Proc[] {
   if (process.platform !== "linux") return [];
   return list.filter((p) => {
-    if (p.pid === process.pid || (p.startedAt ?? 0) < from - CLOCK_SLACK || /^(?:\S*\/)?git\s/.test(p.command ?? "")) return false;
+    if (p.pid === process.pid || (p.startedAt ?? 0) < from - CLOCK_SLACK || /^(?:\S*\/)?git\s/.test(p.command ?? "") || hasYourWindow(p.command)) return false;
     try {
       return readFileSync(`/proc/${p.pid}/environ`, "utf8").split("\0").includes(`${RUN_MARK}=${mark}`);
     } catch {

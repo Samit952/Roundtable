@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { isSavedSeat, leftBehind, parsePs, parseWindows, type Proc } from "./processes.js";
+import { hasYourWindow, isSavedSeat, leftBehind, parsePs, parseWindows, type Proc } from "./processes.js";
 
 const T = 1_800_000_000_000;
 const p = (pid: number, parent: number, at: number, command: string | null): Proc => ({ pid, parent, startedAt: T + at, command });
@@ -46,5 +46,35 @@ describe("the list of programs", () => {
       p(303, 96, 2_900, "node somewhere-else.js"),
     ];
     expect(leftBehind(list, { pid: 100, from: T, to: T + 10_000, folder }).map((x) => x.pid)).toEqual([101, 102, 103]);
+  });
+
+  it("leaves a terminal or editor you opened meanwhile alone, and the server in it", () => {
+    const folder = "/data/worktrees/1/task-5";
+    const vite = `/opt/node/bin/node ${folder}/node_modules/.bin/vite`;
+    const list = [
+      p(1, 0, -9_000_000, "/sbin/launchd"),
+      // Opened while the AI worked: whoever opened it is gone, or is number 1.
+      p(400, 1, 1_000, "/Applications/iTerm.app/Contents/MacOS/iTerm2"),
+      p(401, 400, 1_100, "-zsh"),
+      p(402, 401, 1_200, vite),
+      p(410, 98, 1_000, `"C:\\Programs\\Code.exe" "${folder}"`),
+      p(411, 410, 1_100, "powershell.exe -noexit"),
+      p(412, 411, 1_200, vite),
+      p(420, 97, 1_300, `"C:\\Program Files\\node\\Code.exe" --node ${folder}`),
+      // The AI's.
+      p(430, 96, 1_400, "bash -c npm run dev"),
+      p(431, 430, 1_500, vite),
+    ];
+    expect(leftBehind(list, { pid: 100, from: T, to: T + 10_000, folder }).map((x) => x.pid)).toEqual([431]);
+  });
+
+  it("tells a browser or editor with a window from one a test drives", () => {
+    for (const c of ["/usr/lib/firefox/firefox http://localhost:5173", "/opt/google/chrome/chrome", "/usr/lib/chromium/chromium --type=renderer", "/usr/share/code/code ."]) expect(hasYourWindow(c), c).toBe(true);
+    for (const c of ["/pw/chrome-linux/chrome --headless=new --no-sandbox", "/pw/firefox -headless -juggler-pipe", "chrome --remote-debugging-port=0", "node vite", "/usr/bin/code-server.js", "python code", null]) expect(hasYourWindow(c), String(c)).toBe(false);
+  });
+
+  it("knows task-1 from task-12", () => {
+    const list = [p(500, 99, 1_000, "node /data/worktrees/1/task-12/server.js"), p(501, 99, 1_000, 'node "/data/worktrees/1/task-1/server.js"'), p(502, 99, 1_000, "node x.js --root /data/worktrees/1/task-1")];
+    expect(leftBehind(list, { pid: 100, from: T, to: T + 10_000, folder: "/data/worktrees/1/task-1" }).map((x) => x.pid)).toEqual([501, 502]);
   });
 });
