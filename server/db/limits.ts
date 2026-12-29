@@ -89,6 +89,17 @@ export function setSavedOut(db: Database, seat: SeatId, out: SavedOut | null): v
   );
 }
 
+/** Counts a limit stop. `progress`: the run got something done first, so the count starts over. Returns the stops in a row. */
+export function countLimitStop(db: Database, taskId: number, progress: boolean): number {
+  db.prepare("UPDATE tasks SET limit_stops = CASE WHEN ? THEN 1 ELSE limit_stops + 1 END WHERE id = ?").run(progress ? 1 : 0, taskId);
+  return (db.prepare("SELECT limit_stops AS n FROM tasks WHERE id = ?").get(taskId) as { n: number } | undefined)?.n ?? 0;
+}
+
+/** The task ran without hitting a limit, or waits for you now: the count starts over. */
+export function clearLimitStops(db: Database, taskId: number): void {
+  db.prepare("UPDATE tasks SET limit_stops = 0 WHERE id = ? AND limit_stops <> 0").run(taskId);
+}
+
 // ---- Alerts ----
 
 type AlertRow = { id: number; seat: string; level: number; text: string; sent_at: string; expires_at: string | null };

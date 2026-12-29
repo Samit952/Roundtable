@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import type { Database } from "better-sqlite3";
 import type { ServerEvent, UsageAlert } from "../../shared/types.js";
 import { openDb } from "../db/index.js";
+import { getRun } from "../db/runs.js";
 import { createTable, updateTable } from "../db/tables.js";
 import { createTask, getTask, updateTask } from "../db/tasks.js";
 import { EventBus } from "../events.js";
@@ -153,6 +154,78 @@ describe("a run that hit its limit", () => {
     expect(line).toMatch(/a guess/);
     expect(usage.snapshot(NOW).out.codex?.until).toBe(later(1));
     expect(getTask(db, t.id)).toMatchObject({ seat: "claude", state: "todo", queued: true });
+  });
+});
+
+describe("a task that keeps hitting a limit", () => {
+  /** A run that just failed on a limit after `minutes`, having changed `files`. */
+  function stoppedRun(taskId: number, at: Date, minutes = 0, files: string[] = []): void {
+    db.prepare("UPDATE tasks SET state = 'failed', queued = 0 WHERE id = ?").run(taskId);
+    db.prepare("INSERT INTO runs (task_id, seat, status, started_at, ended_at, files) VALUES (?, 'claude', 'failed', ?, ?, ?)").run(
+      taskId,
+      new Date(at.getTime() - minutes * 60_000).toISOString(),
+      at.toISOString(),
+      JSON.stringify(files.map((path) => ({ status: "M", path }))),
+    );
+  }
+  const at = (minutes: number) => new Date(NOW.getTime() + minutes * 60_000);
+  const PAST = `Claude AI usage limit reached|${Math.floor(NOW.getTime() / 1000) - 5}`;
+
+  it("keeps the seat out for some minutes when the message names a time that is past or seconds away", () => {
+    for (const text of [PAST, "You've hit your usage limit. Please try again in 1.242s."]) {
+      const t = task();
+      stoppedRun(t.id, NOW);
+      limits.runFailed(t.id, "claude", text, NOW);
+      limits.tick(at(4));
+      expect(getTask(db, t.id)?.state).toBe("waiting_for_limit");
+      limits.tick(at(11));
+      expect(getTask(db, t.id)).toMatchObject({ state: "todo", queued: true });
+      limits.setOut("claude", null, undefined, true, at(11));
+    }
+  });
+
+  it("stops trying after three limit stops in a row and says so", () => {
+    const t = task();
+    const states: (string | undefined)[] = [];
+    let line: string | null = null;
+    for (let i = 0; i < 3; i++) {
+      stoppedRun(t.id, at(i * 120));
+      line = limits.runFailed(t.id, "claude", "You've hit your session limit", at(i * 120));
+      states.push(getTask(db, t.id)?.state);
+      limits.tick(at(i * 120 + 61));
+    }
+    expect(states).toEqual(["waiting_for_limit", "waiting_for_limit", "failed"]);
+    expect(getTask(db, t.id)).toMatchObject({ state: "failed", queued: false });
+    expect(line).toMatch(/That was 3 limit stops in a row .* Press Retry once Claude Code has usage\.$/);
+    expect(getRun(db, getTask(db, t.id)?.runId ?? 0)?.error).toMatch(/3 limit stops in a row/);
+
+    // Retry starts the count over: the next stop waits again.
+    stoppedRun(t.id, at(500));
+    limits.runFailed(t.id, "claude", "You've hit your session limit", at(500));
+    expect(getTask(db, t.id)?.state).toBe("waiting_for_limit");
+  });
+
+  it("goes on for as long as it takes while each run gets work done", () => {
+    const t = task();
+    for (let i = 0; i < 6; i++) {
+      stoppedRun(t.id, at(i * 300), 240, ["src/app.ts"]);
+      limits.runFailed(t.id, "claude", "You've hit your session limit", at(i * 300));
+      expect(getTask(db, t.id)?.state).toBe("waiting_for_limit");
+      limits.tick(at(i * 300 + 61));
+    }
+  });
+
+  it("lets Move it try every seat, and still comes to an end", () => {
+    updateTable(db, tableId, { limitFallback: "move" });
+    const t = task();
+    let n = 0;
+    for (; n < 30 && getTask(db, t.id)?.state !== "failed"; n++) {
+      const seat = getTask(db, t.id)?.seat ?? "claude";
+      stoppedRun(t.id, at(n * 61));
+      limits.runFailed(t.id, seat, "You've hit your session limit", at(n * 61));
+      limits.tick(at(n * 61 + 60));
+    }
+    expect(n).toBe(9);
   });
 });
 

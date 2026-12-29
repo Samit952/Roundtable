@@ -24,6 +24,17 @@ export function seatOut(usage: SeatUsage | null, saved: SavedOut | undefined, no
   return { until: last.w.resetsAt, reason: `${name[0]?.toUpperCase()}${name.slice(1)} usage at 100%`, manual: false };
 }
 
+/** Limit stops in a row, with little done in between, after which a task stops trying and waits in Failed. */
+export const MAX_LIMIT_STOPS = 3;
+/** A run shorter than this got little done, whatever it changed. */
+const REAL_RUN_MS = 2 * 60_000;
+
+/** Did a run that hit its limit get something done first? */
+export function madeProgress(run: { files: readonly unknown[]; startedAt: string; endedAt: string | null } | null, now: Date): boolean {
+  if (!run || run.files.length === 0) return false;
+  return (run.endedAt ? new Date(run.endedAt).getTime() : now.getTime()) - new Date(run.startedAt).getTime() >= REAL_RUN_MS;
+}
+
 /** What can stand before "limit" when a CLI means the plan's own limit ("context limit" and "turn limit" are something else). */
 const PLAN_LIMIT = "(?:usage|rate|session|daily|weekly|monthly|hourly|(?:5|five)[- ]hours?|(?:7|seven)[- ]days?|spend(?:ing)?|individual|organi[sz]ation(?:'s)?|workspace|team|account(?:'s)?|plan(?:'s)?|request|claude(?:'s)?|opus|sonnet|haiku|fable|codex|gemini|antigravity|pro|max|plus|free|extra|current|model|ai)";
 

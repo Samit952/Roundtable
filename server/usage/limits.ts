@@ -3,12 +3,13 @@
 // seat is back, and the usage alerts (each level once per window).
 import type { Database } from "better-sqlite3";
 import { SEAT_INFO, type LimitRule, type SeatId, type SeatOut, type UsageAlert, type UsageSettings } from "../../shared/types.js";
-import { activeAlerts, addAlert, dismissAlert, dismissOutAlerts, getUsageSettings, saveUsageSettings, setSavedOut } from "../db/limits.js";
+import { activeAlerts, addAlert, clearLimitStops, countLimitStop, dismissAlert, dismissOutAlerts, getUsageSettings, saveUsageSettings, setSavedOut } from "../db/limits.js";
+import { addRunError, getRun } from "../db/runs.js";
 import { getTable } from "../db/tables.js";
 import { getTask } from "../db/tasks.js";
 import type { EventBus } from "../events.js";
 import { RunError } from "../runs/manager.js";
-import { dueAlerts, isLimitText, limitResetFromText, pickMoveSeat } from "./limit-rules.js";
+import { MAX_LIMIT_STOPS, dueAlerts, isLimitText, limitResetFromText, madeProgress, pickMoveSeat } from "./limit-rules.js";
 import { highestUse } from "./readings.js";
 import type { UsageService } from "./service.js";
 
@@ -21,6 +22,8 @@ export class LimitWait extends RunError {
 
 /** How long a seat stays out when nothing says when it comes back (ms). */
 const UNKNOWN_RETURN_MS = 60 * 60_000;
+/** A seat that hit its limit stays out at least this long, however soon the message says to try again (ms). */
+const MIN_OUT_MS = 5 * 60_000;
 
 const NOW = "strftime('%Y-%m-%dT%H:%M:%fZ', 'now')";
 
@@ -223,11 +226,15 @@ export class LimitService {
   /**
    * A run failed (RunManager). When its error reads as "out of usage", the seat
    * is marked out until the time the message gives (else its window's reset,
-   * else an hour) and the task follows the limit rule. Returns a line for the
+   * else an hour) and the task follows the limit rule. A task that keeps hitting a
+   * limit without getting anywhere stays in Failed instead. Returns a line for the
    * run's log, or null when it wasn't a limit.
    */
   runFailed(taskId: number, seat: SeatId, text: string, now: Date = new Date()): string | null {
-    if (!isLimitText(text)) return null;
+    if (!isLimitText(text)) {
+      clearLimitStops(this.db, taskId);
+      return null;
+    }
     const snap = this.usage.snapshot(now);
     const fromText = limitResetFromText(text, now);
     const u = snap.seats[seat];
@@ -236,19 +243,42 @@ export class LimitService {
       .map((w) => w?.resetsAt as string)
       .sort()
       .pop();
-    const until = fromText ?? windowReset ?? new Date(now.getTime() + UNKNOWN_RETURN_MS).toISOString();
+    const soonest = new Date(now.getTime() + MIN_OUT_MS).toISOString();
+    const said = fromText ?? windowReset ?? new Date(now.getTime() + UNKNOWN_RETURN_MS).toISOString();
+    const until = said < soonest ? soonest : said;
     const known = fromText ? "" : windowReset ? " (its usage window's reset time)" : " (a guess: the message gave no time)";
     setSavedOut(this.db, seat, { until, reason: "A run hit its limit", manual: false });
     this.bus.publish({ type: "usage" });
     this.checkAlerts(now);
-    const moved = this.applyRule(taskId, seat, now);
     const name = SEAT_INFO[seat].name;
+    const outText = `${name} hit its usage limit. Out until ${whenText(until, now)}${known}.`;
+
+    const task = getTask(this.db, taskId);
+    const run = task?.runId ? getRun(this.db, task.runId) : null;
+    const stops = countLimitStop(this.db, taskId, madeProgress(run, now));
+    if (stops >= this.stopsAllowed(taskId)) {
+      // Trying again and again only costs usage, and the message may not be about a limit that resets.
+      clearLimitStops(this.db, taskId);
+      const giveUp = `That was ${stops} limit stops in a row with little done in between, so this task isn't started again by itself. Press Retry once ${name} has usage.`;
+      if (run) addRunError(this.db, run.id, giveUp);
+      return `${outText} ${giveUp}`;
+    }
+
+    const moved = this.applyRule(taskId, seat, now);
     const then = moved
       ? `The task moved to ${SEAT_INFO[moved].name} and starts by itself.`
       : this.ruleFor(taskId) === "ask"
         ? "The task waits in Waiting for limit: move it to another seat, or let it wait."
         : "The task waits in Waiting for limit and starts by itself when the seat is back.";
-    return `${name} hit its usage limit. Out until ${whenText(until, now)}${known}. ${then}`;
+    return `${outText} ${then}`;
+  }
+
+  /** Limit stops in a row a task gets: each seat it may move to counts as its own try. */
+  private stopsAllowed(taskId: number): number {
+    if (this.ruleFor(taskId) !== "move") return MAX_LIMIT_STOPS;
+    const task = getTask(this.db, taskId);
+    const seats = (task ? getTable(this.db, task.tableId) : null)?.seats.filter((s) => s.enabled).length ?? 1;
+    return MAX_LIMIT_STOPS * Math.max(1, seats);
   }
 
   /** Fires the alerts the latest numbers call for; each level once per window. */

@@ -47,6 +47,7 @@ import {
   uncommittedRun,
 } from "../db/runs.js";
 import { pendingFeedback } from "../db/checks.js";
+import { clearLimitStops } from "../db/limits.js";
 import { getTable } from "../db/tables.js";
 import { getTask } from "../db/tasks.js";
 import type { EventBus } from "../events.js";
@@ -628,6 +629,7 @@ export class RunManager {
         this.commitRefused(entry, refusedNow, { ran: true, exitCode, summary });
       } else if (exitCode === 0 && result?.ok) {
         endRun(this.db, runId, { status: "finished", exitCode, summary });
+        clearLimitStops(this.db, taskId);
         // Working → Checking (A7): the check loop takes it from here, or you are the check.
         const went = this.finished(taskId, runId);
         if (went === "needs_you") this.log(entry, { kind: "status", text: "Finished. The task waits in Needs you: look over the changes." });
