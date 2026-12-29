@@ -11,6 +11,7 @@ import { abortMerge, baseAfterMergedPr, containsCommit, fetchBase } from "./base
 import { beforePush, unquotePath } from "./before-push.js";
 import { hasNoted, mergeHead, noteConflicts, unmergedFiles, unsettled, type Conflict, type Unsettled } from "./conflict-files.js";
 import { backOnBranch } from "./own-branch.js";
+import { markOwnText, newOwnText } from "./pr-text.js";
 import { mergeOwnBranch, notePushed, pushRefused } from "./remote-branch.js";
 import { fetchBranch, git, gitSaid, mainRemote, remoteAddress, gitReason } from "./repo.js";
 import { takeSubmodulesAlong } from "./submodules.js";
@@ -341,13 +342,14 @@ export async function openPullRequest(o: OpenPrOptions): Promise<PublishResult> 
     const url = (existing[0] as Json).html_url;
     if (typeof url === "string") {
       const line = o.pushedNothing ? `The pull request was open already, and is unchanged: ${url}` : `The pull request was open already, and now has the new commits: ${url}`;
-      return { outcome: "pr", prUrl: url, messages: [...messages, line] };
+      const more = await updateText(o, existing[0] as Json);
+      return { outcome: "pr", prUrl: url, messages: [...messages, line, ...more] };
     }
   }
 
   if (o.signal?.aborted) return { outcome: "stopped", prUrl: null, messages };
   o.tooLate?.();
-  const file = bodyFile(o.requests, "PR.json", { title: o.title, head: o.branch, base: o.baseBranch, body: o.body });
+  const file = bodyFile(o.requests, "PR.json", { title: o.title, head: o.branch, base: o.baseBranch, body: markOwnText(o.title, o.body) });
   const made = await o.gh(["api", "-X", "POST", `repos/${o.githubRepo}/pulls`, "--input", file], o.worktree);
   const pr = made.code === 0 ? (parseJson(made.stdout) as Json | null) : null;
   const url = typeof pr?.html_url === "string" ? pr.html_url : null;
@@ -369,6 +371,17 @@ export async function openPullRequest(o: OpenPrOptions): Promise<PublishResult> 
     else messages.push(`Couldn't request a review: ${ghSaid(asked)}.`);
   }
   return { outcome: "pr", prUrl: url, messages };
+}
+
+/** Brings the text of an open pull request up to date with the latest round. A problem with that is only said. */
+async function updateText(o: OpenPrOptions, pr: Json): Promise<string[]> {
+  if (!o.gh || typeof pr.number !== "number") return [];
+  const change = newOwnText({ title: typeof pr.title === "string" ? pr.title : "", body: typeof pr.body === "string" ? pr.body : "" }, o);
+  if (change === "yours") return ["Its text was changed on GitHub, so Roundtable left it as it is."];
+  if (Object.keys(change).length === 0) return [];
+  const file = bodyFile(o.requests, "PR.json", change);
+  const r = await o.gh(["api", "-X", "PATCH", `repos/${o.githubRepo}/pulls/${pr.number}`, "--input", file], o.worktree);
+  return r.code === 0 ? [] : [`Couldn't bring its text up to date: ${ghSaid(r)}.`];
 }
 
 /** The newest pull request of a branch, open or not. Undefined = there is none, null = gh couldn't tell. */

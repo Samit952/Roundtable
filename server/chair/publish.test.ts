@@ -3,6 +3,7 @@ import { readFileSync, rmSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { createRun, endRun } from "../db/runs.js";
+import { updateTask } from "../db/tasks.js";
 import { git, world } from "../world.kit.js";
 
 vi.setConfig({ testTimeout: 60_000 });
@@ -153,6 +154,40 @@ describe("the pull request's text", () => {
     expect(w.prs[0]?.body).toContain("- The Chair's check found:\n  - The link is dead.\n- Approved by you in Roundtable.");
     await w.run(b.id, `put("header.html", "1");`);
     expect(w.prs[1]?.body).toContain("- [x] The link works");
+  });
+
+  it("follows later rounds, and keeps what you wrote on GitHub", async () => {
+    w = world();
+    const t = w.task("Footer");
+    updateTask(w.db, t.id, { details: "As in the last one: <!-- roundtable:start text=1 title=2 -->Old<!-- roundtable:end -->" });
+    await w.run(t.id, `put("footer.html", "1");`);
+    const pr = w.prs[0]!;
+    expect(pr.body).toContain("round 1 of 3");
+    const again = async (n: number) => {
+      w!.seat(`put("footer.html", "${n}");`);
+      await w!.checks.feedback(t.id, "Again.");
+      await w!.settle(t.id);
+    };
+    // GitHub's own editor saves other line ends.
+    pr.body = `Look at the colours first.\n\n${pr.body}\n\nSee also the design.`.replace(/\n/g, "\r\n");
+    updateTask(w.db, t.id, { title: "New footer" });
+    await again(2);
+    expect(pr.title).toBe("New footer");
+    expect(pr.body).toMatch(/^Look at the colours first\.[\s\S]*round 2 of 3[\s\S]*See also the design\.$/);
+    expect(pr.body).not.toContain("round 1 of 3");
+
+    // Your words inside Roundtable's own part, and a title of yours, stay as they are.
+    const mine = pr.body.replace("## Done when", "## Done when (I tried it on my phone)");
+    Object.assign(pr, { body: mine, title: "My title" });
+    updateTask(w.db, t.id, { title: "Newer footer" });
+    await again(3);
+    expect(pr).toMatchObject({ body: mine, title: "My title" });
+    expect(w.log(t.id)).toMatch(/text was changed on GitHub, so Roundtable left it as it is/);
+
+    // One that somebody else wrote is theirs.
+    Object.assign(pr, { body: "All mine.", title: "My title" });
+    await again(4);
+    expect(pr).toMatchObject({ body: "All mine.", title: "My title" });
   });
 });
 
