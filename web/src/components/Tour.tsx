@@ -129,7 +129,8 @@ export function Tour({ open, onClose }: { open: boolean; onClose: () => void }) 
     // A tall target (a whole column) leaves no room above or below: sit inside it, at the bottom.
     if (!roomBelow && box.top < 220) cardStyle = { bottom: Math.max(12, vh - (box.top + box.height) + 16), left, width: w };
   } else {
-    cardStyle = { top: "50%", left: "50%", width: w, transform: "translate(-50%, -50%)" };
+    // Not `transform`: the fade-in moves the card with that one.
+    cardStyle = { top: "50%", left: "50%", width: w, translate: "-50% -50%" };
   }
 
   return (
