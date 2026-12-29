@@ -6,12 +6,15 @@
   "license": "MIT",
   "type": "module",
   "engines": {
-    "node": ">=22"
+    "node": ">=22.13"
   },
   "scripts": {
+    "predev": "node scripts/check-node.mjs",
     "dev": "tsx scripts/dev.ts",
+    "prebuild": "node scripts/check-node.mjs",
     "build": "vite build --config web/vite.config.ts && tsc -p tsconfig.build.json",
     "start": "npm run build && node dist/server/index.js",
+    "preserve": "node scripts/check-node.mjs",
     "serve": "node dist/server/index.js",
     "typecheck": "tsc -p tsconfig.json --noEmit && tsc -p web/tsconfig.json --noEmit",
     "lint": "eslint .",

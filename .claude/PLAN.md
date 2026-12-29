@@ -297,7 +297,7 @@ Design notes: limits and alert levels are per seat for the whole app (`seat_limi
 ### A15. How it's built
 
 **Stack**
-- Node.js 22 LTS or newer, TypeScript (strict), npm.
+- Node.js 22.13 or newer (what the locked packages need; `scripts/check-node.mjs` says so before a build or a start), TypeScript (strict), npm.
 - Server: Hono on `@hono/node-server`. Live updates to the page over Server-Sent Events. A browser has six connections for all its tabs, so at most three pages have a live line; the others look by themselves every 5 seconds and get a line when you use them (`web/src/lib/live.ts`). The page sends at most two calls that wait for GitHub at a time, and it never waits for the internet itself.
 - Database: `better-sqlite3` (has prebuilt Windows binaries) with plain SQL migrations. Validation with `zod`.
 - Web: Vite + React + Tailwind CSS, `@xyflow/react` for the workflow graph, TanStack Query for data.
@@ -377,7 +377,7 @@ interface Seat {
 
 In a **normal** PowerShell window (not "Run as administrator"):
 
-1. Node.js 22 LTS or newer: `node -v`. If it's missing or older, install the LTS from nodejs.org.
+1. Node.js 22.13 or newer: `node -v`. If it's missing or older, install the LTS from nodejs.org.
 2. Git: `git --version` (you have it).
 3. GitHub CLI: `winget install GitHub.cli`, then close and reopen PowerShell, then `gh auth login` (GitHub.com, HTTPS, log in with browser).
 4. Claude Code: `claude --version` (you have it). If PowerShell says "running scripts is disabled", use `claude.cmd`. The native installer puts `claude.exe` in `~\.local\bin` and has no `claude.cmd` (seen 2026-12-14). It doesn't add that folder to the PATH, so Roundtable also looks there, and in `%LOCALAPPDATA%\agy\bin` for `agy.exe` (`server/seats/usual.ts`); Roundtable takes the first folder on the PATH that has an .exe or .cmd, as the terminal does, so it works with either. The same goes for `npm.cmd`, `gh` and `agy`.

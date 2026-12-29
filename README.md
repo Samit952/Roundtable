@@ -8,7 +8,7 @@ Give Claude Code, Codex and Antigravity one project. Roundtable splits the work,
 
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 ![Windows](https://img.shields.io/badge/platform-Windows-0078D6)
-![Node 22+](https://img.shields.io/badge/node-22%2B-339933)
+![Node 22.13+](https://img.shields.io/badge/node-22.13%2B-339933)
 ![Runs locally](https://img.shields.io/badge/runs-100%25%20on%20your%20PC-success)
 
 [Quick start](#quick-start) · [How it works](#how-it-works) · [Features](#what-you-get) · [Cost](#what-it-costs) · [Savings](#how-much-usage-it-saves) · [Demo mode](#try-it-without-spending-any-usage) · [Phone alerts](#get-notifications-on-your-phone) · [FAQ](#faq)
@@ -183,7 +183,7 @@ How many points each limit went up, shown as 5-hour / weekly:
 
 ## Quick start
 
-**You need:** Windows, [Node.js](https://nodejs.org) 22 or newer, [Git](https://git-scm.com/download/win), and **Claude Code or Codex CLI** (Antigravity CLI is an extra), signed in once the normal way (see [What it costs](#what-it-costs)). Git also has to know your name and email, which go into every commit: `git config --global user.name "Your Name"` and `git config --global user.email "you@example.com"`.
+**You need:** Windows, [Node.js](https://nodejs.org) 22.13 or newer, [Git](https://git-scm.com/download/win), and **Claude Code or Codex CLI** (Antigravity CLI is an extra), signed in once the normal way (see [What it costs](#what-it-costs)). Git also has to know your name and email, which go into every commit: `git config --global user.name "Your Name"` and `git config --global user.email "you@example.com"`.
 
 | AI | How to sign in once |
 |---|---|
