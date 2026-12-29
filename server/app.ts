@@ -157,10 +157,17 @@ export function createApp(opts: AppOptions): Hono {
 
   if (opts.webDist && existsSync(opts.webDist)) {
     const webDist = opts.webDist;
-    const indexHtml = readFileSync(path.join(webDist, "index.html"), "utf8");
     app.use("*", serveStatic({ root: webDist }));
-    // Single-page app: any other GET gets index.html.
-    app.get("*", (c) => c.html(indexHtml));
+    // Single-page app: any other GET gets index.html. An update can build new files while
+    // this runs, so it is read each time, and a file that is gone is never answered with a page.
+    app.get("*", (c) => {
+      if (path.posix.extname(c.req.path)) return c.text("Not found", 404);
+      try {
+        return c.html(readFileSync(path.join(webDist, "index.html"), "utf8"));
+      } catch {
+        return c.text("Roundtable's page is being built. Reload in a moment.", 503);
+      }
+    });
   }
 
   return app;

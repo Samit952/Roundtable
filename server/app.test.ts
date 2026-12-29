@@ -172,6 +172,16 @@ describe("Serving the built web app", () => {
     expect(await res.text()).toContain("Roundtable");
   });
 
+  it("follows a new build that replaced the page while it runs", async () => {
+    writeFileSync(path.join(dir, "index.html"), '<script src="/assets/index-new.js"></script>');
+    expect(await (await prod.request("/table/1", { headers: host })).text()).toContain("index-new.js");
+    expect((await prod.request("/assets/index-old.js", { headers: host })).status).toBe(404);
+    rmSync(path.join(dir, "index.html"));
+    const res = await prod.request("/table/1", { headers: host });
+    expect([res.status, await res.text()]).toEqual([503, "Roundtable's page is being built. Reload in a moment."]);
+    writeFileSync(path.join(dir, "index.html"), "<h1>Roundtable</h1>");
+  });
+
   it("does not let the fallback swallow API routes", async () => {
     const res = await prod.request("/api/nope", { headers: host });
     expect(res.status).toBe(401);
