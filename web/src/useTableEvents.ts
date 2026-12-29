@@ -4,6 +4,7 @@ import { useEffect, useState } from "react";
 import type { ServerEvent } from "../../shared/types.ts";
 import { ApiError, api } from "./api.ts";
 import { keepLive, type LiveStatus } from "./lib/live.ts";
+import { refetcher } from "./lib/refetch.ts";
 
 export const keys = {
   tables: ["tables"] as const,
@@ -47,6 +48,7 @@ export function useTableEvents(tableId: number): LiveStatus {
       void qc.invalidateQueries({ queryKey: keys.power });
       void qc.invalidateQueries({ queryKey: keys.tables });
     };
+    const again = refetcher(qc);
     const onChange = (data: string) => {
       let event: ServerEvent;
       try {
@@ -55,29 +57,29 @@ export function useTableEvents(tableId: number): LiveStatus {
         return;
       }
       if (event.type === "tasks") {
-        void qc.invalidateQueries({ queryKey: keys.tasks(event.tableId) });
+        again(keys.tasks(event.tableId));
         // A run starting counts toward runs today, and run statuses change with task moves.
-        void qc.invalidateQueries({ queryKey: keys.usage });
-        void qc.invalidateQueries({ queryKey: ["runs"] });
-        void qc.invalidateQueries({ queryKey: ["checks"] });
-        void qc.invalidateQueries({ queryKey: ["changes"] });
-        void qc.invalidateQueries({ queryKey: keys.power });
+        again(keys.usage);
+        again(["runs"]);
+        again(["checks"]);
+        again(["changes"]);
+        again(keys.power);
       } else if (event.type === "run") {
-        void qc.invalidateQueries({ queryKey: keys.runEvents(event.runId) });
-        void qc.invalidateQueries({ queryKey: keys.runs(event.taskId) });
-        void qc.invalidateQueries({ queryKey: keys.checks(event.taskId) });
+        again(keys.runEvents(event.runId));
+        again(keys.runs(event.taskId));
+        again(keys.checks(event.taskId));
       } else if (event.type === "notes") {
-        void qc.invalidateQueries({ queryKey: keys.notes(event.tableId) });
+        again(keys.notes(event.tableId));
       } else if (event.type === "chat") {
-        void qc.invalidateQueries({ queryKey: keys.chat(event.tableId) });
+        again(keys.chat(event.tableId));
       } else if (event.type === "usage") {
-        void qc.invalidateQueries({ queryKey: keys.usage });
-        void qc.invalidateQueries({ queryKey: keys.usageSettings });
+        again(keys.usage);
+        again(keys.usageSettings);
       } else if (event.type === "alerts") {
-        void qc.invalidateQueries({ queryKey: keys.alerts });
+        again(keys.alerts);
       } else if (event.type === "table") {
-        void qc.invalidateQueries({ queryKey: keys.table(event.tableId) });
-        void qc.invalidateQueries({ queryKey: keys.tables });
+        again(keys.table(event.tableId));
+        again(keys.tables);
       }
     };
     const live = keepLive({
