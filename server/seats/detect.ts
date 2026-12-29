@@ -83,7 +83,7 @@ export async function detectGit(probe: Probe): Promise<DetectResult> {
   const file = probe.which("git");
   if (!file) return { installed: false, signedIn: false, fix: FIX.git };
   const v = await version(probe, file);
-  if (!v) return { installed: false, signedIn: false, fix: FIX.git };
+  if (!v) return { installed: true, signedIn: "unknown" };
   // The same question every commit asks. Outside any project, so only settings for the whole computer count.
   const who = await probe.run(file, ["var", "GIT_COMMITTER_IDENT"], { timeoutMs: DETECT_TIMEOUT, cwd: tmpdir() });
   const unknown = who.code !== null && who.code !== 0;
@@ -186,6 +186,7 @@ export function toCheckItem(id: CheckId, r: DetectResult): CheckItem {
     return { ...base, status: "missing", detail: "Not found", ...fixFields(r.fix, r.fixIsCommand) };
   }
   if (r.setup) return { ...base, status: "setup", detail: "Found, but it needs one more step", fix: r.setup };
+  if (!def.needsSignIn && r.signedIn === "unknown") return { ...base, status: "unknown", detail: "Found, but it didn't answer. Check again" };
   if (!def.needsSignIn) return { ...base, status: "ok", detail: "Found" };
   if (r.signedIn === true) return { ...base, status: "ok", detail: "Found and signed in" };
   if (r.signedIn === false) {

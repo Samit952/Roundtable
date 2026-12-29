@@ -80,6 +80,12 @@ describe("detectAll", () => {
     expect(byId.codex).toMatchObject({ status: "ok", version: "0.98.0" });
   });
 
+  it("git that is there but doesn't answer isn't called missing", async () => {
+    const slow: FakeProgram = { path: git.path, run: () => ({ code: null, timedOut: true }) };
+    const row = (await detectAll(fakeProbe({ git: slow }))).find((c) => c.id === "git");
+    expect(row).toEqual({ id: "git", label: "Git", optional: false, status: "unknown", detail: "Found, but it didn't answer. Check again" });
+  });
+
   it("git without a name and email needs one more step", async () => {
     const nameless: FakeProgram = { path: git.path, run: (a) => (a[0] === "var" ? { code: 128, stderr: "*** Please tell me who you are." } : git.run(a)) };
     const row = (await detectAll(fakeProbe({ git: nameless }))).find((c) => c.id === "git");
