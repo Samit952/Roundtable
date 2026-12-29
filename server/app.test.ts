@@ -78,6 +78,53 @@ describe("Session token", () => {
   });
 });
 
+describe("Which page is asking", () => {
+  const cookie = { ...host, cookie: `${TOKEN_COOKIE}=${token}` };
+  const own = { origin: "http://127.0.0.1:4545", "sec-fetch-site": "same-origin" };
+  const json = { "content-type": "application/json" };
+  const post = async (headers: Record<string, string>, on = app) => (await on.request("/api/tables/1/notes-nowhere", { method: "POST", headers, body: "{}" })).status;
+
+  it("lets Roundtable's own page in, by either name", async () => {
+    // 404: past the gate, to a route that doesn't exist.
+    expect(await post({ ...cookie, ...own, ...json })).toBe(404);
+    expect(await post({ ...cookie, ...own, origin: "http://localhost:4545", host: "localhost:4545", ...json })).toBe(404);
+    expect((await app.request("/api/health", { headers: { ...cookie, "sec-fetch-site": "same-origin" } })).status).toBe(200);
+    expect((await app.request("/api/health", { headers: { ...cookie, "sec-fetch-site": "none" } })).status).toBe(200);
+  });
+
+  it("refuses any other page, also one on this computer", async () => {
+    for (const origin of ["http://127.0.0.1:3000", "http://localhost:5173", "https://example.com", "null", "https://127.0.0.1:4545"]) {
+      expect(await post({ ...cookie, origin, ...json }), origin).toBe(403);
+      expect((await app.request("/api/health", { headers: { ...cookie, origin } })).status, origin).toBe(403);
+    }
+    for (const site of ["same-site", "cross-site"]) {
+      expect(await post({ ...cookie, "sec-fetch-site": site, ...json }), site).toBe(403);
+      expect((await app.request("/api/events", { headers: { ...cookie, "sec-fetch-site": site } })).status, site).toBe(403);
+    }
+  });
+
+  it("takes a body only as JSON", async () => {
+    expect(await post({ ...cookie, "content-type": "text/plain" })).toBe(415);
+    expect(await post({ ...cookie, "content-type": "application/x-www-form-urlencoded" })).toBe(415);
+    expect(await post({ ...cookie, "content-type": "application/json; charset=utf-8" })).toBe(404);
+    expect((await app.request("/api/nowhere", { method: "POST", headers: cookie })).status).toBe(404);
+  });
+
+  it("goes on working for a script that has the token", async () => {
+    // What `curl -d` sends.
+    expect(await post({ ...host, [TOKEN_HEADER]: token, "content-type": "application/x-www-form-urlencoded" })).toBe(404);
+    expect((await app.request("/api/health", { headers: { ...host, [TOKEN_HEADER]: token } })).status).toBe(200);
+  });
+
+  it("lets the dev page in on its own port, in dev mode only", async () => {
+    const dev = createApp({ token, hosts: allowedHosts(4545), version: "0.0.0-test", db, webPort: 5173 });
+    const vite = { ...cookie, ...json, origin: "http://127.0.0.1:5173", "sec-fetch-site": "same-origin" };
+    expect(await post(vite, dev)).toBe(404);
+    expect(await post(vite)).toBe(403);
+    expect(await post({ ...vite, origin: "http://127.0.0.1:3000" }, dev)).toBe(403);
+  });
+});
+
 describe("Serving the built web app", () => {
   const dir = mkdtempSync(path.join(tmpdir(), "rt web "));
   writeFileSync(path.join(dir, "index.html"), "<h1>Roundtable</h1>");

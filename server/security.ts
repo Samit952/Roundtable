@@ -34,6 +34,37 @@ export function hostCheck(hosts: Set<string>): MiddlewareHandler {
   };
 }
 
+/** The addresses Roundtable's own page can have. `webPort` is the dev page's own port (`npm run dev`). */
+export function pageOrigins(hosts: Set<string>, webPort?: number): Set<string> {
+  const all = [...hosts, ...(webPort ? allowedHosts(webPort) : [])];
+  return new Set(all.map((host) => new URL(`http://${host}`).origin));
+}
+
+/**
+ * A14 rule 1: only Roundtable's own page, or a program that has the token, may call
+ * the API. The browser sends the cookie along from every page on 127.0.0.1, whatever
+ * its port, so the cookie alone doesn't say who is asking; Origin and Sec-Fetch-Site
+ * do, and a page can't change them. Programs like curl send neither.
+ */
+export function pageCheck(origins: Set<string>): MiddlewareHandler {
+  return async (c, next) => {
+    const origin = c.req.header("origin");
+    const site = c.req.header("sec-fetch-site");
+    if ((origin !== undefined && !origins.has(origin.toLowerCase())) || (site !== undefined && site !== "same-origin" && site !== "none")) {
+      return c.json({ error: "This page isn't Roundtable's, so it can't use it" }, 403);
+    }
+    // A plain form can send a body without asking the browser first, but never JSON, and never the token header.
+    if (!["GET", "HEAD", "OPTIONS"].includes(c.req.method) && c.req.header(TOKEN_HEADER) === undefined) {
+      const type = c.req.header("content-type");
+      const hasBody = Number(c.req.header("content-length") ?? 0) > 0 || c.req.header("transfer-encoding") !== undefined;
+      if (type === undefined ? hasBody : !/^application\/json\s*(;|$)/i.test(type)) {
+        return c.json({ error: "Send the request as JSON (content-type: application/json)" }, 415);
+      }
+    }
+    await next();
+  };
+}
+
 /** A14 rule 1: every API call needs the session token (cookie, or header for scripts). */
 export function tokenAuth(token: string): MiddlewareHandler {
   return async (c, next) => {

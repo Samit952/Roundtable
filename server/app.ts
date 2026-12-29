@@ -30,12 +30,14 @@ import { UsageService } from "./usage/service.js";
 import { LimitService } from "./usage/limits.js";
 import type { ClaudeBridge } from "./usage/claude-bridge.js";
 import { pickFolder } from "./system/pick-folder.js";
-import { TOKEN_COOKIE, hostCheck, tokenAuth, tokensMatch } from "./security.js";
+import { TOKEN_COOKIE, hostCheck, pageCheck, pageOrigins, tokenAuth, tokensMatch } from "./security.js";
 
 export type AppOptions = {
   token: string;
   hosts: Set<string>;
   version: string;
+  /** Dev mode: the port Vite serves the page on. Its page may call the API too. */
+  webPort?: number | undefined;
   /** Demo mode (Step 14): the page shows a Demo badge. */
   demo?: boolean;
   db: Database;
@@ -94,6 +96,7 @@ export function createApp(opts: AppOptions): Hono {
   });
 
   const api = new Hono();
+  api.use("*", pageCheck(pageOrigins(opts.hosts, opts.webPort)));
   api.use("*", tokenAuth(opts.token));
   api.onError((err, c) => {
     if (err instanceof GitError) return c.json({ error: err.message }, 400);

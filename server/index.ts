@@ -30,6 +30,7 @@ import type { SeatId } from "../shared/types.js";
 //   ROUNDTABLE_PORT      port to listen on (default 4545)
 //   ROUNDTABLE_TOKEN     session token; `npm run dev` passes the saved dev token. Unset (npm start): a fresh one per run
 //   ROUNDTABLE_DEV=1     dev mode: Vite serves the page, so don't serve dist/web
+//   ROUNDTABLE_WEB_PORT  dev mode: the port of the Vite page (default 5173)
 //   ROUNDTABLE_NO_OPEN=1 don't open the browser
 //   ROUNDTABLE_DATA_DIR  override %LOCALAPPDATA%\Roundtable
 //   --demo or ROUNDTABLE_DEMO=1  demo mode (Step 14): a made-up table with fake seats and a fake
@@ -119,6 +120,7 @@ const app = createApp({
   token,
   hosts: allowedHosts(port),
   version: packageVersion,
+  webPort: dev ? Number(process.env.ROUNDTABLE_WEB_PORT ?? 5173) : undefined,
   demo,
   ...(demo ? { deps: { detectAll: () => Promise.resolve(demoChecks()), detectOne: (id) => Promise.resolve(demoCheck(id)) } } : {}),
   db,
