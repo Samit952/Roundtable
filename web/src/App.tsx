@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { NO_SESSION, api, ApiError } from "./api.ts";
 import { Shell } from "./components/Shell.tsx";
+import { ErrorScreen } from "./components/ErrorScreen.tsx";
 import { TablePage } from "./pages/TablePage.tsx";
 import { Welcome } from "./pages/Welcome.tsx";
 import { useRoute } from "./router.ts";
@@ -8,6 +9,14 @@ import { useRoute } from "./router.ts";
 type Session = "checking" | "ok" | "no-token" | "offline";
 
 export function App() {
+  return (
+    <ErrorScreen>
+      <Pages />
+    </ErrorScreen>
+  );
+}
+
+function Pages() {
   const route = useRoute();
   const [session, setSession] = useState<Session>("checking");
 

@@ -1,7 +1,7 @@
 // Queries for the Chair's plans and the chat thread (Step 5).
 import type { Database } from "better-sqlite3";
 import { redactSecrets } from "../secrets.js";
-import { SEAT_IDS, type ChatMessage, type FillPlan, type Plan, type PlanInfo, type PlanStatus, type SeatId } from "../../shared/types.js";
+import { SEAT_IDS, seatLabel, type ChatMessage, type FillPlan, type Plan, type PlanInfo, type PlanStatus, type RetiredSeatId, type SeatId } from "../../shared/types.js";
 
 type PlanRow = {
   id: number;
@@ -39,6 +39,25 @@ function parseDraft(json: string | null): unknown {
   }
 }
 
+/** Who does the work of an AI that Roundtable no longer has (migration 006 moved the tasks, not the plans). */
+const TAKES_OVER: Record<RetiredSeatId, SeatId> = { "agy-app": "agy", "gemini-app": "agy", chatgpt: "codex" };
+
+/** Drafts are validated before they are saved, but an older version may have saved this one, with an AI that is gone. */
+function withSeatsOfToday<P extends Plan | FillPlan>(draft: P | null): P | null {
+  if (!Array.isArray(draft?.tasks)) return null;
+  const tasks = draft.tasks.map((t) => {
+    if ((SEAT_IDS as readonly string[]).includes(t.seat)) return t;
+    const old = t.seat as string as RetiredSeatId;
+    const now = { ...t, seat: TAKES_OVER[old] ?? "claude", why_this_seat: `Planned for the ${seatLabel(old)}, which Roundtable no longer uses.` };
+    // Picked for the old one.
+    delete now.model;
+    delete now.effort;
+    delete now.route;
+    return now;
+  });
+  return { ...draft, tasks } as P;
+}
+
 function toPlan(r: PlanRow): PlanInfo {
   const base = {
     id: r.id,
@@ -51,10 +70,9 @@ function toPlan(r: PlanRow): PlanInfo {
     createdAt: r.created_at,
     updatedAt: r.updated_at,
   };
-  // Drafts are validated before they are saved, so reading them back is safe.
   return r.kind === "fill"
-    ? { ...base, kind: "fill", draft: parseDraft(r.draft) as FillPlan | null }
-    : { ...base, kind: "goal", draft: parseDraft(r.draft) as Plan | null };
+    ? { ...base, kind: "fill", draft: withSeatsOfToday(parseDraft(r.draft) as FillPlan | null) }
+    : { ...base, kind: "goal", draft: withSeatsOfToday(parseDraft(r.draft) as Plan | null) };
 }
 
 export function createPlan(db: Database, p: { tableId: number; kind: PlanInfo["kind"]; goal: string; seat: SeatId; model: string }): PlanInfo {
