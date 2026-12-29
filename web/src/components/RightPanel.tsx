@@ -12,7 +12,7 @@ import { sendDraft, useTextDraft } from "../lib/drafts.ts";
 import { focusNext } from "../lib/focus.ts";
 import { githubLines } from "../lib/github-lines.ts";
 import { useTicking } from "../lib/hooks.ts";
-import { ago, cx, errorText, seatColor, tooLong } from "../lib/meta.ts";
+import { ago, cx, errorText, seatTextColor, tooLong } from "../lib/meta.ts";
 import { keys } from "../useTableEvents.ts";
 import { Button, IconButton, InlineError, Meter, SeatDot, TooLong } from "./ui.tsx";
 
@@ -195,7 +195,7 @@ export function SeatCard({
           <div className="flex flex-wrap items-center gap-2">
             <span className="text-sm font-semibold">{info.name}</span>
             {isChair && (
-              <span className="inline-flex items-center gap-1 rounded-full px-1.5 py-px text-xs font-medium" style={{ color: "var(--seat-chair)", background: "color-mix(in oklab, var(--seat-chair) 13%, transparent)" }}>
+              <span className="inline-flex items-center gap-1 rounded-full px-1.5 py-px text-xs font-medium" style={{ color: "var(--seat-chair-text)", background: "color-mix(in oklab, var(--seat-chair) 13%, transparent)" }}>
                 <Crown size={11} aria-hidden="true" /> Chair
               </span>
             )}
@@ -444,7 +444,7 @@ export function Notes({ table }: { table: TableInfo }) {
           <li key={n.id} className="group anim-fade-up rounded-md px-2 py-2 hover:bg-surface">
             <div className="flex items-center gap-1.5 text-xs text-ink-3">
               {n.seat ? (
-                <span className="font-medium" style={{ color: seatColor(n.seat) }}>
+                <span className="font-medium" style={{ color: seatTextColor(n.seat) }}>
                   {seatLabel(n.seat)}
                 </span>
               ) : (

@@ -2,7 +2,7 @@
 import { forwardRef, useEffect, useId, useRef, useState, type AnchorHTMLAttributes, type ButtonHTMLAttributes, type ReactNode } from "react";
 import { X } from "lucide-react";
 import { seatLabel, shownPct, type SeatId, type TaskState } from "../../../shared/types.ts";
-import { cx, seatColor, stateMeta, tooLong, toneText } from "../lib/meta.ts";
+import { cx, seatColor, seatTextColor, stateMeta, tooLong, toneText } from "../lib/meta.ts";
 
 type Variant = "primary" | "secondary" | "ghost" | "danger" | "attention";
 type Size = "sm" | "md";
@@ -80,7 +80,7 @@ export function SeatBadge({ seat, chairPicks = false, className }: { seat: SeatI
     );
   const color = seatColor(seat);
   return (
-    <span className={cx("inline-flex items-center gap-1.5 rounded-full px-2 py-0.5 text-xs font-medium whitespace-nowrap", className)} style={{ color, background: `color-mix(in oklab, ${color} 13%, transparent)` }}>
+    <span className={cx("inline-flex items-center gap-1.5 rounded-full px-2 py-0.5 text-xs font-medium whitespace-nowrap", className)} style={{ color: seatTextColor(seat), background: `color-mix(in oklab, ${color} 13%, transparent)` }}>
       <SeatDot seat={seat} size={6} />
       {seatLabel(seat)}
     </span>

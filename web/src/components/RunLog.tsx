@@ -75,7 +75,7 @@ const Line = memo(function Line({ e }: { e: RunEvent }) {
       );
     case "note":
       return (
-        <Row e={e} tone="text-[var(--seat-chair)]">
+        <Row e={e} tone="text-[var(--seat-chair-text)]">
           For the team: <bdi>{e.text}</bdi>
         </Row>
       );

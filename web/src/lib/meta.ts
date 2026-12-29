@@ -3,6 +3,8 @@ import { CheckCircle2, CircleDashed, CircleDot, GitPullRequestArrow, Hand, Hourg
 import { STATE_LABELS, type AnySeatId, type SeatId, type TaskState } from "../../../shared/types.ts";
 
 export const seatColor = (seat: AnySeatId | null): string => (seat ? `var(--seat-${seat})` : "var(--ink-3)");
+/** For its name in small text: strong enough to read, also on a tint of its colour. */
+export const seatTextColor = (seat: AnySeatId): string => `var(--seat-${seat}-text)`;
 
 export const seatMention: Record<SeatId, string> = {
   claude: "@claude",

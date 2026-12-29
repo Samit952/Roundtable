@@ -27,7 +27,7 @@
   --good: #7fc79a;
   --good-soft: color-mix(in oklab, #7fc79a 14%, transparent);
 
-  /* one accent per seat (A6) */
+  /* one accent per seat (A6), and the shade its name is written in */
   --seat-claude: #e08a68;
   --seat-agy: #7fa2f5;
   --seat-codex: #7cc79a;
@@ -36,6 +36,13 @@
   --seat-gemini-app: #b49af2;
   --seat-chatgpt: #7cc79a;
   --seat-chair: #e08a68;
+  --seat-claude-text: var(--seat-claude);
+  --seat-agy-text: var(--seat-agy);
+  --seat-codex-text: var(--seat-codex);
+  --seat-agy-app-text: var(--seat-agy-app);
+  --seat-gemini-app-text: var(--seat-gemini-app);
+  --seat-chatgpt-text: var(--seat-chatgpt);
+  --seat-chair-text: var(--seat-chair);
 
   --shadow: 0 1px 0 rgb(255 255 255 / 0.03) inset, 0 8px 24px -12px rgb(0 0 0 / 0.6);
   --dot: #2a2825;
@@ -87,17 +94,24 @@
   --attention-ink: #fbfaf8;
   --attention-soft: color-mix(in oklab, #d99a2b 16%, transparent);
   --danger: #ae3a2a;
-  --danger-soft: color-mix(in oklab, #ae3a2a 11%, transparent);
+  --danger-soft: color-mix(in oklab, #c2412f 11%, transparent);
   --good: #256e44;
-  --good-soft: color-mix(in oklab, #256e44 12%, transparent);
+  --good-soft: color-mix(in oklab, #2f8a55 12%, transparent);
 
-  --seat-claude: #9d4826;
-  --seat-agy: #2f59c6;
-  --seat-codex: #256e44;
-  --seat-agy-app: #186b73;
-  --seat-gemini-app: #6d42d1;
-  --seat-chatgpt: #256e44;
-  --seat-chair: #9d4826;
+  --seat-claude: #c2592f;
+  --seat-agy: #3c66d1;
+  --seat-codex: #2f8a55;
+  --seat-agy-app: #1f8a94;
+  --seat-gemini-app: #7c55d6;
+  --seat-chatgpt: #2f8a55;
+  --seat-chair: #c2592f;
+  --seat-claude-text: #9d4826;
+  --seat-agy-text: #2f59c6;
+  --seat-codex-text: #256e44;
+  --seat-agy-app-text: #186b73;
+  --seat-gemini-app-text: #6d42d1;
+  --seat-chatgpt-text: #256e44;
+  --seat-chair-text: #9d4826;
 
   --shadow: 0 1px 2px rgb(28 27 25 / 0.05), 0 8px 24px -14px rgb(28 27 25 / 0.25);
   --dot: #dcd8d1;

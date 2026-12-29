@@ -271,7 +271,7 @@ function Message({ message: m, plan, table }: { message: ChatMessage; plan: Plan
     <div className={cx("flex", isChair ? "justify-start" : "justify-end")}>
       <div className={cx("max-w-[85%] rounded-lg px-3 py-2 text-sm whitespace-pre-wrap [overflow-wrap:anywhere]", isChair ? "border border-line text-ink-2" : "bg-raised text-ink")}>
         {isChair && (
-          <span className="mb-0.5 flex items-center gap-1 text-xs font-medium" style={{ color: "var(--seat-chair)" }}>
+          <span className="mb-0.5 flex items-center gap-1 text-xs font-medium" style={{ color: "var(--seat-chair-text)" }}>
             <Crown size={12} aria-hidden="true" /> Chair
           </span>
         )}
