@@ -98,7 +98,18 @@ describe("the AIs a plan may use", () => {
     answer = { seat: "codex" };
     expect((await plan())?.seat).toBe("codex");
     expect(said("claude")).toMatch(/NOT SIGNED IN: never assign it\.$/);
-    expect(said("agy")).toMatch(/NOT INSTALLED: never assign it\.$/);
+    // One that isn't on this computer is no choice at all, so it isn't described like one.
+    expect(said("agy")).toBe("");
+    expect(asked[0]).toContain('- Not on this computer, never assign: "agy".');
+  });
+
+  it("gives the usage as the reason for another AI, and past results only when there are some", async () => {
+    only("claude", "codex");
+    reads("claude", 85);
+    answer = { difficulty: "easy", seat: "claude" };
+    expect(await plan()).toMatchObject({ seat: "codex", why_this_seat: "Picked for usage. There are no past results here yet (the Chair suggested Claude Code)." });
+    db.prepare("INSERT INTO run_outcomes (run_id, task_id, table_id, seat, round, result) VALUES (1, 1, 1, 'codex', 1, 'pass')").run();
+    expect((await plan())?.why_this_seat).toBe("Picked for usage and past results (the Chair suggested Claude Code).");
   });
 });
 

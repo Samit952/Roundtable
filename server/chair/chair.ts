@@ -318,7 +318,8 @@ export class Chair {
     if (!r) return t;
     if (r.seat === t.seat) return { ...t, route: r };
     const was = SEAT_INFO[t.seat].name;
-    return { ...t, seat: r.seat, why_this_seat: clip(`Picked for usage and past results (the Chair suggested ${was}).`, 300), route: r };
+    const known = Object.values(seatPassRates(this.db)).some((s) => s && s.runs > 0);
+    return { ...t, seat: r.seat, why_this_seat: `${known ? "Picked for usage and past results" : "Picked for usage. There are no past results here yet"} (the Chair suggested ${was}).`, route: r };
   }
 
   private routeContext(table: TableInfo) {

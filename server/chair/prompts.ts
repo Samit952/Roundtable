@@ -57,7 +57,9 @@ function seatsSection(ctx: ChairContext): string[] {
   const open = assignableSeats(table, view);
   const refused = table.seats.some((s) => s.enabled && !open.includes(s.seat));
   const lines = ["# Seats you can assign", "Every seat works on its own in its own copy of the repo: it edits files, runs commands, and Roundtable commits and opens the pull request."];
-  for (const s of table.seats.filter((x) => x.enabled)) {
+  // One that isn't on this computer can't work at all, so it isn't described like a choice.
+  const missing = (seat: SeatId) => !open.includes(seat) && seatProblem(seat, table, view)?.why === "missing";
+  for (const s of table.seats.filter((x) => x.enabled && !missing(x.seat))) {
     const info = SEAT_INFO[s.seat];
     const out = ctx.out?.[s.seat];
     const why = seatProblem(s.seat, table, view)?.why;
@@ -69,21 +71,21 @@ function seatsSection(ctx: ChairContext): string[] {
         : why === "out"
           ? ` Out of usage${until}, but so is every other seat, so you may assign it. Its tasks wait until then.`
           : ""
-      : why === "missing"
-        ? " NOT INSTALLED: never assign it."
-        : why === "signed-out"
-          ? " NOT SIGNED IN: never assign it."
-          : why === "out"
-            ? ` FULL (out of usage${until}): never assign it.`
-            : why === "full"
-              ? ` FULL (at or above ${ctx.stopAt}%): never assign it.`
-              : "";
+      : why === "signed-out"
+        ? " NOT SIGNED IN: never assign it."
+        : why === "out"
+          ? ` FULL (out of usage${until}): never assign it.`
+          : why === "full"
+            ? ` FULL (at or above ${ctx.stopAt}%): never assign it.`
+            : "";
     const t = ctx.track?.[s.seat];
     const track = t && t.runs > 0 ? ` Checked runs here: ${t.passed} of ${t.runs} passed.` : "";
     lines.push(
       `- "${s.seat}" (${info.name}). Role: ${s.role || info.defaultRole}. Good at: ${info.strengths}. Usage: ${usageText(ctx.usage?.[s.seat])}; ${ctx.runsToday[s.seat] ?? 0} runs today.${track}${full}`,
     );
   }
+  const gone = table.seats.filter((x) => x.enabled && missing(x.seat));
+  if (gone.length > 0) lines.push(`- Not on this computer, never assign: ${gone.map((s) => `"${s.seat}"`).join(", ")}.`);
   const off = table.seats.filter((x) => !x.enabled);
   if (off.length > 0) lines.push(`- Turned off, never assign: ${off.map((s) => `"${s.seat}"`).join(", ")}.`);
   lines.push(
