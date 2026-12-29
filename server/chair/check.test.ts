@@ -59,6 +59,8 @@ const ghCalls: string[][] = [];
 let merged = false;
 /** What GitHub says about PR #5 and its checks, for the auto-merge test. */
 let mergeableState = "clean";
+/** The commit PR #5 points at: what the last test pushed (GitHub reads it from the branch). */
+let prHead = "abc1234";
 let ciRuns: { name: string; status: string; conclusion: string | null }[] = [];
 const ok = (stdout: string): RunResult => ({ code: 0, stdout, stderr: "", timedOut: false });
 async function fakeGh(args: string[]): Promise<RunResult> {
@@ -68,13 +70,13 @@ async function fakeGh(args: string[]): Promise<RunResult> {
   if (endpoint === "repos/me/demo/pulls") return ok(JSON.stringify({ html_url: "https://github.com/me/demo/pull/5", number: 5 }));
   if (endpoint === "user") return ok("me\n");
   if (endpoint.endsWith("requested_reviewers")) return { code: 1, stdout: "", stderr: "Review cannot be requested from pull request author.", timedOut: false };
-  if (endpoint === "repos/me/demo/pulls/5") return ok(JSON.stringify({ state: merged ? "closed" : "open", merged, head: { sha: "abc1234" }, mergeable_state: mergeableState }));
+  if (endpoint === "repos/me/demo/pulls/5") return ok(JSON.stringify({ state: merged ? "closed" : "open", merged, head: { sha: prHead }, mergeable_state: mergeableState }));
   if (endpoint === "repos/me/demo/pulls/5/merge") {
     merged = true;
     return ok(JSON.stringify({ merged: true, sha: "def5678" }));
   }
-  if (endpoint.startsWith("repos/me/demo/commits/abc1234/check-runs")) return ok(JSON.stringify({ total_count: ciRuns.length, check_runs: ciRuns }));
-  if (endpoint === "repos/me/demo/commits/abc1234/status") return ok(JSON.stringify({ state: "pending", statuses: [] }));
+  if (endpoint.startsWith(`repos/me/demo/commits/${prHead}/check-runs`)) return ok(JSON.stringify({ total_count: ciRuns.length, check_runs: ciRuns }));
+  if (endpoint === `repos/me/demo/commits/${prHead}/status`) return ok(JSON.stringify({ state: "pending", statuses: [] }));
   return { code: 1, stdout: "", stderr: "unknown", timedOut: false };
 }
 
@@ -261,6 +263,7 @@ describe("the check loop", () => {
     const done = await settle(task.id);
     expect(done).toMatchObject({ state: "review", prUrl: "https://github.com/me/demo/pull/5" });
     expect(logText(done.runId ?? 0)).toMatch(/Auto-merge is on/);
+    prHead = git(origin, "rev-parse", done.branch ?? "");
 
     ciRuns = [{ name: "check", status: "in_progress", conclusion: null }];
     await checks.tick();
@@ -274,19 +277,19 @@ describe("the check loop", () => {
     expect(ghCalls.some((a) => a.includes("repos/me/demo/pulls/5/merge"))).toBe(false);
 
     ciRuns = [{ name: "check", status: "completed", conclusion: "success" }];
-    // "dirty" with nothing to resolve (main hasn't moved): Roundtable merges main in and pushes, no seat run.
+    // "dirty" with nothing to resolve (main hasn't moved): there is nothing to merge or push, and no seat run.
     mergeableState = "dirty";
     await checks.tick();
     expect(getTask(db, task.id)?.state).toBe("review");
-    expect(logText(done.runId ?? 0)).toMatch(/conflicts with main\. Roundtable merged origin\/main into the branch with no conflicts/);
+    expect(logText(done.runId ?? 0)).toMatch(/conflicts with main\. The branch has the latest main already/);
 
     mergeableState = "clean";
     expect(await checks.tick()).toBe(1);
     expect(getTask(db, task.id)?.state).toBe("done");
     const mergeCall = ghCalls.find((a) => a.includes("repos/me/demo/pulls/5/merge")) ?? [];
-    expect(mergeCall).toEqual(expect.arrayContaining(["-X", "PUT", "merge_method=squash", "sha=abc1234"]));
+    expect(mergeCall).toEqual(expect.arrayContaining(["-X", "PUT", "merge_method=squash", `sha=${prHead}`]));
     expect(logText(done.runId ?? 0)).toMatch(/Merged the pull request \(squash\)/);
-    expect(logText(done.runId ?? 0)).toMatch(/merges cleanly with no conflicts \(clean, commit abc1234\)/);
+    expect(logText(done.runId ?? 0)).toContain(`merges cleanly with no conflicts (clean, commit ${prHead.slice(0, 7)})`);
 
     updateTable(db, tableId, { autoMerge: false });
     merged = false;

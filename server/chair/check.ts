@@ -5,19 +5,22 @@
 // open pull requests and moves merged ones to Done. A PR that conflicts with the
 // base branch is fixed by itself (see fixConflict). Roundtable merges only with
 // the table's auto-merge opt-in, after a final recheck (see autoMerge).
+import { existsSync } from "node:fs";
 import path from "node:path";
 import type { Database } from "better-sqlite3";
 import { SEAT_INFO, isAutomaticSeat, seatLabel, type CheckInfo, type PushHold, type RunEventData, type TableInfo, type TaskInfo } from "../../shared/types.js";
-import { createCheck, getCheck, listChecks, noteRows, outdateChecks, setVerdict, untellRun } from "../db/checks.js";
+import { createCheck, getCheck, listChecks, noteRows, outdateChecks, setCheckedCommit, setVerdict, untellRun } from "../db/checks.js";
 import { addRunEvent, getRun, moveTaskIf, setPushHold, taskWorktree, uncommittedRun } from "../db/runs.js";
 import { getTable, listTables } from "../db/tables.js";
 import { getTask, listTasks } from "../db/tasks.js";
 import type { EventBus } from "../events.js";
+import { abortMerge, changedBetween, containsCommit, fetchBase, onlyBaseMerges, resetTracked, sameFiles } from "../git/base.js";
 import { holdFeedback } from "../git/before-push.js";
 import { baseRef, branchDiff, ciState, mergeBaseIntoBranch, mergePr, parsePrUrl, prDetails, publishBranch, realGh, removeWorktree, type GhRunner, type PrDetails } from "../git/github.js";
 import { fileList, keepLeftOut, leftOutFiles } from "../git/left-out.js";
 import { nestedFeedback, nestedRepos } from "../git/nested.js";
 import { mergeOwnBranch, wasPushed } from "../git/remote-branch.js";
+import { headSha } from "../git/worktrees.js";
 import { RunError, type RunManager } from "../runs/manager.js";
 import type { Starter } from "../runs/starter.js";
 import { clip } from "../seats/claude-stream.js";
@@ -73,6 +76,15 @@ function heldText(hold: PushHold): string {
     : "It waits in Needs you. Send feedback to have it fixed, or choose Push it anyway to send the branch without it.";
 }
 
+/** How often Roundtable brings a moving base branch into one checked pull request before it leaves the merge to you. */
+export const MAX_BASE_UPDATES = 5;
+
+/** How long GitHub's checks may take to show up on a commit Roundtable just pushed. */
+const CI_START_MS = 10 * 60_000;
+
+/** How long a pull request that is being made ready keeps the others at its table from doing the same. */
+const TURN_MS = 30 * 60_000;
+
 /** What a waiting task is told when it picks up again. */
 export function waitFeedback(owners: number[], baseBranch: string, waits: FileWait[]): string {
   const who = owners.map((id) => `task ${id}`).join(" and ");
@@ -99,15 +111,29 @@ export function prBody(task: TaskInfo, check: CheckInfo | null, note: string | n
   return redactSecrets(lines.join("\n"));
 }
 
+/** Work going on for a task that no seat does. "pull-request": the task sits in Review and gives way when you send feedback. */
+type Busy = { done: Promise<void>; abort: AbortController; kind: "check" | "pull-request" };
+
+/** Why a pull request update was cut short: your feedback comes first. Any other abort is Stop. */
+const GIVE_WAY = "feedback";
+
 export class CheckLoop {
   private readonly call: ChairCall;
   private readonly gh: GhRunner;
-  private readonly active = new Map<number, { done: Promise<void>; abort: AbortController }>();
+  private readonly active = new Map<number, Busy>();
   private readonly closedSeen = new Set<number>();
   /** The last auto-merge line logged per task, so each reason is said once. */
   private readonly autoMergeSaid = new Map<number, string>();
   /** The last conflict line logged per task, so each is said once. */
   private readonly conflictSaid = new Map<number, string>();
+  /** Per table: the pull request that has the latest base in it and only waits for GitHub, so the others don't start over each time. */
+  private readonly turns = new Map<number, { taskId: number; at: number }>();
+  /** How often the base was brought in for one passed check (by check id). */
+  private readonly updates = new Map<number, number>();
+  /** The passed check whose final recheck you stopped, per task: that one waits for you. */
+  private readonly stopped = new Map<number, number>();
+  /** The commit Roundtable pushed that GitHub's checks should start on, per task. */
+  private readonly expectCi = new Map<number, { sha: string; until: number }>();
   private ticking: Promise<number> | null = null;
   private timer: NodeJS.Timeout | null = null;
   private starter: Starter | null = null;
@@ -176,7 +202,7 @@ export class CheckLoop {
     };
     const abort = new AbortController();
     const done = approved();
-    this.active.set(taskId, { done, abort });
+    this.active.set(taskId, { done, abort, kind: "check" });
     try {
       await done;
     } finally {
@@ -197,7 +223,7 @@ export class CheckLoop {
     const held = uncommittedRun(this.db, taskId);
     if (task.state !== "needs_you" || !held) throw new RunError("This task has no work waiting to be committed.", 400);
     const done = this.runs.commitHeldBack(taskId);
-    this.active.set(taskId, { done: done.catch(() => undefined), abort: new AbortController() });
+    this.active.set(taskId, { done: done.catch(() => undefined), abort: new AbortController(), kind: "check" });
     try {
       await done;
     } finally {
@@ -221,7 +247,9 @@ export class CheckLoop {
     const words = text.trim();
     if (!words) throw new RunError("Write what should change first", 400);
     if (words.length > 8000) throw new RunError("Keep the feedback under 8,000 characters", 400);
+    await this.giveWay(taskId);
     let task = this.guard(taskId);
+    if (task.state === "done" && task.prUrl) throw new RunError("This task's pull request is merged, so it can't go back. Make a new task for what should change.", 409);
     if (task.state !== "needs_you" && task.state !== "review") throw new RunError("Feedback goes to a task in Needs you or Review.", 400);
     if (!task.seat) throw new RunError("Pick a seat first", 400);
     if (!this.starter) throw new RunError("Runs aren't available here", 400);
@@ -229,7 +257,7 @@ export class CheckLoop {
     const table = getTable(this.db, task.tableId);
     const wt = taskWorktree(this.db, taskId);
     if (table && task.prUrl && wt.path && isAutomaticSeat(task.seat)) {
-      this.active.set(taskId, { done: Promise.resolve(), abort: new AbortController() });
+      this.active.set(taskId, { done: Promise.resolve(), abort: new AbortController(), kind: "check" });
       try {
         // Uncommitted work would block the merge. If git still refuses it, the run is told why.
         await this.runs.commitHeldBack(taskId).catch(() => undefined);
@@ -249,7 +277,7 @@ export class CheckLoop {
       task = getTask(this.db, taskId) ?? task;
     } else if (table && wt.path && wt.branch && isAutomaticSeat(task.seat) && (await wasPushed(wt.path, wt.branch))) {
       // Pushed without a pull request: what was added to the branch since still comes first.
-      this.active.set(taskId, { done: Promise.resolve(), abort: new AbortController() });
+      this.active.set(taskId, { done: Promise.resolve(), abort: new AbortController(), kind: "check" });
       try {
         const own = await mergeOwnBranch(wt.path, wt.branch, await baseRef(wt.path, table.baseBranch));
         if (own.outcome === "conflicts") full = `${full}\n\n${conflictFeedback(wt.branch, own.files)}`;
@@ -309,27 +337,84 @@ export class CheckLoop {
     for (const table of listTables(this.db)) {
       await this.releaseWaiting(table);
       for (const task of listTasks(this.db, table.id)) {
-        if (task.state !== "review" || !task.prUrl || this.active.has(task.id)) continue;
         try {
-          const pr = await prDetails(this.gh, task.prUrl, table.path);
-          if (pr?.state === "open" && (pr.mergeableState === "dirty" || pr.mergeableState === "behind")) {
-            await this.fixConflict(table, task, pr.mergeableState);
-          } else if (pr?.state === "open" && table.autoMerge && (await this.autoMerge(table, task, pr))) {
-            merged += (await this.markMerged(table, task)) ? 1 : 0;
-          } else if (pr?.state === "open" && !table.autoMerge && (pr.mergeableState === "clean" || pr.mergeableState === "has_hooks")) {
-            this.cleanAfterFix(task);
-          } else if (pr?.state === "merged") {
-            merged += (await this.markMerged(table, task)) ? 1 : 0;
-          } else if (pr?.state === "closed" && !this.closedSeen.has(task.id)) {
-            this.closedSeen.add(task.id);
-            this.note(task, "The pull request was closed without merging. Send feedback to try again, or move the task on by hand.");
-          }
+          if (await this.lookAtPr(task.id)) merged++;
         } catch (err) {
           console.error(`Couldn't look at the pull request of task ${task.id}:`, err instanceof Error ? err.message : err);
         }
       }
     }
     return merged;
+  }
+
+  /** One look at one task's pull request. True when it was found merged, or merged here. */
+  private async lookAtPr(taskId: number): Promise<boolean> {
+    const seen = getTask(this.db, taskId);
+    if (!seen?.prUrl || seen.state !== "review" || this.isBusy(taskId)) return false;
+    const pr = await prDetails(this.gh, seen.prUrl, getTable(this.db, seen.tableId)?.path ?? "");
+    const now = this.unchanged(seen);
+    if (!pr || !now) return false;
+    const { task, table } = now;
+    if (pr.state === "merged") return this.markMerged(table, task);
+    if (pr.state === "closed") {
+      if (!this.closedSeen.has(task.id)) {
+        this.closedSeen.add(task.id);
+        this.note(task, "The pull request was closed without merging. Send feedback to try again, or move the task on by hand.");
+      }
+      return false;
+    }
+    if (pr.mergeableState === "dirty" || pr.mergeableState === "behind") await this.fixConflict(table, task, pr.mergeableState);
+    else if (table.autoMerge) return this.autoMerge(table, task, pr);
+    else if (pr.mergeableState === "clean" || pr.mergeableState === "has_hooks") this.cleanAfterFix(task);
+    return false;
+  }
+
+  /** Is a seat, a check or a pull request update going for this task? */
+  private isBusy(taskId: number): boolean {
+    return this.active.has(taskId) || this.runs.isActive(taskId);
+  }
+
+  /**
+   * The task and its table as they are now, or null when the task was started, moved,
+   * sent back, deleted or got another pull request since `seen` was read. GitHub's
+   * answers take a moment, and you can press things meanwhile: every step that acts
+   * on an answer asks this first.
+   */
+  private unchanged(seen: TaskInfo): { task: TaskInfo; table: TableInfo } | null {
+    if (this.isBusy(seen.id)) return null;
+    const task = getTask(this.db, seen.id);
+    const table = task ? getTable(this.db, task.tableId) : null;
+    if (!task || !table || task.running) return null;
+    const same = task.state === seen.state && task.prUrl === seen.prUrl && task.runId === seen.runId && task.round === seen.round;
+    return same ? { task, table } : null;
+  }
+
+  /**
+   * Marks a task busy while Roundtable works on its pull request or in its folder, so
+   * Start, Delete and a second look keep off. Resolves when the work is done, or
+   * earlier once it calls `goOn` (a check command can take many minutes, and the
+   * other pull requests shouldn't wait for it).
+   */
+  private hold(task: TaskInfo, work: (signal: AbortSignal, goOn: () => void) => Promise<void>): Promise<void> {
+    const abort = new AbortController();
+    return new Promise((goOn) => {
+      const done = work(abort.signal, goOn)
+        .catch((err: unknown) => console.error(`Couldn't finish the pull request work of task ${task.id}:`, err instanceof Error ? err.message : err))
+        .finally(() => {
+          this.active.delete(task.id);
+          this.tasksChanged(task.tableId);
+          goOn();
+        });
+      this.active.set(task.id, { done, abort, kind: "pull-request" });
+    });
+  }
+
+  /** Your words come first: a pull request update that is going stops for them, and its folder is as before. */
+  private async giveWay(taskId: number): Promise<void> {
+    const entry = this.active.get(taskId);
+    if (entry?.kind !== "pull-request") return;
+    entry.abort.abort(GIVE_WAY);
+    await entry.done;
   }
 
   /** Review → Done after a merge. The page hears about it at once; the worktree is removed after. */
@@ -365,10 +450,11 @@ export class CheckLoop {
 
   /**
    * Auto-merge (opt-in per table, A12): the final recheck before merging. Merges only
-   * when the task's latest check passed, GitHub's own checks on the PR's commit all
-   * passed (or there are none), and GitHub says the PR merges cleanly. Failing or
-   * pending checks, conflicts, or branch rules leave it for you, said once in the log.
-   * Returns true when it merged.
+   * the commit the task's latest passed check was made on, only when GitHub's own checks
+   * on it all passed (or there are none), GitHub says the PR merges cleanly, and the base
+   * branch hasn't moved since that check. If it moved, the base is brought into the branch
+   * and the check command runs on the two together first (see takeInBase). Anything else
+   * leaves it for you, said once in the log. Returns true when it merged.
    */
   private async autoMerge(table: TableInfo, task: TaskInfo, pr: PrDetails): Promise<boolean> {
     const say = (text: string) => {
@@ -376,26 +462,37 @@ export class CheckLoop {
       this.autoMergeSaid.set(task.id, text);
       this.note(task, text);
     };
-    if (uncommittedRun(this.db, task.id)) {
-      say("Auto-merge is on, but git refused to commit this task's last changes, so the pull request lacks them. It waits for you.");
+    /** Said once, and the others at this table don't wait for this one any longer. */
+    const leave = (text: string) => {
+      this.endTurn(table.id, task.id);
+      say(text);
       return false;
-    }
+    };
+    if (uncommittedRun(this.db, task.id)) return leave("Auto-merge is on, but git refused to commit this task's last changes, so the pull request lacks them. It waits for you.");
     const latest = listChecks(this.db, task.id)[0] ?? null;
-    if (!latest || latest.pass !== true) {
-      say("Auto-merge is on, but this task's last check didn't pass, so it waits for you to merge.");
-      return false;
-    }
+    if (!latest || latest.pass !== true) return leave("Auto-merge is on, but this task's last check didn't pass, so it waits for you to merge.");
+    if (this.stopped.get(task.id) === latest.id) return false;
     const repo = parsePrUrl(task.prUrl ?? "")?.repo;
-    if (!repo || !pr.headSha) return false;
-    const ci = await ciState(this.gh, repo, pr.headSha, table.path);
+    const head = pr.headSha;
+    if (!repo || !head) return false;
+    if (pr.baseRef && pr.baseRef !== table.baseBranch) return leave(`Auto-merge is on, but the pull request goes into ${pr.baseRef}, not ${table.baseBranch}. It waits for you.`);
+    if (latest.commitSha && latest.commitSha !== head) {
+      return leave(`Auto-merge is on, but the pull request has commits that weren't checked here (it is at ${head.slice(0, 7)}, the check was on ${latest.commitSha.slice(0, 7)}). It waits for you: merge it yourself, or send feedback for another round.`);
+    }
+    const ci = await ciState(this.gh, repo, head, table.path);
     if (!ci) return false;
     if (ci.state === "pending") {
       say("Auto-merge: waiting for GitHub's checks to finish.");
       return false;
     }
-    if (ci.state === "failed") {
-      say(`Auto-merge is on, but GitHub's checks failed (${ci.failing.slice(0, 5).join(", ")}), so it won't merge. Send feedback for another round, or merge it yourself.`);
-      return false;
+    if (ci.state === "failed") return leave(`Auto-merge is on, but GitHub's checks failed (${ci.failing.slice(0, 5).join(", ")}), so it won't merge. Send feedback for another round, or merge it yourself.`);
+    const expected = this.expectCi.get(task.id);
+    if (ci.state === "none" && expected?.sha === head) {
+      if (Date.now() < expected.until) {
+        say("Auto-merge: waiting for GitHub's checks to start on the new commit.");
+        return false;
+      }
+      if (!table.checkCommand) return leave("Auto-merge is on, but GitHub's checks never started on the new commit, so nothing has tested it. It waits for you.");
     }
     // "clean": mergeable and every rule met. "has_hooks" is clean with hooks. "unknown" means GitHub is still working it out.
     if (pr.mergeableState === "unknown" || pr.mergeableState === null) return false;
@@ -407,26 +504,198 @@ export class CheckLoop {
         unstable: "some of GitHub's checks aren't passing",
         draft: "it's a draft",
       };
-      say(`Auto-merge is on, but ${why[pr.mergeableState] ?? `GitHub says it can't merge yet (${pr.mergeableState})`}. It waits for you.`);
-      return false;
+      return leave(`Auto-merge is on, but ${why[pr.mergeableState] ?? `GitHub says it can't merge yet (${pr.mergeableState})`}. It waits for you.`);
     }
-    const result = await mergePr(this.gh, task.prUrl ?? "", pr.headSha, table.path);
-    say(
-      result.merged
-        ? `Auto-merge: the check passed, GitHub's checks are ${ci.state === "none" ? "not set up (none to wait for)" : "green"}, and GitHub says it merges cleanly with no conflicts (${pr.mergeableState}, commit ${pr.headSha.slice(0, 7)}). ${result.message}`
-        : `Auto-merge failed. ${result.message}`,
-    );
-    return result.merged;
+
+    // GitHub is fine with it. What is left takes git, and then the merge: the task is busy until then.
+    if (!this.unchanged(task)) return false;
+    let merged = false;
+    await this.hold(task, async (signal, goOn) => {
+      const wt = taskWorktree(this.db, task.id);
+      const folder = wt.path && existsSync(wt.path) ? wt.path : null;
+      const base = await this.runs.withTableLock(table.id, () => fetchBase(folder ?? table.path, table.baseBranch));
+      if ("error" in base) return say(`Auto-merge: couldn't fetch ${table.baseBranch} to see whether it moved since the check (${base.error}). Roundtable tries again.`);
+      const moved = !(await containsCommit(folder ?? table.path, head, base.sha));
+      // A check from before Roundtable saved commits: it stands for this commit only if the task's folder is there too.
+      const known = latest.commitSha !== null || (folder !== null && (await headSha(folder)) === head);
+      if (!known) return void leave("Auto-merge is on, but Roundtable can't tell whether the commit on GitHub is the one that was checked. It waits for you to merge.");
+
+      const untested = moved && !table.checkCommand && ci.state === "none";
+      if ((moved && !untested) || (latest.commitSha === null && table.checkCommand)) {
+        // Pull requests are brought up to date one at a time: each merge moves the base for the others.
+        if (this.turnTaken(table.id, task.id)) return;
+        if (!folder || !wt.branch) return void leave(`Auto-merge is on, but ${table.baseBranch} moved on since the check, and this task has no folder left to test the two together in. It waits for you.`);
+        const times = this.updates.get(latest.id) ?? 0;
+        if (times >= MAX_BASE_UPDATES) {
+          const text = `Auto-merge: ${table.baseBranch} keeps moving. Roundtable brought it into this pull request ${times} times and it moved on each time, so it waits for you to merge.`;
+          if (this.autoMergeSaid.get(task.id) !== text) this.bus.publish({ type: "waits", tableId: table.id, taskId: task.id, text });
+          return void leave(text);
+        }
+        this.turns.set(table.id, { taskId: task.id, at: Date.now() });
+        const taken = await this.takeInBase(table, task, latest, { path: folder, branch: wt.branch }, signal, goOn, () => getTable(this.db, table.id)?.autoMerge === true);
+        if (taken.outcome === "ready") {
+          if (taken.changed) this.updates.set(latest.id, times + 1);
+          this.expectCi.delete(task.id);
+          if (ci.state !== "none") this.expectCi.set(task.id, { sha: taken.sha, until: Date.now() + CI_START_MS });
+          say(`Auto-merge: ${taken.text} Roundtable merges it once GitHub says it's fine.`);
+        } else if (taken.outcome === "failed") leave(taken.text);
+        // GitHub hasn't seen the conflict yet. Once it has, the next look sends it to the seat.
+        else if (taken.outcome === "conflicts" && !taken.resumed) await abortMerge(folder);
+        if (taken.outcome !== "ready") this.endTurn(table.id, task.id);
+        return;
+      }
+
+      // The last look: nothing between here and the merge waits for anything.
+      const fresh = getTable(this.db, table.id);
+      if (signal.aborted || !fresh?.autoMerge || getTask(this.db, task.id)?.state !== "review" || listChecks(this.db, task.id)[0]?.id !== latest.id) return;
+      const result = await mergePr(this.gh, task.prUrl ?? "", head, table.path);
+      const tested = untested ? ` ${table.baseBranch} moved on since the check, and this table has no check command and GitHub runs no checks, so nothing has tested the two together.` : "";
+      say(
+        result.merged
+          ? `Auto-merge: the check passed, GitHub's checks are ${ci.state === "none" ? "not set up (none to wait for)" : "green"}, and GitHub says it merges cleanly with no conflicts (${pr.mergeableState}, commit ${head.slice(0, 7)}).${tested} ${result.message}`
+          : `Auto-merge failed. ${result.message}`,
+      );
+      if (result.merged) merged = await this.markMerged(table, task);
+      else this.endTurn(table.id, task.id);
+    });
+    return merged;
+  }
+
+  private endTurn(tableId: number, taskId: number): void {
+    if (this.turns.get(tableId)?.taskId === taskId) this.turns.delete(tableId);
+  }
+
+  /** Is another pull request of this table up to date already, waiting only for its command or for GitHub? */
+  private turnTaken(tableId: number, taskId: number): boolean {
+    const turn = this.turns.get(tableId);
+    if (!turn || turn.taskId === taskId) return false;
+    if (this.active.has(turn.taskId)) return true;
+    if (Date.now() - turn.at < TURN_MS && getTask(this.db, turn.taskId)?.state === "review") return true;
+    this.turns.delete(tableId);
+    return false;
+  }
+
+  /**
+   * Merges the latest base into a checked branch, runs the table's check command on the
+   * result (no AI usage), pushes it, and lets the passed check stand for the new commit.
+   * When the command fails, nothing is pushed and the task goes to Needs you. When it is
+   * stopped, or nothing came of it, the folder is as it was.
+   */
+  private async takeInBase(
+    table: TableInfo,
+    task: TaskInfo,
+    check: CheckInfo | null,
+    wt: { path: string; branch: string },
+    signal: AbortSignal,
+    goOn: () => void,
+    wanted: () => boolean = () => true,
+  ): Promise<{ outcome: "ready"; sha: string; changed: boolean; text: string } | { outcome: "failed"; text: string } | { outcome: "conflicts"; files: string[]; from: string; resumed: boolean } | { outcome: "stopped" }> {
+    const before = await headSha(wt.path);
+    if (!before) return { outcome: "failed", text: "git can't read the task's folder. It waits for you." };
+    const passed = check?.pass === true ? check : null;
+    const merge = await this.runs.withTableLock(table.id, () => mergeBaseIntoBranch(wt.path, table.baseBranch));
+    if (merge.outcome === "failed") return { outcome: "failed", text: `Roundtable couldn't merge ${table.baseBranch} into the branch: ${merge.message}` };
+    if (merge.outcome === "conflicts") return { outcome: "conflicts", files: merge.files, from: merge.from ?? table.baseBranch, resumed: merge.resumed === true };
+    // Commits added on GitHub are on the pull request already; ones that are only here never went through a check.
+    const known = (await wasPushed(wt.path, wt.branch)) ? `refs/remotes/origin/${wt.branch}` : null;
+    if (passed?.commitSha && !(await onlyBaseMerges(wt.path, passed.commitSha, table.baseBranch, known))) {
+      await resetTracked(wt.path, before);
+      return { outcome: "failed", text: "The task's folder has commits that weren't checked, so Roundtable leaves this pull request to you. Send feedback for another round, or merge it yourself." };
+    }
+
+    const head = await headSha(wt.path);
+    const stop = async () => {
+      if (!signal.aborted && wanted()) return false;
+      await resetTracked(wt.path, before);
+      if (signal.aborted && signal.reason !== GIVE_WAY) {
+        if (check) this.stopped.set(task.id, check.id);
+        this.note(task, `Stopped bringing ${table.baseBranch} into the branch. The pull request is as it was, and waits for you.`);
+      }
+      return true;
+    };
+    if (!head || (await stop())) return { outcome: "stopped" };
+
+    // The branch had the latest base already, and this very commit passed: nothing to do.
+    if (head === before && passed?.commitSha === head) return { outcome: "ready", sha: head, changed: false, text: `The branch has the latest ${table.baseBranch} already.` };
+
+    let command: { line: string; passed: boolean; output: string } | null = null;
+    if (table.checkCommand) {
+      goOn();
+      this.note(task, `Merged origin/${table.baseBranch} into the branch. Running the check command on the two together: ${table.checkCommand}`);
+      command = await this.runCommand(table, wt.path, signal, await changedBetween(wt.path, before, head, ["package.json", "package-lock.json"]));
+      if (await stop()) return { outcome: "stopped" };
+      // The folder had no uncommitted changes before the merge, so what changed now came from the command.
+      await resetTracked(wt.path, command.passed ? head : before);
+    }
+    if (command && !command.passed) {
+      const text = `With the latest ${table.baseBranch} merged in, the check command \`${command.line}\` fails.`;
+      createCheck(this.db, {
+        taskId: task.id,
+        runId: task.runId,
+        round: Math.max(1, task.round),
+        checker: "chair",
+        command: command.line,
+        commandPassed: false,
+        commandOutput: command.output,
+        pass: false,
+        problems: [text],
+        commitSha: head,
+      });
+      this.note(task, `${text} Nothing was pushed or merged. It waits for you: send feedback to have it fixed, or approve it anyway.`);
+      moveTaskIf(this.db, task.id, "review", "needs_you");
+      return { outcome: "stopped" };
+    }
+
+    const result = await publishBranch({
+      worktree: wt.path,
+      branch: wt.branch,
+      baseBranch: table.baseBranch,
+      githubRepo: table.githubRepo,
+      title: task.title.replace(/[\r\n]+/g, " ").trim(),
+      body: "",
+      gh: this.gh,
+    });
+    if (result.hold) {
+      // The merge stays: what you decide about is exactly these commits.
+      setPushHold(this.db, task.id, result.hold);
+      for (const m of result.messages) this.note(task, m);
+      this.note(task, heldText(result.hold));
+      moveTaskIf(this.db, task.id, "review", "needs_you");
+      return { outcome: "stopped" };
+    }
+    if (result.outcome === "failed") {
+      await resetTracked(wt.path, before);
+      // Said once and left there: another try at every look would run the check command again and again.
+      if (check) this.stopped.set(task.id, check.id);
+      const text = `Roundtable merged ${table.baseBranch} into the branch, but couldn't push it, so the pull request is as it was. ${result.messages.join(" ")} It waits for you: fix that and send feedback, or merge it on GitHub.`;
+      this.bus.publish({ type: "waits", tableId: table.id, taskId: task.id, text });
+      return { outcome: "failed", text };
+    }
+    // Only what was tested counts as checked: a push that had to take in other commits doesn't.
+    if (passed && (await headSha(wt.path)) === head && (!passed.commitSha || (await onlyBaseMerges(wt.path, passed.commitSha, table.baseBranch)))) setCheckedCommit(this.db, passed.id, head);
+    const ran = command ? ` and ran the check command on the two together: it passed` : table.checkCommand ? "" : `. This table has no check command, so only GitHub's checks can test the two together`;
+    return { outcome: "ready", sha: head, changed: true, text: `Merged origin/${table.baseBranch} into the branch with no conflicts${ran}. ${result.messages.join(" ")}` };
+  }
+
+  /** The table's check command in a worktree, after an install when the packages aren't there (or changed). No AI usage. */
+  private async runCommand(table: TableInfo, worktree: string, signal: AbortSignal, installAgain = false): Promise<{ line: string; passed: boolean; output: string }> {
+    const timeoutMs = this.opts.commandTimeoutMs ?? 15 * 60_000;
+    const install = table.installFirst ? await installIfNeeded(worktree, timeoutMs, installAgain) : null;
+    if (install && !install.passed) return { line: install.command, passed: false, output: install.output };
+    if (signal.aborted) return { line: table.checkCommand ?? "", passed: false, output: "" };
+    const r = await runShell(table.checkCommand ?? "", worktree, { timeoutMs, signal });
+    return { line: table.checkCommand ?? "", passed: r.passed, output: r.output };
   }
 
   /**
    * A PR that conflicts with its base branch ("dirty"), or that GitHub wants updated
    * first ("behind"), usually because another task's PR was merged. Roundtable
    * merges origin/<base> into the task's branch in its worktree. With no conflicts
-   * it pushes that merge itself. With conflicts it sends the task back to its seat
-   * (resuming its session) with the conflicted files listed; the usual check then
-   * runs and pushes the result, and the next look at the PR shows whether GitHub
-   * now says it merges cleanly. After MAX_CONFLICT_FIXES tries it leaves it to you.
+   * it runs the check command on the result and pushes that merge itself. With conflicts
+   * it sends the task back to its seat (resuming its session) with the conflicted files
+   * listed; the usual check then runs and pushes the result, and the next look at the PR
+   * shows whether GitHub now says it merges cleanly. After MAX_CONFLICT_FIXES tries it
+   * leaves it to you.
    */
   private async fixConflict(table: TableInfo, task: TaskInfo, state: "dirty" | "behind"): Promise<void> {
     const say = (text: string) => {
@@ -436,8 +705,11 @@ export class CheckLoop {
     };
     const what = state === "dirty" ? `the pull request conflicts with ${table.baseBranch}` : `GitHub wants the pull request updated with ${table.baseBranch} first`;
     const wt = taskWorktree(this.db, task.id);
-    if (!wt.path || !wt.branch) return say(`GitHub says ${what}, and this task has no worktree left to fix it in. Fix it on GitHub, or send feedback.`);
+    const { path: folder, branch } = wt;
+    if (!folder || !branch) return say(`GitHub says ${what}, and this task has no worktree left to fix it in. Fix it on GitHub, or send feedback.`);
     if (!task.seat || !isAutomaticSeat(task.seat) || !this.starter) return say(`GitHub says ${what}. Fix it on GitHub, or send feedback.`);
+    const latest = listChecks(this.db, task.id)[0] ?? null;
+    if (latest && this.stopped.get(task.id) === latest.id) return;
     const tries = conflictTries(this.db, task.id);
     if (tries >= MAX_CONFLICT_FIXES) {
       const text = `GitHub still says ${what}, after ${tries} tries to fix it. It waits for you: fix it on GitHub, or send feedback.`;
@@ -445,41 +717,40 @@ export class CheckLoop {
       return say(text);
     }
 
-    const merge = await mergeBaseIntoBranch(wt.path, table.baseBranch);
-    if (merge.outcome === "failed") return say(`GitHub says ${what}, and Roundtable couldn't merge ${table.baseBranch} into the branch to fix it: ${merge.message}`);
-    if (merge.outcome === "merged") {
-      const result = await publishBranch({
-        worktree: wt.path,
-        branch: wt.branch,
-        baseBranch: table.baseBranch,
-        githubRepo: table.githubRepo,
-        title: task.title.replace(/[\r\n]+/g, " ").trim(),
-        body: "",
-        gh: this.gh,
-      });
-      this.conflictSaid.delete(task.id);
-      this.note(task, `GitHub said ${what}. Roundtable merged origin/${table.baseBranch} into the branch with no conflicts.`);
-      for (const m of result.messages) this.note(task, m);
-      if (result.hold) {
-        setPushHold(this.db, task.id, result.hold);
-        moveTaskIf(this.db, task.id, "review", "needs_you");
-        this.note(task, heldText(result.hold));
-        this.tasksChanged(table.id);
+    // With auto-merge on, one pull request at a time is brought up to date: each merge moves the base for the others.
+    if (table.autoMerge && this.turnTaken(table.id, task.id)) return;
+    if (table.autoMerge) this.turns.set(table.id, { taskId: task.id, at: Date.now() });
+
+    const seat = task.seat;
+    const round = Math.max(1, task.round) + 1;
+    let sendBack = false;
+    await this.hold(task, async (signal, goOn) => {
+      const taken = await this.takeInBase(table, task, latest, { path: folder, branch }, signal, goOn);
+      if (taken.outcome !== "ready" || !taken.changed) this.endTurn(table.id, task.id);
+      if (taken.outcome === "failed") return say(`GitHub says ${what}. ${taken.text}`);
+      if (taken.outcome === "stopped") return;
+      if (taken.outcome === "ready" && !taken.changed) return say(`GitHub says ${what}. ${taken.text} GitHub may need a moment to notice.`);
+      if (taken.outcome === "ready") {
+        this.conflictSaid.delete(task.id);
+        this.note(task, `GitHub said ${what}. ${taken.text} GitHub checks the pull request again now; Roundtable looks at it again within a minute.`);
         return;
       }
-      this.note(task, "GitHub checks the pull request again now; Roundtable looks at it again within a minute.");
-      return;
-    }
-
-    // Conflicts: the merge stays in progress in the worktree, and the seat finishes it.
-    const round = Math.max(1, task.round) + 1;
-    createCheck(this.db, { taskId: task.id, runId: task.runId, round: Math.max(1, task.round), checker: "chair", source: "check", pass: false, feedback: conflictFeedback(merge.from ?? table.baseBranch, merge.files, { lastTryLeft: merge.resumed ? merge.files : undefined }) });
-    this.db.prepare(`UPDATE tasks SET round = ?, updated_at = ${NOW} WHERE id = ?`).run(round, task.id);
-    this.note(
-      task,
-      `GitHub says ${what}. Roundtable merged origin/${merge.from ?? table.baseBranch} into the branch; these files conflict: ${merge.files.join(", ") || "(none listed)"}. Sending it back to ${seatLabel(task.seat)} to resolve them (try ${tries + 1} of ${MAX_CONFLICT_FIXES}). Once no conflict markers are left, it's checked and pushed as usual.`,
-    );
-    this.conflictSaid.delete(task.id);
+      if (signal.aborted) {
+        // Your feedback finds the merge in progress and lists the files itself; Stop leaves it to you.
+        if (latest && signal.reason !== GIVE_WAY) this.stopped.set(task.id, latest.id);
+        return;
+      }
+      // Conflicts: the merge stays in progress in the worktree, and the seat finishes it.
+      createCheck(this.db, { taskId: task.id, runId: task.runId, round: Math.max(1, task.round), checker: "chair", source: "check", pass: false, feedback: conflictFeedback(taken.from, taken.files, { lastTryLeft: taken.resumed ? taken.files : undefined }) });
+      this.db.prepare(`UPDATE tasks SET round = ?, updated_at = ${NOW} WHERE id = ?`).run(round, task.id);
+      this.note(
+        task,
+        `GitHub says ${what}. Roundtable merged origin/${taken.from} into the branch; these files conflict: ${taken.files.join(", ") || "(none listed)"}. Sending it back to ${seatLabel(seat)} to resolve them (try ${tries + 1} of ${MAX_CONFLICT_FIXES}). Once no conflict markers are left, it's checked and pushed as usual.`,
+      );
+      this.conflictSaid.delete(task.id);
+      sendBack = true;
+    });
+    if (!sendBack) return;
     try {
       this.starter.start(task.id, undefined, { resume: true, round });
     } catch (err) {
@@ -531,23 +802,26 @@ export class CheckLoop {
 
   /** Waiting tasks whose blockers are all Done: merge the base into their branch and queue them. */
   private async releaseWaiting(table: TableInfo): Promise<void> {
-    const tasks = listTasks(this.db, table.id);
-    const state = new Map(tasks.map((t) => [t.id, t.state]));
-    for (const t of tasks) {
-      if (t.state !== "todo" || t.queued || this.active.has(t.id) || t.dependsOn.length === 0) continue;
+    for (const { id } of listTasks(this.db, table.id)) {
+      const tasks = listTasks(this.db, table.id);
+      const state = new Map(tasks.map((t) => [t.id, t.state]));
+      const t = tasks.find((x) => x.id === id);
+      if (!t || t.state !== "todo" || t.queued || this.isBusy(t.id) || t.dependsOn.length === 0) continue;
       if (!t.dependsOn.every((d) => state.get(d) === "done" || !state.has(d))) continue;
       const latest = this.db.prepare("SELECT id, feedback FROM checks WHERE task_id = ? ORDER BY id DESC LIMIT 1").get(t.id) as { id: number; feedback: string | null } | undefined;
       if (!latest?.feedback?.startsWith(WAIT_FEEDBACK)) continue;
       const wt = taskWorktree(this.db, t.id).path;
-      if (wt) {
-        const merge = await mergeBaseIntoBranch(wt, table.baseBranch);
-        if (merge.outcome === "conflicts") {
-          this.db.prepare("UPDATE checks SET feedback = ? WHERE id = ?").run(`${latest.feedback}\n\n${conflictFeedback(merge.from ?? table.baseBranch, merge.files)}`, latest.id);
+      // Busy while its files change, so it isn't started in the middle of the merge.
+      await this.hold(t, async () => {
+        if (wt) {
+          const merge = await this.runs.withTableLock(table.id, () => mergeBaseIntoBranch(wt, table.baseBranch));
+          if (merge.outcome === "conflicts") {
+            this.db.prepare("UPDATE checks SET feedback = ? WHERE id = ?").run(`${latest.feedback}\n\n${conflictFeedback(merge.from ?? table.baseBranch, merge.files)}`, latest.id);
+          }
+          this.note(t, merge.outcome === "failed" ? `What it waited for is merged. Couldn't merge ${table.baseBranch} into the branch (${merge.message}); starting anyway.` : `What it waited for is merged. Merged ${table.baseBranch} into the branch; picking the task up again.`);
         }
-        this.note(t, merge.outcome === "failed" ? `What it waited for is merged. Couldn't merge ${table.baseBranch} into the branch (${merge.message}); starting anyway.` : `What it waited for is merged. Merged ${table.baseBranch} into the branch; picking the task up again.`);
-      }
-      this.db.prepare(`UPDATE tasks SET queued = 1, updated_at = ${NOW} WHERE id = ? AND state = 'todo'`).run(t.id);
-      this.tasksChanged(table.id);
+        this.db.prepare(`UPDATE tasks SET queued = 1, updated_at = ${NOW} WHERE id = ? AND state = 'todo'`).run(t.id);
+      });
     }
   }
 
@@ -583,7 +857,7 @@ export class CheckLoop {
         const task = getTask(this.db, taskId);
         if (task) this.tasksChanged(task.tableId);
       });
-    this.active.set(taskId, { done, abort });
+    this.active.set(taskId, { done, abort, kind: "check" });
   }
 
   private async check(taskId: number, runId: number, signal: AbortSignal): Promise<void> {
@@ -591,7 +865,7 @@ export class CheckLoop {
     await this.runs.whenDone(taskId);
     const task = getTask(this.db, taskId);
     const run = getRun(this.db, runId);
-    const table = task ? getTable(this.db, task.tableId) : null;
+    let table = task ? getTable(this.db, task.tableId) : null;
     if (!task || !run || !table) return;
     const say = (text: string) => this.log(taskId, runId, { kind: "status", text });
     const stopped = () => {
@@ -606,6 +880,7 @@ export class CheckLoop {
     const round = run.round;
     const worktree = run.worktreePath ?? taskWorktree(this.db, taskId).path;
     say(`Checking ${roundOf(round, table.maxRounds)}.`);
+    const commitSha = worktree ? await headSha(worktree) : null;
 
     // A folder with its own .git isn't in the branch: checking it would test files the pull request doesn't have.
     const nested = worktree ? (await nestedRepos(worktree)).filter((n) => n.kind === "repo").map((n) => n.path) : [];
@@ -661,6 +936,7 @@ export class CheckLoop {
       command: command?.line ?? null,
       commandPassed: command ? command.passed : null,
       commandOutput: command?.output ?? null,
+      commitSha,
     });
 
     // 2a. Checker = Me: the task waits for Approve or feedback.
@@ -683,6 +959,8 @@ export class CheckLoop {
       this.log(taskId, runId, { kind: "error", text: `The Chair couldn't check it: ${error} Look it over yourself: Approve, or send feedback.` });
       return;
     }
+    // The settings may have changed while the command and the Chair were at work.
+    table = getTable(this.db, table.id) ?? table;
     const v = verdict.value;
     const problems = [...v.problems];
     let pass = v.pass;
@@ -780,6 +1058,9 @@ export class CheckLoop {
       pushAnyway: pushAnyway ?? null,
     });
     for (const m of result.messages) say(m);
+    // The look before a push can join commits into one. With the same files, it is still what was checked.
+    const pushed = check?.pass === true && check.commitSha ? await headSha(wt.path) : null;
+    if (check?.commitSha && pushed && pushed !== check.commitSha && (await sameFiles(wt.path, check.commitSha, pushed))) setCheckedCommit(this.db, check.id, pushed);
     if (result.prUrl) this.db.prepare(`UPDATE tasks SET pr_url = ?, updated_at = ${NOW} WHERE id = ?`).run(result.prUrl, task.id);
     if (result.outcome === "failed") {
       if (from === "checking") moveTaskIf(this.db, task.id, "checking", "needs_you");

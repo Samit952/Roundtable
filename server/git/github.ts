@@ -261,6 +261,8 @@ export type PrDetails = {
   state: "merged" | "closed" | "open";
   /** The commit the PR's branch points at. */
   headSha: string | null;
+  /** The branch it merges into. */
+  baseRef: string | null;
   /** GitHub's word on merging: "clean", "unstable", "dirty" (conflicts), "blocked", "behind", "unknown", ... */
   mergeableState: string | null;
 };
@@ -275,9 +277,11 @@ export async function prDetails(gh: GhRunner, url: string, cwd: string): Promise
   const state = data.merged === true || typeof data.merged_at === "string" ? "merged" : data.state === "closed" ? "closed" : data.state === "open" ? "open" : null;
   if (!state) return null;
   const head = data.head && typeof data.head === "object" ? (data.head as Json) : null;
+  const base = data.base && typeof data.base === "object" ? (data.base as Json) : null;
   return {
     state,
     headSha: typeof head?.sha === "string" ? head.sha : null,
+    baseRef: typeof base?.ref === "string" ? base.ref : null,
     mergeableState: typeof data.mergeable_state === "string" ? data.mergeable_state : null,
   };
 }

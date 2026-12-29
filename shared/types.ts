@@ -92,7 +92,7 @@ export const STATE_ORDER: readonly TaskState[] = [
   "done",
 ];
 
-/** The moves a task may make, edge for edge from the A7 diagram. */
+/** The moves a task may make, from the A7 diagram. Roundtable alone makes Review → Needs you (the check command fails with the latest base). */
 export const TASK_TRANSITIONS: Record<TaskState, readonly TaskState[]> = {
   todo: ["working", "waiting_for_limit"],
   waiting_for_limit: ["todo"],
@@ -380,6 +380,8 @@ export type CheckInfo = {
   feedback: string | null;
   /** Why no verdict came (the Chair failed, ...). */
   error: string | null;
+  /** The commit it was made on. Auto-merge merges no other. Null = not known (an older check, your feedback). */
+  commitSha: string | null;
   createdAt: string;
 };
 

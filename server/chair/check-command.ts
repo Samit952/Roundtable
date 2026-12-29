@@ -68,10 +68,10 @@ export function runShell(line: string, cwd: string, opts: { timeoutMs: number; s
 /**
  * A worktree has no node_modules (A12). When package.json is there and
  * node_modules isn't, install first: `npm ci` with a lockfile, else `npm install`.
- * Returns null when nothing needed installing.
+ * Returns null when nothing needed installing. `again`: the packages the project asks for changed.
  */
-export async function installIfNeeded(worktree: string, timeoutMs: number): Promise<(CommandResult & { command: string }) | null> {
-  if (!existsSync(path.join(worktree, "package.json")) || existsSync(path.join(worktree, "node_modules"))) return null;
+export async function installIfNeeded(worktree: string, timeoutMs: number, again = false): Promise<(CommandResult & { command: string }) | null> {
+  if (!existsSync(path.join(worktree, "package.json")) || (!again && existsSync(path.join(worktree, "node_modules")))) return null;
   const npm = which("npm");
   const verb = existsSync(path.join(worktree, "package-lock.json")) ? "ci" : "install";
   const command = `npm ${verb}`;

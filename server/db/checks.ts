@@ -17,6 +17,7 @@ type CheckRow = {
   problems: string;
   feedback: string | null;
   error: string | null;
+  commit_sha: string | null;
   created_at: string;
 };
 
@@ -46,18 +47,19 @@ function toCheck(r: CheckRow): CheckInfo {
     problems: parseList(r.problems),
     feedback: r.feedback,
     error: r.error,
+    commitSha: r.commit_sha ?? null,
     createdAt: r.created_at,
   };
 }
 
 export function createCheck(
   db: Database,
-  c: { taskId: number; runId: number | null; round: number; checker: Checker; source?: "check" | "user"; command?: string | null; commandPassed?: boolean | null; commandOutput?: string | null; pass?: boolean | null; feedback?: string | null },
+  c: { taskId: number; runId: number | null; round: number; checker: Checker; source?: "check" | "user"; command?: string | null; commandPassed?: boolean | null; commandOutput?: string | null; pass?: boolean | null; problems?: string[]; feedback?: string | null; commitSha?: string | null },
 ): CheckInfo {
   const flag = (b: boolean | null | undefined) => (b === null || b === undefined ? null : b ? 1 : 0);
   const res = db
-    .prepare("INSERT INTO checks (task_id, run_id, round, checker, source, command, command_passed, command_output, pass, feedback) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)")
-    .run(c.taskId, c.runId, c.round, c.checker, c.source ?? "check", c.command ?? null, flag(c.commandPassed), c.commandOutput ?? null, flag(c.pass), c.feedback ?? null);
+    .prepare("INSERT INTO checks (task_id, run_id, round, checker, source, command, command_passed, command_output, pass, problems, feedback, commit_sha) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)")
+    .run(c.taskId, c.runId, c.round, c.checker, c.source ?? "check", c.command ?? null, flag(c.commandPassed), c.commandOutput ?? null, flag(c.pass), JSON.stringify(c.problems ?? []), c.feedback ?? null, c.commitSha ?? null);
   return getCheck(db, Number(res.lastInsertRowid)) as CheckInfo;
 }
 
@@ -76,6 +78,11 @@ export function setVerdict(db: Database, id: number, v: { checker?: Checker; pas
     v.error ?? null,
     id,
   );
+}
+
+/** The commit a passed check stands for: the one it was made on, or that one with the base branch merged in and the check command run again. */
+export function setCheckedCommit(db: Database, id: number, sha: string): void {
+  db.prepare("UPDATE checks SET commit_sha = ? WHERE id = ?").run(sha, id);
 }
 
 /** A task's checks, newest first. */
