@@ -61,7 +61,7 @@ import { AgyStreamParser } from "../seats/agy-stream.js";
 import { CodexStreamParser } from "../seats/codex-stream.js";
 import { codexArgs, findCodex, spawnCodex } from "../seats/codex.js";
 import { ClaudeStreamParser, LineSplitter, clip, extractForTheTeam, type SeatResult } from "../seats/claude-stream.js";
-import { claudeArgs, findClaude, spawnClaude, type SeatCommand } from "../seats/claude.js";
+import { claudeArgs, findClaude, projectGuides, spawnClaude, type SeatCommand } from "../seats/claude.js";
 import { noteStash, stashProblem } from "../git/stash.js";
 import { seatGitEnv } from "../seats/git-env.js";
 import { redactSecrets } from "../secrets.js";
@@ -553,7 +553,7 @@ export class RunManager {
       const writeTask = (fresh: boolean): string | null => {
         const notes = notesForRun(noteRows(this.db, taskId), fresh);
         const feedback = [notesText(notes), refused && refusedText(refused.error)].filter(Boolean).join("\n\n") || null;
-        writeRoundtableFile(wt.path, "TASK.md", taskMarkdown(task, { seat, branch: wt.branch, round, maxRounds: table.maxRounds, feedback, interrupted: entry.interrupted !== null, leftOut: leftOutFiles(wt.path) }));
+        writeRoundtableFile(wt.path, "TASK.md", taskMarkdown(task, { seat, branch: wt.branch, round, maxRounds: table.maxRounds, feedback, interrupted: entry.interrupted !== null, leftOut: leftOutFiles(wt.path), guides: seat === "claude" ? projectGuides(wt.path) : [] }));
         tellRun(this.db, runId, notes);
         return feedback;
       };

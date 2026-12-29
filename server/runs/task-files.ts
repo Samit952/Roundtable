@@ -26,7 +26,7 @@ export function roundAtStart(round: number, maxRounds: number): string {
   return text.charAt(0).toUpperCase() + text.slice(1);
 }
 
-export function taskMarkdown(task: TaskInfo, opts: { seat: SeatId; branch: string; round: number; maxRounds: number; feedback?: string | null; interrupted?: boolean; leftOut?: string[]; platform?: NodeJS.Platform }): string {
+export function taskMarkdown(task: TaskInfo, opts: { seat: SeatId; branch: string; round: number; maxRounds: number; feedback?: string | null; interrupted?: boolean; leftOut?: string[]; guides?: string[]; platform?: NodeJS.Platform }): string {
   const lines = [`# Task ${task.id}: ${task.title}`, ""];
   lines.push(task.details.trim() || task.title, "");
   lines.push("## Done when");
@@ -48,6 +48,9 @@ export function taskMarkdown(task: TaskInfo, opts: { seat: SeatId; branch: strin
     "",
     "## How to work",
     `- You are the ${SEAT_INFO[opts.seat].name} seat at a Roundtable. This folder is your own copy of the project, on the branch \`${opts.branch}\`.`,
+    ...(opts.guides?.length
+      ? [`- Before you start, read the project's own instructions and follow them: ${opts.guides.map((g) => `\`${g}\``).join(", ")}${opts.guides.includes(".claude/skills/") ? " (from the skills, only what fits this task)" : ""}. A line like \`@docs/style.md\` in them means: read that file too. Folders you work in can have a CLAUDE.md of their own.`]
+      : []),
     "- Work only inside this folder. Don't switch branches, push, or merge; Roundtable and the user do that.",
     "- Never use `git stash`: the stash is shared with the user's own folder and the other seats, so it doesn't work here. To look at the code without your change, commit first and use `git diff` or `git show`.",
     "- Commit your work on this branch if you like. Anything left uncommitted is committed for you when you finish, except files that `.gitignore` skips: those never reach the pull request, so don't give a file the project needs such a name or place.",

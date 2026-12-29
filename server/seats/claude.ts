@@ -1,6 +1,8 @@
 // The Claude Code automatic seat (A5): starts the user's own, unmodified
 // `claude` program in headless mode. Roundtable never touches its login (A14 rule 2).
 import type { ChildProcess } from "node:child_process";
+import { existsSync } from "node:fs";
+import path from "node:path";
 import { isEffort, isModelName, type Effort } from "../../shared/models.js";
 import { FIXED_PROMPT } from "../runs/task-files.js";
 import { freshEnv, spawnProgram, which } from "../system/which.js";
@@ -16,7 +18,7 @@ export function findClaude(): SeatCommand | null {
 
 /**
  * A14 rule 5: editing, reading, and Bash limited to git, npm, node and the
- * table's check command. Everything else (PowerShell, web access, ...) is denied.
+ * table's check command. Everything else (web access, ...) is denied.
  * The file rules carry a path, so they stay inside the worktree the seat starts in:
  * a bare `Edit` or `Read` allows every folder (code.claude.com/docs/en/permissions).
  * `Edit` rules cover every tool that writes files. Glob and Grep need no rule in the worktree.
@@ -44,6 +46,10 @@ export function claudeArgs(opts: { checkCommand?: string | null; resumeSessionId
     "--verbose",
     "--permission-mode",
     "acceptEdits",
+    // Your own settings only. A project can bring hooks, variables and MCP servers (.mcp.json), and headless mode
+    // starts those without asking. This skips its CLAUDE.md too, so TASK.md names it (projectGuides).
+    "--setting-sources",
+    "user",
     "--disallowedTools",
     ...CLAUDE_DENIED_TOOLS,
     "--allowedTools",
@@ -58,6 +64,11 @@ export function claudeArgs(opts: { checkCommand?: string | null; resumeSessionId
  */
 export function modelFlags(model: string | null | undefined, effort: Effort | null | undefined): string[] {
   return [...(model && isModelName(model) ? ["--model", model] : []), ...(effort && isEffort(effort) ? ["--effort", effort] : [])];
+}
+
+/** The project's own instructions for Claude Code, which it doesn't load by itself with the settings above. */
+export function projectGuides(worktree: string): string[] {
+  return ["CLAUDE.md", ".claude/CLAUDE.md", ".claude/rules/", ".claude/skills/"].filter((f) => existsSync(path.join(worktree, f)));
 }
 
 /** Variables that mark "running inside another Claude Code session". A seat is its own session. */

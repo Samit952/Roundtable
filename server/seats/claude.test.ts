@@ -1,0 +1,34 @@
+import { readFileSync } from "node:fs";
+import path from "node:path";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { world } from "../world.kit.js";
+import { claudeArgs } from "./claude.js";
+
+vi.setConfig({ testTimeout: 60_000 });
+
+let w: ReturnType<typeof world> | null = null;
+afterEach(() => (w?.close(), (w = null)));
+
+describe("a project with its own Claude Code setup", () => {
+  it("runs with your settings, not the project's", () => {
+    const args = claudeArgs({ resumeSessionId: "s1", checkCommand: "npm test" });
+    expect(args[args.indexOf("--setting-sources") + 1]).toBe("user");
+    // Before the lists, which take everything that follows.
+    expect(args.indexOf("--setting-sources")).toBeLessThan(args.indexOf("--disallowedTools"));
+  });
+
+  it("still has its instructions read, because TASK.md names them", async () => {
+    w = world({ files: { "CLAUDE.md": "Use tabs.\n", ".claude/rules/css.md": "No ids.\n", ".claude/settings.json": "{}\n" } });
+    const t = w.task("Footer");
+    await w.run(t.id, `put("seen.md", task);`);
+    const seen = readFileSync(path.join(w.folder(t.id), "seen.md"), "utf8");
+    expect(seen).toContain("read the project's own instructions and follow them: `CLAUDE.md`, `.claude/rules/`.");
+  });
+
+  it("adds no such line to a project without them", async () => {
+    w = world();
+    const t = w.task("Footer");
+    await w.run(t.id, `put("seen.md", task);`);
+    expect(readFileSync(path.join(w.folder(t.id), "seen.md"), "utf8")).not.toContain("own instructions");
+  });
+});

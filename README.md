@@ -240,7 +240,7 @@ These rules are built in:
 2. **Your AI logins stay yours.** Roundtable never reads, copies or sends any AI login. It only starts the official AI programs, unchanged.
 3. **Your main branch is never touched.** AIs work on their own branches. Roundtable only merges a pull request if *you* turn on Auto-merge for that project (it's off by default), and only after one more check.
 4. **Separate copies.** Each AI works in its own copy of your project, never in your actual folder.
-5. **Limited permissions.** The AIs can edit files in their copy and run a short list of safe commands. Codex runs in its own sandbox.
+5. **Limited permissions.** The AIs can edit files in their copy and run a short list of safe commands. Claude Code uses your own settings, not hooks or MCP servers a project brings along. Codex runs in its own sandbox.
 6. **No secrets in prompts.** `.env` files and anything that looks like a key are kept out of what the AIs see. Before a branch goes to GitHub, Roundtable looks through its new commits, and asks you first when a file or line looks like a secret.
 7. **One account per AI.** Roundtable never swaps accounts to dodge usage limits.
 
