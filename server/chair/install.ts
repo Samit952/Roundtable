@@ -3,7 +3,7 @@
 // and in every subfolder with a lock file of its own, with the tool the lock file
 // belongs to. A good install leaves a mark, and the same packages aren't installed twice.
 import { createHash } from "node:crypto";
-import { existsSync, readFileSync, rmSync } from "node:fs";
+import { existsSync, lstatSync, readFileSync, rmSync } from "node:fs";
 import path from "node:path";
 import { git } from "../git/repo.js";
 import { RT_DIR, writeRoundtableFile } from "../git/worktrees.js";
@@ -122,6 +122,12 @@ export type InstallResult = {
   skipped: InstallProblem[];
 };
 
+/** What an install made was taken out of the folder, so the next check has to install again. Lock files don't matter: only an install reads those. */
+export function forgetInstalls(worktree: string, made: string[], gone: string[]): void {
+  const all = new Set(made.filter((f) => !(path.posix.basename(f) in LOCKS)));
+  if (all.size > 0 && gone.some((g) => all.has(g) || [...all].some((f) => f.startsWith(`${g}/`)))) rmSync(path.join(worktree, RT_DIR, MARKS), { force: true });
+}
+
 /** Installs what is missing or has changed since the last install in this folder. */
 export async function installPackages(worktree: string, o: { timeoutMs: number; signal?: AbortSignal }): Promise<InstallResult> {
   const installs = await installsFor(worktree);
@@ -130,11 +136,14 @@ export async function installPackages(worktree: string, o: { timeoutMs: number; 
     if (o.signal?.aborted) return result;
     const modules = path.join(worktree, i.dir, "node_modules");
     const marks = readMarks(worktree);
-    const had = existsSync(modules);
+    // A link to packages somewhere else, probably your own: an install would empty that folder.
+    const link = lstatSync(modules, { throwIfNoEntry: false })?.isSymbolicLink() === true;
+    const had = !link && existsSync(modules);
     const mark = marks[i.dir];
     if (mark?.hash === i.hash && (had || !mark.modules)) continue;
     // A project that keeps its packages in git has them already.
-    if (had && (await git(["ls-tree", "-z", "--name-only", "HEAD", "--", i.dir ? `${i.dir}/node_modules` : "node_modules"], { cwd: worktree })).stdout) continue;
+    if ((had || link) && (await git(["ls-tree", "-z", "--name-only", "HEAD", "--", i.dir ? `${i.dir}/node_modules` : "node_modules"], { cwd: worktree })).stdout) continue;
+    if (link) rmSync(modules, { force: true });
     // The mark goes first: an install that is cut off must not count.
     const save = (m: Marks) => writeRoundtableFile(worktree, MARKS, JSON.stringify(m));
     if (mark) save(Object.fromEntries(Object.entries(marks).filter(([d]) => d !== i.dir)));

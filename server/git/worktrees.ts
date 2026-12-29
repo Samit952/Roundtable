@@ -2,6 +2,7 @@
 // its own rt/ branch, under %LOCALAPPDATA%\Roundtable\worktrees. The user's own
 // folder is never touched: `git worktree add` only adds refs and a folder elsewhere.
 import { appendFileSync, existsSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { rm } from "node:fs/promises";
 import path from "node:path";
 import { isLocalEnvFile, redactSecrets } from "../secrets.js";
 import { abortMerge } from "./base.js";
@@ -93,6 +94,23 @@ export async function forgetWorktree(repo: string, dir: string, branch: string |
     // Twice: once for changed files, once for the lock git leaves when it was stopped.
     if (had || samePath(at, dir)) await git(["worktree", "remove", "--force", "--force", at], { cwd: repo, timeoutMs: GIT_TIMEOUT });
   }
+}
+
+/**
+ * Deletes a worktree of Roundtable's. Not with `git worktree remove`: git for Windows goes
+ * into junctions, which npm and pnpm make for linked packages, and would delete what is
+ * behind them. Returns why it couldn't, or null.
+ */
+export async function deleteWorktree(repo: string, dir: string): Promise<string | null> {
+  const own = await git(["rev-parse", "--absolute-git-dir"], { cwd: dir });
+  if (own.code === 0 && existsSync(path.join(own.stdout.trim(), "locked"))) return "it is locked (git worktree lock)";
+  try {
+    await rm(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
+  } catch (err) {
+    return err instanceof Error ? err.message : String(err);
+  }
+  await forgetWorktree(repo, dir);
+  return null;
 }
 
 /** Removes locks that a stopped git left in the task's own copy. Only for when nothing of the task is running. Returns their names. */

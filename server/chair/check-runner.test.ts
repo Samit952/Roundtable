@@ -1,6 +1,6 @@
 // The check command end to end: a scripted seat in a real git folder, a real `npm`
 // that only installs folders of the project itself (no internet), and a scripted Chair.
-import { existsSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { listChecks } from "../db/checks.js";
@@ -121,6 +121,27 @@ if (n === "2") { put("package.json", ${JSON.stringify(pkg("app", ["a", "b"]))});
     const t = w.task("In web");
     expect(await w.run(t.id, `put("a.txt", "a");`)).toMatchObject({ state: "review", round: 1 });
     expect(w.log(t.id)).toContain("Installed the packages first: npm install in web.");
+  });
+
+  it("are installed again when the check afterwards took out what an install made", async () => {
+    const setup = `import fs from "node:fs"; fs.writeFileSync("made.mjs", "export default 1;"); fs.writeFileSync(".env", "PORT=1");`;
+    w = world({ installFirst: true, checkCommand: "node check.mjs", files: { ".gitignore": "node_modules\n.env\n", "package.json": pkg("app", ["a"], "libs", { scripts: { postinstall: "node setup.mjs" } }), "package-lock.json": lock("app", ["a"]), ...lib("a"), "setup.mjs": setup, "check.mjs": `${START}await import("./made.mjs"); need(fs.existsSync(".env"), "no .env");\n` } });
+    w.answers.splice(0, 1, FAIL, PASS);
+    const t = w.task("Two rounds");
+    const done = await w.run(t.id, `put("a.txt", task.includes("Round 2") ? "2" : "1");`);
+    expect(listChecks(w.db, t.id).map((c) => c.commandPassed)).toEqual([true, true]);
+    expect(done).toMatchObject({ state: "review", round: 2 });
+  });
+
+  it("never touch a folder that node_modules is a link to", async () => {
+    w = world({ installFirst: true, checkCommand: "node check.mjs", files: { ".gitignore": "node_modules\n", "package.json": pkg("app", ["a"]), "package-lock.json": lock("app", ["a"]), ...lib("a"), "check.mjs": `await import("a");\n` } });
+    const yours = path.join(w.repo, "node_modules");
+    mkdirSync(path.join(yours, "mine"), { recursive: true });
+    writeFileSync(path.join(yours, "mine", "index.js"), "mine");
+    const t = w.task("Linked");
+    expect(await w.run(t.id, `put("a.txt", "a"); fs.symlinkSync(${JSON.stringify(yours)}, "node_modules", "junction");`)).toMatchObject({ state: "review", round: 1 });
+    expect(readdirSync(yours)).toEqual(["mine"]);
+    expect(readFileSync(path.join(yours, "mine", "index.js"), "utf8")).toBe("mine");
   });
 
   it("use the tool and the folders the lock files name", async () => {

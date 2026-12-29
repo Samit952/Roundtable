@@ -2,7 +2,7 @@
 // Chair and a fake `gh`. What happens when git refuses a commit, and which notes
 // (yours and the Chair's) the seat and the Chair get to read.
 import { spawnSync } from "node:child_process";
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
@@ -304,8 +304,21 @@ describe("when git refuses to commit a seat's work", () => {
       git(repo, "config", "--unset", "status.showUntrackedFiles");
     }
     rmSync(path.join(wt, "only copy.txt"));
+
+    // A folder you locked stays. Packages go, but not what a linked package points at.
+    git(repo, "worktree", "lock", wt);
+    expect(await removeWorktree(repo, wt, dataDir)).toMatchObject({ removed: false, message: expect.stringContaining("locked") as string });
+    git(repo, "worktree", "unlock", wt);
+    const lib = path.join(root, "your lib");
+    mkdirSync(lib);
+    writeFileSync(path.join(lib, "index.js"), "yours\n");
+    writeFileSync(path.join(repo, ".git", "info", "exclude"), "node_modules\n.roundtable/\n");
+    mkdirSync(path.join(wt, "node_modules"));
+    symlinkSync(lib, path.join(wt, "node_modules", "lib"), "junction");
     expect((await removeWorktree(repo, wt, dataDir)).removed).toBe(true);
     expect(existsSync(wt)).toBe(false);
+    expect(git(repo, "worktree", "list")).not.toContain(path.basename(wt));
+    expect(readFileSync(path.join(lib, "index.js"), "utf8")).toBe("yours\n");
   });
 });
 

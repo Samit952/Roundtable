@@ -4,7 +4,7 @@
 // the seat's work: after them, the folder is as the seat left it. Ignored files stay
 // (node_modules, build output), so later rounds are quick. `.roundtable/` is set beside
 // the folder meanwhile, since tools that read every file (prettier) would check it too.
-import { cpSync, existsSync, readdirSync, renameSync, rmSync, rmdirSync } from "node:fs";
+import { cpSync, existsSync, lstatSync, readdirSync, renameSync, rmSync, rmdirSync } from "node:fs";
 import path from "node:path";
 import { isPublicEnvFile, isSecretFile } from "../secrets.js";
 import { resetTracked } from "./base.js";
@@ -101,39 +101,98 @@ export type PutBack = {
   restored: string[];
   /** New files and folders that are gone again. */
   removed: string[];
+  /** Ignored files that look like secrets and are gone again. */
+  secrets: string[];
 };
+
+/** What a step just made in the folder that is taken out after the check. */
+export async function newFiles(worktree: string): Promise<string[]> {
+  return [...((await untrackedFiles(worktree)) ?? []), ...(await secretFiles(worktree))];
+}
 
 /** `web/node_modules/a/b.js` -> `web/node_modules`: one entry instead of thousands. */
 const packageFolder = (f: string) => /^(?:.*?\/)?node_modules(?=\/)/.exec(f)?.[0] ?? null;
 
-async function putBack(worktree: string, before: Before): Promise<PutBack> {
-  if (before.branch && (await branchOf(worktree)) !== before.branch) await git(["checkout", "--force", "--quiet", before.branch], { cwd: worktree, timeoutMs: GIT_TIMEOUT });
+const under = (f: string, folder: string) => f === folder || f.startsWith(`${folder}/`);
+
+/** HEAD where it was, and no branch moved: a check that opened another branch leaves that one alone. Files stay as they are. */
+async function backOnHead(worktree: string, before: Before): Promise<void> {
+  const on = await branchOf(worktree);
+  if (before.branch && on !== before.branch) await git(["symbolic-ref", "HEAD", `refs/heads/${before.branch}`], { cwd: worktree });
+  if (!before.branch && on) await git(["update-ref", "--no-deref", "HEAD", before.head], { cwd: worktree });
+}
+
+/** Tracked files as they were before the check. Returns the ones it had changed. */
+async function restoreTracked(worktree: string, before: Before): Promise<string[]> {
+  const run = (...args: string[]) => git(["--literal-pathspecs", ...args], { cwd: worktree, timeoutMs: GIT_TIMEOUT });
+  /** Takes what the check added or committed out of git again, and touches no file: some of it may have been there before. */
+  const unstage = () => run("reset", "--quiet", before.head);
+  await backOnHead(worktree, before);
+  const moved = (await headSha(worktree)) !== before.head;
+  if (moved && before.changed.size > 0) await unstage();
   const changed = [...((await changedFiles(worktree)) ?? [])].filter((f) => !before.changed.has(f)).sort();
   if (before.changed.size === 0) {
-    if (changed.length > 0 || (await headSha(worktree)) !== before.head) await resetTracked(worktree, before.head);
-  } else {
-    // Changes from before the check are somebody's work: only what is new goes back.
-    for (let i = 0; i < changed.length; i += 100) await git(["--literal-pathspecs", "checkout", "--quiet", before.head, "--", ...changed.slice(i, i + 100)], { cwd: worktree, timeoutMs: GIT_TIMEOUT });
+    if (!moved && changed.length === 0) return [];
+    if (before.untracked.size > 0) await unstage();
+    await resetTracked(worktree, before.head);
+    return changed;
   }
+  // Changes from before the check are somebody's work: only what is new goes back.
+  const back = async (files: string[]): Promise<void> => {
+    await run("reset", "--quiet", before.head, "--", ...files);
+    // One file that the commit doesn't have stops all of them.
+    if ((await run("checkout", "--quiet", before.head, "--", ...files)).code !== 0 && files.length > 1) for (const f of files) await back([f]);
+  };
+  for (let i = 0; i < changed.length; i += 100) await back(changed.slice(i, i + 100));
+  return changed;
+}
 
-  const gone = new Set<string>();
-  const kept = new Set([...before.untracked].map(packageFolder));
-  for (const f of (await untrackedFiles(worktree)) ?? []) {
-    if (before.untracked.has(f)) continue;
+/**
+ * Deletes a new file or folder. Git for Windows looks through a junction, so it can name
+ * files that aren't in this folder at all: then only the link goes, or nothing when the
+ * link was there before (`known`).
+ */
+export function removeNew(worktree: string, f: string, known: (f: string) => boolean): void {
+  const parts = f.split("/");
+  let target = f;
+  for (let i = 1; i < parts.length; i++) {
+    const at = parts.slice(0, i).join("/");
+    if (!lstatSync(path.join(worktree, at), { throwIfNoEntry: false })?.isSymbolicLink()) continue;
+    if (known(at)) return;
+    target = at;
+    break;
+  }
+  const file = path.join(worktree, target);
+  rmSync(file, { recursive: true, force: true, maxRetries: 3 });
+  removeEmpty(path.dirname(file), worktree);
+}
+
+async function putBack(worktree: string, before: Before): Promise<PutBack> {
+  const changed = await restoreTracked(worktree, before);
+  const made = [...((await untrackedFiles(worktree)) ?? [])].filter((f) => !before.untracked.has(f) && !before.changed.has(f));
+
+  // A node_modules goes as a whole, but not one that holds files of the project or from before.
+  const whole = new Map<string, boolean>();
+  for (const folder of new Set(made.map(packageFolder))) {
+    if (folder === null) continue;
+    const tracked = (await git(["--literal-pathspecs", "ls-tree", "-z", "--name-only", "HEAD", "--", folder], { cwd: worktree })).stdout !== "";
+    whole.set(folder, !tracked && ![...before.untracked].some((f) => under(f, folder)));
+  }
+  const gone = new Set(made.map((f) => {
     const folder = packageFolder(f);
-    gone.add(folder && !kept.has(folder) ? folder : f.replace(/\/$/, ""));
-  }
+    return folder && whole.get(folder) ? folder : f.replace(/\/$/, "");
+  }));
   const secrets = [...(await secretFiles(worktree))].filter((f) => !before.secrets.has(f));
+  const known = (at: string) => [...before.untracked, ...before.changed].some((f) => under(f, at));
   for (const f of [...gone, ...secrets]) {
-    const file = path.join(worktree, f);
     try {
-      rmSync(file, { recursive: true, force: true, maxRetries: 3 });
+      removeNew(worktree, f, known);
     } catch {
-      continue; // still open in a program: the next check, or the look before a push, meets it again
+      // still open in a program: the next check, or the look before a push, meets it again
     }
-    removeEmpty(path.dirname(file), worktree);
   }
-  return { restored: changed, removed: [...gone].sort() };
+  const files = new Set(made);
+  return { restored: changed.filter((f) => !files.has(f)), removed: [...gone].sort(), secrets };
 }
 
 /** Folders that only held removed files go too. */
@@ -156,7 +215,7 @@ function removeEmpty(dir: string, top: string): void {
  */
 export async function inCleanFolder<T>(worktree: string, work: () => Promise<T>): Promise<{ value: T } & PutBack> {
   const before = await look(worktree);
-  let back: PutBack = { restored: [], removed: [] };
+  let back: PutBack = { restored: [], removed: [], secrets: [] };
   let value: T;
   try {
     value = await work();

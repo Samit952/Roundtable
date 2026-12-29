@@ -2,20 +2,20 @@
 // check at a time per project, the packages installed first, the folder put back
 // after. No AI usage. When a first round fails, the command also runs once on the
 // commit the task started from: if that fails too, the work isn't what is wrong.
-import { existsSync, mkdirSync, readdirSync, rmSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync } from "node:fs";
 import path from "node:path";
 import type { TableInfo } from "../../shared/types.js";
 import { checkCommandProblem } from "../../shared/check-command.js";
 import { changedBetween } from "../git/base.js";
-import { inCleanFolder, withoutNotes, type PutBack } from "../git/check-folder.js";
+import { inCleanFolder, newFiles, withoutNotes, type PutBack } from "../git/check-folder.js";
 import { baseRef } from "../git/github.js";
 import { fileList } from "../git/left-out.js";
 import { git } from "../git/repo.js";
 import { watchSettings } from "../git/shared-settings.js";
 import { fetchSubmodules } from "../git/submodules.js";
-import { headSha } from "../git/worktrees.js";
+import { deleteWorktree, forgetWorktree, headSha } from "../git/worktrees.js";
 import { runCheckCommand } from "./check-command.js";
-import { installPackages, type InstallProblem } from "./install.js";
+import { forgetInstalls, installPackages, type InstallProblem } from "./install.js";
 
 export type CommandOutcome =
   | { kind: "stopped" }
@@ -121,10 +121,12 @@ export class CheckRunner {
   private async command(o: CheckRun, folder: string, say: (text: string) => void): Promise<Ran | null> {
     const { table, signal } = o;
     const line = table.checkCommand ?? "";
+    let made: string[] = [];
     const { value, ...back } = await inCleanFolder(folder, async (): Promise<Ran | null> => {
       if (table.installFirst) {
         const i = await watchSettings(folder, "Installing the packages", say, () => installPackages(folder, { timeoutMs: this.timeoutMs, signal }));
         if (signal.aborted) return null;
+        if (i.ran.length > 0) made = await newFiles(folder);
         if (i.ran.length > 0) say(`Installed the packages first: ${i.ran.join(", ")}.`);
         for (const s of i.skipped) say(`${s.command} failed, so packages may be missing there. The check goes on.`);
         if (i.failed) {
@@ -139,6 +141,7 @@ export class CheckRunner {
       say(r.passed ? "The check command passed." : `The check command failed${r.timedOut ? " (it ran out of time)" : ` (exit code ${r.code ?? "none"})`}.`);
       return { line, passed: r.passed, output: r.output, timedOut: r.timedOut, code: r.code, problem: null };
     });
+    if (made.length > 0) forgetInstalls(folder, made, [...back.removed, ...back.secrets]);
     if (value) this.sayPutBack(back, say);
     return value;
   }
@@ -189,8 +192,8 @@ export class CheckRunner {
     const top = path.join(this.opts.dataDir, "worktrees", String(table.id));
     const folder = path.join(top, "base");
     const clear = async () => {
-      if (existsSync(folder)) await git(["worktree", "remove", "--force", "--force", folder], { cwd: table.path, timeoutMs: 2 * 60_000 });
-      rmSync(folder, { recursive: true, force: true, maxRetries: 3 });
+      if (existsSync(folder)) await deleteWorktree(table.path, folder);
+      else await forgetWorktree(table.path, folder);
     };
     try {
       await clear();

@@ -15,7 +15,7 @@ import { markOwnText, newOwnText } from "./pr-text.js";
 import { mergeOwnBranch, notePushed, pushRefused } from "./remote-branch.js";
 import { fetchBranch, git, gitSaid, mainRemote, remoteAddress, gitReason } from "./repo.js";
 import { takeSubmodulesAlong } from "./submodules.js";
-import { RT_DIR, commitLeftovers, forgetWorktree, uncommittedFiles } from "./worktrees.js";
+import { RT_DIR, commitLeftovers, deleteWorktree, forgetWorktree, uncommittedFiles } from "./worktrees.js";
 
 /** Runs `gh` with these arguments. Tests swap in a fake. Null = gh isn't installed. */
 export type GhRunner = ((args: string[], cwd: string) => Promise<RunResult>) | null;
@@ -535,7 +535,6 @@ export async function removeWorktree(repoPath: string, worktree: string, dataDir
     const more = left.length > 5 ? ` and ${left.length - 5} more` : "";
     return { removed: false, message: `Kept the task's folder, because it has changes that were never committed (${left.slice(0, 5).join(", ")}${more}): ${target}` };
   }
-  // --force: git wants it for a folder with submodules, or with ignored files like node_modules.
-  const r = await git(["worktree", "remove", "--force", target], { cwd: repoPath, timeoutMs: 60_000 });
-  return r.code === 0 ? { removed: true, message: "Removed the task's worktree." } : { removed: false, message: `Couldn't remove the worktree: ${gitSaid(r)}` };
+  const why = await deleteWorktree(repoPath, target);
+  return why === null ? { removed: true, message: "Removed the task's worktree." } : { removed: false, message: `Couldn't remove the worktree: ${why}` };
 }
