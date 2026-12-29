@@ -6,6 +6,7 @@ import { useChat, useFill } from "../chairMutations.ts";
 import { newTaskKey, useDraft } from "../lib/drafts.ts";
 import { hasWords, type TaskEdits } from "../lib/taskEdits.ts";
 import { cx, errorText, prNumber, stateMeta, stateOrder, toneText } from "../lib/meta.ts";
+import { newestFill } from "../lib/plans.ts";
 import { PR_WORDS, onBranch } from "../lib/finished.ts";
 import { youCheck } from "../lib/calls.ts";
 import { useUsage } from "../lib/hooks.ts";
@@ -26,6 +27,8 @@ function FillBar({ tableId, tasks }: { tableId: number; tasks: TaskInfo[] }) {
   }
   const waiting = tasks.filter((t) => t.chairFills && t.state === "todo" && !t.running && !isPending(t) && !asked.has(t.id));
   if (waiting.length === 0 || !chat.data) return null;
+  const failed = waiting.map((t) => newestFill(chat.data.plans, t.id)).find((p) => p?.status === "failed");
+  const problem = fill.error ? errorText(fill.error) : failed && !fill.isPending ? `The Chair couldn't do it. ${failed.error ?? "Ask again."}` : null;
   return (
     <div className="mx-3 mb-2 rounded-md border border-dashed border-line-strong px-3 py-2 text-sm">
       <div className="flex items-center justify-between gap-2">
@@ -42,9 +45,9 @@ function FillBar({ tableId, tasks }: { tableId: number; tasks: TaskInfo[] }) {
           <Sparkles size={14} aria-hidden="true" /> {fill.isPending ? "Asking" : "Fill them in"}
         </button>
       </div>
-      {fill.error && (
-        <p className="mt-1 text-xs text-danger" role="alert">
-          {errorText(fill.error)}
+      {problem && (
+        <p className="mt-1 line-clamp-4 text-xs text-danger [overflow-wrap:anywhere]" role="alert" title={problem}>
+          {problem}
         </p>
       )}
     </div>

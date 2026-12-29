@@ -13,7 +13,7 @@ import {
 } from "../../shared/types.js";
 import { getRun, listRunEvents, listRuns } from "../db/runs.js";
 import { getTable } from "../db/tables.js";
-import { getTask } from "../db/tasks.js";
+import { getTask, openDependencies } from "../db/tasks.js";
 import type { CheckLoop } from "../chair/check.js";
 import { taskChanges } from "../runs/changes.js";
 import { RunError } from "../runs/manager.js";
@@ -90,6 +90,10 @@ export function runsApi(db: Database, runs: Starter, checks?: CheckLoop): Hono {
     const raw: unknown = await c.req.json().catch(() => undefined);
     const body = startBody.safeParse(raw);
     if (!body.success) return c.json({ error: "That isn't a seat Roundtable knows" }, 400);
+    // It would work without what it waits for. Rounds that Roundtable starts itself don't come this way.
+    const state = getTask(db, taskId.data)?.state;
+    const waits = state === "todo" || state === "failed" ? openDependencies(db, taskId.data).map((d) => `#${d}`) : [];
+    if (waits.length > 0) return c.json({ error: `This task waits for ${waits.join(" and ")}. Start it once ${waits.length > 1 ? "those are" : "that one is"} done, or take that off in the task's details.` }, 409);
     try {
       await runs.ready(taskId.data, body.data.seat);
       return c.json<StartTaskResponse>(runs.start(taskId.data, body.data.seat), 202);

@@ -31,6 +31,14 @@ export function graphPreview(plans: { id: number; draft: Plan }[]): Plan | null 
   };
 }
 
+/** The newest time the Chair was asked to fill in this one-line task. */
+export function newestFill(plans: PlanInfo[] | undefined, taskId: number): PlanInfo | undefined {
+  const named = new RegExp(`#${taskId}\\b`);
+  return (plans ?? [])
+    .filter((p) => p.kind === "fill" && (named.test(p.goal) || p.draft?.tasks.some((t) => t.id === taskId)))
+    .sort((a, b) => b.id - a.id)[0];
+}
+
 /** The plan a box from graphPreview belongs to. */
 export function previewPlanId(key: string): number {
   return Number.parseInt(key, 10);

@@ -15,6 +15,7 @@ import { callTitle, stoppedText, youCheck } from "../lib/calls.ts";
 import { useUsage } from "../lib/hooks.ts";
 import { cx, errorText, tooLong } from "../lib/meta.ts";
 import { heldBack, seatChoices, suggestedSeat } from "../lib/seats.ts";
+import { newestFill } from "../lib/plans.ts";
 import { navigate, planUrl } from "../router.ts";
 import { useStartTask, useUpdateTask } from "../taskMutations.ts";
 import { keys } from "../useTableEvents.ts";
@@ -103,7 +104,7 @@ export function ActionCard({ table, task: t, tasks }: { table: TableInfo; task: 
   if (t.id < 0) return null;
   if (t.state === "needs_you") return <ApprovalCard table={table} task={t} />;
   if (t.state === "review") return <ReviewCard table={table} task={t} />;
-  if (t.state === "failed") return <FailedCard table={table} task={t} />;
+  if (t.state === "failed") return <FailedCard table={table} task={t} tasks={tasks} />;
   if (t.state === "todo") return <TodoCard table={table} task={t} tasks={tasks} />;
   if (t.state === "waiting_for_limit") return <LimitCard table={table} task={t} />;
   if (t.state === "done") return <DoneCard table={table} task={t} />;
@@ -389,13 +390,17 @@ function StartControls({ table, task, label, variant = "primary", quick = false 
   );
 }
 
-function FailedCard({ table, task: t }: { table: TableInfo; task: TaskInfo }) {
+/** The tasks it waits for that aren't done yet. */
+const openDepsOf = (t: TaskInfo, tasks: TaskInfo[]) => t.dependsOn.filter((d) => tasks.find((x) => x.id === d)?.state !== "done");
+
+function FailedCard({ table, task: t, tasks }: { table: TableInfo; task: TaskInfo; tasks: TaskInfo[] }) {
   const runs = useTaskRuns(t.id, t.runId !== null);
   const last = runs.data?.[0];
+  const openDeps = openDepsOf(t, tasks);
   return (
     <Card tone="danger" title="This task failed">
       <p className="mt-1 text-sm whitespace-pre-wrap text-ink-2">{stoppedText(last)}</p>
-      <StartControls table={table} task={t} label="Retry" variant="secondary" />
+      {openDeps.length > 0 ? <WaitsLine openDeps={openDeps} tasks={tasks} /> : <StartControls table={table} task={t} label="Retry" variant="secondary" />}
     </Card>
   );
 }
@@ -410,19 +415,26 @@ export function queuedText(openDeps: number[], tasks: Pick<TaskInfo, "id" | "sta
     : `It can start once ${openDeps.length > 1 ? "those are" : "that one is"} done.`;
 }
 
+/** Stands where Start would be while another task has to be done first. */
+function WaitsLine({ openDeps, tasks }: { openDeps: number[]; tasks: TaskInfo[] }) {
+  return (
+    <p className="mt-3 text-sm text-ink-2">
+      Waits for {openDeps.map((d) => `#${d}`).join(", ")}. {queuedText(openDeps, tasks, false, "")}
+    </p>
+  );
+}
+
 function TodoCard({ table, task: t, tasks }: { table: TableInfo; task: TaskInfo; tasks: TaskInfo[] }) {
   const chat = useChat(table.id);
   const fill = useFill(table.id);
   const held = heldBack(t, table, useUsage());
   const forFiles = useTaskChecks(t.id, t.runId !== null).data?.[0]?.kind === "wait";
-  const openDeps = t.dependsOn.filter((d) => tasks.find((x) => x.id === d)?.state !== "done");
+  const openDeps = openDepsOf(t, tasks);
   const seatName = t.seat ? SEAT_INFO[t.seat].name : "its seat";
 
   if (t.chairFills) {
-    const mine = new RegExp(`#${t.id}\\b`);
-    const plan = [...(chat.data?.plans ?? [])]
-      .reverse()
-      .find((p) => p.kind === "fill" && (p.status === "planning" || p.status === "ready") && (mine.test(p.goal) || p.draft?.tasks.some((x) => x.id === t.id)));
+    const newest = newestFill(chat.data?.plans, t.id);
+    const plan = newest?.status === "planning" || newest?.status === "ready" ? newest : undefined;
     return (
       <Card tone="neutral" icon={<Sparkles size={18} className="text-ink-2" />} title="One line so far. The Chair can fill in the rest.">
         <p className="mt-1 text-sm text-ink-2">
@@ -443,8 +455,8 @@ function TodoCard({ table, task: t, tasks }: { table: TableInfo; task: TaskInfo;
             </Button>
           )}
         </div>
-        {fill.error && <div className="mt-2"><InlineError>{errorText(fill.error)}</InlineError></div>}
-        {!t.running && <StartControls table={table} task={t} label={t.seat ? "Start as it is" : "Start with another seat"} variant="secondary" quick />}
+        {(fill.error || (newest?.status === "failed" && !fill.isPending)) && <div className="mt-2"><InlineError>{fill.error ? errorText(fill.error) : `The Chair couldn't fill it in. ${newest?.error ?? "Ask again."}`}</InlineError></div>}
+        {openDeps.length > 0 ? <WaitsLine openDeps={openDeps} tasks={tasks} /> : !t.running && <StartControls table={table} task={t} label={t.seat ? "Start as it is" : "Start with another seat"} variant="secondary" quick />}
       </Card>
     );
   }

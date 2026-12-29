@@ -1,7 +1,7 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
-import type { CheckInfo, TableInfo, TaskInfo } from "../../../shared/types.ts";
+import type { CheckInfo, PlanInfo, TableInfo, TaskInfo } from "../../../shared/types.ts";
 import { setDraft } from "../lib/drafts.ts";
 import { keys } from "../useTableEvents.ts";
 import { ActionCard, CheckingNote } from "./ActionCard.tsx";
@@ -66,6 +66,57 @@ describe("the card of a task in To do", () => {
   it("says that a task waiting for another one's files goes on by itself", () => {
     expect(card(waiting)).toContain("It can start once that one is done.");
     expect(card(waiting, table, { pass: false, kind: "wait" })).toContain("It goes on by itself once that one is done.");
+  });
+});
+
+describe("a task that waits for others", () => {
+  const seats = [{ seat: "claude", role: "", enabled: true }];
+  const with3 = (t: Partial<TaskInfo>, fills: Partial<PlanInfo>[] = [], check?: Partial<CheckInfo>) => {
+    const me = { ...task, queued: false, dependsOn: [3], runId: check ? 1 : null, ...t } as TaskInfo;
+    const qc = client(me, check);
+    qc.setQueryData(keys.chat(1), { messages: [], plans: fills });
+    return renderToStaticMarkup(
+      <QueryClientProvider client={qc}>
+        <ActionCard table={{ ...table, seats } as unknown as TableInfo} task={me} tasks={[me, { ...task, id: 3, state: "review" }]} />
+      </QueryClientProvider>,
+    );
+  };
+
+  it("has no Start before they are done, also with one line or after it failed", () => {
+    for (const t of [{ state: "todo", chairFills: true }, { state: "todo" }, { state: "failed" }] as Partial<TaskInfo>[]) {
+      expect(with3(t)).toContain("It can start once that one is done.");
+      expect(with3(t)).not.toMatch(/Start (as it is|with|now)|>Retry</);
+      expect(with3({ ...t, dependsOn: [] })).toMatch(/Start as it is|>Start<|>Retry</);
+    }
+    expect(with3({ state: "todo", chairFills: true })).toContain("Ask the Chair");
+  });
+
+  it("says who starts it", () => {
+    expect(with3({ state: "todo" })).toContain("Waits for #3, then you start it");
+    expect(with3({ state: "todo", queued: true })).toContain("Queued behind #3");
+    expect(with3({ state: "todo" }, [], { pass: false, kind: "wait" })).toContain(">Waits for #3<");
+  });
+
+  it("says why the Chair couldn't fill it in, until you ask again", () => {
+    const fill = (id: number, status: PlanInfo["status"], goal = "Fill in #4 and #5") => ({ id, kind: "fill", status, goal, draft: null, error: status === "failed" ? "Claude Code said: Overloaded" : null }) as Partial<PlanInfo>;
+    const one = { state: "todo", chairFills: true, dependsOn: [] } as Partial<TaskInfo>;
+    expect(with3(one, [fill(1, "failed")])).toContain("The Chair couldn&#x27;t fill it in. Claude Code said: Overloaded");
+    expect(with3(one, [fill(1, "failed"), fill(2, "planning")])).not.toContain("Overloaded");
+    expect(with3(one, [fill(1, "failed"), fill(2, "cancelled")])).not.toContain("Overloaded");
+    expect(with3(one, [fill(1, "failed", "Fill in #40")])).not.toContain("Overloaded");
+  });
+});
+
+describe("the card of a task whose AI is out of usage", () => {
+  it("is a whole sentence when nobody knows when it comes back", () => {
+    const qc = client(task);
+    qc.setQueryData(keys.usage, { seats: {}, out: { claude: { until: null, reason: "", manual: false } }, stopAt: 90, setup: { claude: { status: "ok" }, agy: { status: "ok" }, codex: { status: "ok" } } });
+    const html = renderToStaticMarkup(
+      <QueryClientProvider client={qc}>
+        <ActionCard table={{ ...table, limitFallback: "ask" }} task={{ ...task, state: "waiting_for_limit", limitFallback: null }} tasks={[]} />
+      </QueryClientProvider>,
+    );
+    expect(html).toContain("Claude Code is out of usage until its limit resets.");
   });
 });
 

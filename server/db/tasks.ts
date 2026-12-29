@@ -310,6 +310,12 @@ export function wouldCycle(db: Database, taskId: number, dependsOn: number[]): b
   return false;
 }
 
+/** The tasks it waits for that aren't done yet. */
+export function openDependencies(db: Database, taskId: number): number[] {
+  const rows = db.prepare("SELECT d.depends_on AS id FROM task_deps d JOIN tasks t ON t.id = d.depends_on WHERE d.task_id = ? AND t.state <> 'done' ORDER BY d.depends_on").all(taskId) as { id: number }[];
+  return rows.map((r) => r.id);
+}
+
 /** Ids from `ids` that are not tasks of this table. */
 export function foreignTaskIds(db: Database, tableId: number, ids: number[]): number[] {
   const own = db.prepare("SELECT 1 FROM tasks WHERE id = ? AND table_id = ?");
