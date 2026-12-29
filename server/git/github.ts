@@ -7,7 +7,7 @@ import { isGenerated } from "../../shared/generated.js";
 import type { PushHold } from "../../shared/types.js";
 import { isSecretFile, redactSecrets } from "../secrets.js";
 import { runProgram, which, type RunResult } from "../system/which.js";
-import { abortMerge, baseAfterMergedPr, containsCommit, fetchBase } from "./base.js";
+import { abortMerge, baseAfterMergedPr, baseRef, containsCommit, fetchBase, refName } from "./base.js";
 import { beforePush, unquotePath } from "./before-push.js";
 import { hasNoted, mergeHead, noteConflicts, unmergedFiles, unsettled, type Conflict, type Unsettled } from "./conflict-files.js";
 import { backOnBranch } from "./own-branch.js";
@@ -53,12 +53,6 @@ export function githubTrouble(r: RunResult): string {
   return `It said: ${said.slice(0, 300)}. If it stays like this, run gh auth login in a terminal.`;
 }
 
-/** What the branch is compared with: origin/<base> when the remote has it, else the local base. */
-export async function baseRef(worktree: string, baseBranch: string): Promise<string> {
-  const remote = await git(["rev-parse", "--verify", "--quiet", `refs/remotes/origin/${baseBranch}^{commit}`], { cwd: worktree });
-  return remote.code === 0 ? `origin/${baseBranch}` : baseBranch;
-}
-
 /** How many commits the branch has beyond `ref`, or why git can't say. */
 export async function commitsAheadOf(worktree: string, ref: string): Promise<number | { problem: string }> {
   const r = await git(["rev-list", "--count", `${ref}..HEAD`], { cwd: worktree, timeoutMs: 60_000 });
@@ -83,16 +77,18 @@ export async function mergeBaseIntoBranch(worktree: string, baseBranch: string, 
   if (status.code !== 0) return { outcome: "failed", files: [], message: gitSaid(status) };
   if (status.stdout.trim()) return { outcome: "failed", files: [], message: "the worktree has uncommitted changes" };
   const branch = (await git(["symbolic-ref", "--quiet", "--short", "HEAD"], { cwd: worktree })).stdout.trim();
-  const online = (await git(["remote", "get-url", "origin"], { cwd: worktree })).code === 0;
+  const remote = await remoteAddress(worktree);
+  if (remote.url === null && remote.problem) return { outcome: "failed", files: [], message: `git couldn't say which remote the project has: ${remote.problem}`, offline: true };
+  const online = remote.url !== null;
   if (online && isRtBranch(branch, baseBranch)) {
     const own = await mergeOwnBranch(worktree, branch, await baseRef(worktree, baseBranch));
     if (own.outcome === "conflicts") return { ...stopped(own.conflicts, own.message), from: branch };
     if (own.outcome === "failed") return { outcome: "failed", files: [], message: own.message, offline: /^couldn't (read|fetch)/.test(own.message) };
   }
-  const from = online ? `origin/${baseBranch}` : `refs/heads/${baseBranch}`;
+  const from = online ? `refs/remotes/origin/${baseBranch}` : `refs/heads/${baseBranch}`;
   const fetched = online ? await fetchBranch(worktree, baseBranch) : null;
   if (fetched && fetched.code !== 0) return { outcome: "failed", files: [], message: `couldn't fetch ${baseBranch}: ${gitSaid(fetched)}`, offline: true };
-  const joined = online && mergedHead && !(await containsCommit(worktree, "HEAD", `origin/${baseBranch}`)) ? await baseAfterMergedPr(worktree, baseBranch, mergedHead) : null;
+  const joined = online && mergedHead && !(await containsCommit(worktree, "HEAD", from)) ? await baseAfterMergedPr(worktree, baseBranch, mergedHead) : null;
   const merge = await takeSubmodulesAlong(worktree, () => git(["-c", "merge.conflictStyle=merge", ...(joined ? ["merge", "-m", `Merge origin/${baseBranch}`, "--no-ff", joined] : ["merge", "--no-edit", "--no-ff", ...(online ? [] : ["-m", `Merge ${baseBranch}`]), from])], { cwd: worktree, timeoutMs: 2 * 60_000 }));
   if (merge.code === 0) return { outcome: "merged", files: [], message: `Merged origin/${baseBranch}.` };
   if ((await unmergedFiles(worktree)).length === 0) {
@@ -280,12 +276,13 @@ export async function publishBranch(o: PublishOptions): Promise<PublishResult> {
   let ref = await baseRef(o.worktree, o.baseBranch);
   const ahead = await commitsAheadOf(o.worktree, ref);
   if (typeof ahead !== "number") return { outcome: "failed", prUrl: null, messages: [...messages, `Couldn't push ${o.branch}: git can't read the task's folder ${o.worktree} (${ahead.problem}).`] };
-  if (ahead === 0) return { outcome: "nothing", prUrl: null, messages: [...messages, `${o.branch} has no commits beyond ${ref}, so there is nothing to merge and no pull request.`] };
+  if (ahead === 0) return { outcome: "nothing", prUrl: null, messages: [...messages, `${o.branch} has no commits beyond ${refName(ref)}, so there is nothing to merge and no pull request.`] };
+  if (remote.url === null && remote.problem) return { outcome: "failed", prUrl: null, messages: [...messages, `Couldn't push ${o.branch}: git couldn't say which remote the project has (${remote.problem.replace(/\.$/, "")}).`] };
   if (remote.url === null) {
     return { outcome: "local", prUrl: null, messages: [`${remote.several ? "This project has several remotes and none of them is called origin" : "This project has no remote"}, so nothing was pushed. Merge ${o.branch} into ${o.baseBranch} yourself when you're happy.`] };
   }
 
-  if (ref === o.baseBranch) {
+  if (ref === `refs/heads/${o.baseBranch}`) {
     // This computer has never seen the base branch on GitHub. An empty project there takes the first branch it gets for its main page.
     const there = await fetchBase(o.worktree, o.baseBranch);
     if ("error" in there && (await git(["ls-remote", "--exit-code", "--heads", "origin", `refs/heads/${o.baseBranch}`], { cwd: o.worktree, timeoutMs: 60_000 })).code === 2) {

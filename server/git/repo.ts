@@ -158,9 +158,10 @@ export function githubRepoFromRemote(remote: string): string | null {
   return r ? `${r.owner}/${r.repo}` : null;
 }
 
-/** The remote Roundtable works with: origin, or the only one there is. */
-export async function mainRemote(dir: string): Promise<{ name: string } | { name: null; several: boolean }> {
+/** The remote Roundtable works with: origin, or the only one there is. `problem`: git couldn't say. */
+export async function mainRemote(dir: string): Promise<{ name: string } | { name: null; several: boolean; problem?: string }> {
   const r = await git(["remote"], { cwd: dir });
+  if (r.code !== 0) return { name: null, several: false, problem: gitSaid(r) };
   const names = r.stdout.split(/\r?\n/).filter(Boolean);
   if (names.includes("origin")) return { name: "origin" };
   return names.length === 1 && names[0] ? { name: names[0] } : { name: null, several: names.length > 1 };
@@ -184,12 +185,14 @@ async function asOrigin(dir: string): Promise<string[]> {
   return out;
 }
 
-/** The address of the project's remote, or null. `several`: it has remotes, but none that is clearly the one. */
-export async function remoteAddress(dir: string): Promise<{ url: string } | { url: null; several: boolean }> {
+/** The address of the project's remote, or null. `several`: it has remotes, but none that is clearly the one. `problem`: git couldn't say, so there may be one. */
+export async function remoteAddress(dir: string): Promise<{ url: string } | { url: null; several: boolean; problem?: string }> {
   const remote = await mainRemote(dir);
-  if (remote.name === null) return { url: null, several: remote.several };
+  if (remote.name === null) return { url: null, several: remote.several, ...(remote.problem ? { problem: remote.problem } : {}) };
   const r = await git(["remote", "get-url", remote.name], { cwd: dir });
-  return r.code === 0 && r.stdout.trim() ? { url: r.stdout.trim() } : { url: null, several: false };
+  if (r.code === 0 && r.stdout.trim()) return { url: r.stdout.trim() };
+  // 2: there is no such remote. Anything else is no answer.
+  return { url: null, several: false, ...(r.code === 0 || r.code === 2 ? {} : { problem: gitSaid(r) }) };
 }
 
 export type RepoInfo = {

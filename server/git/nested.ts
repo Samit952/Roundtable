@@ -6,12 +6,20 @@ import path from "node:path";
 import { git } from "./repo.js";
 
 const MAX = 64_000_000;
+const UNTRACKED = ["--others", "--exclude-standard"];
 export type Nested = { path: string; kind: "repo" | "submodule" };
 
 /** Links to other repos in the index. */
 export async function links(worktree: string): Promise<{ path: string; sha: string }[]> {
-  const r = await git(["ls-files", "--stage", "-z"], { cwd: worktree, timeoutMs: 60_000, maxOutput: MAX });
-  return r.stdout.split("\0").flatMap((l) => (l.startsWith("160000 ") ? [{ path: l.slice(l.indexOf("\t") + 1), sha: l.split(" ")[1] ?? "" }] : []));
+  return linksIn((await listed(worktree, "--stage")).lines);
+}
+
+const linksIn = (lines: string[]) => lines.flatMap((l) => (l.startsWith("160000 ") ? [{ path: l.slice(l.indexOf("\t") + 1), sha: l.split(" ")[1] ?? "" }] : []));
+
+/** `ok` is false when git couldn't say: then the list is empty for the wrong reason. */
+async function listed(worktree: string, ...args: string[]): Promise<{ ok: boolean; lines: string[] }> {
+  const r = await git(["ls-files", ...args, "-z"], { cwd: worktree, timeoutMs: 60_000, maxOutput: MAX });
+  return { ok: r.code === 0, lines: r.stdout.split("\0").filter(Boolean) };
 }
 
 /** The paths .gitmodules names. */
@@ -23,29 +31,32 @@ export async function submodulePaths(worktree: string): Promise<Set<string>> {
 
 /** New files that nothing tracks yet. Git lists every one by name, and only another repo as "folder/". */
 export async function untrackedFiles(worktree: string): Promise<string[]> {
-  const r = await git(["ls-files", "--others", "--exclude-standard", "-z"], { cwd: worktree, timeoutMs: 60_000, maxOutput: MAX });
-  return r.stdout.split("\0").filter(Boolean);
+  return (await listed(worktree, ...UNTRACKED)).lines;
 }
 
 /** New folders with their own .git that nothing tracks yet. */
 export async function untrackedRepos(worktree: string): Promise<string[]> {
-  return (await untrackedFiles(worktree)).filter((f) => f.endsWith("/")).map((f) => f.slice(0, -1));
+  return reposIn(await untrackedFiles(worktree));
 }
+
+const reposIn = (files: string[]) => files.filter((f) => f.endsWith("/")).map((f) => f.slice(0, -1));
 
 /** Does this submodule hold work that its own remote doesn't have? */
 async function unsavedSubmodule(dir: string): Promise<boolean> {
   if (!existsSync(path.join(dir, ".git"))) return false; // never fetched here: nothing of its own
   const status = await git(["status", "--porcelain", "--untracked-files=normal"], { cwd: dir, timeoutMs: 60_000 });
-  if (status.code === 0 && status.stdout.trim()) return true;
+  if (status.timedOut || (status.code === 0 && status.stdout.trim())) return true;
   const saved = await git(["rev-list", "--max-count=1", "HEAD", "--not", "--remotes", "--tags"], { cwd: dir });
-  return saved.code === 0 && saved.stdout.trim() !== "";
+  return saved.timedOut || (saved.code === 0 && saved.stdout.trim() !== "");
 }
 
-/** Everything in the worktree that this project's commits can't hold. */
-export async function nestedRepos(worktree: string): Promise<Nested[]> {
+/** Everything in the worktree that this project's commits can't hold. Null when git can't say. */
+export async function nestedRepos(worktree: string): Promise<Nested[] | null> {
+  const [files, index] = [await listed(worktree, ...UNTRACKED), await listed(worktree, "--stage")];
+  if (!files.ok || !index.ok) return null;
   const known = await submodulePaths(worktree);
-  const out: Nested[] = (await untrackedRepos(worktree)).map((p) => ({ path: p, kind: "repo" }));
-  for (const { path: p } of await links(worktree)) {
+  const out: Nested[] = reposIn(files.lines).map((p) => ({ path: p, kind: "repo" }));
+  for (const { path: p } of linksIn(index.lines)) {
     if (!known.has(p)) {
       if (existsSync(path.join(worktree, p, ".git"))) out.push({ path: p, kind: "repo" });
     } else if (await unsavedSubmodule(path.join(worktree, p))) out.push({ path: p, kind: "submodule" });

@@ -63,7 +63,7 @@ import { refreshGithubRepo } from "../git/address.js";
 import { keepHistory } from "../git/own-branch.js";
 import { BaseBranchGone, changedFiles, commitLeftovers, commitsAhead, headSha, lineCounts, prepareWorktree, writeRoundtableFile, RT_DIR } from "../git/worktrees.js";
 import { filesWithMarkers, lastConflicts, unsettledText } from "../git/conflict-files.js";
-import { baseRef } from "../git/github.js";
+import { baseRef } from "../git/base.js";
 import { fileList, ignoredFiles, leftOutFiles, noteLeftOut } from "../git/left-out.js";
 import { MAX_CONFLICT_FIXES, conflictFiles, conflictTries } from "./conflicts.js";
 import { AGY_SETTINGS_FILE, agyArgs, agySettings, findAgy, spawnAgy } from "../seats/agy.js";

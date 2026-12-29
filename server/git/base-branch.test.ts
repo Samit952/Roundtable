@@ -54,7 +54,7 @@ describe("the base branch of a folder", () => {
     git(origin, "branch", "develop", "main");
     expect(await baseBranchProblem(repo, "develop")).toBeNull();
     const wt = await prepareWorktree({ repoPath: repo, baseBranch: "develop", dataDir: path.join(root, "data"), tableId: 1, taskId: 1, title: "Footer" });
-    expect(wt.startPoint).toBe("origin/develop");
+    expect(wt.startPoint).toBe("refs/remotes/origin/develop");
   });
 
   it("can be changed to a branch that exists, and connecting again keeps your pick", async () => {

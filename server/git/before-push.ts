@@ -183,13 +183,13 @@ const conflictMarkers: Look = async ({ worktree, tip, base }) => {
 
 /** Folders whose files no commit of this project holds. */
 const ownGit: Look = async ({ worktree }) =>
-  (await nestedRepos(worktree)).map((n) => ({
+  (await nestedRepos(worktree))?.map((n) => ({
     kind: "missing",
     file: n.path,
     line: null,
     what: n.kind === "repo" ? "a folder with its own .git, so its files aren't in the pull request" : "a submodule with changes that this pull request can't hold",
     id: `git:${n.path}`,
-  }));
+  })) ?? null;
 
 const LOOKS: Look[] = [secretFiles, keysInCode, conflictMarkers, ownGit];
 

@@ -6,6 +6,19 @@ import { takeSubmodulesAlong } from "./submodules.js";
 
 const SHA = /^[0-9a-f]{40,64}$/i;
 
+/**
+ * What a task's branch is compared with: the base branch on the remote when there is a copy
+ * of it here, else the local one. The full name, because a tag can have the same short one.
+ */
+export async function baseRef(cwd: string, baseBranch: string): Promise<string> {
+  const remote = await git(["rev-parse", "--verify", "--quiet", `refs/remotes/origin/${baseBranch}^{commit}`], { cwd });
+  // 1: it isn't there. When git gave no answer, the next command with this name says so.
+  return remote.code === 1 ? `refs/heads/${baseBranch}` : `refs/remotes/origin/${baseBranch}`;
+}
+
+/** origin/main or main: how the log names it. */
+export const refName = (ref: string) => ref.replace(/^refs\/(?:heads|remotes)\//, "");
+
 /** Fetches the base branch and says where it is now. `cwd` is any worktree of the repo. */
 export async function fetchBase(cwd: string, baseBranch: string): Promise<{ sha: string } | { error: string }> {
   const fetched = await fetchBranch(cwd, baseBranch);

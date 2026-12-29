@@ -5,7 +5,7 @@ import { appendFileSync, existsSync, mkdirSync, readFileSync, readdirSync, renam
 import { rm } from "node:fs/promises";
 import path from "node:path";
 import { isLocalEnvFile, redactSecrets } from "../secrets.js";
-import { abortMerge } from "./base.js";
+import { abortMerge, baseRef, refName } from "./base.js";
 import { mergeHead, unsettled, unsettledText } from "./conflict-files.js";
 import { commitText } from "./github-text.js";
 import { dropEmptyLinks, untrackedFiles, untrackedRepos } from "./nested.js";
@@ -154,7 +154,7 @@ export async function excludeRoundtableDir(worktree: string): Promise<void> {
 export type PreparedWorktree = {
   path: string;
   branch: string;
-  /** What the branch started from (origin/main or main), for counting commits. */
+  /** What the branch started from (the full name of origin/main or main), for counting commits. */
   startPoint: string;
   reused: boolean;
   /** Plain-words notes for the log ("Fetched origin", "Couldn't fetch ..."). */
@@ -189,16 +189,18 @@ export async function prepareWorktree(o: PrepareOptions): Promise<PreparedWorktr
   if (!existsSync(repo)) throw new GitError(`The project's folder isn't at ${repo} anymore. If you moved it, say where it is now at the top of the page`);
 
   // Fetch first so the branch starts from the latest base (A12).
-  const hasRemote = (await remoteAddress(repo)).url !== null;
+  const remote = await remoteAddress(repo);
+  if (remote.url === null && remote.problem) throw new GitError(`Git couldn't say which remote this project has, so nothing was started. It said: ${remote.problem}`);
+  const hasRemote = remote.url !== null;
   if (hasRemote) {
     const f = await fetchBranch(repo, o.baseBranch, FETCH_TIMEOUT);
     if (f.code !== 0 && (await branchGone(repo, o.baseBranch))) throw new BaseBranchGone(o.baseBranch, await remoteDefaultBranch(repo));
     notes.push(f.code === 0 ? `Fetched ${o.baseBranch} from origin.` : `Couldn't fetch from origin (${gitSaid(f)}). Using what's here.`);
   }
-  let startPoint: string;
-  if (hasRemote && (await refExists(repo, `refs/remotes/origin/${o.baseBranch}`))) startPoint = `origin/${o.baseBranch}`;
-  else if (await refExists(repo, `refs/heads/${o.baseBranch}`)) startPoint = o.baseBranch;
-  else {
+  const startPoint = hasRemote ? await baseRef(repo, o.baseBranch) : `refs/heads/${o.baseBranch}`;
+  const start = await git(["rev-parse", "--verify", "--quiet", `${startPoint}^{commit}`], { cwd: repo });
+  if (start.code !== 0 && start.code !== 1) throw new GitError(`Git couldn't read the base branch "${o.baseBranch}", so nothing was started. It said: ${gitSaid(start)}`);
+  if (start.code === 1) {
     const any = await git(["rev-list", "--all", "--max-count=1"], { cwd: repo });
     throw new GitError(
       any.stdout.trim()
@@ -271,7 +273,7 @@ export async function prepareWorktree(o: PrepareOptions): Promise<PreparedWorktr
     if (!there) await git(["branch", "-D", branch], { cwd: repo });
     throw new GitError(`git worktree failed: ${gitSaid(add)}`);
   }
-  notes.push(there ? `Checked out the existing branch ${branch}.` : `Made branch ${branch} from ${startPoint}.`);
+  notes.push(there ? `Checked out the existing branch ${branch}.` : `Made branch ${branch} from ${refName(startPoint)}.`);
   await excludeRoundtableDir(dir);
   notes.push(...(await fetchSubmodules(dir)));
   return { path: dir, branch, startPoint, reused: false, notes };

@@ -17,9 +17,9 @@ import { getTask, listTasks, wouldCycle } from "../db/tasks.js";
 import { LastSaid } from "../db/said.js";
 import { saverFor, savingProblem, type Saver } from "../db/saver.js";
 import type { EventBus } from "../events.js";
-import { abortMerge, commitsNotIn, containsCommit, fetchBase, fetchPrHead, filesOnBase, onlyBaseMerges, resetTracked, sameFiles } from "../git/base.js";
+import { abortMerge, baseRef, commitsNotIn, containsCommit, fetchBase, fetchPrHead, filesOnBase, onlyBaseMerges, resetTracked, sameFiles } from "../git/base.js";
 import { PUSHED_ANYWAY, holdFeedback, holdLine, secretsInMerge } from "../git/before-push.js";
-import { baseRef, branchDiff, ciState, mergeBaseIntoBranch, mergePr, openMerge, parsePrUrl, prDetails, publishBranch, realGh, removeWorktree, findPullRequest, openPullRequest, mergeMethod, type GhRunner, type PrDetails, type CiState } from "../git/github.js";
+import { branchDiff, ciState, mergeBaseIntoBranch, mergePr, openMerge, parsePrUrl, prDetails, publishBranch, realGh, removeWorktree, findPullRequest, openPullRequest, mergeMethod, type GhRunner, type PrDetails, type CiState } from "../git/github.js";
 import { githubText } from "../git/github-text.js";
 import { commitHandEdits, handEdits } from "../git/hand-edits.js";
 import { fileList, keepLeftOut, leftOutFiles } from "../git/left-out.js";
@@ -903,7 +903,11 @@ export class CheckLoop {
     const wt = taskWorktree(this.db, task.id).path;
     if (left) this.note(task, left);
     if (wt) {
-      const nested = await nestedRepos(wt);
+      const nested = existsSync(wt) ? await nestedRepos(wt) : [];
+      if (nested === null) {
+        this.note(task, `Kept the task's folder, because git couldn't say whether everything in it is in the pull request: ${wt}`);
+        return true;
+      }
       if (nested.length > 0) {
         this.note(task, `Kept the task's folder ${wt}: ${fileList(nested.map((n) => n.path))} ${nested.length === 1 ? "holds" : "hold"} work that isn't in the pull request. Delete it when you don't need it.`);
         return true;
@@ -1555,7 +1559,7 @@ export class CheckLoop {
     const commitSha = worktree ? await headSha(worktree) : null;
 
     // A folder with its own .git isn't in the branch: checking it would test files the pull request doesn't have.
-    const nested = worktree ? (await nestedRepos(worktree)).filter((n) => n.kind === "repo").map((n) => n.path) : [];
+    const nested = worktree ? ((await nestedRepos(worktree)) ?? []).filter((n) => n.kind === "repo").map((n) => n.path) : [];
     if (nested.length > 0) {
       const names = fileList(nested);
       say(`${names} ${nested.length === 1 ? "has its" : "have their"} own .git inside, so none of ${nested.length === 1 ? "its" : "their"} files are in the branch. The check can't start like this.`);
