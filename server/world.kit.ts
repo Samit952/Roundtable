@@ -96,7 +96,7 @@ export function world(o: { checkCommand?: string; files?: Record<string, string>
     if (one) return said({ ...one, mergeable_state: github.mergeable, head: { sha: git(origin, "rev-parse", one.head) } });
     return { code: 1, stdout: "", stderr: "not here", timedOut: false };
   };
-  const checks = new CheckLoop(db, bus, runs, { dataDir, call, gh });
+  const checks = new CheckLoop(db, bus, runs, { dataDir, call, gh, ciWaitMs: 0 });
   /** The setup list says every AI is fine, except what a test puts in `found`. */
   const found: Partial<Record<SeatId, Partial<CheckItem>>> = {};
   const setup = new SetupWatch((id) => Promise.resolve({ id, label: id, optional: false, status: "ok", detail: "", ...found[id] }));

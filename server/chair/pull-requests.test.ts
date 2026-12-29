@@ -181,7 +181,7 @@ afterEach(() => {
   for (const w of open.splice(0)) w.close();
 });
 
-async function world(o: { files?: Record<string, string>; seat: string; table?: UpdateTableRequest; verdict?: (input: string, n: number) => unknown; remote?: boolean; gh?: boolean }) {
+async function world(o: { files?: Record<string, string>; seat: string; table?: UpdateTableRequest; verdict?: (input: string, n: number) => unknown; remote?: boolean; gh?: boolean; ciWaitMs?: number }) {
   const root = mkdtempSync(path.join(tmpdir(), "rt pr "));
   const origin = path.join(root, "origin.git");
   const repo = path.join(root, "Demo Site");
@@ -213,6 +213,7 @@ async function world(o: { files?: Record<string, string>; seat: string; table?: 
       return Promise.resolve({ ok: true, text: JSON.stringify(o.verdict?.(input, chair.length) ?? { pass: true, problems: [], feedback_for_seat: "" }) });
     },
     gh: o.gh === false ? null : gh.run,
+    ciWaitMs: o.ciWaitMs ?? 0,
   });
   const starter = makeStarter(runs, checks);
   checks.attach(starter);
@@ -368,6 +369,33 @@ describe("auto-merge decides on what is true right before the merge", () => {
     expect(status).toBe(409);
     expect(w.get(b)).toMatchObject({ state: "todo", queued: true });
     expect(readFileSync(path.join(w.folder(b), "a.txt"), "utf8")).toBe("one\n");
+  });
+});
+
+describe("auto-merge and GitHub's checks", () => {
+  it("gives them time to start on every new commit, and merges a project that has none after that", async () => {
+    const w = await world({ seat: OWN_FILE, table: { autoMerge: true }, ciWaitMs: 1500 });
+    const id = w.add("Fresh");
+    await w.work(id);
+    await w.look([id]);
+    expect(w.gh.mergedShas).toEqual([]);
+    expect(w.log(id)).toMatch(/shows no checks on this commit yet/);
+    // They show up, and fail.
+    w.gh.ci = () => [{ name: "test", status: "completed", conclusion: "failure" }];
+    await sleep(1600);
+    await w.look([id]);
+    expect(w.log(id)).toMatch(/GitHub's checks failed \(test\)/);
+
+    // A new round is a new commit: the wait starts again.
+    w.gh.ci = () => [];
+    await w.checks.feedback(id, "Again.");
+    await w.settle(id);
+    await w.look([id]);
+    expect(w.gh.mergedShas).toEqual([]);
+    await sleep(1600);
+    await w.look([id]);
+    expect(w.get(id).state).toBe("done");
+    expect(w.log(id)).toMatch(/not set up \(none to wait for\)/);
   });
 });
 

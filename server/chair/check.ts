@@ -57,6 +57,8 @@ export type CheckLoopOptions = {
   commandTimeoutMs?: number;
   /** How often open pull requests, and checks that wait for the Chair, are looked at (ms). Default 30 seconds. */
   pollMs?: number;
+  /** How long a commit without any GitHub checks may still be waiting for them (ms). Default CI_WAIT_MS. */
+  ciWaitMs?: number;
 };
 
 /**
@@ -105,6 +107,12 @@ const OTHERS_MS = 5 * 60_000;
 
 /** How long GitHub's checks may take to show up on a commit Roundtable just pushed. */
 const CI_START_MS = 10 * 60_000;
+
+/**
+ * GitHub lists its checks some moments after a push, and until then a commit looks as if
+ * it had none. Only after this long without any is that believed.
+ */
+export const CI_WAIT_MS = 3 * 60_000;
 
 /** How long a pull request that is being made ready keeps the others at its table from doing the same. */
 const TURN_MS = 30 * 60_000;
@@ -237,6 +245,8 @@ export class CheckLoop {
   private readonly stopped = new Map<number, number>();
   /** The commit Roundtable pushed that GitHub's checks should start on, per task. */
   private readonly expectCi = new Map<number, { sha: string; until: number }>();
+  /** The commit each pull request in Review is at, and since when, as far as Roundtable saw. */
+  private readonly headSeen = new Map<number, { sha: string; at: number }>();
   /** When the pull request of a task outside Review was last looked at. */
   private readonly lookedAt = new Map<number, number>();
   /** Tasks whose log says that their pull request was merged without their newest work (by task, the PR's link). */
@@ -597,6 +607,7 @@ export class CheckLoop {
       return false;
     }
     if (task.state !== "review") return false;
+    if (pr.headSha && this.headSeen.get(task.id)?.sha !== pr.headSha) this.headSeen.set(task.id, { sha: pr.headSha, at: Date.now() });
     if (pr.mergeableState === "dirty" || pr.mergeableState === "behind") await this.fixConflict(pr.baseRef ? { ...table, baseBranch: pr.baseRef } : table, task, pr.mergeableState);
     else if (table.autoMerge) return this.autoMerge(table, task, pr);
     else if (pr.mergeableState === "clean" || pr.mergeableState === "has_hooks") this.cleanAfterFix(task);
@@ -792,6 +803,10 @@ export class CheckLoop {
         return false;
       }
       if (!table.checkCommand) return leave("Auto-merge is on, but GitHub's checks never started on the new commit, so nothing has tested it. It waits for you.");
+    }
+    if (ci.state === "none" && Date.now() - (this.headSeen.get(task.id)?.at ?? 0) < (this.opts.ciWaitMs ?? CI_WAIT_MS)) {
+      say("Auto-merge: GitHub shows no checks on this commit yet. Roundtable gives them a few minutes to start.");
+      return false;
     }
     // "clean": mergeable and every rule met. "has_hooks" is clean with hooks. "unknown" means GitHub is still working it out.
     if (pr.mergeableState === "unknown" || pr.mergeableState === null) return false;
