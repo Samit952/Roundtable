@@ -2,6 +2,7 @@
 import type { Database } from "better-sqlite3";
 import type { CheckInfo, Checker, SeatId } from "../../shared/types.js";
 import type { NoteRow } from "../runs/notes.js";
+import { redactSecrets } from "../secrets.js";
 
 type CheckRow = {
   id: number;
@@ -29,6 +30,9 @@ function parseList(json: string): string[] {
     return [];
   }
 }
+
+/** What a check says is shown and goes to AIs, so it is saved without keys (A14 rule 6). */
+const clean = (text: string | null | undefined): string | null => (text ? redactSecrets(text) : (text ?? null));
 
 const bool = (n: number | null): boolean | null => (n === null ? null : n === 1);
 
@@ -59,7 +63,7 @@ export function createCheck(
   const flag = (b: boolean | null | undefined) => (b === null || b === undefined ? null : b ? 1 : 0);
   const res = db
     .prepare("INSERT INTO checks (task_id, run_id, round, checker, source, command, command_passed, command_output, pass, problems, feedback, commit_sha) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)")
-    .run(c.taskId, c.runId, c.round, c.checker, c.source ?? "check", c.command ?? null, flag(c.commandPassed), c.commandOutput ?? null, flag(c.pass), JSON.stringify(c.problems ?? []), c.feedback ?? null, c.commitSha ?? null);
+    .run(c.taskId, c.runId, c.round, c.checker, c.source ?? "check", clean(c.command), flag(c.commandPassed), clean(c.commandOutput), flag(c.pass), JSON.stringify((c.problems ?? []).map(redactSecrets)), clean(c.feedback), c.commitSha ?? null);
   return getCheck(db, Number(res.lastInsertRowid)) as CheckInfo;
 }
 
@@ -73,9 +77,9 @@ export function setVerdict(db: Database, id: number, v: { checker?: Checker; pas
   db.prepare("UPDATE checks SET checker = COALESCE(?, checker), pass = ?, problems = ?, feedback = ?, error = ? WHERE id = ?").run(
     v.checker ?? null,
     v.pass === null ? null : v.pass ? 1 : 0,
-    JSON.stringify(v.problems ?? []),
-    v.feedback ?? null,
-    v.error ?? null,
+    JSON.stringify((v.problems ?? []).map(redactSecrets)),
+    clean(v.feedback),
+    clean(v.error),
     id,
   );
 }

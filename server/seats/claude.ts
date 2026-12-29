@@ -5,6 +5,7 @@ import { existsSync } from "node:fs";
 import path from "node:path";
 import { isEffort, isModelName, type Effort } from "../../shared/models.js";
 import { FIXED_PROMPT } from "../runs/task-files.js";
+import { redactSecrets } from "../secrets.js";
 import { freshEnv, spawnProgram, which } from "../system/which.js";
 import { OWN_GROUP } from "../system/ending.js";
 
@@ -28,13 +29,13 @@ export const CLAUDE_ALLOWED_TOOLS = ["Read(./**)", "Edit(./**)", "Bash(git:*)", 
 /** Denied even though git is allowed: Roundtable and the user push, and the stash is shared with the user's own folder (see git-env.ts). */
 export const CLAUDE_DENIED_TOOLS = ["Bash(git push:*)", "Bash(git send-pack:*)", "Bash(git stash:*)"];
 
-/** A check command simple enough to allow as a Bash rule. */
+/** A check command simple enough to allow as a Bash rule. One with a key in it isn't handed to the seat. */
 const SIMPLE_COMMAND = /^[\w .:/\\=-]{1,200}$/;
 
 export function claudeArgs(opts: { checkCommand?: string | null; resumeSessionId?: string | null; model?: string | null; effort?: Effort | null } = {}): string[] {
   const tools = [...CLAUDE_ALLOWED_TOOLS];
   const check = opts.checkCommand?.trim();
-  if (check && SIMPLE_COMMAND.test(check)) tools.push(`Bash(${check})`, `Bash(${check}:*)`);
+  if (check && SIMPLE_COMMAND.test(check) && redactSecrets(check) === check) tools.push(`Bash(${check})`, `Bash(${check}:*)`);
   return [
     // The prompt comes right after -p: --allowedTools takes a list, so anything after it would be read as a tool name.
     "-p",

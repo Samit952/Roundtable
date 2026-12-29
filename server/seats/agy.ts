@@ -3,6 +3,7 @@
 import type { ChildProcess } from "node:child_process";
 import { agySlug, isEffort, isModelName, type Effort } from "../../shared/models.js";
 import { FIXED_PROMPT } from "../runs/task-files.js";
+import { redactSecrets } from "../secrets.js";
 import { freshEnv, spawnProgram, which } from "../system/which.js";
 import { OWN_GROUP } from "../system/ending.js";
 import type { SeatCommand } from "./claude.js";
@@ -46,7 +47,7 @@ export function agyPermissions(checkCommand?: string | null): { allow: string[];
   const rule = (program: string) => `command(regex:${program}( ${PLAIN_TAIL})?)`;
   const allow = ["git", "npm", "npm\\.cmd", "node"].map(rule);
   const check = checkCommand?.trim();
-  if (check && SIMPLE_COMMAND.test(check)) allow.push(rule(escapeRegex(check)));
+  if (check && SIMPLE_COMMAND.test(check) && redactSecrets(check) === check) allow.push(rule(escapeRegex(check)));
   return { allow, deny: ["push", "send-pack", "stash"].map((command) => `command(regex:git${GIT_OPTIONS} ${command}( .*)?)`).concat("command(sudo)") };
 }
 

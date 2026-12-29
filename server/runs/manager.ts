@@ -905,7 +905,7 @@ export class RunManager {
         for (const l of lines) {
           if (!l.trim() || errCount >= MAX_STDERR_LINES) continue;
           errCount++;
-          lastErr.push(l.trim());
+          lastErr.push(redactSecrets(l.trim()));
           if (lastErr.length > 3) lastErr.shift();
           this.log(entry, { kind: "stderr", text: clip(redactSecrets(l), 600) });
         }

@@ -3,6 +3,7 @@ import type { Database } from "better-sqlite3";
 import { isEffort, type Effort } from "../../shared/models.js";
 import { RETIRED_SEAT_IDS, SEAT_IDS, STARTABLE_SEATS, type AnySeatId, type ChangedFile, type NoteInfo, type PushHold, type RunEvent, type RunEventData, type RunInfo, type RunStatus, type SeatId, type TaskResult, type TokenUsage } from "../../shared/types.js";
 import type { NoteLine } from "../runs/task-files.js";
+import { redactSecrets } from "../secrets.js";
 
 type RunRow = {
   id: number;
@@ -165,18 +166,19 @@ export function endRun(
       .prepare(
         `UPDATE runs SET status = ?, exit_code = ?, summary = COALESCE(?, summary), error = COALESCE(?, error), pid = NULL, ended_at = ${NOW} WHERE id = ? AND status = 'running'`,
       )
-      .run(end.status, end.exitCode ?? null, end.summary ?? null, end.error ?? null, id).changes > 0
+      .run(end.status, end.exitCode ?? null, end.summary ? redactSecrets(end.summary) : null, end.error ? redactSecrets(end.error) : null, id).changes > 0
   );
 }
 
 /** Adds to a run's error text (a run that finished can still have had a problem, like a failed commit). */
-export function addRunError(db: Database, id: number, text: string): void {
+export function addRunError(db: Database, id: number, said: string): void {
+  const text = redactSecrets(said);
   db.prepare("UPDATE runs SET error = CASE WHEN error IS NULL THEN ? ELSE error || char(10) || ? END WHERE id = ?").run(text, text, id);
 }
 
 /** Git refused to commit what this run left in its worktree: its work is only in that folder until a later commit works. */
 export function setCommitError(db: Database, id: number, why: string): void {
-  db.prepare("UPDATE runs SET commit_error = ? WHERE id = ?").run(why, id);
+  db.prepare("UPDATE runs SET commit_error = ? WHERE id = ?").run(redactSecrets(why), id);
 }
 
 /** Everything the task's runs left is committed now. */
@@ -200,7 +202,11 @@ export function runningRuns(db: Database): (RunInfo & { tableId: number })[] {
 
 // ---- Events ----
 
-export function addRunEvent(db: Database, runId: number, event: RunEventData): RunEvent {
+/** Every line of the log goes through here, so keys are hidden here, whoever wrote the line (A14 rule 6). */
+export function addRunEvent(db: Database, runId: number, raw: RunEventData): RunEvent {
+  const event = { ...raw };
+  if ("text" in event) event.text = redactSecrets(event.text);
+  if ("summary" in event) event.summary = redactSecrets(event.summary);
   const { kind, ...data } = event;
   const res = db.prepare("INSERT INTO run_events (run_id, kind, data) VALUES (?, ?, ?)").run(runId, kind, JSON.stringify(data));
   const row = db.prepare("SELECT id, ts FROM run_events WHERE id = ?").get(res.lastInsertRowid) as { id: number; ts: string };
