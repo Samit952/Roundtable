@@ -516,7 +516,7 @@ function LimitCard({ table, task: t }: { table: TableInfo; task: TaskInfo }) {
       <Card tone="neutral" icon={<Hourglass size={18} className="text-ink-2" />} title={`Waiting for ${seatName} to come back ${out ? whenText(out.until) : "soon"}`}>
         <p className="mt-1 text-sm text-ink-2">
           {out ? "It starts by itself the moment the seat has usage again." : "The seat is back. It starts in a moment."}
-          {rule === "move" && " No other seat had room to take it."}
+          {rule === "move" && " No other seat has room right now. It moves as soon as one has."}
         </p>
         <div className="mt-3 flex flex-wrap gap-2">
           <Button size="sm" onClick={() => setPicking(true)}>

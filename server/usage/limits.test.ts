@@ -13,6 +13,7 @@ import { LimitService, LimitWait } from "./limits.js";
 import { UsageService } from "./service.js";
 
 const NOW = new Date("2026-12-12T15:00:00.000Z");
+const inHours = (h: number) => new Date(Date.now() + h * 3_600_000).toISOString();
 const later = (h: number, from = NOW) => new Date(from.getTime() + h * 3_600_000).toISOString();
 
 /** The setup list says this about each AI; the ones left out can't be looked at. */
@@ -152,6 +153,30 @@ describe("coming back", () => {
     expect(getTask(db, t.id)?.state).toBe("waiting_for_limit");
     limits.tick(new Date(later(1.1)));
     expect(getTask(db, t.id)).toMatchObject({ state: "todo", seat: "claude", queued: true });
+  });
+
+  it("Move it moves a waiting task as soon as another AI is free", () => {
+    for (const s of ["claude", "agy", "codex"] as const) limits.setOut(s, later(s === "codex" ? 2 : 100), "x", true, NOW);
+    updateTable(db, tableId, { limitFallback: "move" });
+    const t = task();
+    const patient = task();
+    expect(() => limits.gate(t.id, undefined, NOW)).toThrow(LimitWait);
+    expect(() => limits.gate(patient.id, undefined, NOW)).toThrow(LimitWait);
+    limits.chooseWait(patient.id);
+    limits.tick(new Date(later(2.1)));
+    expect(getTask(db, t.id)).toMatchObject({ seat: "codex", state: "todo", queued: true });
+    expect(getTask(db, patient.id)).toMatchObject({ seat: "claude", state: "waiting_for_limit" });
+  });
+
+  it("choosing Move it takes the tasks that wait already along", () => {
+    limits.setOut("claude", inHours(5));
+    const t = task();
+    expect(() => limits.gate(t.id)).toThrow(LimitWait);
+    limits.watch();
+    updateTable(db, tableId, { limitFallback: "move" });
+    bus.publish({ type: "table", tableId });
+    limits.stop();
+    expect(getTask(db, t.id)).toMatchObject({ seat: "agy", state: "todo", queued: true });
   });
 
   it("a waiting task whose AI you took off goes to To do for you to start", () => {

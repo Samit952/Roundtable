@@ -64,6 +64,8 @@ export class LimitService {
     }
     this.unsubscribe = this.bus.subscribe((e) => {
       if (e.type === "usage") this.checkAlerts();
+      // The limit rule may have changed, or a seat was turned on.
+      if (e.type === "table") this.tick();
     });
   }
 
@@ -209,7 +211,11 @@ export class LimitService {
     this.bus.publish({ type: "tasks", tableId: task.tableId });
   }
 
-  /** Tasks waiting for a limit whose seat is back go to To do, queued, so they start by themselves. One whose seat you took off waits there for you. */
+  /**
+   * Tasks waiting for a limit whose seat is back go to To do, queued, so they start by
+   * themselves. One whose seat you took off waits there for you. With the rule "Move it",
+   * a task whose seat is still out moves as soon as another seat can take it.
+   */
   release(now: Date = new Date()): number {
     const waiting = this.db.prepare("SELECT id, table_id, seat FROM tasks WHERE state = 'waiting_for_limit' AND queued = 1").all() as {
       id: number;
@@ -221,7 +227,13 @@ export class LimitService {
     const tables = new Set<number>();
     let released = 0;
     for (const t of waiting) {
-      if (t.seat && out[t.seat as SeatId]) continue;
+      if (t.seat && out[t.seat as SeatId]) {
+        const to = this.ruleFor(t.id) === "move" ? this.moveTarget(t.id, t.seat as SeatId, now) : null;
+        if (!to) continue;
+        this.reassign(t.id, t.seat as SeatId, to);
+        released++;
+        continue;
+      }
       const moved = this.db.prepare(`UPDATE tasks SET state = 'todo', queued = ?, updated_at = ${NOW} WHERE id = ? AND state = 'waiting_for_limit'`).run(t.seat ? 1 : 0, t.id);
       if (moved.changes > 0) {
         tables.add(t.table_id);
