@@ -808,6 +808,8 @@ export type PowerSettings = {
   active: boolean;
   /** This computer can be kept awake (Windows, macOS). */
   supported: boolean;
+  /** The helper program didn't stay, so nothing holds the computer awake. */
+  failed?: true;
 };
 
 export type UpdatePowerRequest = { keepAwake: boolean };

@@ -18,19 +18,20 @@ export function PowerSettingsSection() {
   );
 }
 
+export function powerStatus(saved: PowerSettings): string {
+  if (!saved.supported) return "This computer can't be kept awake from Roundtable.";
+  if (!saved.keepAwake) return "Off. The computer may sleep while seats work; their runs pick back up when it wakes.";
+  if (saved.failed) return "On, but it isn't working: the helper program was blocked or stopped, so the computer may sleep. Turn this off and on to try again.";
+  return saved.active ? "On, and holding the computer awake now while seats work." : "On. Holds the computer awake only while a task is Working or Checking.";
+}
+
 function PowerForm({ saved }: { saved: PowerSettings }) {
   const qc = useQueryClient();
   const save = useMutation({
     mutationFn: api.savePower,
     onSuccess: (s) => qc.setQueryData(keys.power, s),
   });
-  const status = !saved.supported
-    ? "This computer can't be kept awake from Roundtable."
-    : !saved.keepAwake
-      ? "Off. The computer may sleep while seats work; their runs pick back up when it wakes."
-      : saved.active
-        ? "On, and holding the computer awake now while seats work."
-        : "On. Holds the computer awake only while a task is Working or Checking.";
+  const status = powerStatus(saved);
   return (
     <div className="space-y-3">
       <div className="flex items-start justify-between gap-3">
