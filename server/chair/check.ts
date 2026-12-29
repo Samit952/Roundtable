@@ -189,6 +189,11 @@ function contradicts(v: CheckVerdict, command: CheckRequest["command"]): boolean
   return !v.pass && saysNothingToChange(v.feedback_for_seat) && command?.passed !== false;
 }
 
+/** A pass that lists what fails the check. With a failed check command it is a fail anyway. */
+function passWithProblems(v: CheckVerdict, command: CheckRequest["command"]): boolean {
+  return v.pass && v.problems.length > 0 && command?.passed !== false;
+}
+
 /** Files the run was refused to write and didn't change another way, when `asked` (what the check wants) is about them. */
 function refusedFiles(db: Database, run: RunInfo, asked: string): string[] {
   const changed = new Set(run.files.map((f) => f.path));
@@ -1675,6 +1680,14 @@ export class CheckLoop {
     if (read.ok) {
       // A fail with nothing to fix. Only the Chair can say which half it meant.
       const second = await ask(checkPrompt(req, { answer: first.text, problem: "pass is false, but feedback_for_seat says that nothing needs to change. If the work meets the \"done when\" list, pass it. If it doesn't, say exactly what the seat must change." }));
+    if (read.ok && passWithProblems(read.value, req.command)) {
+      const second = await ask(checkPrompt(req, { answer: first.text, problem: "pass is true, but problems isn't empty. If something in problems means that a \"done when\" item isn't met or something is broken, fail the work and say what the seat must change. If it is only a small thing, put it in minor and pass with an empty problems list." }));
+      if (!second.ok) return second;
+      const settled = readCheckAnswer(second.text);
+      if (settled.ok && !passWithProblems(settled.value, req.command)) return settled;
+      const { problems } = settled.ok ? settled.value : read.value;
+      return { ok: false, error: `The Chair said twice that it passes, and also listed what is wrong with it: ${problems.map((p) => `- ${p}`).join(" ")}` };
+    }
       const settled = second.ok ? readCheckAnswer(second.text) : null;
       return settled?.ok ? settled : read;
     }

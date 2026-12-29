@@ -325,6 +325,26 @@ describe("the check loop", () => {
     db.prepare("UPDATE tasks SET state = 'done' WHERE id IN (?, ?)").run(a.id, b.id);
   });
 
+  it("asks again about a pass that lists a problem, and leaves it to you when the Chair stands by both", async () => {
+    updateTable(db, tableId, { checkCommand: null, checker: "chair", maxRounds: 3, autoMerge: false });
+    const both = { pass: true, problems: ["The delete button removes every user, not one."], feedback_for_seat: "" };
+    const dir = answers([verdict(both), verdict({ ...both, pass: false })]);
+    const a = newTask("Delete one user");
+    runs.start(a.id);
+    await settle(a.id);
+    expect(checks.checks(a.id).at(-1)).toMatchObject({ pass: false, problems: both.problems });
+    const again = JSON.parse(readFileSync(path.join(dir, "call-1.json"), "utf8")) as { input: string };
+    expect(again.input).toMatch(/pass is true, but problems isn't empty/);
+
+    answers([verdict(both)]);
+    const b = newTask("Delete one user again");
+    runs.start(b.id);
+    const waits = await settle(b.id);
+    expect(waits).toMatchObject({ state: "needs_you", prUrl: null });
+    expect(logText(waits.runId ?? 0)).toContain("The delete button removes every user, not one.");
+    db.prepare("UPDATE tasks SET state = 'done' WHERE id IN (?, ?)").run(a.id, b.id);
+  });
+
   it("a fail that says no changes are needed about something else goes back to the seat as usual", async () => {
     updateTable(db, tableId, { checkCommand: null, checker: "chair", maxRounds: 3, autoMerge: false });
     const dir = answers([verdict({ pass: false, problems: [], feedback_for_seat: "login.ts never checks the password. No changes are needed in README.md." }), verdict({ pass: true, problems: [], feedback_for_seat: "" })]);
@@ -504,6 +524,8 @@ describe("check helpers", () => {
     expect(readCheckAnswer('{"pass":true,"problems":[],"feedback_for_seat":""}')).toEqual({ ok: true, value: { pass: true, problems: [], feedback_for_seat: "", minor: [] } });
     expect(readCheckAnswer('{"pass":false}').ok).toBe(false);
     expect(readCheckAnswer('{"pass":"yes"}').ok).toBe(false);
+    // Some models write "None" where nothing goes.
+    expect(readCheckAnswer('{"pass":true,"problems":["None."]}')).toMatchObject({ ok: true, value: { problems: [] } });
   });
 
   it("leaves secret files out of the diff and trims it", () => {

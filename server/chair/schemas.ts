@@ -8,6 +8,8 @@ export const MAX_PLAN_TASKS = 12;
 
 const text = (max: number, what: string) => z.string().trim().max(max, `Keep ${what} under ${max} characters`);
 const title = z.string().trim().min(1, "Every task needs a title").max(200, "Keep each title under 200 characters");
+/** What some models write in a list where nothing goes. */
+const NOTHING = /^(?:none|nothing|no problems?(?: found)?|n\/a)\.?$/i;
 const seat = z.enum(SEAT_IDS, { error: `seat must be one of: ${SEAT_IDS.join(", ")}` });
 const acceptance = z
   .array(text(500, "each criterion"))
@@ -214,7 +216,7 @@ export type CheckVerdict = { pass: boolean; problems: string[]; feedback_for_sea
 
 export const checkSchema = z.object({
   pass: z.boolean({ error: "pass must be true or false" }),
-  problems: z.array(text(1000, "each problem")).max(20, "Keep problems under 20").default([]).transform((l) => l.filter((p) => p.length > 0)),
+  problems: z.array(text(1000, "each problem")).max(20, "Keep problems under 20").default([]).transform((l) => l.filter((p) => p.length > 0 && !NOTHING.test(p))),
   feedback_for_seat: text(8000, "feedback_for_seat").default(""),
   minor: z.array(text(500, "each minor note")).max(20, "Keep minor under 20").default([]).transform((l) => l.filter((p) => p.length > 0)),
 });
