@@ -13,6 +13,7 @@ import { createCheck, getCheck, listChecks, noteRows, outdateChecks, setCheckedC
 import { addRunEvent, getRun, latestNotes, listRuns, moveTaskIf, setPushHold, setTaskResult, taskWorktree, uncommittedRun } from "../db/runs.js";
 import { getTable, listTables } from "../db/tables.js";
 import { getTask, listTasks } from "../db/tasks.js";
+import { saverFor, savingProblem, type Saver } from "../db/saver.js";
 import type { EventBus } from "../events.js";
 import { abortMerge, changedBetween, commitsNotIn, containsCommit, fetchBase, fetchPrHead, onlyBaseMerges, resetTracked, sameFiles } from "../git/base.js";
 import { holdFeedback } from "../git/before-push.js";
@@ -178,6 +179,7 @@ export class CheckLoop {
   private ticking: Promise<number> | null = null;
   private timer: NodeJS.Timeout | null = null;
   private starter: Starter | null = null;
+  private readonly saver: Saver;
 
   constructor(
     private readonly db: Database,
@@ -185,6 +187,7 @@ export class CheckLoop {
     private readonly runs: RunManager,
     private readonly opts: CheckLoopOptions,
   ) {
+    this.saver = saverFor(db);
     this.call = opts.call ?? seatChairCall({ claude: findClaude, codex: findCodex });
     this.gh = opts.gh === undefined ? realGh() : opts.gh;
   }
@@ -357,7 +360,9 @@ export class CheckLoop {
   /** Starts looking at open pull requests every `pollMs`. */
   watch(): void {
     if (this.timer) return;
-    this.timer = setInterval(() => void this.tick(true), this.opts.pollMs ?? POLL_MS);
+    this.timer = setInterval(() => {
+      this.tick(true).catch((err: unknown) => console.error("Couldn't look at the pull requests:", err instanceof Error ? err.message : err));
+    }, this.opts.pollMs ?? POLL_MS);
     this.timer.unref();
   }
 
@@ -911,8 +916,16 @@ export class CheckLoop {
     return true;
   }
 
-  /** Waiting tasks whose blockers are all Done: merge the base into their branch and queue them. */
+  /** Waiting tasks whose blockers are all Done: merge the base into their branch and queue them. Never throws: the next look tries again. */
   private async releaseWaiting(table: TableInfo): Promise<void> {
+    try {
+      await this.releaseNow(table);
+    } catch (err) {
+      console.error(`Couldn't look at the waiting tasks of ${table.name}:`, err instanceof Error ? err.message : err);
+    }
+  }
+
+  private async releaseNow(table: TableInfo): Promise<void> {
     for (const { id } of listTasks(this.db, table.id)) {
       const tasks = listTasks(this.db, table.id);
       const state = new Map(tasks.map((t) => [t.id, t.state]));
@@ -960,11 +973,12 @@ export class CheckLoop {
     const abort = new AbortController();
     const done = this.check(taskId, runId, abort.signal)
       .catch((err: unknown) => {
-        const text = `The check broke: ${err instanceof Error ? err.message : String(err)}`;
+        const text = savingProblem(err) ?? `The check broke: ${err instanceof Error ? err.message : String(err)}`;
         this.log(taskId, runId, { kind: "error", text });
-        moveTaskIf(this.db, taskId, "checking", "needs_you");
+        this.saver.save(() => moveTaskIf(this.db, taskId, "checking", "needs_you"));
       })
-      .finally(() => {
+      .finally(async () => {
+        await this.saver.idle();
         this.active.delete(taskId);
         const task = getTask(this.db, taskId);
         if (task) this.tasksChanged(task.tableId);
@@ -1252,14 +1266,11 @@ export class CheckLoop {
   }
 
   private log(taskId: number, runId: number, event: RunEventData): void {
-    const task = getTask(this.db, taskId);
-    try {
+    this.saver.save(() => {
       addRunEvent(this.db, runId, event);
-    } catch (err) {
-      console.error("Couldn't save a check event:", err);
-      return;
-    }
-    if (task) this.bus.publish({ type: "run", tableId: task.tableId, taskId, runId });
+      const task = getTask(this.db, taskId);
+      if (task) this.bus.publish({ type: "run", tableId: task.tableId, taskId, runId });
+    });
   }
 
   private tasksChanged(tableId: number): void {

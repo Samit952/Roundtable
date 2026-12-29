@@ -25,6 +25,7 @@ import { allowedHosts, generateToken } from "./security.js";
 import { openBrowser } from "./system/open-browser.js";
 import { WakeDetector } from "./system/wake.js";
 import { KeepAwake } from "./system/keep-awake.js";
+import { catchStrayErrors } from "./system/stray-errors.js";
 import { lockDataDir, portFree } from "./system/data-lock.js";
 import { DEMO_PORT, demoAgyUsage, demoChairCall, demoCheck, demoChecks, demoDir, demoSeat, isDemo, resetDemo, seedDemo } from "./demo/demo.js";
 import type { SeatId } from "../shared/types.js";
@@ -39,6 +40,9 @@ import type { SeatId } from "../shared/types.js";
 //   --demo or ROUNDTABLE_DEMO=1  demo mode (Step 14): a made-up table with fake seats and a fake
 //                        Chair, in its own folder (<data>\demo) on port 4546. It starts fresh every
 //                        time and never starts claude, agy, codex or gh.
+
+let up = false;
+catchStrayErrors(() => up, () => process.exit(1));
 
 const HOST = "127.0.0.1"; // A14 rule 1: never listen on other interfaces.
 const demo = isDemo();
@@ -161,6 +165,7 @@ const app = createApp({
 });
 
 const server = serve({ fetch: app.fetch, hostname: HOST, port }, () => {
+  up = true;
   const authUrl = `http://${HOST}:${port}${AUTH_PATH}?token=${token}`;
   console.log(`Roundtable ${packageVersion}${demo ? " (demo)" : ""} on http://${HOST}:${port}`);
   if (demo) console.log("Demo mode: made-up tasks, fake seats and a fake Chair. Nothing real is started, and it starts fresh next time.");

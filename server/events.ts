@@ -2,6 +2,7 @@
 // and GET /api/events streams it to each open tab.
 import { EventEmitter } from "node:events";
 import type { ServerEvent } from "../shared/types.js";
+import { savingProblem } from "./db/saver.js";
 
 export class EventBus {
   private readonly emitter = new EventEmitter();
@@ -11,8 +12,15 @@ export class EventBus {
     this.emitter.setMaxListeners(0);
   }
 
+  /** Tells every listener. One that fails stops neither the others nor the work that published. */
   publish(event: ServerEvent): void {
-    this.emitter.emit("event", event);
+    for (const listener of this.emitter.listeners("event") as ((event: ServerEvent) => void)[]) {
+      try {
+        listener(event);
+      } catch (err) {
+        console.error(savingProblem(err) ?? `Couldn't react to a change (${event.type}): ${err instanceof Error ? err.message : String(err)}`);
+      }
+    }
   }
 
   /** Returns the function that unsubscribes. */

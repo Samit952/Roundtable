@@ -8,6 +8,7 @@ import { getNotifySettings, saveNotifySettings } from "../db/notify.js";
 import { getPlan } from "../db/plans.js";
 import { getTable, listTables } from "../db/tables.js";
 import { getTask, listTasks } from "../db/tasks.js";
+import { saverFor } from "../db/saver.js";
 import { redactSecrets } from "../secrets.js";
 import type { EventBus } from "../events.js";
 import { sendNtfy, type FetchFn, type Push } from "./ntfy.js";
@@ -245,10 +246,11 @@ export class Notifier {
     this.queue = this.queue.then(async () => {
       try {
         await sendNtfy(this.fetchFn, s.server, s.topic, push);
-        saveNotifySettings(this.db, { lastError: null, lastSentAt: new Date().toISOString() });
+        const lastSentAt = new Date().toISOString();
+        saverFor(this.db).save(() => saveNotifySettings(this.db, { lastError: null, lastSentAt }));
       } catch (err) {
         const why = err instanceof Error ? err.message : String(err);
-        saveNotifySettings(this.db, { lastError: why });
+        saverFor(this.db).save(() => saveNotifySettings(this.db, { lastError: why }));
         this.log(`Phone notification not sent: ${why}`);
       }
     });

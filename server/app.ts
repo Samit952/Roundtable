@@ -18,6 +18,7 @@ import { powerApi } from "./api/power.js";
 import { KeepAwake } from "./system/keep-awake.js";
 import type { IssueSync } from "./git/issues.js";
 import { Notifier } from "./notify/notifier.js";
+import { savingProblem } from "./db/saver.js";
 import { EventBus } from "./events.js";
 import { dataDir } from "./paths.js";
 import { RunError, RunManager } from "./runs/manager.js";
@@ -104,6 +105,11 @@ export function createApp(opts: AppOptions): Hono {
   api.onError((err, c) => {
     if (err instanceof GitError) return c.json({ error: err.message }, 400);
     if (err instanceof ChairError) return c.json({ error: err.message }, err.status);
+    const problem = savingProblem(err);
+    if (problem) {
+      console.error(problem);
+      return c.json({ error: `${problem} Then try again.` }, 503);
+    }
     console.error(err);
     return c.json({ error: "Something went wrong on the server. See the terminal for details." }, 500);
   });

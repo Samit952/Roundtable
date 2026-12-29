@@ -48,6 +48,7 @@ import {
 } from "../db/runs.js";
 import { noteRows, tellRun } from "../db/checks.js";
 import { clearLimitStops } from "../db/limits.js";
+import { saverFor, savingProblem, type Saver } from "../db/saver.js";
 import { followDefaultBranch, getTable } from "../db/tables.js";
 import { getTask } from "../db/tasks.js";
 import type { EventBus } from "../events.js";
@@ -237,6 +238,7 @@ export class RunManager {
     private readonly bus: EventBus,
     private readonly opts: RunManagerOptions,
   ) {
+    this.saver = saverFor(db);
     this.drivers = {
       claude: {
         name: SEAT_INFO.claude.name,
@@ -265,6 +267,7 @@ export class RunManager {
     };
   }
 
+  private readonly saver: Saver;
   private afterRun: AfterRun | null = null;
   private limitHook: LimitHook | null = null;
   private resumer: Resumer = (taskId, why) => {
@@ -680,12 +683,16 @@ export class RunManager {
         this.afterWakeFailure(entry);
       }
     } catch (err) {
-      if (entry.stopped) return this.endStopped(entry);
-      this.fail(entry, err instanceof Error ? err.message : String(err));
-      endRun(this.db, runId, { status: "failed" });
-      moveTaskIf(this.db, taskId, "working", "failed");
-      this.afterWakeFailure(entry);
+      if (entry.stopped) this.endStopped(entry);
+      else {
+        const problem = savingProblem(err);
+        this.fail(entry, problem ? `${problem} What this run did is safe in the task's folder. Press Retry to go on.` : err instanceof Error ? err.message : String(err));
+        this.saver.save(() => this.endFailed(entry));
+        await this.saver.idle();
+        this.afterWakeFailure(entry);
+      }
     } finally {
+      await this.saver.idle();
       this.active.delete(taskId);
       this.flushPublish(entry);
       this.tasksChanged(tableId);
@@ -847,7 +854,7 @@ export class RunManager {
 
   /** Logs an error and saves it on the run, so the drawer can show it after a reload. */
   private fail(entry: Active, text: string): void {
-    addRunError(this.db, entry.runId, text);
+    this.saver.save(() => addRunError(this.db, entry.runId, text));
     this.log(entry, { kind: "error", text });
   }
 
@@ -864,8 +871,15 @@ export class RunManager {
     return files;
   }
 
+  /** Runs the seat's program to its end, and waits until all it said is saved. */
+  private async runSeat(...args: Parameters<RunManager["startSeat"]>): ReturnType<RunManager["startSeat"]> {
+    const outcome = await this.startSeat(...args);
+    await this.saver.idle();
+    return outcome;
+  }
+
   /** Spawns the seat's program, streams its output into the log, and resolves with its exit code. */
-  private runSeat(
+  private startSeat(
     entry: Active,
     driver: SeatDriver,
     cmd: SeatCommand,
@@ -886,11 +900,12 @@ export class RunManager {
       }
       entry.child = child;
       entry.lastOutputAt = Date.now();
-      if (child.pid !== undefined) setRunPid(this.db, entry.runId, child.pid);
+      const { pid } = child;
+      if (pid !== undefined) this.saver.save(() => setRunPid(this.db, entry.runId, pid));
       const take = (events: RunEventData[]) => {
         entry.lastOutputAt = Date.now();
         for (const e of events) {
-          if (e.kind === "session") setRunSession(this.db, entry.runId, e.sessionId);
+          if (e.kind === "session") this.saver.save(() => setRunSession(this.db, entry.runId, e.sessionId));
           if (e.kind === "tool") entry.toolsOpen++;
           else if (e.kind === "tool_result") entry.toolsOpen = Math.max(0, entry.toolsOpen - 1);
           this.log(entry, e);
@@ -926,7 +941,7 @@ export class RunManager {
       entry.ending = watchEnd(child, (code, leftBehind) => {
         take(parser.end());
         takeErr(errLines.end());
-        setRunPid(this.db, entry.runId, null);
+        this.saver.save(() => setRunPid(this.db, entry.runId, null));
         if (leftBehind && !entry.stopped && !entry.wakeStalled) this.log(entry, { kind: "status", text: `A program ${driver.name} started was still running. Roundtable ended it and goes on.` });
         if (!settled) {
           settled = true;
@@ -938,9 +953,16 @@ export class RunManager {
     });
   }
 
-  private endStopped(entry: Active): void {
-    endRun(this.db, entry.runId, { status: "stopped" });
+  private endFailed(entry: Active): void {
+    endRun(this.db, entry.runId, { status: "failed" });
     moveTaskIf(this.db, entry.taskId, "working", "failed");
+  }
+
+  private endStopped(entry: Active): void {
+    this.saver.save(() => {
+      endRun(this.db, entry.runId, { status: "stopped" });
+      moveTaskIf(this.db, entry.taskId, "working", "failed");
+    });
     this.log(entry, { kind: "status", text: "Stopped. The worktree keeps what was done so far; starting again works in the same folder." });
   }
 
@@ -972,13 +994,10 @@ export class RunManager {
   }
 
   private log(entry: LogTarget, event: RunEventData): void {
-    try {
+    this.saver.save(() => {
       addRunEvent(this.db, entry.runId, event);
-    } catch (err) {
-      console.error("Couldn't save a run event:", err);
-      return;
-    }
-    this.schedulePublish(entry);
+      this.schedulePublish(entry);
+    });
   }
 
   /** Many events can arrive at once; the page hears about them in small batches. */

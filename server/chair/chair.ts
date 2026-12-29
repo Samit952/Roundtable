@@ -22,6 +22,7 @@ import { latestNotes } from "../db/runs.js";
 import { getTable } from "../db/tables.js";
 import { cleanTitle, createTask, getTask, listTasks } from "../db/tasks.js";
 import { runsToday } from "../db/usage.js";
+import { saverFor } from "../db/saver.js";
 import type { UsageService } from "../usage/service.js";
 import type { EventBus } from "../events.js";
 import { clip } from "../seats/claude-stream.js";
@@ -354,22 +355,30 @@ export class Chair {
           console.error("Couldn't route the plan:", err instanceof Error ? err.message : err);
         }
       }
-      if (outcome.ok) {
-        if (movePlan(this.db, plan.id, "planning", "ready", { draft: outcome.value })) {
-          const count = outcome.value.tasks.length;
-          const lead = outcome.value.summary || (plan.kind === "goal" ? "Here's a plan." : "Here are the details.");
-          const tail = plan.kind === "goal" ? `${count === 1 ? "1 task" : `${count} tasks`}, waiting for your approval.` : "Waiting for your approval.";
-          addMessage(this.db, { tableId: table.id, role: "chair", text: `${lead} ${tail}`, planId: plan.id });
-        }
-      } else {
-        const error = clip(redactSecrets(outcome.error), 1500);
-        if (movePlan(this.db, plan.id, "planning", "failed", { error })) {
-          addMessage(this.db, { tableId: table.id, role: "chair", text: `I couldn't make a plan. ${error}`, planId: plan.id });
-        }
-      }
+      const answer = outcome;
+      const saver = saverFor(this.db);
+      saver.save(() => this.db.transaction(() => this.keepAnswer(plan, table, answer))());
+      await saver.idle();
       this.chatChanged(table.id);
     })().finally(() => this.working.delete(plan.id));
     this.working.set(plan.id, { done, abort });
+  }
+
+  /** Saves the Chair's plan, or why there is none, unless it was cancelled meanwhile. */
+  private keepAnswer(plan: PlanInfo, table: TableInfo, outcome: Checked<Plan | FillPlan>): void {
+    if (outcome.ok) {
+      if (movePlan(this.db, plan.id, "planning", "ready", { draft: outcome.value })) {
+        const count = outcome.value.tasks.length;
+        const lead = outcome.value.summary || (plan.kind === "goal" ? "Here's a plan." : "Here are the details.");
+        const tail = plan.kind === "goal" ? `${count === 1 ? "1 task" : `${count} tasks`}, waiting for your approval.` : "Waiting for your approval.";
+        addMessage(this.db, { tableId: table.id, role: "chair", text: `${lead} ${tail}`, planId: plan.id });
+      }
+    } else {
+      const error = clip(redactSecrets(outcome.error), 1500);
+      if (movePlan(this.db, plan.id, "planning", "failed", { error })) {
+        addMessage(this.db, { tableId: table.id, role: "chair", text: `I couldn't make a plan. ${error}`, planId: plan.id });
+      }
+    }
   }
 
   private checked<T>(raw: unknown, check: (raw: unknown) => Checked<T>): T {
