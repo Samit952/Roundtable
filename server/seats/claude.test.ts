@@ -1,13 +1,25 @@
+import { once } from "node:events";
 import { readFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { world } from "../world.kit.js";
-import { claudeArgs } from "./claude.js";
+import { claudeArgs, spawnClaude } from "./claude.js";
 
 vi.setConfig({ testTimeout: 60_000 });
 
 let w: ReturnType<typeof world> | null = null;
 afterEach(() => (w?.close(), (w = null)));
+
+it("runs commands with the Bash tool, which the rules are written for", async () => {
+  vi.stubEnv("CLAUDE_CODE_USE_POWERSHELL_TOOL", "1");
+  const child = spawnClaude({ file: process.execPath, prefixArgs: ["-p", "process.env.CLAUDE_CODE_USE_POWERSHELL_TOOL"] }, [], tmpdir());
+  vi.unstubAllEnvs();
+  let out = "";
+  child.stdout?.on("data", (d: Buffer) => (out += d.toString()));
+  await once(child, "close");
+  expect(out.trim()).toBe("0");
+});
 
 describe("a project with its own Claude Code setup", () => {
   it("runs with your settings, not the project's", () => {

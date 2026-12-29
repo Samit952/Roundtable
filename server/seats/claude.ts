@@ -85,6 +85,10 @@ export function spawnClaude(cmd: SeatCommand, args: string[], cwd: string, opts:
   for (const key of Object.keys(env)) if (PARENT_SESSION_VARS.includes(key.toUpperCase())) delete env[key];
   // CLAUDE_CODE_EFFORT_LEVEL outranks --effort, so when Roundtable picks one it is dropped from the child's environment.
   if (args.includes("--effort")) for (const key of Object.keys(env)) if (key.toUpperCase() === "CLAUDE_CODE_EFFORT_LEVEL") delete env[key];
+  // On Windows Claude Code runs commands with a PowerShell tool first, which has rules of its own. Without it the Bash tool
+  // (Git Bash, which comes with Git) does the work, under the Bash rules above (code.claude.com/docs/en/tools-reference).
+  for (const key of Object.keys(env)) if (key.toUpperCase() === "CLAUDE_CODE_USE_POWERSHELL_TOOL") delete env[key];
+  env.CLAUDE_CODE_USE_POWERSHELL_TOOL = "0";
   return spawnProgram(cmd.file, [...cmd.prefixArgs, ...args], { cwd, env, stdio: [opts.stdin ? "pipe" : "ignore", "pipe", "pipe"], ...OWN_GROUP });
 }
 
