@@ -1,6 +1,6 @@
 // What the page says about a round that waits for your call, or that stopped.
 // Pure, tested directly.
-import type { CheckInfo, RunInfo, TableInfo, TaskInfo } from "../../../shared/types.ts";
+import type { CheckInfo, RunInfo, TableInfo, TaskInfo, TaskState } from "../../../shared/types.ts";
 
 /** "round 2 of 3", once a run has started. Past the limit (rounds you asked for), just "round 4". */
 export function roundText(round: number, maxRounds: number): string | null {
@@ -28,4 +28,26 @@ export function callTitle(t: Pick<TaskInfo, "round" | "runId" | "checker">, tabl
 export function stoppedText(last: Pick<RunInfo, "status" | "error"> | undefined): string {
   if (last?.status === "finished") return "You stopped the check.";
   return last?.error ?? (last?.status === "stopped" ? "You stopped the run." : "The run ended without finishing.");
+}
+
+/** One line about a check in the task's history. `newer`: the row after it, if any. */
+export function verdictText(c: CheckInfo, newer: CheckInfo | undefined, state: TaskState): string {
+  if (c.source === "user") return "Your feedback";
+  if (c.kind === "wait") return "Set files aside";
+  if (c.kind === "conflict") return "Conflict to fix";
+  if (c.pass === true) return c.checker === "me" ? "Approved by you" : "Passed";
+  if (c.pass === false) return "Not a pass";
+  if (c.error) return "No verdict";
+  if (newer?.source === "user") return "You sent feedback";
+  if (!newer && state === "checking") return "Being checked";
+  return !newer && state === "needs_you" ? "Waiting for you" : "No verdict";
+}
+
+/** What goes in front of a check's feedback: whether an AI was given it. */
+export function feedbackLabel(c: CheckInfo, newer: CheckInfo | undefined, state: TaskState): string {
+  if (c.source === "user") return "";
+  if (c.sent) return "Feedback sent: ";
+  if (c.pass !== false) return "Note: ";
+  if (newer) return "Feedback, not sent: ";
+  return state === "needs_you" ? "Suggested feedback, not sent: " : "Feedback for the next round: ";
 }

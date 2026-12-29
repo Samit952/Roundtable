@@ -2,8 +2,9 @@
 // Checker and every check so far. Approve and feedback live on the action card,
 // the table's check settings in Table settings.
 import { useQuery } from "@tanstack/react-query";
-import { type CheckInfo, type Checker, type TableInfo, type TaskInfo } from "../../../shared/types.ts";
+import { type Checker, type TableInfo, type TaskInfo } from "../../../shared/types.ts";
 import { api } from "../api.ts";
+import { feedbackLabel, verdictText } from "../lib/calls.ts";
 import { useUpdateTask } from "../taskMutations.ts";
 import { keys } from "../useTableEvents.ts";
 import { formatTime } from "./bits.tsx";
@@ -19,14 +20,6 @@ export function useTaskChecks(taskId: number, enabled = true) {
 }
 
 // ---- Task drawer ----
-
-function verdictText(c: CheckInfo): string {
-  if (c.source === "user") return "Your feedback";
-  if (c.pass === true) return c.checker === "me" ? "Approved by you" : "Passed";
-  if (c.pass === false) return "Not a pass";
-  if (c.error) return "No verdict";
-  return "Waiting for you";
-}
 
 /** The task's own Checker, and every check so far, newest first. */
 export function CheckHistory({ table, task }: { table: TableInfo; task: TaskInfo }) {
@@ -62,11 +55,11 @@ export function CheckHistory({ table, task }: { table: TableInfo; task: TaskInfo
       {!checks.data || checks.data.length === 0 ? (
         <p className="text-ink-3">{task.runId !== null && !checks.data && !checks.error ? "Loading the checks." : "No checks yet. The check runs after each round."}</p>
       ) : (
-        checks.data.map((c) => (
+        checks.data.map((c, i, all) => (
           <div key={c.id} className="rounded-md border border-line p-3">
             <div className="flex items-center justify-between gap-2">
               <span className="font-semibold">Round {c.round}</span>
-              <span className={c.pass === true ? "text-xs font-medium text-good" : c.source === "user" ? "text-xs font-medium text-ink-2" : "text-xs font-medium text-attention"}>{verdictText(c)}</span>
+              <span className={c.pass === true ? "text-xs font-medium text-good" : c.source === "user" || verdictText(c, all[i - 1], task.state) === "Being checked" ? "text-xs font-medium text-ink-2" : "text-xs font-medium text-attention"}>{verdictText(c, all[i - 1], task.state)}</span>
             </div>
             {c.command && (
               <p className="mt-1.5 text-ink-2">
@@ -80,7 +73,7 @@ export function CheckHistory({ table, task }: { table: TableInfo; task: TaskInfo
                 ))}
               </ul>
             )}
-            {c.feedback && <p className="mt-1.5 whitespace-pre-wrap text-ink-3">{c.source === "user" ? c.feedback : `Feedback sent: ${c.feedback}`}</p>}
+            {c.feedback && <p className="mt-1.5 whitespace-pre-wrap text-ink-3">{feedbackLabel(c, all[i - 1], task.state) + c.feedback}</p>}
             {c.unseen.length > 0 && <p className="mt-1.5 text-ink-2 [overflow-wrap:anywhere]">Too long for the Chair to see in full: {c.unseen.join(", ")}</p>}
             {c.error && <p className="mt-1.5 whitespace-pre-wrap text-danger [overflow-wrap:anywhere]">{c.error}</p>}
             {c.commandOutput && (
