@@ -1,6 +1,7 @@
 // Every run of a task, newest first: what happened, the branch, the files it
 // changed, its "For the team" note, any error, and the full saved log.
 import { useQuery } from "@tanstack/react-query";
+import { useState } from "react";
 import { EFFORT_NAMES, modelLabel } from "../../../shared/models.ts";
 import { seatLabel, type RunInfo, type RunStatus, type TokenUsage } from "../../../shared/types.ts";
 import { api } from "../api.ts";
@@ -42,8 +43,10 @@ function took(run: RunInfo): string | null {
 
 function RunDetail({ run, number, open }: { run: RunInfo; number: number; open: boolean }) {
   const duration = took(run);
+  // A log is loaded and drawn only while its run is open.
+  const [showLog, setShowLog] = useState(open);
   return (
-    <details className="run" open={open} data-status={run.status}>
+    <details className="run" open={open} data-status={run.status} onToggle={(e) => setShowLog(e.currentTarget.open)}>
       <summary className="run__head">
         <span className="run__title">Run {number}</span>
         <span className="run-status" data-status={run.status}>
@@ -99,7 +102,7 @@ function RunDetail({ run, number, open }: { run: RunInfo; number: number; open: 
             <p>{run.note}</p>
           </div>
         )}
-        <RunLog runId={run.id} running={run.status === "running"} label={`Log of run ${number}`} />
+        {showLog && <RunLog runId={run.id} running={run.status === "running"} label={`Log of run ${number}`} />}
       </div>
     </details>
   );
