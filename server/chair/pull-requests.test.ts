@@ -12,7 +12,7 @@ import type { SeatId, TaskInfo, UpdateTableRequest } from "../../shared/types.js
 import { createApp } from "../app.js";
 import { listChecks } from "../db/checks.js";
 import { openDb } from "../db/index.js";
-import { taskWorktree } from "../db/runs.js";
+import { addNote, taskWorktree } from "../db/runs.js";
 import { createTable, updateTable } from "../db/tables.js";
 import { createTask, getTask } from "../db/tasks.js";
 import { EventBus } from "../events.js";
@@ -614,6 +614,19 @@ describe("a pull request merged on GitHub while its task is somewhere else than 
     expect((await w.api("PATCH", `/tasks/${b}`, { state: "done" })).status).toBe(200);
     w.db.prepare("UPDATE tasks SET state = 'failed' WHERE id = ?").run(b);
     expect((await w.api("PATCH", `/tasks/${b}`, { state: "done" })).status).toBe(200);
+  });
+});
+
+describe("the user's notes for everyone", () => {
+  it("reach the seat and the Chair's check, also after many runs", async () => {
+    const w = await world({ seat: 'fs.writeFileSync(`seen-${id}.txt`, context); say(end);' });
+    addNote(w.db, { tableId: w.tableId, taskId: null, seat: null, text: "Never change anything in legacy/." });
+    for (let i = 0; i < 12; i++) addNote(w.db, { tableId: w.tableId, taskId: null, seat: "claude", text: `Run ${i}.` });
+    const id = w.add("Work");
+    await w.work(id);
+    expect(git(w.folder(id), "show", `HEAD:seen-${id}.txt`)).toContain("Never change anything in legacy/.");
+    expect(w.chair[0]).toMatch(/# The user's notes for everyone\n[\s\S]*fail work that breaks one[\s\S]*- Never change anything in legacy\/\./i);
+    expect(w.chair[0]?.split("# What the branch changes")[0]).not.toContain("Run 11.");
   });
 });
 

@@ -291,15 +291,19 @@ export function deleteNote(db: Database, id: number): NoteInfo | null {
   return toNote(row);
 }
 
-/** The notes feed: newest first. */
-export function listNotes(db: Database, tableId: number, limit = 50): NoteInfo[] {
-  return (db.prepare("SELECT * FROM notes WHERE table_id = ? ORDER BY id DESC LIMIT ?").all(tableId, limit) as NoteRow[]).map(toNote);
+/** Every note you wrote (they hold until you remove them) and the seats' newest `limit`, oldest first. */
+function notesOf(db: Database, tableId: number, limit: number): NoteRow[] {
+  return db
+    .prepare("SELECT * FROM notes WHERE table_id = ? AND (seat IS NULL OR id IN (SELECT id FROM notes WHERE table_id = ? AND seat IS NOT NULL ORDER BY id DESC LIMIT ?)) ORDER BY id")
+    .all(tableId, tableId, limit) as NoteRow[];
 }
 
-/** The latest notes at a table, oldest first. */
+/** The notes feed: newest first. */
+export function listNotes(db: Database, tableId: number, limit = 50): NoteInfo[] {
+  return notesOf(db, tableId, limit).reverse().map(toNote);
+}
+
+/** The notes every prompt gets, oldest first: all of yours, and the seats' latest. */
 export function latestNotes(db: Database, tableId: number, limit = 10): NoteLine[] {
-  const rows = db
-    .prepare("SELECT seat, task_id, text, created_at FROM notes WHERE table_id = ? ORDER BY id DESC LIMIT ?")
-    .all(tableId, limit) as { seat: string | null; task_id: number | null; text: string; created_at: string }[];
-  return rows.reverse().map((r) => ({ seat: asSeat(r.seat), taskId: r.task_id, text: r.text, createdAt: r.created_at }));
+  return notesOf(db, tableId, limit).map((r) => ({ seat: asSeat(r.seat), taskId: r.task_id, text: r.text, createdAt: r.created_at }));
 }

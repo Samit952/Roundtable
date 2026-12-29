@@ -95,14 +95,19 @@ export function contextMarkdown(opts: { table: TableInfo; taskId: number; notes:
     lines.push("", "The files above are taken: don't edit them. If you need a change in one, list it under `## Waiting on files` in your reply (see TASK.md), and you get the file once that work is merged.");
   }
 
-  lines.push("", "## Latest team notes");
-  if (opts.notes.length === 0) lines.push("- No notes yet.");
-  for (const n of opts.notes) {
+  const yours = opts.notes.filter((n) => n.seat === null);
+  const team = opts.notes.filter((n) => n.seat !== null);
+  if (yours.length > 0) lines.push("", "## Notes from the user", "They hold for every task at this table, until the user removes them. Only what your task itself says goes above them.");
+  const add = (n: NoteLine) => {
     const who = n.seat ? seatLabel(n.seat) : "The user";
     const task = n.taskId !== null ? ` (task ${n.taskId})` : "";
     const body = redactSecrets(n.text).split(/\r?\n/).map((l) => `  ${l}`).join("\n");
     lines.push(`- ${who}${task}, ${n.createdAt.slice(0, 16).replace("T", " ")} UTC:`, body);
-  }
+  };
+  yours.forEach(add);
+  lines.push("", "## Latest team notes");
+  if (team.length === 0) lines.push("- No notes yet.");
+  team.forEach(add);
   lines.push("");
   return lines.join("\n");
 }

@@ -119,11 +119,17 @@ describe("touchedFiles and buildContext", () => {
     setTaskWorktree(db, chat.id, wt, "rt/9-captions");
     addNote(db, { tableId, taskId: busy.id, seat: "claude", text: "Moved the footer into index.html." });
 
+    addNote(db, { tableId, taskId: null, seat: null, text: "Never change anything in legacy/." });
+    for (let i = 1; i <= 12; i++) addNote(db, { tableId, taskId: null, seat: "codex", text: `Run ${i}.` });
+
     const me = createTask(db, { tableId, title: "Reel", details: "", seat: "agy", acceptance: [], dependsOn: [] });
     const md = await buildContext(db, tableId, me.id);
     expect(md).toContain(`Claude Code: task ${busy.id}, "Footer" on \`rt/2-footer\`\n  Changing: \`README.md\`, \`css/new style.css\`, \`index.html\``);
     expect(md).toContain(`Antigravity CLI: task ${chat.id}, "Captions" on \`rt/9-captions\`\n  Changing:`);
-    expect(md).toContain("Moved the footer into index.html.");
+    // The user's notes come first and stay; of the seats' notes only the newest are there.
+    expect(md).toMatch(/## Notes from the user\n[^\n]*\n- [^\n]*:\n {2}Never change anything in legacy\/\.\n\n## Latest team notes\n- Codex CLI/);
+    expect(md).toContain("Run 12.");
+    expect(md).not.toContain("Moved the footer into index.html.");
     expect(md).not.toContain('"Reel"');
   });
 });

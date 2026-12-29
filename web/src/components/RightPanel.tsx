@@ -346,7 +346,7 @@ function Notes({ table }: { table: TableInfo }) {
           Add a note
         </Button>
       </div>
-      <p className="text-xs text-ink-3">Every seat reads these before it works.</p>
+      <p className="text-xs text-ink-3">Every seat reads your notes and the latest from the others before it works. The Chair checks work against yours.</p>
       {adding && (
         <form
           className="anim-fade-up space-y-2"

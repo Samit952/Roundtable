@@ -10,7 +10,7 @@ import path from "node:path";
 import type { Database } from "better-sqlite3";
 import { SEAT_INFO, isAutomaticSeat, seatLabel, type CheckInfo, type PushHold, type RunEventData, type TableInfo, type TaskInfo } from "../../shared/types.js";
 import { createCheck, getCheck, listChecks, noteRows, outdateChecks, setCheckedCommit, setVerdict, untellRun } from "../db/checks.js";
-import { addRunEvent, getRun, listRuns, moveTaskIf, setPushHold, setTaskResult, taskWorktree, uncommittedRun } from "../db/runs.js";
+import { addRunEvent, getRun, latestNotes, listRuns, moveTaskIf, setPushHold, setTaskResult, taskWorktree, uncommittedRun } from "../db/runs.js";
 import { getTable, listTables } from "../db/tables.js";
 import { getTask, listTasks } from "../db/tasks.js";
 import type { EventBus } from "../events.js";
@@ -1052,7 +1052,7 @@ export class CheckLoop {
     say(`The Chair is checking the work (${table.checkModel}).`);
     const diff = worktree ? await branchDiff(worktree, table.baseBranch) : { stat: "", patch: "", truncated: false };
     if (stopped()) return;
-    const verdict = await this.askChair(table, { table, task, round, seat: run.seat, summary: run.summary, command, diff, leftOut: worktree ? leftOutFiles(worktree) : [], ...notesForChair(noteRows(this.db, taskId), check.id) }, signal);
+    const verdict = await this.askChair(table, { table, task, round, seat: run.seat, summary: run.summary, command, diff, leftOut: worktree ? leftOutFiles(worktree) : [], notes: latestNotes(this.db, table.id, 0), ...notesForChair(noteRows(this.db, taskId), check.id) }, signal);
     if (stopped()) return;
     if (!verdict.ok) {
       const error = clip(redactSecrets(verdict.error), 1500);

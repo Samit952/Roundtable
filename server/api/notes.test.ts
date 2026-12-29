@@ -6,7 +6,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import type { AgentsResponse, CheckItem, NoteInfo, NotesResponse, ServerEvent } from "../../shared/types.js";
 import { createApp } from "../app.js";
 import { openDb } from "../db/index.js";
-import { latestNotes } from "../db/runs.js";
+import { addNote, latestNotes } from "../db/runs.js";
 import { createTable } from "../db/tables.js";
 import { EventBus } from "../events.js";
 import { agentsSection, mergeAgents } from "../git/agents-md.js";
@@ -61,6 +61,26 @@ describe("notes the user writes", () => {
     expect((await call("POST", "/notes", { tableId })).status).toBe(400);
     expect((await call("POST", "/notes", { tableId, text: "x".repeat(2001) })).status).toBe(400);
     expect((await call("POST", "/notes", { tableId: 999, text: "hi" })).status).toBe(404);
+  });
+
+  it("stays in every prompt and in the feed however many notes the seats add", async () => {
+    const mine = createTable(db, { root: path.join(root, "Busy"), githubRepo: null, baseBranch: "main" }, "Busy").table.id;
+    const { json } = await call<NoteInfo>("POST", "/notes", { tableId: mine, text: "Never change anything in legacy/." });
+    for (let i = 1; i <= 60; i++) addNote(db, { tableId: mine, taskId: null, seat: "claude", text: `run ${i}` });
+    const told = latestNotes(db, mine).map((n) => n.text);
+    expect(told).toEqual(["Never change anything in legacy/.", ...Array.from({ length: 10 }, (_, i) => `run ${51 + i}`)]);
+    const feed = (await call<NotesResponse>("GET", `/notes?tableId=${mine}`)).json.notes;
+    expect(feed[0]?.text).toBe("run 60");
+    expect(feed.at(-1)?.id).toBe(json.id);
+  });
+
+  it("says when your notes are full, instead of leaving some out", async () => {
+    const full = createTable(db, { root: path.join(root, "Full"), githubRepo: null, baseBranch: "main" }, "Full").table.id;
+    for (let i = 0; i < 10; i++) expect((await call("POST", "/notes", { tableId: full, text: "x".repeat(2000) })).status).toBe(201);
+    const refused = await call<{ error: string }>("POST", "/notes", { tableId: full, text: "one more" });
+    expect(refused.status).toBe(400);
+    expect(refused.json.error).toMatch(/Remove one you no longer need/);
+    expect(latestNotes(db, full)).toHaveLength(10);
   });
 
   it("removes a note", async () => {

@@ -93,12 +93,20 @@ function tasksSection(ctx: ChairContext, skip: readonly number[] = []): string[]
   return lines;
 }
 
+/** The notes the user wrote for everyone, whole. Empty when there are none. */
+function rulesSection(notes: readonly NoteLine[], what: string): string[] {
+  const rules = notes.filter((n) => n.seat === null);
+  return rules.length === 0 ? [] : ["# The user's notes for everyone", what, ...rules.map((n) => `- ${n.text.trim().replace(/\s*\r?\n\s*/g, "\n  ")}`)];
+}
+
 function notesSection(ctx: ChairContext): string[] {
-  const lines = ["# Latest team notes"];
-  if (ctx.notes.length === 0) lines.push("- None yet.");
-  for (const n of ctx.notes) {
-    const who = n.seat ? seatLabel(n.seat) : "The user";
-    lines.push(`- ${who}${n.taskId !== null ? ` (task ${n.taskId})` : ""}: ${clip(n.text.replace(/\s*\r?\n\s*/g, " / "), 400)}`);
+  const lines = rulesSection(ctx.notes, "They hold for every task at this table. Plan within them, unless the user's goal says otherwise.");
+  if (lines.length > 0) lines.push("");
+  lines.push("# Latest team notes");
+  const team = ctx.notes.filter((n) => n.seat !== null);
+  if (team.length === 0) lines.push("- None yet.");
+  for (const n of team) {
+    lines.push(`- ${seatLabel(n.seat)}${n.taskId !== null ? ` (task ${n.taskId})` : ""}: ${clip(n.text.replace(/\s*\r?\n\s*/g, " / "), 400)}`);
   }
   return lines;
 }
@@ -241,6 +249,8 @@ export type CheckRequest = {
   diff: { stat: string; patch: string; truncated: boolean };
   /** Files the runs made that .gitignore skips: in the folder the check command ran in, but not in the pull request. */
   leftOut?: string[];
+  /** The table's notes. The Chair gets the ones the user wrote. */
+  notes?: NoteLine[];
   /** What the user asked for after earlier rounds, oldest first: it wins over the task's text. */
   userNotes?: UserNote[];
   /** What the Chair asked for when it failed the last round, so a later round checks that and doesn't move the goalposts. */
@@ -272,6 +282,11 @@ export function checkPrompt(req: CheckRequest, retry?: Retry): string {
       "So the diff is all the evidence there is: read it closely. Don't fail the work only because a test or lint result can't be shown, but do fail it for any real bug you can see in the code.",
     );
   }
+  const rules = rulesSection(
+    req.notes ?? [],
+    "Every seat was told to follow these in every task. Fail work that breaks one that concerns it, and name the note. Where this task's own text asks for something else, the task wins.",
+  );
+  if (rules.length > 0) lines.push("", ...rules);
   const userNotes = req.userNotes ?? [];
   if (userNotes.length > 0) {
     lines.push(
@@ -316,7 +331,7 @@ export function checkPrompt(req: CheckRequest, retry?: Retry): string {
     "# How to check",
     "- Read the diff yourself, line by line. What the seat said is a claim, not evidence: never pass on its word alone.",
     "- Look for real bugs: wrong logic, off-by-one and edge cases that normal use will hit, errors that aren't handled, new code that is never called or wired in, missing imports or files, mismatched names or types, and a \"done when\" item that is met only on paper.",
-    `- Judge the work against the task and its "done when" list${userNotes.length > 0 ? ", as the user's own words changed them" : ""}, nothing more. Pass when it does what the task asks, meets each item and has none of those bugs.`,
+    `- Judge the work against the task and its "done when" list${userNotes.length > 0 ? ", as the user's own words changed them" : ""}${rules.length > 0 ? ", and the user's notes for everyone" : ""}, nothing more. Pass when it does what the task asks, meets each item and has none of those bugs.`,
     "- Not reasons to fail: style, naming, rare edge cases normal use won't hit, hardening or extras the task didn't ask for, and anything the task gives the seat no way to fill in, like a placeholder domain (example.com) when the project has no real one, or a value only the user knows. Put those in `minor` and pass.",
     "- Fail only when an item is not met, you find a real bug, or the check command failed. Then say exactly what to change, file by file. Every problem must be something the seat can fix by changing files in this project.",
     "- If nothing needs to change, pass. Never fail with feedback that says no changes are needed.",
