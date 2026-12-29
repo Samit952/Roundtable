@@ -1121,13 +1121,14 @@ export class CheckLoop {
       say(
         result.merged
           ? `Auto-merge: the check passed, GitHub's checks are ${ci.state === "none" ? "not set up (none to wait for)" : "green"}, and GitHub says it merges cleanly with no conflicts (${pr.mergeableState}, commit ${head.slice(0, 7)}).${tested} ${result.message}`
-          : `Auto-merge failed. ${result.message}`,
+          : `Auto-merge failed. ${result.message}${result.down ? ". Roundtable tries again." : ""}`,
       );
       if (result.merged) {
         merged = await this.markMerged(table, task, head);
         return;
       }
       this.endTurn(table.id, task.id);
+      if (result.down) return;
       const tries = this.mergeTries.get(task.id)?.sha === head ? (this.mergeTries.get(task.id)?.tries ?? 0) + 1 : 1;
       this.mergeTries.set(task.id, { sha: head, tries: result.final ? MAX_MERGE_TRIES : tries });
       if (!result.final && tries < MAX_MERGE_TRIES) return;

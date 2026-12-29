@@ -525,9 +525,9 @@ export async function mergeMethod(gh: GhRunner, url: string, cwd: string): Promi
 /**
  * Merges a PR (only with the table's auto-merge opt-in, A12), and only if the branch
  * still points at `sha`: a commit pushed after the check makes GitHub refuse.
- * `final`: GitHub's answer won't change by asking again.
+ * `final`: GitHub's answer won't change by asking again. `down`: GitHub gave no answer about this pull request at all.
  */
-export async function mergePr(gh: GhRunner, url: string, sha: string, cwd: string, method: MergeMethod = "squash"): Promise<{ merged: boolean; message: string; final?: boolean }> {
+export async function mergePr(gh: GhRunner, url: string, sha: string, cwd: string, method: MergeMethod = "squash"): Promise<{ merged: boolean; message: string; final?: boolean; down?: boolean }> {
   const pr = parsePrUrl(url);
   if (!pr || !gh) return { merged: false, message: "The GitHub CLI isn't available, so Roundtable can't merge." };
   if (!/^[0-9a-f]{7,40}$/i.test(sha)) return { merged: false, message: "The pull request's commit couldn't be read." };
@@ -536,7 +536,7 @@ export async function mergePr(gh: GhRunner, url: string, sha: string, cwd: strin
   if (data?.merged === true) return { merged: true, message: `Merged the pull request (${method === "merge" ? "merge commit" : method}).` };
   // 403 and "not allowed" are settings; "modified" and "not mergeable" can be over in a moment.
   const final = /HTTP 40[35]/.test(r.stderr) && !/modified|not mergeable|try .*again|rate limit/i.test(`${r.stderr} ${r.stdout}`);
-  return { merged: false, message: `GitHub didn't merge it: ${ghSaid(r)}`, final };
+  return { merged: false, message: `GitHub didn't merge it: ${ghSaid(r)}`, final, down: r.code !== 0 && !/HTTP 4\d\d/.test(r.stderr) };
 }
 
 /**

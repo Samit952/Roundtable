@@ -387,6 +387,16 @@ describe("auto-merge in a repo with its own rules", () => {
     expect(w.log(id)).toContain(`Merged the pull request (${words}).`);
   });
 
+  it("goes on trying while GitHub has a problem of its own", async () => {
+    const { w, id, told } = await ready();
+    let left = 7;
+    w.github.answer = (call) => (call.endsWith("/merge") ? (left-- > 0 ? "gh: Bad Gateway (HTTP 502)" : { merged: true }) : call.includes("/commits/") ? { check_runs: [], statuses: [] } : undefined);
+    for (let i = 0; i < 8; i++) await w.checks.tick();
+    expect(w.get(id).state).toBe("done");
+    expect(told).toEqual([]);
+    expect(w.log(id).match(/Auto-merge failed\..*Roundtable tries again\./g)).toHaveLength(1);
+  });
+
   it("asks once when GitHub says no for good, tells you, and stops for that commit", async () => {
     const { w, id, told } = await ready();
     let asked = 0;
