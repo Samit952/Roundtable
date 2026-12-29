@@ -136,11 +136,11 @@ export function moveTable(db: Database, id: number, repo: RepoInfo, name: string
 /**
  * Saves the GitHub address a project has now. Tasks made before that get no issues
  * there (issues_since), or every old one would be opened at once. A project's first
- * address leaves Issues sync off: Settings only shows that switch once there is one. True when it changed.
+ * address leaves Issues sync and Auto-merge off: Settings only shows those switches once there is one. True when it changed.
  */
 export function setGithubRepo(db: Database, id: number, githubRepo: string): boolean {
   return (
-    db.prepare("UPDATE tables SET github_repo = ?, issues_error = NULL, issues_sync = CASE WHEN github_repo IS NULL THEN 0 ELSE issues_sync END, issues_since = strftime('%Y-%m-%dT%H:%M:%fZ', 'now') WHERE id = ? AND github_repo IS NOT ?").run(githubRepo, id, githubRepo)
+    db.prepare("UPDATE tables SET github_repo = ?, issues_error = NULL, issues_sync = CASE WHEN github_repo IS NULL THEN 0 ELSE issues_sync END, auto_merge = CASE WHEN github_repo IS NULL THEN 0 ELSE auto_merge END, issues_since = strftime('%Y-%m-%dT%H:%M:%fZ', 'now') WHERE id = ? AND github_repo IS NOT ?").run(githubRepo, id, githubRepo)
       .changes > 0
   );
 }

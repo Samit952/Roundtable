@@ -99,7 +99,7 @@ export function SettingsDialog({ open, table, onClose }: { open: boolean; table:
   );
 }
 
-function SettingsBody({ table }: { table: TableInfo }) {
+export function SettingsBody({ table }: { table: TableInfo }) {
   const qc = useQueryClient();
   const patchTable = {
     mutationFn: (patch: UpdateTableRequest) => api.updateTable(table.id, patch),
@@ -130,18 +130,21 @@ function SettingsBody({ table }: { table: TableInfo }) {
           onChange={(v) => save.mutate({ checker: v as Checker })}
         />
       </Row>
-      <Row label="Auto-merge" hint={table.autoMerge ? "Merges once the check passed, GitHub's checks are green and it merges cleanly" : "You merge every pull request yourself"}>
-        <Segmented
-          label="Auto-merge"
-          value={table.autoMerge ? "on" : "off"}
-          options={[
-            ["off", "Off"],
-            ["on", "On"],
-          ]}
-          seg={seg}
-          onChange={(v) => save.mutate({ autoMerge: v === "on" })}
-        />
-      </Row>
+      {/* It merges pull requests on GitHub, so it means nothing in a project without them. */}
+      {table.githubRepo && (
+        <Row label="Auto-merge" hint={table.autoMerge ? "Merges once the check passed, GitHub's checks are green and it merges cleanly" : "You merge every pull request yourself"}>
+          <Segmented
+            label="Auto-merge"
+            value={table.autoMerge ? "on" : "off"}
+            options={[
+              ["off", "Off"],
+              ["on", "On"],
+            ]}
+            seg={seg}
+            onChange={(v) => save.mutate({ autoMerge: v === "on" })}
+          />
+        </Row>
+      )}
       {table.githubRepo && (
         <Row
           label="GitHub Issues"

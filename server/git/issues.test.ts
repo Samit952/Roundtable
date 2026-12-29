@@ -123,6 +123,16 @@ describe("a project's setting", () => {
     expect(createTable(db, repo, "New").table.issuesSync).toBe(true);
   });
 
+  it("doesn't merge by itself from the first GitHub address on, when it was turned on before", () => {
+    const id = createTable(db, { root: "C:/Code/Local", githubRepo: null, baseBranch: "main" }, "Local").table.id;
+    updateTable(db, id, { autoMerge: true });
+    setGithubRepo(db, id, "o/local");
+    expect(getTable(db, id)?.autoMerge).toBe(false);
+    updateTable(db, id, { autoMerge: true });
+    setGithubRepo(db, id, "o/moved");
+    expect(getTable(db, id)?.autoMerge).toBe(true);
+  });
+
   it("is off when an older local project gets its first GitHub address", () => {
     const id = createTable(db, { root: "C:/Code/Local", githubRepo: null, baseBranch: "main" }, "Local").table.id;
     db.prepare("UPDATE tables SET issues_sync = 1 WHERE id = ?").run(id);
