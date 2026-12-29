@@ -505,6 +505,16 @@ export type RunEventsResponse = { events: RunEvent[] };
 /** git's name-status letter: A added, M modified, D deleted, R renamed, ... */
 export type ChangedFile = { status: string; path: string };
 
+/** GET /tasks/:id/changes: every file the task's branch changes, over all its rounds. */
+export type TaskChanges = {
+  files: ChangedFile[];
+  /** How many more there are than `files` lists. */
+  more: number;
+  /** Compared with the base branch. False: that isn't possible (any more), so these are the files of its runs. */
+  compared: boolean;
+  branch: string | null;
+};
+
 // ---- Shared notes (A9) ----
 
 export type NoteInfo = {

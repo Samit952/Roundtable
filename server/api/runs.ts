@@ -6,13 +6,16 @@ import {
   SEAT_IDS,
   type RunEventsResponse,
   type StartTaskResponse,
+  type TaskChanges,
   type TaskChecksResponse,
   type TaskInfo,
   type TaskRunsResponse,
 } from "../../shared/types.js";
 import { getRun, listRunEvents, listRuns } from "../db/runs.js";
+import { getTable } from "../db/tables.js";
 import { getTask } from "../db/tasks.js";
 import type { CheckLoop } from "../chair/check.js";
+import { taskChanges } from "../runs/changes.js";
 import { RunError } from "../runs/manager.js";
 import type { Starter } from "../runs/starter.js";
 
@@ -112,6 +115,14 @@ export function runsApi(db: Database, runs: Starter, checks?: CheckLoop): Hono {
     const taskId = id.safeParse(c.req.param("id"));
     if (!taskId.success || !getTask(db, taskId.data)) return c.json({ error: "No such task" }, 404);
     return c.json<TaskRunsResponse>({ runs: listRuns(db, taskId.data) });
+  });
+
+  api.get("/tasks/:id/changes", async (c) => {
+    const taskId = id.safeParse(c.req.param("id"));
+    const task = taskId.success ? getTask(db, taskId.data) : null;
+    const table = task ? getTable(db, task.tableId) : null;
+    if (!task || !table) return c.json({ error: "No such task" }, 404);
+    return c.json<TaskChanges>(await taskChanges(db, table, task.id));
   });
 
   api.get("/runs/:id/events", (c) => {

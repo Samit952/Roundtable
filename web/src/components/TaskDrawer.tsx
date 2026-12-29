@@ -2,7 +2,7 @@
 // Overview (details, done-when, order, moves, edit, delete), Log (every run),
 // Changes (files and the pull request) and Checks (the Checker and every round).
 // The same sheet holds the Chair's plan editor.
-import { useMutation } from "@tanstack/react-query";
+import { useMutation, useQuery } from "@tanstack/react-query";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { ArrowUpRight, Check, X } from "lucide-react";
 import {
@@ -20,6 +20,7 @@ import {
 import {
   STATE_LABELS,
   TASK_TRANSITIONS,
+  type TaskChanges,
   type TableInfo,
   type TaskInfo,
 } from "../../../shared/types.ts";
@@ -31,9 +32,10 @@ import { heldBack } from "../lib/seats.ts";
 import { taskPatch, type TaskEdits } from "../lib/taskEdits.ts";
 import { DRAWER_TABS, type DrawerTab } from "../router.ts";
 import { useUpdateTask } from "../taskMutations.ts";
+import { keys } from "../useTableEvents.ts";
 import { formatTime, queuedText, roundText } from "./bits.tsx";
 import { CheckHistory } from "./Checks.tsx";
-import { RunHistory, useTaskRuns } from "./RunHistory.tsx";
+import { RunHistory } from "./RunHistory.tsx";
 import { TaskForm } from "./TaskForm.tsx";
 import {
   Button,
@@ -597,10 +599,75 @@ const FILE_STATUS: Record<string, string> = {
   T: "type changed",
 };
 
-/** Files the latest finished run changed, its branch, and the pull request. */
+/** Every file the task's branch changes, over all its rounds. */
+export function ChangeList({ changes, baseBranch, running }: { changes: TaskChanges; baseBranch: string; running: boolean }) {
+  const total = changes.files.length + changes.more;
+  const later = running && (
+    <p className="text-ink-3">
+      What the run is changing now is counted when it ends.
+    </p>
+  );
+  if (total === 0)
+    return later || <p className="text-ink-3">No files changed.</p>;
+  return (
+    <>
+      <p className="text-ink-2">
+        {total} {total === 1 ? "file" : "files"}
+        {changes.branch && (
+          <>
+            {" "}
+            on <span className="font-mono text-xs">{changes.branch}</span>
+          </>
+        )}
+        {changes.compared ? (
+          <>
+            , against <span className="font-mono text-xs">{baseBranch}</span>
+          </>
+        ) : (
+          ", over all its runs"
+        )}
+      </p>
+      <ul className="divide-y divide-line rounded-md border border-line">
+        {changes.files.map((f) => (
+          <li key={f.path} className="flex items-center gap-3 px-3 py-2">
+            <span
+              className="flex-1 truncate font-mono text-xs"
+              title={f.path}
+            >
+              {f.path}
+            </span>
+            <span
+              className={cx(
+                "text-xs",
+                f.status === "A"
+                  ? "text-good"
+                  : f.status === "D"
+                    ? "text-danger"
+                    : "text-ink-3",
+              )}
+            >
+              {FILE_STATUS[f.status] ?? f.status}
+            </span>
+          </li>
+        ))}
+        {changes.more > 0 && (
+          <li className="px-3 py-2 text-xs text-ink-3">
+            and {changes.more} more
+          </li>
+        )}
+      </ul>
+      {later}
+    </>
+  );
+}
+
+/** What the task's branch changes, its issue and the pull request. */
 function Changes({ table, task: t }: { table: TableInfo; task: TaskInfo }) {
-  const runs = useTaskRuns(t.id, t.runId !== null);
-  const run = runs.data?.find((r) => r.files.length > 0) ?? runs.data?.[0];
+  const changes = useQuery({
+    queryKey: keys.changes(t.id),
+    queryFn: () => api.taskChanges(t.id),
+    enabled: t.runId !== null,
+  });
   const pr = prNumber(t.prUrl);
   return (
     <div className="space-y-4 text-sm">
@@ -642,54 +709,16 @@ function Changes({ table, task: t }: { table: TableInfo; task: TaskInfo }) {
       )}
       {t.runId === null ? (
         <p className="text-ink-3">No code changes yet.</p>
-      ) : runs.error ? (
-        <InlineError>{errorText(runs.error)}</InlineError>
-      ) : !runs.data ? (
-        <p className="text-ink-3">Loading the changes.</p>
-      ) : !run || run.files.length === 0 ? (
-        <p className="text-ink-3">
-          {run?.status === "running"
-            ? "Files are counted when the run ends."
-            : "No files changed."}
-        </p>
+      ) : changes.data ? (
+        <ChangeList
+          changes={changes.data}
+          baseBranch={table.baseBranch}
+          running={t.running}
+        />
+      ) : changes.error ? (
+        <InlineError>{errorText(changes.error)}</InlineError>
       ) : (
-        <>
-          <p className="text-ink-2">
-            {run.files.length} {run.files.length === 1 ? "file" : "files"}
-            {run.branch && (
-              <>
-                {" "}
-                on <span className="font-mono text-xs">{run.branch}</span>
-              </>
-            )}
-            , against{" "}
-            <span className="font-mono text-xs">{table.baseBranch}</span>
-          </p>
-          <ul className="divide-y divide-line rounded-md border border-line">
-            {run.files.map((f) => (
-              <li key={f.path} className="flex items-center gap-3 px-3 py-2">
-                <span
-                  className="flex-1 truncate font-mono text-xs"
-                  title={f.path}
-                >
-                  {f.path}
-                </span>
-                <span
-                  className={cx(
-                    "text-xs",
-                    f.status === "A"
-                      ? "text-good"
-                      : f.status === "D"
-                        ? "text-danger"
-                        : "text-ink-3",
-                  )}
-                >
-                  {FILE_STATUS[f.status] ?? f.status}
-                </span>
-              </li>
-            ))}
-          </ul>
-        </>
+        <p className="text-ink-3">Loading the changes.</p>
       )}
     </div>
   );

@@ -20,6 +20,7 @@ export const keys = {
   routingStats: ["routingStats"] as const,
   runEvents: (runId: number) => ["runEvents", runId] as const,
   runs: (taskId: number) => ["runs", taskId] as const,
+  changes: (taskId: number) => ["changes", taskId] as const,
   checks: (taskId: number) => ["checks", taskId] as const,
   computer: ["computer"] as const,
   notes: (tableId: number) => ["notes", tableId] as const,
@@ -41,6 +42,7 @@ export function useTableEvents(tableId: number): LiveStatus {
       void qc.invalidateQueries({ queryKey: ["runEvents"] });
       void qc.invalidateQueries({ queryKey: ["runs"] });
       void qc.invalidateQueries({ queryKey: ["checks"] });
+      void qc.invalidateQueries({ queryKey: ["changes"] });
       void qc.invalidateQueries({ queryKey: keys.notes(tableId) });
       void qc.invalidateQueries({ queryKey: keys.power });
       void qc.invalidateQueries({ queryKey: keys.tables });
@@ -58,6 +60,7 @@ export function useTableEvents(tableId: number): LiveStatus {
         void qc.invalidateQueries({ queryKey: keys.usage });
         void qc.invalidateQueries({ queryKey: ["runs"] });
         void qc.invalidateQueries({ queryKey: ["checks"] });
+        void qc.invalidateQueries({ queryKey: ["changes"] });
         void qc.invalidateQueries({ queryKey: keys.power });
       } else if (event.type === "run") {
         void qc.invalidateQueries({ queryKey: keys.runEvents(event.runId) });

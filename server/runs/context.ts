@@ -45,9 +45,9 @@ function branchStart(db: Database, taskId: number): string | null {
 }
 
 /** What a task's branch is compared with: the base branch, or (when git doesn't know that one) where the branch started. */
-async function comparedWith(db: Database, table: TableInfo, taskId: number, worktree: string): Promise<string | null> {
+export async function comparedWith(db: Database, table: TableInfo, taskId: number, worktree: string, head = "HEAD"): Promise<string | null> {
   const ref = await baseRef(worktree, table.baseBranch);
-  const known = await git(["merge-base", ref, "HEAD"], { cwd: worktree, timeoutMs: GIT_TIMEOUT });
+  const known = await git(["merge-base", ref, head], { cwd: worktree, timeoutMs: GIT_TIMEOUT });
   return known.code === 0 ? ref : branchStart(db, taskId);
 }
 
