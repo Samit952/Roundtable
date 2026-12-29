@@ -5,6 +5,8 @@ import { DIFFICULTIES, EFFORT_LEVELS, TASK_KINDS, isModelName } from "../../shar
 import { SEAT_IDS, SEAT_INFO, type FillPlan, type Plan, type SeatId } from "../../shared/types.js";
 
 export const MAX_PLAN_TASKS = 12;
+/** So many one-line tasks fit in one answer. */
+export const MAX_FILL_TASKS = 50;
 
 const text = (max: number, what: string) => z.string().trim().max(max, `Keep ${what} under ${max} characters`);
 const title = z.string().trim().min(1, "Every task needs a title").max(200, "Keep each title under 200 characters");
@@ -89,8 +91,8 @@ const fillTask = z.object({
 });
 
 export const fillSchema = z.object({
-  summary: text(2000, "the summary").default(""),
-  tasks: z.array(fillTask).min(1, "Fill in at least one task").max(50),
+  summary: orNothing(2000, "the summary"),
+  tasks: z.array(fillTask).min(1, "Fill in at least one task").max(MAX_FILL_TASKS),
 });
 
 /** A loop in depends_on, as the keys around it, or null. */
@@ -242,7 +244,10 @@ export function readPlanAnswer(answer: string, enabled: readonly SeatId[]): Chec
 /** Reads a fill plan out of the Chair's answer text. */
 export function readFillAnswer(answer: string, enabled: readonly SeatId[], taskIds: readonly number[]): Checked<FillPlan> {
   const json = extractJson(answer);
-  return json.ok ? checkFill(json.value, enabled, taskIds) : json;
+  const fill = json.ok ? checkFill(cutNotes(json.value), enabled, taskIds) : json;
+  if (!fill.ok) return fill;
+  const missing = taskIds.filter((id) => !fill.value.tasks.some((t) => t.id === id));
+  return missing.length === 0 ? fill : { ok: false, error: `Fill in every task you were given. Missing: ${missing.map((i) => `#${i}`).join(", ")}.` };
 }
 
 /** What the Chair answers when it checks a run (A8). */

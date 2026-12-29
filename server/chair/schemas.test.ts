@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import type { SeatId, TableInfo, TaskInfo } from "../../shared/types.js";
 import { readyToStart } from "./dispatcher.js";
 import { fillPrompt, planPrompt, type ChairContext } from "./prompts.js";
-import { checkFill, checkPlan, extractJson, findLoop, readCheckAnswer, readPlanAnswer } from "./schemas.js";
+import { checkFill, checkPlan, extractJson, findLoop, readCheckAnswer, readFillAnswer, readPlanAnswer } from "./schemas.js";
 
 const ON: SeatId[] = ["claude", "agy"];
 
@@ -98,6 +98,15 @@ describe("plan rules", () => {
   it("finds loops in longer chains", () => {
     expect(findLoop([{ key: "a", depends_on: ["b"] }, { key: "b", depends_on: ["c"] }, { key: "c", depends_on: ["a"] }])).toEqual(["a", "b", "c", "a"]);
     expect(findLoop([{ key: "a", depends_on: [] }, { key: "b", depends_on: ["a"] }])).toBeNull();
+  });
+
+  it("asks again when the Chair leaves out one of the tasks to fill in", () => {
+    const fill = (ids: number[]) => JSON.stringify({ summary: "", tasks: ids.map((id) => ({ id, title: "T", seat: "claude" })) });
+    expect(readFillAnswer(fill([4, 7]), ON, [4, 7]).ok).toBe(true);
+    const less = readFillAnswer(fill([4]), ON, [4, 7, 8]);
+    expect(less.ok ? null : less.error).toBe("Fill in every task you were given. Missing: #7, #8.");
+    // You can take one out of the plan yourself.
+    expect(checkFill(JSON.parse(fill([4])), ON, [4, 7]).ok).toBe(true);
   });
 
   it("fill answers must cover only the tasks asked about, once each", () => {

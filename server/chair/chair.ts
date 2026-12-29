@@ -40,7 +40,7 @@ import { redactSecrets } from "../secrets.js";
 import { countedCall } from "./counted.js";
 import { fillPrompt, planPrompt, type ChairContext, type Retry } from "./prompts.js";
 import { seatChairCall, type ChairCall } from "./runner.js";
-import { checkFill, checkPlan, readFillAnswer, readPlanAnswer, type Checked } from "./schemas.js";
+import { MAX_FILL_TASKS, checkFill, checkPlan, readFillAnswer, readPlanAnswer, type Checked } from "./schemas.js";
 
 export class ChairError extends Error {
   constructor(
@@ -114,9 +114,9 @@ export class Chair {
     if (!table) throw new ChairError("No such table", 404);
     this.chairCanPlan(table);
     const busy = tasksInOpenFills(this.db, tableId);
-    const waiting = listTasks(this.db, tableId).filter(
-      (t) => t.chairFills && t.state === "todo" && !t.running && !busy.has(t.id) && (taskIds === undefined || taskIds.includes(t.id)),
-    );
+    const waiting = listTasks(this.db, tableId)
+      .filter((t) => t.chairFills && t.state === "todo" && !t.running && !busy.has(t.id) && (taskIds === undefined || taskIds.includes(t.id)))
+      .slice(0, MAX_FILL_TASKS);
     if (waiting.length === 0) {
       throw new ChairError(taskIds?.length === 1 ? "That task isn't waiting for the Chair (or the Chair is on it already)." : "No one-line tasks are waiting for the Chair.", 400);
     }
