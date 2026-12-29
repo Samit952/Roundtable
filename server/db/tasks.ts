@@ -24,6 +24,7 @@ type TaskRow = {
   acceptance: string;
   round: number;
   branch: string | null;
+  base_branch: string | null;
   pr_url: string | null;
   push_hold: string | null;
   issue_url: string | null;
@@ -96,6 +97,7 @@ function toInfo(row: TaskRow, deps: number[]): TaskInfo {
     dependsOn: deps,
     round: row.round,
     branch: row.branch,
+    baseBranch: row.base_branch ?? null,
     prUrl: row.pr_url,
     result: resultOf(row),
     pushHold: parseHold(row.push_hold),

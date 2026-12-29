@@ -286,6 +286,8 @@ export type TaskInfo = {
   round: number;
   branch: string | null;
   prUrl: string | null;
+  /** The branch this task's branch was made from, where its pull request goes. Null until it has one: then it's the table's base branch. */
+  baseBranch?: string | null;
   /** Null until the task is in Review or Done. */
   result: TaskResult | null;
   /** Set while a push waits for your word, because of what the look before it found. */

@@ -51,7 +51,7 @@ import {
 import { noteRows, tellRun } from "../db/checks.js";
 import { clearLimitStops } from "../db/limits.js";
 import { saverFor, savingProblem, type Saver } from "../db/saver.js";
-import { followDefaultBranch, getTable } from "../db/tables.js";
+import { followDefaultBranch, getTable, moveTaskBases, tableFor } from "../db/tables.js";
 import { getTask } from "../db/tasks.js";
 import type { EventBus } from "../events.js";
 import { refreshGithubRepo } from "../git/address.js";
@@ -539,21 +539,32 @@ export class RunManager {
     const driver = this.drivers[seat];
     try {
       const task = getTask(this.db, taskId);
-      const table = getTable(this.db, tableId);
+      const table = task && tableFor(this.db, task);
       if (!task || !table) throw new Error("The task or its table was deleted");
 
       this.log(entry, { kind: "status", text: "Getting the worktree ready." });
       if ((await refreshGithubRepo(this.db, table)) || !existsSync(table.path)) this.bus.publish({ type: "table", tableId });
       const prepare = (baseBranch: string) =>
         this.withTableLock(tableId, () => prepareWorktree({ repoPath: table.path, baseBranch, dataDir: this.opts.dataDir, tableId, taskId, title: task.title, existing: taskWorktree(this.db, taskId) }));
-      const wt = await prepare(table.baseBranch).catch((err: unknown) => {
-        if (!(err instanceof BaseBranchGone) || !err.now || !followDefaultBranch(this.db, tableId, err.now)) throw err;
+      let base = table.baseBranch;
+      const wt = await prepare(base).catch((err: unknown) => {
+        if (!(err instanceof BaseBranchGone)) throw err;
+        const tables = getTable(this.db, tableId)?.baseBranch ?? base;
+        if (tables !== base) {
+          this.log(entry, { kind: "status", text: `GitHub has no branch called ${base} anymore, so this task goes into ${tables} now.` });
+          moveTaskBases(this.db, tableId, base, tables);
+          return prepare((base = tables));
+        }
+        if (!err.now || !followDefaultBranch(this.db, tableId, err.now)) throw err;
+        moveTaskBases(this.db, tableId, base, err.now);
         this.log(entry, { kind: "status", text: `GitHub has no branch called ${table.baseBranch} anymore, so this table uses its default branch now: ${err.now}.` });
         this.bus.publish({ type: "table", tableId });
-        return prepare(err.now);
+        return prepare((base = err.now));
       });
       for (const note of wt.notes) this.log(entry, { kind: "status", text: note });
-      setTaskWorktree(this.db, taskId, wt.path, wt.branch);
+      const tables = getTable(this.db, tableId)?.baseBranch ?? base;
+      if (tables !== base) this.log(entry, { kind: "status", text: `This task started from ${base}, so its pull request goes there. New tasks start from ${tables}.` });
+      setTaskWorktree(this.db, taskId, wt.path, wt.branch, base);
       const refused = await this.commitEarlier(entry, task, wt.path);
       if (refused?.setup) return this.commitRefused(entry, refused.error, { ran: false });
       setRunWorktree(this.db, runId, { path: wt.path, branch: wt.branch, baseSha: await headSha(wt.path) });
@@ -782,7 +793,7 @@ export class RunManager {
     this.log(line, { kind: "status", text: commit.committed ? `Committed the work (${commit.sha}).` : "The work is committed." });
     const base = runBaseSha(this.db, held.id);
     const head = await headSha(worktree);
-    const table = getTable(this.db, task.tableId);
+    const table = tableFor(this.db, task);
     if (base && head && table) setRunChanges(this.db, held.id, { headSha: head, files: await changedFiles(worktree, base, head, await baseRef(worktree, table.baseBranch)) });
   }
 

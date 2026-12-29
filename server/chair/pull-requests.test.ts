@@ -518,6 +518,31 @@ describe("auto-merge when the base branch moved since the check", () => {
 });
 
 describe("an open pull request that goes into another branch than the table's base branch", () => {
+  it("is what a task gets that started before the base branch was changed", async () => {
+    const w = await world({ seat: `while (!fs.existsSync("../../../../go")) await sleep(20); ${OWN_FILE}`, table: { autoMerge: true } });
+    git(w.origin, "branch", "develop", "main");
+    w.gh.push("develop", { "unreleased.txt": "x\n" });
+    const base = (b: string) => w.api("PATCH", `/tables/${w.tableId}`, { baseBranch: b });
+    await base("develop");
+    const id = w.add("One");
+    w.starter.start(id);
+    await vi.waitFor(() => expect(w.log(id)).toMatch(/Made branch rt\/1-one from origin\/develop/), { timeout: 20_000 });
+    await base("main");
+    writeFileSync(path.join(w.root, "go"), "");
+    await w.settle(id);
+    for (let i = 0; i < 2; i++) await w.look([id]);
+    expect(w.gh.prs.map((p) => [p.base, p.merged])).toEqual([["develop", false]]);
+    expect(w.mainFiles()).not.toContain("unreleased.txt");
+    // Renamed on GitHub: it goes on with the one you pick next.
+    git(w.origin, "branch", "-m", "develop", "next");
+    w.gh.prs[0]!.base = "next";
+    await base("next");
+    expect(w.get(id).baseBranch).toBe("develop");
+    await w.checks.feedback(id, "Again.");
+    expect((await w.settle(id)).state).toBe("review");
+    expect(w.get(id).baseBranch).toBe("next");
+  });
+
   it("only gets its own base merged in, from a look and from feedback", async () => {
     const w = await world({ seat: OWN_FILE });
     git(w.origin, "branch", "develop", "main");

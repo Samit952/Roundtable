@@ -19,8 +19,8 @@ import {
   type TablesResponse,
 } from "../../shared/types.js";
 import { EFFORT_LEVELS, ROUTING_MODES, isModelName } from "../../shared/models.js";
-import { createTable, getTable, listTables, updateTable } from "../db/tables.js";
-import { baseBranchProblem, cloneRepo, inspectFolder } from "../git/repo.js";
+import { createTable, getTable, listTables, moveTaskBases, updateTable } from "../db/tables.js";
+import { baseBranchProblem, branchGone, cloneRepo, inspectFolder } from "../git/repo.js";
 import { makeRepo, needsFirstCommit } from "../git/first-commit.js";
 import { findMoved, moveTo, withFolder } from "../git/moved.js";
 import type { EventBus } from "../events.js";
@@ -167,6 +167,8 @@ export function tablesApi(db: Database, deps: ApiDeps, bus?: EventBus): Hono {
     if (body.data.baseBranch !== undefined && body.data.baseBranch !== current.baseBranch) {
       const problem = await baseBranchProblem(current.path, body.data.baseBranch);
       if (problem) return c.json({ error: problem }, 400);
+      // Tasks that already started keep their base, unless GitHub doesn't have it anymore.
+      if (await branchGone(current.path, current.baseBranch)) moveTaskBases(db, id, current.baseBranch, body.data.baseBranch);
     }
     const table = updateTable(db, id, body.data);
     bus?.publish({ type: "table", tableId: id });

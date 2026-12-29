@@ -10,7 +10,7 @@ import { commitText } from "./github-text.js";
 import { dropEmptyLinks, untrackedFiles, untrackedRepos } from "./nested.js";
 import { mergeOwnBranch, wasPushed } from "./remote-branch.js";
 import { backOnBranch, bringBack, leaveOtherBranch } from "./own-branch.js";
-import { GitError, fetchBranch, git, gitSaid, realPath, remoteAddress, remoteDefaultBranch } from "./repo.js";
+import { GitError, branchGone, fetchBranch, git, gitSaid, realPath, remoteAddress, remoteDefaultBranch } from "./repo.js";
 import { stashProblem } from "./stash.js";
 import { fetchSubmodules } from "./submodules.js";
 
@@ -174,10 +174,7 @@ export async function prepareWorktree(o: PrepareOptions): Promise<PreparedWorktr
   const hasRemote = (await remoteAddress(repo)).url !== null;
   if (hasRemote) {
     const f = await fetchBranch(repo, o.baseBranch, FETCH_TIMEOUT);
-    if (f.code !== 0 && (await refExists(repo, `refs/remotes/origin/${o.baseBranch}`))) {
-      const there = await git(["ls-remote", "--exit-code", "--heads", "origin", `refs/heads/${o.baseBranch}`], { cwd: repo });
-      if (there.code === 2) throw new BaseBranchGone(o.baseBranch, await remoteDefaultBranch(repo));
-    }
+    if (f.code !== 0 && (await branchGone(repo, o.baseBranch))) throw new BaseBranchGone(o.baseBranch, await remoteDefaultBranch(repo));
     notes.push(f.code === 0 ? `Fetched ${o.baseBranch} from origin.` : `Couldn't fetch from origin (${gitSaid(f)}). Using what's here.`);
   }
   let startPoint: string;

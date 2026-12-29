@@ -1,7 +1,7 @@
 // Queries for tables (connected projects) and their seats.
 import type { Database } from "better-sqlite3";
 import { CHAIR_DEFAULTS, isEffort, isRoutingMode, type Effort, type RoutingMode } from "../../shared/models.js";
-import { CHAIR_SEATS, LIMIT_RULES, SEAT_IDS, SEAT_INFO, type ChairSeat, type Checker, type LimitRule, type SeatConfig, type SeatConfigPatch, type SeatId, type TableInfo } from "../../shared/types.js";
+import { CHAIR_SEATS, LIMIT_RULES, SEAT_IDS, SEAT_INFO, type ChairSeat, type Checker, type LimitRule, type SeatConfig, type SeatConfigPatch, type SeatId, type TableInfo, type TaskInfo } from "../../shared/types.js";
 import type { RepoInfo } from "../git/repo.js";
 
 type TableRow = {
@@ -80,6 +80,17 @@ export function listTables(db: Database): TableInfo[] {
 export function getTable(db: Database, id: number): TableInfo | null {
   const row = db.prepare("SELECT * FROM tables WHERE id = ?").get(id) as TableRow | undefined;
   return row ? toInfo(db, row) : null;
+}
+
+/** A task's table, with the base branch the task's own branch was made from. */
+export function tableFor(db: Database, task: Pick<TaskInfo, "tableId" | "baseBranch">): TableInfo | null {
+  const table = getTable(db, task.tableId);
+  return table && task.baseBranch ? { ...table, baseBranch: task.baseBranch } : table;
+}
+
+/** The base branch of tasks that already started, once `from` is gone from GitHub (renamed or deleted). */
+export function moveTaskBases(db: Database, tableId: number, from: string, to: string): void {
+  db.prepare("UPDATE tasks SET base_branch = ? WHERE table_id = ? AND base_branch = ?").run(to, tableId, from);
 }
 
 /** Paths compare case-insensitively on Windows. */

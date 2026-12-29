@@ -11,7 +11,7 @@ import type { Database } from "better-sqlite3";
 import { SEAT_INFO, holdKind, isAutomaticSeat, seatLabel, type CheckInfo, type PushHold, type RunEventData, type RunInfo, type TableInfo, type TaskInfo } from "../../shared/types.js";
 import { createCheck, failedRounds, firstTry, getCheck, listChecks, noteRows, outdateChecks, setCheckedCommit, setVerdict, untellRun } from "../db/checks.js";
 import { addRunEvent, getRun, latestNotes, listRunEvents, listRuns, moveTaskIf, runBaseSha, setPushHold, setTaskResult, taskWorktree, uncommittedRun } from "../db/runs.js";
-import { getTable, listTables } from "../db/tables.js";
+import { getTable, listTables, tableFor } from "../db/tables.js";
 import { getTask, listTasks, wouldCycle } from "../db/tasks.js";
 import { saverFor, savingProblem, type Saver } from "../db/saver.js";
 import type { EventBus } from "../events.js";
@@ -285,7 +285,7 @@ export class CheckLoop {
   async approve(taskId: number, pushAnyway?: string): Promise<TaskInfo> {
     const task = this.guard(taskId);
     if (task.state !== "needs_you") throw new RunError("Only a task in Needs you can be approved here.", 400);
-    const table = getTable(this.db, task.tableId);
+    const table = tableFor(this.db, task);
     if (!table) throw new RunError("No such table", 404);
     const runId = task.runId;
     const approved = async () => {
@@ -322,7 +322,7 @@ export class CheckLoop {
    */
   async commitAndCheck(taskId: number): Promise<TaskInfo> {
     const task = this.guard(taskId);
-    const table = getTable(this.db, task.tableId);
+    const table = tableFor(this.db, task);
     const held = uncommittedRun(this.db, taskId);
     const last = listChecks(this.db, taskId)[0];
     const again = !held && last?.source === "check" && last.pass === null && last.error !== null;
@@ -376,7 +376,7 @@ export class CheckLoop {
     // Before anything is saved or merged: feedback no AI can start on isn't a round.
     checkStart(this.db, taskId);
     let full = task.pushHold ? `${words}\n\n${holdFeedback(task.pushHold)}` : words;
-    const table = getTable(this.db, task.tableId);
+    const table = tableFor(this.db, task);
     const wt = taskWorktree(this.db, taskId);
     const abort = new AbortController();
     /** Stop, while the base is being merged in: nothing is sent, and a merge with conflicts is undone. */
@@ -1102,7 +1102,7 @@ export class CheckLoop {
       await this.hold(t, async (signal) => {
         if (wt && branch) {
           const before = (latest.run_id === null ? null : runBaseSha(this.db, latest.run_id)) ?? (await headSha(wt));
-          const { base, mergedHead } = await this.baseFor(t, table);
+          const { base, mergedHead } = await this.baseFor(t, tableFor(this.db, t) ?? table);
           const merge = await this.runs.withTableLock(table.id, () => mergeBaseIntoBranch(wt, base, mergedHead));
           if (merge.outcome === "failed" && merge.offline) {
             // Without that work the seat would only build on the old files.
@@ -1173,7 +1173,7 @@ export class CheckLoop {
     await this.runs.whenDone(taskId);
     const task = getTask(this.db, taskId);
     const run = getRun(this.db, runId);
-    let table = task ? getTable(this.db, task.tableId) : null;
+    let table = task ? tableFor(this.db, task) : null;
     if (!task || !run || !table) return;
     const say = (text: string) => this.log(taskId, runId, { kind: "status", text });
     const stopped = () => {
@@ -1260,7 +1260,7 @@ export class CheckLoop {
       return;
     }
     // The settings may have changed while the command and the Chair were at work.
-    table = getTable(this.db, table.id) ?? table;
+    table = tableFor(this.db, task) ?? table;
     const v = verdict.value;
     const problems = [...v.problems];
     let pass = v.pass;
@@ -1375,7 +1375,7 @@ export class CheckLoop {
       return;
     }
     if (await refreshGithubRepo(this.db, table)) {
-      table = getTable(this.db, table.id) ?? table;
+      table = tableFor(this.db, task) ?? table;
       this.bus.publish({ type: "table", tableId: table.id });
     }
     const merged = await this.mergedPr(task, table);

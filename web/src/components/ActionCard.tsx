@@ -286,7 +286,7 @@ function ReviewCard({ table, task: t }: { table: TableInfo; task: TaskInfo }) {
         {onBranch(t) && <NoTests check={passed} table={table} />}
         {f.command && (
           <p className="mt-2 text-sm text-ink-2">
-            In {table.path}, on {table.baseBranch}: <code className="rounded-sm bg-raised px-1.5 py-0.5 font-mono text-xs break-all text-ink select-all">{f.command}</code>
+            In {table.path}, on {t.baseBranch ?? table.baseBranch}: <code className="rounded-sm bg-raised px-1.5 py-0.5 font-mono text-xs break-all text-ink select-all">{f.command}</code>
           </p>
         )}
         <div className="mt-3 flex flex-wrap gap-2">
@@ -598,7 +598,7 @@ function LimitCard({ table, task: t }: { table: TableInfo; task: TaskInfo }) {
 function DoneCard({ table, task: t }: { table: TableInfo; task: TaskInfo }) {
   const pr = prNumber(t.prUrl);
   return (
-    <Card tone="neutral" icon={<Check size={18} className="text-good" />} title={pr !== null ? `Merged. PR #${pr} is in ${table.baseBranch}.` : "Done"}>
+    <Card tone="neutral" icon={<Check size={18} className="text-good" />} title={pr !== null ? `Merged. PR #${pr} is in ${t.baseBranch ?? table.baseBranch}.` : "Done"}>
       <p className="mt-1 text-sm text-ink-2">Nothing left to do here.</p>
     </Card>
   );

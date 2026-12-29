@@ -209,6 +209,12 @@ export async function baseBranchProblem(root: string, name: string): Promise<str
   return there.code === 0 ? null : `There's no branch called "${name}" in this project or on GitHub`;
 }
 
+/** Was this branch here from origin, and is it gone there now (renamed or deleted)? */
+export async function branchGone(root: string, name: string): Promise<boolean> {
+  if ((await git(["rev-parse", "--verify", "--quiet", `refs/remotes/origin/${name}`], { cwd: root })).code !== 0) return false;
+  return (await git(["ls-remote", "--exit-code", "--heads", "origin", `refs/heads/${name}`], { cwd: root, timeoutMs: 20_000 })).code === 2;
+}
+
 /** Checks a folder: does it exist, and is it inside a git repo? */
 export async function inspectFolder(folder: string): Promise<{ kind: "repo"; info: RepoInfo } | { kind: "not-repo"; path: string }> {
   const abs = path.resolve(folder);

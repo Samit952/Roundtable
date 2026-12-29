@@ -23,9 +23,10 @@ export type FinishedText = {
 };
 
 /** The Review card of a task without a pull request. `last` is its newest check. */
-export function finishedText(t: Pick<TaskInfo, "result" | "prUrl" | "branch">, table: Pick<TableInfo, "baseBranch" | "githubRepo">, last: Pick<CheckInfo, "pass" | "checker"> | undefined): FinishedText {
+export function finishedText(t: Pick<TaskInfo, "result" | "prUrl" | "branch" | "baseBranch">, table: Pick<TableInfo, "baseBranch" | "githubRepo">, last: Pick<CheckInfo, "pass" | "checker"> | undefined): FinishedText {
   const who = last?.pass === true ? (last.checker === "me" ? "You approved" : "The Chair passed") : null;
   const branch = t.branch;
+  const base = t.baseBranch ?? table.baseBranch;
   if (!onBranch(t) || !branch) {
     return {
       title: who ? `${who} the answer` : "The answer is ready",
@@ -39,9 +40,9 @@ export function finishedText(t: Pick<TaskInfo, "result" | "prUrl" | "branch">, t
   const where = online ? "is on GitHub, but has no pull request yet" : "has no pull request";
   return {
     title: who ? `${who} the work. Now merge its branch.` : "The work is ready. Now merge its branch.",
-    text: `The branch ${branch} ${where}. Merge it into ${table.baseBranch}, then mark the task done: tasks that wait for this one start from ${table.baseBranch}.`,
+    text: `The branch ${branch} ${where}. Merge it into ${base}, then mark the task done: tasks that wait for this one start from ${table.baseBranch}.`,
     command: mergeCommand(branch),
-    openPr: online ? `https://github.com/${table.githubRepo}/compare/${encodeURIComponent(table.baseBranch)}...${encodeURIComponent(branch)}?expand=1` : null,
+    openPr: online ? `https://github.com/${table.githubRepo}/compare/${encodeURIComponent(base)}...${encodeURIComponent(branch)}?expand=1` : null,
     doneLabel: "It's merged, mark it done",
   };
 }

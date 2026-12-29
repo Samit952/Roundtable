@@ -4,7 +4,7 @@ import type { Database } from "better-sqlite3";
 import type { TableInfo, TaskInfo, TaskState } from "../../shared/types.js";
 import { latestNotes, taskWorktree } from "../db/runs.js";
 import { getTable } from "../db/tables.js";
-import { listTasks } from "../db/tasks.js";
+import { getTask, listTasks } from "../db/tasks.js";
 import { baseRef } from "../git/github.js";
 import { git } from "../git/repo.js";
 import { RT_DIR, parsePorcelainZ } from "../git/worktrees.js";
@@ -46,7 +46,7 @@ function branchStart(db: Database, taskId: number): string | null {
 
 /** What a task's branch is compared with: the base branch, or (when git doesn't know that one) where the branch started. */
 export async function comparedWith(db: Database, table: TableInfo, taskId: number, worktree: string, head = "HEAD"): Promise<string | null> {
-  const ref = await baseRef(worktree, table.baseBranch);
+  const ref = await baseRef(worktree, getTask(db, taskId)?.baseBranch ?? table.baseBranch);
   const known = await git(["merge-base", ref, head], { cwd: worktree, timeoutMs: GIT_TIMEOUT });
   return known.code === 0 ? ref : branchStart(db, taskId);
 }

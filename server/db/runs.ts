@@ -253,8 +253,8 @@ export function resumeStreak(db: Database, taskId: number): number {
 
 // ---- Task fields set by runs ----
 
-export function setTaskWorktree(db: Database, taskId: number, worktreePath: string, branch: string): void {
-  db.prepare(`UPDATE tasks SET worktree_path = ?, branch = ?, updated_at = ${NOW} WHERE id = ?`).run(worktreePath, branch, taskId);
+export function setTaskWorktree(db: Database, taskId: number, worktreePath: string, branch: string, baseBranch: string | null = null): void {
+  db.prepare(`UPDATE tasks SET worktree_path = ?, branch = ?, base_branch = COALESCE(?, base_branch), updated_at = ${NOW} WHERE id = ?`).run(worktreePath, branch, baseBranch, taskId);
 }
 
 /** How the task's finished work left Roundtable, for the page. */
