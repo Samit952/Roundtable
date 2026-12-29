@@ -7,6 +7,7 @@ import type { PushHold } from "../../shared/types.js";
 import { isSecretFile, redactSecrets } from "../secrets.js";
 import { runProgram, which, type RunResult } from "../system/which.js";
 import { beforePush } from "./before-push.js";
+import { mergeOwnBranch, pushRefused } from "./remote-branch.js";
 import { git } from "./repo.js";
 import { RT_DIR, filesWithConflictMarkers, uncommittedFiles } from "./worktrees.js";
 
@@ -49,8 +50,9 @@ export async function commitsAheadOf(worktree: string, ref: string): Promise<num
  * PR that conflicts. "merged": done and committed, nothing to resolve. "conflicts":
  * the merge is left in progress with markers in `files`, for the seat to finish.
  * "failed": nothing changed (a merge already in progress, uncommitted work, no remote).
+ * Commits added to the task's own branch on GitHub come first; `from` names the branch when it is those that conflict.
  */
-export async function mergeBaseIntoBranch(worktree: string, baseBranch: string): Promise<{ outcome: "merged" | "conflicts" | "failed"; files: string[]; message: string; resumed?: boolean }> {
+export async function mergeBaseIntoBranch(worktree: string, baseBranch: string): Promise<{ outcome: "merged" | "conflicts" | "failed"; files: string[]; message: string; resumed?: boolean; from?: string }> {
   const busy = await git(["rev-parse", "--verify", "--quiet", "MERGE_HEAD"], { cwd: worktree });
   if (busy.code === 0) {
     // A fix from before that the seat didn't finish: send the same files back.
@@ -61,6 +63,12 @@ export async function mergeBaseIntoBranch(worktree: string, baseBranch: string):
   const status = await git(["status", "--porcelain", "--untracked-files=no"], { cwd: worktree });
   if (status.code !== 0) return { outcome: "failed", files: [], message: lastLine(status) };
   if (status.stdout.trim()) return { outcome: "failed", files: [], message: "the worktree has uncommitted changes" };
+  const branch = (await git(["symbolic-ref", "--quiet", "--short", "HEAD"], { cwd: worktree })).stdout.trim();
+  if (isRtBranch(branch, baseBranch)) {
+    const own = await mergeOwnBranch(worktree, branch, await baseRef(worktree, baseBranch));
+    if (own.outcome === "conflicts") return { outcome: "conflicts", files: own.files, message: own.message, from: branch };
+    if (own.outcome === "failed") return { outcome: "failed", files: [], message: own.message };
+  }
   const fetched = await git(["fetch", "origin", baseBranch], { cwd: worktree, timeoutMs: 2 * 60_000 });
   if (fetched.code !== 0) return { outcome: "failed", files: [], message: `couldn't fetch ${baseBranch}: ${lastLine(fetched)}` };
   const merge = await git(["merge", "--no-edit", "--no-ff", `origin/${baseBranch}`], { cwd: worktree, timeoutMs: 2 * 60_000 });
@@ -184,6 +192,14 @@ export async function publishBranch(o: PublishOptions): Promise<PublishResult> {
     return { outcome: "local", prUrl: null, messages: [`This project has no remote, so nothing was pushed. Merge ${o.branch} into ${o.baseBranch} yourself when you're happy.`] };
   }
 
+  const own = await mergeOwnBranch(o.worktree, o.branch, ref);
+  if (own.outcome === "conflicts") {
+    await git(["merge", "--abort"], { cwd: o.worktree });
+    return { outcome: "failed", prUrl: null, messages: [`Couldn't push ${o.branch}: commits were added to it on GitHub that change the same lines (${own.files.slice(0, 10).join(", ")}). Send feedback: Roundtable merges them first, and the seat sorts out these files.`] };
+  }
+  if (own.outcome === "failed") return { outcome: "failed", prUrl: null, messages: [`Couldn't push ${o.branch}: ${own.message}.`] };
+  if (own.outcome === "merged") messages.push(own.message);
+
   // What would go out is looked through first, every time (see before-push.ts).
   const look = await beforePush({ worktree: o.worktree, branch: o.branch, base: ref, anyway: o.pushAnyway ?? null });
   if (!look.ok) return { outcome: look.hold ? "held" : "failed", prUrl: null, messages: [look.reason], ...(look.hold ? { hold: look.hold } : {}) };
@@ -191,7 +207,7 @@ export async function publishBranch(o: PublishOptions): Promise<PublishResult> {
 
   // An explicit refspec: only ever refs/heads/rt/..., never the base branch.
   const push = await git(["push", "--porcelain", "origin", `HEAD:refs/heads/${o.branch}`], { cwd: o.worktree, timeoutMs: 2 * 60_000 });
-  if (push.code !== 0) return { outcome: "failed", prUrl: null, messages: [`Couldn't push ${o.branch}: ${lastLine(push)}`] };
+  if (push.code !== 0) return { outcome: "failed", prUrl: null, messages: [...messages, `Couldn't push ${o.branch}: ${pushRefused(push)}`] };
   // --porcelain marks a ref that was already up to date with "=" (the same in every language): nothing was pushed.
   const pushedNothing = /^=\t/m.test(push.stdout);
   messages.push(pushedNothing ? `${o.branch} on GitHub already had these commits, so nothing new was pushed.` : `Pushed ${o.branch}.`);

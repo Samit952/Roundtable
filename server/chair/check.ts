@@ -14,9 +14,10 @@ import { getTable, listTables } from "../db/tables.js";
 import { getTask, listTasks } from "../db/tasks.js";
 import type { EventBus } from "../events.js";
 import { holdFeedback } from "../git/before-push.js";
-import { branchDiff, ciState, mergeBaseIntoBranch, mergePr, parsePrUrl, prDetails, publishBranch, realGh, removeWorktree, type GhRunner, type PrDetails } from "../git/github.js";
+import { baseRef, branchDiff, ciState, mergeBaseIntoBranch, mergePr, parsePrUrl, prDetails, publishBranch, realGh, removeWorktree, type GhRunner, type PrDetails } from "../git/github.js";
 import { fileList, keepLeftOut, leftOutFiles } from "../git/left-out.js";
 import { nestedFeedback, nestedRepos } from "../git/nested.js";
+import { mergeOwnBranch, wasPushed } from "../git/remote-branch.js";
 import { RunError, type RunManager } from "../runs/manager.js";
 import type { Starter } from "../runs/starter.js";
 import { clip } from "../seats/claude-stream.js";
@@ -234,13 +235,25 @@ export class CheckLoop {
         await this.runs.commitHeldBack(taskId).catch(() => undefined);
         const merge = await mergeBaseIntoBranch(wt.path, table.baseBranch);
         if (merge.outcome === "conflicts") {
-          full = `${full}\n\n${conflictFeedback(table.baseBranch, merge.files)}`;
-          this.note(task, `Merged origin/${table.baseBranch} into the branch first; these files conflict: ${merge.files.join(", ")}. They're listed in the feedback.`);
+          const from = merge.from ?? table.baseBranch;
+          full = `${full}\n\n${conflictFeedback(from, merge.files)}`;
+          this.note(task, `Merged origin/${from} into the branch first; these files conflict: ${merge.files.join(", ")}. They're listed in the feedback.`);
         } else if (merge.outcome === "merged") {
           this.note(task, `Merged origin/${table.baseBranch} into the branch first, with no conflicts.`);
         } else {
           this.note(task, `Couldn't merge ${table.baseBranch} into the branch first: ${merge.message}`);
         }
+      } finally {
+        this.active.delete(taskId);
+      }
+      task = getTask(this.db, taskId) ?? task;
+    } else if (table && wt.path && wt.branch && isAutomaticSeat(task.seat) && (await wasPushed(wt.path, wt.branch))) {
+      // Pushed without a pull request: what was added to the branch since still comes first.
+      this.active.set(taskId, { done: Promise.resolve(), abort: new AbortController() });
+      try {
+        const own = await mergeOwnBranch(wt.path, wt.branch, await baseRef(wt.path, table.baseBranch));
+        if (own.outcome === "conflicts") full = `${full}\n\n${conflictFeedback(wt.branch, own.files)}`;
+        if (own.outcome !== "same") this.note(task, own.outcome === "failed" ? `Couldn't bring in what is on GitHub: ${own.message}` : own.message);
       } finally {
         this.active.delete(taskId);
       }
@@ -460,11 +473,11 @@ export class CheckLoop {
 
     // Conflicts: the merge stays in progress in the worktree, and the seat finishes it.
     const round = Math.max(1, task.round) + 1;
-    createCheck(this.db, { taskId: task.id, runId: task.runId, round: Math.max(1, task.round), checker: "chair", source: "check", pass: false, feedback: conflictFeedback(table.baseBranch, merge.files, { lastTryLeft: merge.resumed ? merge.files : undefined }) });
+    createCheck(this.db, { taskId: task.id, runId: task.runId, round: Math.max(1, task.round), checker: "chair", source: "check", pass: false, feedback: conflictFeedback(merge.from ?? table.baseBranch, merge.files, { lastTryLeft: merge.resumed ? merge.files : undefined }) });
     this.db.prepare(`UPDATE tasks SET round = ?, updated_at = ${NOW} WHERE id = ?`).run(round, task.id);
     this.note(
       task,
-      `GitHub says ${what}. Roundtable merged origin/${table.baseBranch} into the branch; these files conflict: ${merge.files.join(", ") || "(none listed)"}. Sending it back to ${seatLabel(task.seat)} to resolve them (try ${tries + 1} of ${MAX_CONFLICT_FIXES}). Once no conflict markers are left, it's checked and pushed as usual.`,
+      `GitHub says ${what}. Roundtable merged origin/${merge.from ?? table.baseBranch} into the branch; these files conflict: ${merge.files.join(", ") || "(none listed)"}. Sending it back to ${seatLabel(task.seat)} to resolve them (try ${tries + 1} of ${MAX_CONFLICT_FIXES}). Once no conflict markers are left, it's checked and pushed as usual.`,
     );
     this.conflictSaid.delete(task.id);
     try {
@@ -528,7 +541,7 @@ export class CheckLoop {
       if (wt) {
         const merge = await mergeBaseIntoBranch(wt, table.baseBranch);
         if (merge.outcome === "conflicts") {
-          this.db.prepare("UPDATE checks SET feedback = ? WHERE id = ?").run(`${latest.feedback}\n\n${conflictFeedback(table.baseBranch, merge.files)}`, latest.id);
+          this.db.prepare("UPDATE checks SET feedback = ? WHERE id = ?").run(`${latest.feedback}\n\n${conflictFeedback(merge.from ?? table.baseBranch, merge.files)}`, latest.id);
         }
         this.note(t, merge.outcome === "failed" ? `What it waited for is merged. Couldn't merge ${table.baseBranch} into the branch (${merge.message}); starting anyway.` : `What it waited for is merged. Merged ${table.baseBranch} into the branch; picking the task up again.`);
       }

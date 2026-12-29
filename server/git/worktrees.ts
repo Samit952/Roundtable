@@ -5,6 +5,7 @@ import { appendFileSync, existsSync, mkdirSync, readFileSync, readdirSync, write
 import path from "node:path";
 import { isLocalEnvFile, redactSecrets } from "../secrets.js";
 import { dropEmptyLinks, untrackedRepos } from "./nested.js";
+import { mergeOwnBranch, wasPushed } from "./remote-branch.js";
 import { GitError, git } from "./repo.js";
 import { stashProblem } from "./stash.js";
 
@@ -145,6 +146,12 @@ export async function prepareWorktree(o: PrepareOptions): Promise<PreparedWorktr
     }
     await excludeRoundtableDir(dir);
     notes.push("Reusing this task's worktree from its last run.");
+    // Pushed before: the next round starts from what is on GitHub now. Not while a merge waits for the seat.
+    if ((await wasPushed(dir, branch)) && !(await refExists(dir, "MERGE_HEAD"))) {
+      const own = await mergeOwnBranch(dir, branch, startPoint);
+      if (own.outcome === "conflicts") await git(["merge", "--abort"], { cwd: dir });
+      if (own.outcome !== "same") notes.push(own.outcome === "merged" ? own.message : `Couldn't bring in the commits that were added to ${branch} on GitHub: ${own.message}`);
+    }
     return { path: dir, branch, startPoint, reused: true, notes };
   }
 

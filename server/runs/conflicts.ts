@@ -30,7 +30,7 @@ export function conflictFeedback(baseBranch: string, files: string[], opts: { la
     "",
     "Do this for every file above:",
     "1. Open the file and find each block that starts with a <<<<<<< line and ends with a >>>>>>> line.",
-    "2. The part above ======= is this branch's version; the part below is the base branch's new version. Write one version that keeps both changes working.",
+    `2. The part above ======= is this branch's version; the part below is the new version from origin/${baseBranch}. Write one version that keeps both changes working.`,
     "3. Delete the three marker lines (<<<<<<<, =======, >>>>>>>). None may be left in any file.",
     "",
     "Then run the project's checks. Don't start a new merge, rebase or reset, and don't run git merge --abort: finish this merge. Your changes are committed for you when you finish, which completes the merge. A file that still has a marker line stops the merge, and nothing is pushed.",
