@@ -179,6 +179,12 @@ const STATUS_NOTE: Record<PlanInfo["status"], string | null> = {
   failed: "This plan failed. Ask the Chair again.",
 };
 
+/** The same when you had changed the plan here and hadn't sent it. */
+const ELSEWHERE = {
+  approved: "Approved in another window, without the changes you made here.",
+  cancelled: "Cancelled in another window. Nothing was added.",
+};
+
 /** The drawer body for ?plan=<id>: every planned task, editable until approved. */
 export function PlanEditor({
   table,
@@ -201,7 +207,15 @@ export function PlanEditor({
   const dirty = open && draft.value !== undefined;
   const edit = (open ? draft.value : undefined) ?? toEdit(plan);
   const tooLongTitle = edit.some((t) => tooLong(t.title.trim(), MAX_TITLE) || tooLong(t.why.trim(), MAX_WHY));
-  const original = new Map(tasks.map((t) => [t.id, t]));
+  // What you wrote for each one-line task. Without a copy in the plan, the task has it until it's approved.
+  const wrote = (id: number | null): string | undefined => {
+    if (plan.kind !== "fill" || id === null) return undefined;
+    const now = open ? tasks.find((t) => t.id === id) : undefined;
+    return plan.draft?.tasks.find((t) => t.id === id)?.was ?? (now && (now.details || now.title));
+  };
+  // Your own Approve or Cancel throws your changes away. Still here, they were made before someone else's.
+  const unused = !open && draft.value !== undefined && !approve.isPending && !cancel.isPending;
+  const note = unused && (plan.status === "approved" || plan.status === "cancelled") ? ELSEWHERE[plan.status] : STATUS_NOTE[plan.status];
 
   const change = (key: string, patch: Partial<EditTask>) => {
     draft.set(edit.map((t) => (t.key === key ? { ...t, ...patch } : t)));
@@ -231,15 +245,13 @@ export function PlanEditor({
           <p className="task-view__details">{summary}</p>
         </section>
       )}
-      {STATUS_NOTE[plan.status] && (
-        <p className="notice">{STATUS_NOTE[plan.status]}</p>
-      )}
+      {note && <p className="notice">{note}</p>}
       {plan.error && <p className="notice notice--error">{plan.error}</p>}
 
       <ol className="plan-edit__tasks">
         {edit.map((t, i) => {
           const id = `pe-${t.key}`;
-          const before = t.taskId !== null ? original.get(t.taskId) : undefined;
+          const was = wrote(t.taskId);
           const others = edit.filter((o) => o.key !== t.key);
           return (
             <li key={t.key} className="plan-task">
@@ -247,11 +259,7 @@ export function PlanEditor({
                 <legend className="plan-task__legend">
                   {t.taskId !== null ? `Task #${t.taskId}` : `Task ${i + 1}`}
                 </legend>
-                {before && (
-                  <p className="plan-task__was">
-                    You wrote: {before.details || before.title}
-                  </p>
-                )}
+                {was && <p className="plan-task__was">You wrote: {was}</p>}
                 <div className="field">
                   <label className="field__label" htmlFor={`${id}-title`}>
                     Title

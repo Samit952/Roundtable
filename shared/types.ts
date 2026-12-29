@@ -715,6 +715,8 @@ export type Plan = { summary: string; tasks: PlanTask[] };
 export type FillTask = {
   /** The existing task's id. */
   id: number;
+  /** What you wrote. Missing on plans from older versions. */
+  was?: string;
   title: string;
   details: string;
   seat: SeatId;

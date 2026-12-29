@@ -202,6 +202,16 @@ describe("filling in a one-line task", () => {
     expect(asked[0]).toContain('(the user picked "codex"; keep it unless it can\'t do this at all, also when it is marked "never assign it" below)');
   });
 
+  it("keeps what you wrote beside the Chair's words, also after you approved", async () => {
+    const id = oneLine({ title: "make footer blue" });
+    const plan = await fill(id, { was: "words of the Chair" });
+    expect(plan.task?.was).toBe("make footer blue");
+    chair.approve(plan.id, { summary: "", tasks: [{ id, title: "Recolour the footer", details: "Change .footer", seat: "claude", was: "something else" }] });
+    expect(getTask(db, id)?.title).toBe("Recolour the footer");
+    const after = getPlan(db, plan.id);
+    expect(after?.kind === "fill" && after.draft?.tasks[0]).toMatchObject({ title: "Recolour the footer", was: "make footer blue" });
+  });
+
   it("goes to another AI when the one you picked is off, and says so", async () => {
     const id = oneLine({ seat: "agy", model: "gemini-4-neon", effort: "high" });
     only("claude", "codex");

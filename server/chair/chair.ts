@@ -11,6 +11,7 @@ import {
   type ChatMessage,
   type RouteInfo,
   type FillPlan,
+  type FillTask,
   type Plan,
   type PlanInfo,
   type SeatId,
@@ -130,7 +131,10 @@ export class Chair {
       table,
       (retry) => fillPrompt(this.context(table, plan.id), waiting, retry),
       (answer) => readFillAnswer(answer, [...new Set([...this.assignable(table), ...picked])], ids),
-      (value) => this.routeFill(table, value),
+      (value) => {
+        const wrote = new Map(waiting.map((t) => [t.id, t.details.trim() || t.title]));
+        return this.routeFill(table, { ...value, tasks: value.tasks.map((t) => withWas(t, wrote.get(t.id))) });
+      },
     );
     this.chatChanged(tableId);
     return { message, plan };
@@ -158,7 +162,9 @@ export class Chair {
       })();
     } else {
       const asked = plan.draft?.tasks.map((t) => t.id) ?? [];
-      const final = this.checked(draft === undefined ? plan.draft : draft, (raw) => checkFill(raw, enabledSeats(table), asked));
+      const wrote = new Map(plan.draft?.tasks.map((t) => [t.id, t.was]));
+      const checked = this.checked(draft === undefined ? plan.draft : draft, (raw) => checkFill(raw, enabledSeats(table), asked, "you"));
+      const final: FillPlan = { ...checked, tasks: checked.tasks.map((t) => withWas(t, wrote.get(t.id))) };
       ({ ids, skipped } = this.db.transaction(() => {
         if (!movePlan(this.db, planId, "ready", "approved", { draft: final })) throw new ChairError("Someone else approved or cancelled this plan just now.", 409);
         return this.fillTasks(table.id, planId, final);
@@ -491,6 +497,11 @@ export class Chair {
   private chatChanged(tableId: number): void {
     this.bus.publish({ type: "chat", tableId });
   }
+}
+
+/** Your own line beside the Chair's words: once the plan is approved, the task holds only the latter. */
+function withWas(t: FillTask, was: string | undefined): FillTask {
+  return was ? { ...t, was } : t;
 }
 
 /**
