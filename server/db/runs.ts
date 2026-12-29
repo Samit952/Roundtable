@@ -2,6 +2,7 @@
 import type { Database } from "better-sqlite3";
 import { isEffort, type Effort } from "../../shared/models.js";
 import { RETIRED_SEAT_IDS, SEAT_IDS, STARTABLE_SEATS, type AnySeatId, type ChangedFile, type NoteInfo, type PushHold, type RunEvent, type RunEventData, type RunInfo, type RunStatus, type SeatId, type TaskResult, type TokenUsage, type PrState } from "../../shared/types.js";
+import type { SeatResult } from "../seats/claude-stream.js";
 import type { EarlierRun } from "../runs/resume.js";
 import type { NoteLine } from "../runs/task-files.js";
 import { redactSecrets } from "../secrets.js";
@@ -241,6 +242,14 @@ export function listRunEvents(db: Database, runId: number, after = 0, limit = 10
       return [];
     }
   });
+}
+
+/** What the run's AI said when it finished well, if that was the last it did. */
+export function savedAnswer(db: Database, runId: number): SeatResult | null {
+  const row = db.prepare("SELECT kind, data FROM run_events WHERE run_id = ? AND kind IN ('session', 'text', 'tool', 'tool_result', 'result') ORDER BY id DESC LIMIT 1").get(runId) as { kind: string; data: string } | undefined;
+  if (row?.kind !== "result") return null;
+  const said = JSON.parse(row.data) as SeatResult;
+  return said.ok ? said : null;
 }
 
 /**

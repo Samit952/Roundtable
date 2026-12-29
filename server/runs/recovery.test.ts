@@ -113,6 +113,32 @@ describe("Stop", () => {
   });
 });
 
+describe("an AI that had finished when Roundtable was closed", () => {
+  it("isn't run again: its work is committed and checked", async () => {
+    w = world();
+    const id = w.task("Finished").id;
+    await w.run(id, 'put("a.txt", "a");');
+    // As it was right after the AI's last words: nothing committed, no note, no check.
+    const runId = w.get(id).runId ?? 0;
+    git(w.folder(id), "reset", "--mixed", "HEAD~1");
+    w.db.prepare("DELETE FROM checks").run();
+    w.db.prepare("DELETE FROM notes").run();
+    w.db.prepare("DELETE FROM run_outcomes").run();
+    w.db.prepare("DELETE FROM run_events WHERE run_id = ? AND id > (SELECT id FROM run_events WHERE run_id = ? AND kind = 'result')").run(runId, runId);
+    w.db.prepare("UPDATE runs SET status = 'running', head_sha = NULL, files = '[]', ended_at = NULL WHERE id = ?").run(runId);
+    w.db.prepare("UPDATE tasks SET state = 'working', pr_url = NULL WHERE id = ?").run(id);
+    const asked = w.asked.length;
+
+    expect(w.runs.resumeAfterRestart(w.runs.recover())).toBe(1);
+    expect((await w.settle(id)).state).toBe("review");
+    expect(listRuns(w.db, id)).toHaveLength(1);
+    expect(listRuns(w.db, id)[0]).toMatchObject({ status: "finished", files: [{ path: "a.txt" }], note: "Done." });
+    expect(w.asked).toHaveLength(asked + 1);
+    expect(git(w.folder(id), "show", "HEAD:a.txt")).toBe("a");
+    expect(w.log(id)).toMatch(/Claude Code had finished when Roundtable stopped, so its work is saved and checked now/);
+  });
+});
+
 describe("a server an AI started", () => {
   /** Starts a server that holds none of the AI's output, and writes its number to `file`. */
   const server = (file: string, detached: boolean) => `

@@ -2,10 +2,12 @@
 // commit, and streams its log. One run per task at a time; several tasks can
 // run at once, each in its own worktree.
 import type { ChildProcess } from "node:child_process";
-import { existsSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
+import path from "node:path";
 import type { Database } from "better-sqlite3";
 import {
   SEAT_INFO,
+  STARTABLE_SEATS,
   STARTABLE_STATES,
   STATE_LABELS,
   seatLabel,
@@ -34,6 +36,7 @@ import {
   getRun,
   moveTaskIf,
   resumeStreak,
+  savedAnswer,
   runningRuns,
   setCommitError,
   setRunPid,
@@ -58,7 +61,7 @@ import { getTask } from "../db/tasks.js";
 import type { EventBus } from "../events.js";
 import { refreshGithubRepo } from "../git/address.js";
 import { keepHistory } from "../git/own-branch.js";
-import { BaseBranchGone, changedFiles, commitLeftovers, commitsAhead, headSha, lineCounts, prepareWorktree, writeRoundtableFile } from "../git/worktrees.js";
+import { BaseBranchGone, changedFiles, commitLeftovers, commitsAhead, headSha, lineCounts, prepareWorktree, writeRoundtableFile, RT_DIR } from "../git/worktrees.js";
 import { filesWithMarkers, lastConflicts, unsettledText } from "../git/conflict-files.js";
 import { baseRef } from "../git/github.js";
 import { fileList, ignoredFiles, leftOutFiles, noteLeftOut } from "../git/left-out.js";
@@ -161,12 +164,23 @@ export type RecoveredRun = {
   seat: AnySeatId;
   /** Why it isn't picked up by itself: the old program may still work in its folder. */
   blocked?: string;
+  /** The AI had finished: only saving and checking its work is left. */
+  answer?: SeatResult;
 };
 
 /** Starts a task again after an interruption. The server passes the starter, so the usage limits still apply. */
 export type Resumer = (taskId: number, why: Interruption) => void;
 
 const STOPPED_TEXT = "Stopped. The worktree keeps what was done so far; starting again works in the same folder.";
+
+/** The TASK.md of the task's last run. */
+function readTask(worktree: string): string | null {
+  try {
+    return readFileSync(path.join(worktree, RT_DIR, "TASK.md"), "utf8");
+  } catch {
+    return null;
+  }
+}
 
 /** After a wake, a run silent this long is stuck: its program is restarted with resume. */
 const DEFAULT_STALL_MS = 3 * 60 * 1000;
@@ -208,6 +222,32 @@ type Active = {
   model: string | null;
   effort: Effort | null;
 };
+
+function newEntry(run: { taskId: number; tableId: number; runId: number }): Active {
+  const now = Date.now();
+  return {
+    taskId: run.taskId,
+    tableId: run.tableId,
+    runId: run.runId,
+    child: null,
+    program: null,
+    ending: null,
+    stopped: false,
+    done: Promise.resolve(),
+    resume: false,
+    interrupted: null,
+    goesOn: null,
+    startedAt: now,
+    lastOutputAt: now,
+    opened: false,
+    worked: false,
+    toolsOpen: 0,
+    wakeStalled: false,
+    resumeAfter: null,
+    model: null,
+    effort: null,
+  };
+}
 
 /** The run a log line belongs to. */
 type LogTarget = Pick<Active, "taskId" | "tableId" | "runId">;
@@ -254,6 +294,9 @@ type SeatDriver = {
   args: (o: RunArgs) => string[];
   spawn: (cmd: SeatCommand, args: string[], cwd: string, opts: { env: NodeJS.ProcessEnv }) => ChildProcess;
 };
+
+/** How a seat's program ended, for settle(). */
+type EndedSeat = { exitCode: number | null; result: SeatResult | null; lastText: string | null; stderrTail: string; elapsedMs: number };
 
 type SeatOutcome = { exitCode: number | null; parser: SeatParser; stderrTail: string };
 
@@ -378,26 +421,11 @@ export class RunManager {
       return createRun(this.db, { taskId, seat, round, resumedAfter: opts.interrupted ?? null, model: pick.model, effort: pick.effort, routeWhy: pick.why });
     })();
 
-    const now = Date.now();
     const entry: Active = {
-      taskId,
-      tableId: task.tableId,
-      runId: run.id,
-      child: null,
-      program: null,
-      ending: null,
-      stopped: false,
-      done: Promise.resolve(),
+      ...newEntry({ taskId, tableId: task.tableId, runId: run.id }),
       resume: opts.resume === true,
       interrupted: opts.interrupted ?? null,
       goesOn: on,
-      startedAt: now,
-      lastOutputAt: now,
-      opened: false,
-      worked: false,
-      toolsOpen: 0,
-      wakeStalled: false,
-      resumeAfter: null,
       model: pick.model,
       effort: pick.effort,
     };
@@ -470,6 +498,12 @@ export class RunManager {
     for (const run of stale) {
       const left = old.get(run.id);
       if (left === "ended") addRunEvent(this.db, run.id, { kind: "status", text: `${seatLabel(run.seat)} was still working from before Roundtable stopped. Roundtable ended it.` });
+      const answer = run.stopping || left === "unknown" ? null : savedAnswer(this.db, run.id);
+      if (answer && run.worktreePath && existsSync(run.worktreePath)) {
+        // Stays Working: resumeAfterRestart() goes on with it.
+        recovered.push({ taskId: run.taskId, tableId: run.tableId, runId: run.id, seat: run.seat, answer });
+        continue;
+      }
       if (run.stopping) {
         endRun(this.db, run.id, { status: "stopped" });
         addRunEvent(this.db, run.id, { kind: "status", text: STOPPED_TEXT });
@@ -492,6 +526,10 @@ export class RunManager {
   resumeAfterRestart(recovered: RecoveredRun[]): number {
     let started = 0;
     for (const r of recovered) {
+      if (r.answer) {
+        if (this.finishAnswered(r, r.answer)) started++;
+        continue;
+      }
       const decision: ResumeDecision = r.blocked ? { resume: false, why: r.blocked } : this.resumable(r.taskId, "restart");
       if (!decision.resume) {
         this.note(r, `Not picking it back up: ${decision.why}. Start the task again to carry on.`);
@@ -506,6 +544,18 @@ export class RunManager {
       }
     }
     return started;
+  }
+
+  /** The AI had finished when Roundtable stopped: its work is saved and checked now, without running it again. */
+  private finishAnswered(r: RecoveredRun, answer: SeatResult): boolean {
+    const run = getRun(this.db, r.runId);
+    const seat = run ? STARTABLE_SEATS.find((s) => s === run.seat) : undefined;
+    if (!run || !seat || this.active.has(r.taskId)) return false;
+    const entry: Active = { ...newEntry(r), model: run.model, effort: run.effort };
+    this.active.set(r.taskId, entry);
+    this.log(entry, { kind: "status", text: `${seatLabel(run.seat)} had finished when Roundtable stopped, so its work is saved and checked now.` });
+    entry.done = this.execute(entry, seat, answer);
+    return true;
   }
 
   /** Should this task's interrupted run be picked back up? Reads the task, its worktree and its resume streak. */
@@ -567,13 +617,20 @@ export class RunManager {
 
   // ---- internals ----
 
-  private async execute(entry: Active, seat: StartableSeat): Promise<void> {
+  /** `answer`: the seat had finished before a restart, so only what comes after it is left. */
+  private async execute(entry: Active, seat: StartableSeat, answer?: SeatResult): Promise<void> {
     const { taskId, tableId, runId } = entry;
     const driver = this.drivers[seat];
     try {
       const task = getTask(this.db, taskId);
       const table = task && tableFor(this.db, task);
       if (!task || !table) throw new Error("The task or its table was deleted");
+
+      const { path: folder, branch } = taskWorktree(this.db, taskId);
+      if (answer && folder && branch) {
+        const wt = { path: folder, branch, startPoint: await baseRef(folder, table.baseBranch) };
+        return await this.settle(entry, seat, task, wt, { exitCode: 0, result: answer, lastText: answer.text, stderrTail: "", elapsedMs: 0 }, readTask(folder), []);
+      }
 
       this.log(entry, { kind: "status", text: "Getting the worktree ready." });
       if ((await refreshGithubRepo(this.db, table)) || !existsSync(table.path)) this.bus.publish({ type: "table", tableId });
@@ -668,95 +725,7 @@ export class RunManager {
         if (entry.stopped) return this.endStopped(entry);
       }
       const { exitCode, parser, stderrTail } = outcome;
-      const result = parser.result;
-
-      if (result && result.denied.length > 0) {
-        const names = [...new Set(result.deniedWhat ?? result.denied)];
-        this.log(entry, { kind: "status", text: `Not allowed: ${names.slice(0, 5).join(", ")}${names.length > 5 ? `, and ${names.length - 5} more` : ""}. Seats may read and edit the files in their folder and run git, npm, node and the check command.` });
-      }
-      const taken = await stashProblem(wt.path, writeRoundtableFile);
-      if (taken) {
-        const finished = exitCode === 0 && result?.ok === true;
-        setCommitError(this.db, runId, taken);
-        endRun(this.db, runId, { status: finished ? "finished" : "failed", exitCode, summary: result?.text ? clip(redactSecrets(result.text), 4000) : null });
-        this.fail(entry, `Nothing was committed, checked or pushed. ${taken}`);
-        moveTaskIf(this.db, taskId, "working", "needs_you");
-        return;
-      }
-      const commit = await commitLeftovers(wt.path, `rt(${seat}): ${task.title}`, wt.branch);
-      // A conflict fix that left markers behind isn't finished, whatever the seat says:
-      // it is never checked or pushed (that only cost a Chair check and pushed nothing).
-      const mergeLeft = !commit.committed && commit.reason === "failed" ? (commit.conflicts ?? []) : [];
-      // The seat may have committed the merge itself, markers and all.
-      const asked = mergeLeft.length === 0 ? conflictFiles(feedback) : [];
-      const start = runBaseSha(this.db, runId);
-      const committedLeft = asked.length > 0 ? await filesWithMarkers(wt.path, [...asked, ...lastConflicts(wt.path)], [wt.startPoint], start ? [start] : []) : [];
-      const kept = commit.committed || commit.reason === "clean" ? await keepHistory(wt.path, wt.startPoint, taskBaseShas(this.db, taskId), `rt(${seat}): ${task.title}`) : null;
-      if (kept) this.log(entry, { kind: "status", text: kept });
-      if (commit.moved) this.log(entry, { kind: "status", text: commit.moved });
-      if (commit.committed) this.log(entry, { kind: "status", text: `Committed the leftover changes (${commit.sha}).` });
-      if (commit.leftOut) this.log(entry, { kind: "status", text: `Left ${commit.leftOut.join(", ")} out of the commit: .env files stay on this computer, and the pull request doesn't have them.` });
-      if (commit.reserved) this.log(entry, { kind: "status", text: `Left ${commit.reserved.join(", ")} out of the commit: Windows reserves that name, so git can't save the file.` });
-      const refusedNow = !commit.committed && commit.reason === "failed" && mergeLeft.length === 0 ? commit.error : null;
-      if (refusedNow === null && mergeLeft.length === 0) clearCommitErrors(this.db, taskId);
-      const hidden = await noteLeftOut(wt.path, ignoredBefore);
-      if (hidden.length > 0) this.log(entry, { kind: "status", text: `Not in the commit, because .gitignore skips ${hidden.length === 1 ? "it" : "them"}: ${fileList(hidden)}. If the project needs ${hidden.length === 1 ? "it" : "them"}, send feedback to move ${hidden.length === 1 ? "it" : "them"} or to change .gitignore.` });
-      const finished = exitCode === 0 && result?.ok === true;
-      const files = await this.recordChanges(entry, wt.path, wt.branch, wt.startPoint, refusedNow !== null);
-      await this.recordStats(entry, wt.path, wt.startPoint, result, Date.now() - startedAt);
-      if (entry.stopped) {
-        // Stop came while the work was being saved: it is kept, and nothing is checked or sent on.
-        if (refusedNow !== null) setCommitError(this.db, runId, refusedNow);
-        return this.endStopped(entry);
-      }
-      // A run that broke off (out of usage, a crash) says nothing about the conflict: it fails like any other, below.
-      if (finished && (mergeLeft.length > 0 || committedLeft.length > 0)) {
-        const left = (!commit.committed && commit.reason === "failed" && commit.unsettled) || unsettledText({ markers: committedLeft, undecided: [] }) || "";
-        this.conflictLeft(entry, task, driver.name, left, mergeLeft.length > 0, exitCode, result.text);
-        return;
-      }
-
-      // The shared note (A9): the seat's own "For the team" block, or, when a run that
-      // finished left none, a plain one built from what it changed, so the others still hear about it.
-      const said = extractForTheTeam(result?.text || parser.lastText || "");
-      const note = said ?? (finished ? fallbackNote(task.title, wt.branch, files.map((f) => f.path)) : null);
-      if (note) {
-        addNote(this.db, { tableId, taskId, runId, seat, text: note });
-        this.log(entry, { kind: "note", text: note });
-        if (!said) this.log(entry, { kind: "status", text: 'No "For the team" note in the reply, so Roundtable wrote a short one from the files it changed.' });
-        this.bus.publish({ type: "notes", tableId });
-      } else {
-        this.log(entry, { kind: "status", text: 'No "For the team" note in the reply, so no shared note was saved.' });
-      }
-
-      const summary = result?.text ? clip(redactSecrets(result.text), 4000) : null;
-      if (exitCode === 0 && result?.ok && refusedNow !== null) {
-        this.commitRefused(entry, refusedNow, { ran: true, exitCode, summary });
-      } else if (exitCode === 0 && result?.ok) {
-        endRun(this.db, runId, { status: "finished", exitCode, summary });
-        clearLimitStops(this.db, taskId);
-        // Working → Checking (A7): the check loop takes it from here, or you are the check.
-        const went = this.finished(taskId, runId);
-        if (went === "needs_you") this.log(entry, { kind: "status", text: "Finished. The task waits in Needs you: look over the changes." });
-      } else {
-        const said = result && !result.ok && result.text ? ` It said: ${clip(redactSecrets(result.text), 400)}` : "";
-        const tail = !result && stderrTail ? ` Last output: ${stderrTail}` : "";
-        const why = !result
-          ? `${driver.name} ended without finishing (exit code ${exitCode ?? "none"}).${tail}`
-          : result.ok
-            ? `${driver.name} exited with code ${exitCode ?? "none"}.`
-            : `${driver.name} reported an error (${result.subtype}).${said}`;
-        this.fail(entry, why);
-        if (refusedNow !== null) {
-          setCommitError(this.db, runId, refusedNow);
-          this.fail(entry, `Git refused to commit what it left, so that is only in ${wt.path}: ${refusedNow}`);
-        } else if (mergeLeft.length > 0) setCommitError(this.db, runId, `Conflict markers are still in ${mergeLeft.slice(0, 10).join(", ")}, so the merge isn't done.`);
-        endRun(this.db, runId, { status: "failed", exitCode, summary });
-        moveTaskIf(this.db, taskId, "working", "failed");
-        const hitLimit = this.checkLimit(entry, seat, limitEvidence(result, stderrTail));
-        recordOutcome(this.db, runId, hitLimit ? "limit" : "fail_run");
-        this.afterWakeFailure(entry);
-      }
+      await this.settle(entry, seat, task, wt, { exitCode, result: parser.result, lastText: parser.lastText, stderrTail, elapsedMs: Date.now() - startedAt }, feedback, ignoredBefore);
     } catch (err) {
       if (entry.stopped) this.endStopped(entry);
       else {
@@ -772,6 +741,103 @@ export class RunManager {
       this.flushPublish(entry);
       this.tasksChanged(tableId);
       if (entry.resumeAfter) this.resumeLater(entry, entry.resumeAfter);
+    }
+  }
+
+  /** The seat's program has ended: commits its work, notes what it did, and moves the task on. */
+  private async settle(entry: Active, seat: StartableSeat, task: TaskInfo, wt: { path: string; branch: string; startPoint: string }, ended: EndedSeat, feedback: string | null, ignoredBefore: string[]): Promise<void> {
+    const { taskId, tableId, runId } = entry;
+    const driver = this.drivers[seat];
+    const { exitCode, result, lastText, stderrTail } = ended;
+
+    if (result && result.denied.length > 0) {
+      const names = [...new Set(result.deniedWhat ?? result.denied)];
+      this.log(entry, { kind: "status", text: `Not allowed: ${names.slice(0, 5).join(", ")}${names.length > 5 ? `, and ${names.length - 5} more` : ""}. Seats may read and edit the files in their folder and run git, npm, node and the check command.` });
+    }
+    const taken = await stashProblem(wt.path, writeRoundtableFile);
+    if (taken) {
+      const finished = exitCode === 0 && result?.ok === true;
+      setCommitError(this.db, runId, taken);
+      endRun(this.db, runId, { status: finished ? "finished" : "failed", exitCode, summary: result?.text ? clip(redactSecrets(result.text), 4000) : null });
+      this.fail(entry, `Nothing was committed, checked or pushed. ${taken}`);
+      moveTaskIf(this.db, taskId, "working", "needs_you");
+      return;
+    }
+    const commit = await commitLeftovers(wt.path, `rt(${seat}): ${task.title}`, wt.branch);
+    // A conflict fix that left markers behind isn't finished, whatever the seat says:
+    // it is never checked or pushed (that only cost a Chair check and pushed nothing).
+    const mergeLeft = !commit.committed && commit.reason === "failed" ? (commit.conflicts ?? []) : [];
+    // The seat may have committed the merge itself, markers and all.
+    const asked = mergeLeft.length === 0 ? conflictFiles(feedback) : [];
+    const start = runBaseSha(this.db, runId);
+    const committedLeft = asked.length > 0 ? await filesWithMarkers(wt.path, [...asked, ...lastConflicts(wt.path)], [wt.startPoint], start ? [start] : []) : [];
+    const kept = commit.committed || commit.reason === "clean" ? await keepHistory(wt.path, wt.startPoint, taskBaseShas(this.db, taskId), `rt(${seat}): ${task.title}`) : null;
+    if (kept) this.log(entry, { kind: "status", text: kept });
+    if (commit.moved) this.log(entry, { kind: "status", text: commit.moved });
+    if (commit.committed) this.log(entry, { kind: "status", text: `Committed the leftover changes (${commit.sha}).` });
+    if (commit.leftOut) this.log(entry, { kind: "status", text: `Left ${commit.leftOut.join(", ")} out of the commit: .env files stay on this computer, and the pull request doesn't have them.` });
+    if (commit.reserved) this.log(entry, { kind: "status", text: `Left ${commit.reserved.join(", ")} out of the commit: Windows reserves that name, so git can't save the file.` });
+    const refusedNow = !commit.committed && commit.reason === "failed" && mergeLeft.length === 0 ? commit.error : null;
+    if (refusedNow === null && mergeLeft.length === 0) clearCommitErrors(this.db, taskId);
+    const hidden = await noteLeftOut(wt.path, ignoredBefore);
+    if (hidden.length > 0) this.log(entry, { kind: "status", text: `Not in the commit, because .gitignore skips ${hidden.length === 1 ? "it" : "them"}: ${fileList(hidden)}. If the project needs ${hidden.length === 1 ? "it" : "them"}, send feedback to move ${hidden.length === 1 ? "it" : "them"} or to change .gitignore.` });
+    const finished = exitCode === 0 && result?.ok === true;
+    const files = await this.recordChanges(entry, wt.path, wt.branch, wt.startPoint, refusedNow !== null);
+    await this.recordStats(entry, wt.path, wt.startPoint, result, ended.elapsedMs);
+    if (entry.stopped) {
+      // Stop came while the work was being saved: it is kept, and nothing is checked or sent on.
+      if (refusedNow !== null) setCommitError(this.db, runId, refusedNow);
+      return this.endStopped(entry);
+    }
+    // A run that broke off (out of usage, a crash) says nothing about the conflict: it fails like any other, below.
+    if (finished && (mergeLeft.length > 0 || committedLeft.length > 0)) {
+      const left = (!commit.committed && commit.reason === "failed" && commit.unsettled) || unsettledText({ markers: committedLeft, undecided: [] }) || "";
+      this.conflictLeft(entry, task, driver.name, left, mergeLeft.length > 0, exitCode, result.text);
+      return;
+    }
+
+    // The shared note (A9): the seat's own "For the team" block, or, when a run that
+    // finished left none, a plain one built from what it changed, so the others still hear about it.
+    const said = extractForTheTeam(result?.text || lastText || "");
+    const note = said ?? (finished ? fallbackNote(task.title, wt.branch, files.map((f) => f.path)) : null);
+    if (note && getRun(this.db, runId)?.note) {
+      // Saved before a restart cut this off.
+    } else if (note) {
+      addNote(this.db, { tableId, taskId, runId, seat, text: note });
+      this.log(entry, { kind: "note", text: note });
+      if (!said) this.log(entry, { kind: "status", text: 'No "For the team" note in the reply, so Roundtable wrote a short one from the files it changed.' });
+      this.bus.publish({ type: "notes", tableId });
+    } else {
+      this.log(entry, { kind: "status", text: 'No "For the team" note in the reply, so no shared note was saved.' });
+    }
+
+    const summary = result?.text ? clip(redactSecrets(result.text), 4000) : null;
+    if (exitCode === 0 && result?.ok && refusedNow !== null) {
+      this.commitRefused(entry, refusedNow, { ran: true, exitCode, summary });
+    } else if (exitCode === 0 && result?.ok) {
+      endRun(this.db, runId, { status: "finished", exitCode, summary });
+      clearLimitStops(this.db, taskId);
+      // Working → Checking (A7): the check loop takes it from here, or you are the check.
+      const went = this.finished(taskId, runId);
+      if (went === "needs_you") this.log(entry, { kind: "status", text: "Finished. The task waits in Needs you: look over the changes." });
+    } else {
+      const said = result && !result.ok && result.text ? ` It said: ${clip(redactSecrets(result.text), 400)}` : "";
+      const tail = !result && stderrTail ? ` Last output: ${stderrTail}` : "";
+      const why = !result
+        ? `${driver.name} ended without finishing (exit code ${exitCode ?? "none"}).${tail}`
+        : result.ok
+          ? `${driver.name} exited with code ${exitCode ?? "none"}.`
+          : `${driver.name} reported an error (${result.subtype}).${said}`;
+      this.fail(entry, why);
+      if (refusedNow !== null) {
+        setCommitError(this.db, runId, refusedNow);
+        this.fail(entry, `Git refused to commit what it left, so that is only in ${wt.path}: ${refusedNow}`);
+      } else if (mergeLeft.length > 0) setCommitError(this.db, runId, `Conflict markers are still in ${mergeLeft.slice(0, 10).join(", ")}, so the merge isn't done.`);
+      endRun(this.db, runId, { status: "failed", exitCode, summary });
+      moveTaskIf(this.db, taskId, "working", "failed");
+      const hitLimit = this.checkLimit(entry, seat, limitEvidence(result, stderrTail));
+      recordOutcome(this.db, runId, hitLimit ? "limit" : "fail_run");
+      this.afterWakeFailure(entry);
     }
   }
 
