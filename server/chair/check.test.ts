@@ -117,8 +117,8 @@ beforeAll(() => {
   git(repo, "config", "user.email", "test@example.com");
   git(repo, "config", "core.autocrlf", "false");
   writeFileSync(path.join(repo, "README.md"), "# Demo\n");
-  // Passes once README has two lines from the seat: so round 1 fails and round 2 passes.
-  writeFileSync(path.join(repo, "check.mjs"), 'import { readFileSync } from "node:fs";\nconst n = readFileSync("README.md", "utf8").split("Hello from Roundtable.").length - 1;\nconsole.log(`hello lines: ${n}`);\nprocess.exit(n >= 2 ? 0 : 1);\n');
+  // Fails on one line from the seat, and passes on two: so main is fine, round 1 fails and round 2 passes.
+  writeFileSync(path.join(repo, "check.mjs"), 'import { readFileSync } from "node:fs";\nconst n = readFileSync("README.md", "utf8").split("Hello from Roundtable.").length - 1;\nconsole.log(`hello lines: ${n}`);\nprocess.exit(n !== 1 ? 0 : 1);\n');
   git(repo, "add", ".");
   git(repo, "commit", "-q", "-m", "init");
   git(repo, "remote", "add", "origin", origin);
@@ -444,6 +444,7 @@ describe("the check loop", () => {
     expect(checks.checks(waiter.id)[0]?.pass).toBe(false);
 
     // The owner merges: the waiter gets the base merged in and is queued, with what it set aside in TASK.md's feedback.
+    git(origin, "update-ref", "refs/heads/main", `refs/heads/${getTask(db, owner.id)?.branch}`);
     db.prepare("UPDATE tasks SET state = 'done' WHERE id = ?").run(owner.id);
     await checks.tick();
     const released = getTask(db, waiter.id);

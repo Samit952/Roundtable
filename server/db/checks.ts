@@ -1,7 +1,7 @@
 // Queries for checks (A8): one row per round, plus the user's own feedback.
 import type { Database } from "better-sqlite3";
 import type { CheckInfo, Checker, SeatId } from "../../shared/types.js";
-import type { NoteRow } from "../runs/notes.js";
+import { noteKind, type NoteRow } from "../runs/notes.js";
 import { redactSecrets } from "../secrets.js";
 
 type CheckRow = {
@@ -58,12 +58,12 @@ function toCheck(r: CheckRow): CheckInfo {
 
 export function createCheck(
   db: Database,
-  c: { taskId: number; runId: number | null; round: number; checker: Checker; source?: "check" | "user"; command?: string | null; commandPassed?: boolean | null; commandOutput?: string | null; pass?: boolean | null; problems?: string[]; feedback?: string | null; commitSha?: string | null },
+  c: { taskId: number; runId: number | null; round: number; checker: Checker; source?: "check" | "user"; error?: string | null; command?: string | null; commandPassed?: boolean | null; commandOutput?: string | null; pass?: boolean | null; problems?: string[]; feedback?: string | null; commitSha?: string | null },
 ): CheckInfo {
   const flag = (b: boolean | null | undefined) => (b === null || b === undefined ? null : b ? 1 : 0);
   const res = db
-    .prepare("INSERT INTO checks (task_id, run_id, round, checker, source, command, command_passed, command_output, pass, problems, feedback, commit_sha) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)")
-    .run(c.taskId, c.runId, c.round, c.checker, c.source ?? "check", clean(c.command), flag(c.commandPassed), clean(c.commandOutput), flag(c.pass), JSON.stringify((c.problems ?? []).map(redactSecrets)), clean(c.feedback), c.commitSha ?? null);
+    .prepare("INSERT INTO checks (task_id, run_id, round, checker, source, command, command_passed, command_output, pass, problems, feedback, error, commit_sha) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)")
+    .run(c.taskId, c.runId, c.round, c.checker, c.source ?? "check", clean(c.command), flag(c.commandPassed), clean(c.commandOutput), flag(c.pass), JSON.stringify((c.problems ?? []).map(redactSecrets)), clean(c.feedback), clean(c.error), c.commitSha ?? null);
   return getCheck(db, Number(res.lastInsertRowid)) as CheckInfo;
 }
 
@@ -107,6 +107,26 @@ export function noteRows(db: Database, taskId: number, seat: SeatId | null = nul
     )
     .all(taskId) as (CheckRow & { told: number; told_seat: string | null; outdated: number })[];
   return rows.map((r) => ({ ...toCheck(r), told: r.told === 1, toldOther: seat !== null && r.told_seat !== null && r.told_seat !== seat, outdated: r.outdated === 1 }));
+}
+
+/** The rows after the last pass that still count: your own words, and every round that failed its check. */
+function sinceLastPass(db: Database, taskId: number): NoteRow[] {
+  const rows = noteRows(db, taskId);
+  return rows.slice(rows.findLastIndex((r) => r.pass === true) + 1).filter((r) => r.pass === false && !r.outdated);
+}
+
+/**
+ * How many rounds failed their check since the last pass. This is what the table's
+ * "Rounds before it asks you" counts: waiting for a file, a conflict and your own
+ * feedback start rounds too, but say nothing about the work.
+ */
+export function failedRounds(db: Database, taskId: number): number {
+  return sinceLastPass(db, taskId).filter((r) => ["chair", "nested"].includes(noteKind(r))).length;
+}
+
+/** Has nobody found anything wrong with this work yet? */
+export function firstTry(db: Database, taskId: number): boolean {
+  return !sinceLastPass(db, taskId).some((r) => ["chair", "nested", "user"].includes(noteKind(r)));
 }
 
 /** These notes are in this run's TASK.md. They count as told once the run finishes. */

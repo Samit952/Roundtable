@@ -58,6 +58,12 @@ export async function baseAfterMergedPr(worktree: string, baseBranch: string, me
   return r.code === 0 && SHA.test(sha) ? sha : null;
 }
 
+/** The files that changed on `base` since it and `from` were the same. Empty when git can't tell. */
+export async function filesOnBase(worktree: string, from: string, base: string): Promise<string[]> {
+  const r = await git(["diff", "--name-only", "-z", "--no-renames", `${from}...${base}`], { cwd: worktree, timeoutMs: 60_000, maxOutput: 16_000_000 });
+  return r.code === 0 ? r.stdout.split("\0").filter(Boolean) : [];
+}
+
 /** Did any of these files change between two commits? */
 export async function changedBetween(worktree: string, from: string, to: string, files: string[]): Promise<boolean> {
   return (await git(["diff", "--quiet", from, to, "--", ...files], { cwd: worktree })).code === 1;

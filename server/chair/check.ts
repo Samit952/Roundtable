@@ -9,13 +9,13 @@ import { existsSync } from "node:fs";
 import path from "node:path";
 import type { Database } from "better-sqlite3";
 import { SEAT_INFO, holdKind, isAutomaticSeat, seatLabel, type CheckInfo, type PushHold, type RunEventData, type TableInfo, type TaskInfo } from "../../shared/types.js";
-import { createCheck, getCheck, listChecks, noteRows, outdateChecks, setCheckedCommit, setVerdict, untellRun } from "../db/checks.js";
-import { addRunEvent, getRun, latestNotes, listRuns, moveTaskIf, setPushHold, setTaskResult, taskWorktree, uncommittedRun } from "../db/runs.js";
+import { createCheck, failedRounds, getCheck, listChecks, noteRows, outdateChecks, setCheckedCommit, setVerdict, untellRun } from "../db/checks.js";
+import { addRunEvent, getRun, latestNotes, listRuns, moveTaskIf, runBaseSha, setPushHold, setTaskResult, taskWorktree, uncommittedRun } from "../db/runs.js";
 import { getTable, listTables } from "../db/tables.js";
-import { getTask, listTasks } from "../db/tasks.js";
+import { getTask, listTasks, wouldCycle } from "../db/tasks.js";
 import { saverFor, savingProblem, type Saver } from "../db/saver.js";
 import type { EventBus } from "../events.js";
-import { abortMerge, changedBetween, commitsNotIn, containsCommit, fetchBase, fetchPrHead, onlyBaseMerges, resetTracked, sameFiles } from "../git/base.js";
+import { abortMerge, changedBetween, commitsNotIn, containsCommit, fetchBase, fetchPrHead, filesOnBase, onlyBaseMerges, resetTracked, sameFiles } from "../git/base.js";
 import { holdFeedback, holdLine, secretsOnTopOf } from "../git/before-push.js";
 import { baseRef, branchDiff, ciState, mergeBaseIntoBranch, mergePr, parsePrUrl, prDetails, publishBranch, realGh, removeWorktree, type GhRunner, type PrDetails } from "../git/github.js";
 import { githubText } from "../git/github-text.js";
@@ -32,7 +32,7 @@ import { findClaude } from "../seats/claude.js";
 import { findCodex } from "../seats/codex.js";
 import { redactSecrets } from "../secrets.js";
 import { installIfNeeded, runShell } from "./check-command.js";
-import { fileOwners } from "../runs/context.js";
+import { fileOwners, namesOneOf } from "../runs/context.js";
 import { CONFLICT_FEEDBACK, MAX_CONFLICT_FIXES, conflictFeedback, conflictTries } from "../runs/conflicts.js";
 import { WAIT_FEEDBACK, notesForChair } from "../runs/notes.js";
 import { extractWaitingOnFiles, roundOf, type FileWait } from "../runs/task-files.js";
@@ -113,15 +113,38 @@ function prName(task: TaskInfo): string {
   return `#${parsePrUrl(task.prUrl ?? "")?.number ?? "?"}`;
 }
 
-/** What a waiting task is told when it picks up again. */
-export function waitFeedback(owners: number[], baseBranch: string, waits: FileWait[]): string {
-  const who = owners.map((id) => `task ${id}`).join(" and ");
-  return [
-    `${WAIT_FEEDBACK} ${who[0]?.toUpperCase() ?? ""}${who.slice(1)} ${owners.length === 1 ? "is" : "are"} merged now, and Roundtable merged ${baseBranch} into your branch, so that work is here. Finish what you set aside:`,
-    ...waits.map((w) => `- ${w.path}: ${w.need}`),
-    "",
-    "Build on what is in those files now; keep the other task's changes.",
-  ].join("\n");
+/** How far the work is that a task set files aside for: still going, merged in, or done without reaching the task's files. */
+type WaitNow = "waiting" | "here" | { missing: string[] } | { problem: string };
+
+/** What a waiting task is told when it picks up again. Written when it starts to wait, and again when the wait ends. */
+export function waitFeedback(o: { owners: number[]; baseBranch: string; waits: FileWait[]; now: WaitNow }): string {
+  const { baseBranch: base, now } = o;
+  const [one, are, was] = o.owners.length > 1 ? ["their", "are", "were"] : ["its", "is", "was"];
+  const names = o.owners.map((id) => `task ${id}`).join(" and ") || "that task";
+  const who = `${names.charAt(0).toUpperCase()}${names.slice(1)}`;
+  const missing = typeof now === "object" && "missing" in now ? now.missing : [];
+  const status =
+    now === "waiting"
+      ? `${who} ${was} changing them, and ${one} work isn't in your branch yet. Look at what is in the files now, then finish what you set aside:`
+      : now === "here"
+        ? `${who} ${are} merged now, and Roundtable merged ${base} into your branch, so that work is here. Finish what you set aside:`
+        : "problem" in now
+          ? `${who} ${are} done, but Roundtable couldn't merge ${base} into your branch (${now.problem.replace(/\s+/g, " ")}), so that work may be missing here. Don't do ${one} part yourself. Finish what you set aside:`
+          : missing.length === o.waits.length
+            ? `${who} ${are} done, but ${base} has no new change in these files, so they are as you left them. Finish what you set aside:`
+            : `${who} ${are} done, and Roundtable merged ${base} into your branch. It has no new change in ${missing.join(", ")}. Finish what you set aside:`;
+  return [`${WAIT_FEEDBACK} ${status}`, ...o.waits.map((w) => `- ${w.path}: ${w.need}`), "", "Build on what is in those files now; keep the other task's changes."].join("\n");
+}
+
+/** The tasks and files of a note waitFeedback wrote. */
+function readWaitFeedback(note: string): { owners: number[]; waits: FileWait[] } {
+  const [status = "", ...lines] = note.split("\n");
+  const end = lines.findIndex((l) => !l.startsWith("- "));
+  const waits = lines.slice(0, end < 0 ? undefined : end).map((l) => {
+    const at = l.indexOf(": ");
+    return { path: l.slice(2, at), need: l.slice(at + 2) };
+  });
+  return { owners: [...status.slice(WAIT_FEEDBACK.length).matchAll(/\btask (\d+)/gi)].map((m) => Number(m[1])), waits };
 }
 
 /** A fail that says there is nothing to fix. A failed check command is something to fix. */
@@ -191,6 +214,8 @@ export class CheckLoop {
   private readonly lookedAt = new Map<number, number>();
   /** Tasks whose log says that their pull request was merged without their newest work (by task, the PR's link). */
   private readonly mergedSaid = new Map<number, string>();
+  /** Why a waiting task isn't started yet, so it is said once. */
+  private readonly waitSaid = new Map<number, string>();
   private ticking: Promise<number> | null = null;
   private timer: NodeJS.Timeout | null = null;
   private starter: Starter | null = null;
@@ -922,11 +947,12 @@ export class CheckLoop {
   /**
    * File waiting: the seat finished with a `## Waiting on files` block, naming files
    * another unmerged task is changing. Instead of a check, the task goes back to To do
-   * (not queued), waiting for those tasks; its work stays on its branch. Returns true
-   * when it waits. Files nobody else is changing are ignored, and so is a task that
-   * would wait on one that waits on it.
+   * (not queued), waiting for those tasks; its work stays on its branch. When their work
+   * was merged while the seat was busy, it goes on with it at once. Returns true when no
+   * check follows. Files nobody else is changing are ignored, and so is a task that would
+   * wait on one that waits on it, also through others.
    */
-  private async waitForFiles(task: TaskInfo, table: TableInfo, runId: number): Promise<boolean> {
+  private async waitForFiles(task: TaskInfo, table: TableInfo, runId: number, signal: AbortSignal): Promise<boolean> {
     const row = this.db.prepare("SELECT data FROM run_events WHERE run_id = ? AND kind = 'result' ORDER BY id DESC LIMIT 1").get(runId) as { data: string } | undefined;
     let text: string;
     try {
@@ -934,27 +960,36 @@ export class CheckLoop {
     } catch {
       text = "";
     }
-    const waits = extractWaitingOnFiles(text, [taskWorktree(this.db, task.id).path ?? "", table.path]);
+    const wt = taskWorktree(this.db, task.id).path;
+    const waits = extractWaitingOnFiles(text, [wt ?? "", table.path]);
     if (waits.length === 0) return false;
     const owners = await fileOwners(this.db, table, task.id, waits.map((w) => w.path));
-    const waitsOnMe = new Set((this.db.prepare("SELECT task_id FROM task_deps WHERE depends_on = ?").all(task.id) as { task_id: number }[]).map((r) => r.task_id));
-    const blockers = [...new Set([...owners.values()].flat())].filter((id) => !waitsOnMe.has(id));
+    const all = [...new Set([...owners.values()].flat())];
+    const blockers = all.filter((id) => !wouldCycle(this.db, task.id, [id]));
     const say = (t: string) => this.log(task.id, runId, { kind: "status", text: t });
+    const mine = (w: FileWait) => (owners.get(w.path) ?? []).some((id) => blockers.includes(id));
+    const landed = wt ? await this.changedOnBase(table, wt, runId) : [];
+    const here = waits.filter((w) => !mine(w) && namesOneOf(w.path, landed));
+    // Stop while git was looked at: nothing is set up that would start the task again.
+    if (signal.aborted) return false;
+    const names = (list: FileWait[]) => list.map((w) => w.path).join(", ");
+    if (blockers.length === 0 && here.length > 0 && wt) return this.goOnWithFiles(task, table, runId, waits, here, wt, signal);
     if (blockers.length === 0) {
-      say(`The seat set aside ${waits.map((w) => w.path).join(", ")}, but no other unmerged task is changing ${waits.length === 1 ? "it" : "them"}. Checking as usual; send feedback if it should finish them.`);
+      const why = all.length > 0 ? `${all.map((id) => `task ${id}`).join(" and ")} waits for this one, so waiting would never end` : `no other unmerged task is changing ${waits.length === 1 ? "it" : "them"}`;
+      say(`The seat set aside ${names(waits)}, but ${why}. Checking as usual; send feedback if it should finish them.`);
       return false;
     }
-    const kept = waits.filter((w) => (owners.get(w.path) ?? []).some((id) => blockers.includes(id)));
+    const kept = waits.filter((w) => mine(w) || here.includes(w));
     const round = Math.max(1, task.round) + 1;
     this.db.transaction(() => {
       const add = this.db.prepare("INSERT OR IGNORE INTO task_deps (task_id, depends_on) VALUES (?, ?)");
       for (const id of blockers) add.run(task.id, id);
       untellRun(this.db, runId);
-      createCheck(this.db, { taskId: task.id, runId, round: Math.max(1, task.round), checker: "chair", source: "check", pass: false, feedback: waitFeedback(blockers, table.baseBranch, kept) });
+      createCheck(this.db, { taskId: task.id, runId, round: Math.max(1, task.round), checker: "chair", source: "check", pass: false, feedback: waitFeedback({ owners: blockers, baseBranch: table.baseBranch, waits: kept, now: "waiting" }) });
       this.db.prepare(`UPDATE tasks SET state = 'todo', queued = 0, round = ?, updated_at = ${NOW} WHERE id = ? AND state = 'checking'`).run(round, task.id);
     })();
     say(
-      `Waiting for ${blockers.map((id) => `task ${id}`).join(" and ")} to be merged before changing ${kept.map((w) => w.path).join(", ")}. The rest of this task's work is saved on its branch; it picks up again by itself once that is merged.`,
+      `Waiting for ${blockers.map((id) => `task ${id}`).join(" and ")} to be merged before changing ${names(kept)}. The rest of this task's work is saved on its branch; it picks up again by itself once that is merged.`,
     );
     // Nothing starts a failed task again by itself, so waiting for one needs you.
     const failed = blockers.filter((id) => getTask(this.db, id)?.state === "failed").map((id) => `task ${id}`);
@@ -964,6 +999,38 @@ export class CheckLoop {
       this.bus.publish({ type: "waits", tableId: table.id, taskId: task.id, text });
     }
     this.tasksChanged(table.id);
+    return true;
+  }
+
+  /** Files that changed on the base branch since this run started from its commit. */
+  private async changedOnBase(table: TableInfo, worktree: string, runId: number): Promise<string[]> {
+    const from = runBaseSha(this.db, runId);
+    if (!from) return [];
+    await this.runs.withTableLock(table.id, () => fetchBase(worktree, table.baseBranch));
+    return filesOnBase(worktree, from, await baseRef(worktree, table.baseBranch));
+  }
+
+  /** The work a seat waited for was merged while it was busy: bring it in and start the next round. */
+  private async goOnWithFiles(task: TaskInfo, table: TableInfo, runId: number, waits: FileWait[], here: FileWait[], worktree: string, signal: AbortSignal): Promise<boolean> {
+    const round = Math.max(1, task.round);
+    const { base, mergedHead } = await this.baseFor(task, table);
+    const merge = await this.runs.withTableLock(table.id, () => mergeBaseIntoBranch(worktree, base, mergedHead));
+    if (merge.outcome === "failed" || signal.aborted) {
+      if (merge.outcome === "conflicts" && !merge.resumed) await abortMerge(worktree);
+      if (!signal.aborted) this.note(task, `The seat set aside ${waits.map((w) => w.path).join(", ")}, and the work it waited for is on ${base} now, but that couldn't be merged in: ${merge.message}. Checking as usual; send feedback if it should finish them.`);
+      return false;
+    }
+    const missing = waits.filter((w) => !here.includes(w)).map((w) => w.path);
+    const note = waitFeedback({ owners: [], baseBranch: base, waits, now: missing.length > 0 ? { missing } : "here" });
+    untellRun(this.db, runId);
+    createCheck(this.db, { taskId: task.id, runId, round, checker: "chair", source: "check", pass: false, feedback: merge.outcome === "conflicts" ? `${note}\n\n${conflictFeedback(merge.from ?? base, merge.files)}` : note });
+    this.note(task, `The seat set aside ${waits.map((w) => w.path).join(", ")}, and the work it waited for was merged meanwhile. Merged ${base} into the branch; round ${round + 1} finishes ${waits.length === 1 ? "it" : "them"}.`);
+    try {
+      this.runs.start(task.id, undefined, { resume: true, round: round + 1, keep: true });
+    } catch (err) {
+      moveTaskIf(this.db, task.id, "checking", "needs_you");
+      this.log(task.id, runId, { kind: "error", text: `Couldn't start round ${round + 1}: ${err instanceof Error ? err.message : String(err)}` });
+    }
     return true;
   }
 
@@ -983,20 +1050,39 @@ export class CheckLoop {
       const t = tasks.find((x) => x.id === id);
       if (!t || t.state !== "todo" || t.queued || this.isBusy(t.id) || t.dependsOn.length === 0) continue;
       if (!t.dependsOn.every((d) => state.get(d) === "done" || !state.has(d))) continue;
-      const latest = this.db.prepare("SELECT id, feedback FROM checks WHERE task_id = ? ORDER BY id DESC LIMIT 1").get(t.id) as { id: number; feedback: string | null } | undefined;
+      const latest = this.db.prepare("SELECT id, run_id, feedback FROM checks WHERE task_id = ? ORDER BY id DESC LIMIT 1").get(t.id) as { id: number; run_id: number | null; feedback: string | null } | undefined;
       if (!latest?.feedback?.startsWith(WAIT_FEEDBACK)) continue;
-      const wt = taskWorktree(this.db, t.id).path;
+      const { path: wt, branch } = taskWorktree(this.db, t.id);
       // Busy while its files change, so it isn't started in the middle of the merge.
-      await this.hold(t, async () => {
-        if (wt) {
+      await this.hold(t, async (signal) => {
+        if (wt && branch) {
+          const before = (latest.run_id === null ? null : runBaseSha(this.db, latest.run_id)) ?? (await headSha(wt));
           const { base, mergedHead } = await this.baseFor(t, table);
           const merge = await this.runs.withTableLock(table.id, () => mergeBaseIntoBranch(wt, base, mergedHead));
-          if (merge.outcome === "conflicts") {
-            this.db.prepare("UPDATE checks SET feedback = ? WHERE id = ?").run(`${latest.feedback}\n\n${conflictFeedback(merge.from ?? base, merge.files)}`, latest.id);
+          if (merge.outcome === "failed" && merge.offline) {
+            // Without that work the seat would only build on the old files.
+            if (this.waitSaid.get(t.id) !== merge.message) this.note(t, `What it waited for is done, but Roundtable couldn't get it from GitHub: ${merge.message}. It tries again by itself. Press Start to go on without it.`);
+            this.waitSaid.set(t.id, merge.message);
+            return;
           }
-          this.note(t, merge.outcome === "failed" ? `What it waited for is merged. Couldn't merge ${base} into the branch (${merge.message}); starting anyway.` : `What it waited for is merged. Merged ${base} into the branch; picking the task up again.`);
+          this.waitSaid.delete(t.id);
+          const { owners, waits } = readWaitFeedback(latest.feedback ?? "");
+          const landed = before && merge.outcome !== "failed" ? await filesOnBase(wt, before, await baseRef(wt, base)) : [];
+          const missing = waits.filter((w) => !namesOneOf(w.path, landed)).map((w) => w.path);
+          const now = merge.outcome === "failed" ? { problem: merge.message } : missing.length === 0 ? "here" : { missing };
+          const note = waitFeedback({ owners, baseBranch: base, waits, now });
+          this.db.prepare("UPDATE checks SET feedback = ? WHERE id = ?").run(merge.outcome === "conflicts" ? `${note}\n\n${conflictFeedback(merge.from ?? base, merge.files)}` : note, latest.id);
+          const none = missing.length > 0 && missing.length === waits.length;
+          this.note(
+            t,
+            merge.outcome === "failed"
+              ? `What it waited for is done. Couldn't merge ${base} into the branch (${merge.message}); starting anyway, and the seat is told that the work may be missing.`
+              : none
+                ? `What it waited for is done, but ${base} has no new change in ${missing.join(", ")}. Picking the task up again with the files as they are.`
+                : `What it waited for is merged. Merged ${base} into the branch; picking the task up again.`,
+          );
         }
-        this.db.prepare(`UPDATE tasks SET queued = 1, updated_at = ${NOW} WHERE id = ? AND state = 'todo'`).run(t.id);
+        if (!signal.aborted) this.db.prepare(`UPDATE tasks SET queued = 1, updated_at = ${NOW} WHERE id = ? AND state = 'todo'`).run(t.id);
       });
     }
   }
@@ -1052,7 +1138,7 @@ export class CheckLoop {
       return true;
     };
 
-    if (await this.waitForFiles(task, table, runId)) return;
+    if (await this.waitForFiles(task, table, runId, signal)) return;
 
     const round = run.round;
     const worktree = run.worktreePath ?? taskWorktree(this.db, taskId).path;
@@ -1065,7 +1151,7 @@ export class CheckLoop {
       const names = fileList(nested);
       say(`${names} ${nested.length === 1 ? "has its" : "have their"} own .git inside, so none of ${nested.length === 1 ? "its" : "their"} files are in the branch. The check can't start like this.`);
       createCheck(this.db, { taskId, runId, round, checker: "chair", pass: false, feedback: nestedFeedback(nested) });
-      if (!isAutomaticSeat(run.seat) || round >= table.maxRounds) {
+      if (!isAutomaticSeat(run.seat) || failedRounds(this.db, taskId) >= table.maxRounds) {
         moveTaskIf(this.db, taskId, "checking", "needs_you");
         say(`It waits in Needs you. Send feedback to have the .git inside ${names} removed.`);
         return;
@@ -1166,9 +1252,12 @@ export class CheckLoop {
       say(`${seatLabel(run.seat)} can't be sent feedback by itself. Send feedback below to start another round with it, or Approve anyway.`);
       return;
     }
-    if (round >= table.maxRounds) {
+    // Rounds that waited for a file or fixed a conflict don't count against the table's limit.
+    const failed = failedRounds(this.db, taskId);
+    if (failed >= table.maxRounds) {
       moveTaskIf(this.db, taskId, "checking", "needs_you");
-      say(`That was ${roundOf(round, table.maxRounds)}, so it stops here and waits for you, with the Chair's notes.`);
+      const which = failed === round ? `That was ${roundOf(round, table.maxRounds)}` : `The work failed its check ${failed === 1 ? "once" : `${failed} times`}, and this table allows ${table.maxRounds}`;
+      say(`${which}, so it stops here and waits for you, with the Chair's notes.`);
       return;
     }
     say(`Sending the feedback back to ${seatLabel(run.seat)} for round ${round + 1}.`);

@@ -50,11 +50,12 @@ export async function commitsAheadOf(worktree: string, ref: string): Promise<num
  * Merges the latest origin/<base> into the task's branch in its worktree, to fix a
  * PR that conflicts. "merged": done and committed, nothing to resolve. "conflicts":
  * the merge is left in progress with markers in `files`, for the seat to finish.
- * "failed": nothing changed (a merge already in progress, uncommitted work, no remote).
+ * "failed": nothing changed (a merge already in progress, uncommitted work). `offline`: GitHub couldn't be reached.
+ * A project with no remote has its base branch right here.
  * Commits added to the task's own branch on GitHub come first; `from` names the branch when it is those that conflict.
  * `mergedHead`: the commit the branch's earlier pull request was merged at, when there was one.
  */
-export async function mergeBaseIntoBranch(worktree: string, baseBranch: string, mergedHead: string | null = null): Promise<{ outcome: "merged" | "conflicts" | "failed"; files: string[]; message: string; resumed?: boolean; from?: string }> {
+export async function mergeBaseIntoBranch(worktree: string, baseBranch: string, mergedHead: string | null = null): Promise<{ outcome: "merged" | "conflicts" | "failed"; files: string[]; message: string; resumed?: boolean; from?: string; offline?: boolean }> {
   const busy = await git(["rev-parse", "--verify", "--quiet", "MERGE_HEAD"], { cwd: worktree });
   if (busy.code === 0) {
     // A fix from before that the seat didn't finish: send the same files back.
@@ -66,15 +67,17 @@ export async function mergeBaseIntoBranch(worktree: string, baseBranch: string, 
   if (status.code !== 0) return { outcome: "failed", files: [], message: lastLine(status) };
   if (status.stdout.trim()) return { outcome: "failed", files: [], message: "the worktree has uncommitted changes" };
   const branch = (await git(["symbolic-ref", "--quiet", "--short", "HEAD"], { cwd: worktree })).stdout.trim();
-  if (isRtBranch(branch, baseBranch)) {
+  const online = (await git(["remote", "get-url", "origin"], { cwd: worktree })).code === 0;
+  if (online && isRtBranch(branch, baseBranch)) {
     const own = await mergeOwnBranch(worktree, branch, await baseRef(worktree, baseBranch));
     if (own.outcome === "conflicts") return { outcome: "conflicts", files: own.files, message: own.message, from: branch };
-    if (own.outcome === "failed") return { outcome: "failed", files: [], message: own.message };
+    if (own.outcome === "failed") return { outcome: "failed", files: [], message: own.message, offline: /^couldn't (read|fetch)/.test(own.message) };
   }
-  const fetched = await fetchBranch(worktree, baseBranch);
-  if (fetched.code !== 0) return { outcome: "failed", files: [], message: `couldn't fetch ${baseBranch}: ${lastLine(fetched)}` };
-  const joined = mergedHead && !(await containsCommit(worktree, "HEAD", `origin/${baseBranch}`)) ? await baseAfterMergedPr(worktree, baseBranch, mergedHead) : null;
-  const merge = await git(joined ? ["merge", "-m", `Merge origin/${baseBranch}`, "--no-ff", joined] : ["merge", "--no-edit", "--no-ff", `origin/${baseBranch}`], { cwd: worktree, timeoutMs: 2 * 60_000 });
+  const from = online ? `origin/${baseBranch}` : `refs/heads/${baseBranch}`;
+  const fetched = online ? await fetchBranch(worktree, baseBranch) : null;
+  if (fetched && fetched.code !== 0) return { outcome: "failed", files: [], message: `couldn't fetch ${baseBranch}: ${lastLine(fetched)}`, offline: true };
+  const joined = online && mergedHead && !(await containsCommit(worktree, "HEAD", `origin/${baseBranch}`)) ? await baseAfterMergedPr(worktree, baseBranch, mergedHead) : null;
+  const merge = await git(joined ? ["merge", "-m", `Merge origin/${baseBranch}`, "--no-ff", joined] : ["merge", "--no-edit", "--no-ff", ...(online ? [] : ["-m", `Merge ${baseBranch}`]), from], { cwd: worktree, timeoutMs: 2 * 60_000 });
   if (merge.code === 0) return { outcome: "merged", files: [], message: `Merged origin/${baseBranch}.` };
   const conflicted = await git(["diff", "--name-only", "--diff-filter=U"], { cwd: worktree });
   const files = conflicted.stdout.split(/\r?\n/).map((f) => f.trim()).filter(Boolean);

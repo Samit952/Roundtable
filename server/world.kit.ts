@@ -57,7 +57,7 @@ const SEAT_END = `
 console.log(JSON.stringify({ type: "result", subtype: "success", is_error: false, result: "Done.\\n\\n## For the team\\nDone.", num_turns: 1, session_id: "s1" }));
 `;
 
-export function world(o: { checkCommand?: string; files?: Record<string, string>; maxRounds?: number; github?: string | null } = {}) {
+export function world(o: { checkCommand?: string; files?: Record<string, string>; maxRounds?: number; github?: string | null; installFirst?: boolean } = {}) {
   const root = mkdtempSync(path.join(tmpdir(), "rt world "));
   const { repo, origin } = makeRepo(root, o.files);
   const dataDir = path.join(root, "data dir");
@@ -76,20 +76,22 @@ export function world(o: { checkCommand?: string; files?: Record<string, string>
   };
   const prs: { number: number; title: string; head: string; base: string; html_url: string; state: string; merged: boolean }[] = [];
   const said = (v: unknown) => ({ code: 0, stdout: JSON.stringify(v), stderr: "", timedOut: false });
-  const github = { mergeable: "clean" };
-  const gh: GhRunner = (args) => {
+  /** `ask` runs before each call to `gh`. */
+  const github: { mergeable: string; ask?: (args: string[]) => unknown } = { mergeable: "clean" };
+  const gh: GhRunner = async (args) => {
+    await github.ask?.(args);
     const at = args.find((a) => a.startsWith("repos/")) ?? "";
     const open = /pulls\?state=open&head=[^:]+:(.+)$/.exec(at);
-    if (open) return Promise.resolve(said(prs.filter((p) => p.head === open[1] && p.state === "open")));
+    if (open) return said(prs.filter((p) => p.head === open[1] && p.state === "open"));
     if (/\/pulls$/.test(at)) {
       const body = JSON.parse(spawnSync(process.execPath, ["-p", "fs.readFileSync(process.argv[1], 'utf8')", args.at(-1) ?? ""], { encoding: "utf8" }).stdout) as { head: string; base: string; title: string };
       const number = prs.length + 1;
       prs.push({ number, title: body.title, head: body.head, base: body.base, html_url: `https://github.com/me/demo/pull/${number}`, state: "open", merged: false });
-      return Promise.resolve(said(prs.at(-1)));
+      return said(prs.at(-1));
     }
     const one = prs[Number(/\/pulls\/(\d+)$/.exec(at)?.[1] ?? 0) - 1];
-    if (one) return Promise.resolve(said({ ...one, mergeable_state: github.mergeable, head: { sha: git(origin, "rev-parse", one.head) } }));
-    return Promise.resolve({ code: 1, stdout: "", stderr: "not here", timedOut: false });
+    if (one) return said({ ...one, mergeable_state: github.mergeable, head: { sha: git(origin, "rev-parse", one.head) } });
+    return { code: 1, stdout: "", stderr: "not here", timedOut: false };
   };
   const checks = new CheckLoop(db, bus, runs, { dataDir, call, gh });
   /** The setup list says every AI is fine, except what a test puts in `found`. */
@@ -100,7 +102,7 @@ export function world(o: { checkCommand?: string; files?: Record<string, string>
   const starter = makeStarter(runs, checks, limits);
   checks.attach(starter);
   const tableId = createTable(db, { root: repo, githubRepo: o.github === undefined ? "me/demo" : o.github, baseBranch: "main" }, "Demo Site").table.id;
-  updateTable(db, tableId, { checkCommand: o.checkCommand ?? null, installFirst: false, maxRounds: o.maxRounds ?? 3 });
+  updateTable(db, tableId, { checkCommand: o.checkCommand ?? null, installFirst: o.installFirst ?? false, maxRounds: o.maxRounds ?? 3 });
 
   const get = (id: number) => getTask(db, id) as TaskInfo;
   const settle = async (id: number): Promise<TaskInfo> => {
