@@ -19,7 +19,7 @@ import {
 } from "../../../shared/models.ts";
 import {
   STATE_LABELS,
-  TASK_TRANSITIONS,
+  handMoves,
   type TaskChanges,
   type TableInfo,
   type TaskInfo,
@@ -286,8 +286,8 @@ function Overview({
 
   const waitsFor = tasks.filter((x) => t.dependsOn.includes(x.id));
   const neededBy = tasks.filter((x) => x.dependsOn.includes(t.id));
-  // Only the runner moves a task into Working (A7): Start lives on the task's card.
-  const nextStates = TASK_TRANSITIONS[t.state].filter((s) => s !== "working");
+  // Start and Approve live on the task's card.
+  const nextStates = handMoves(t.state);
   const round = roundText(t.round, table.maxRounds);
   const queued = queuedText(t, tasks, heldBack(t, table, usage));
   const checker = (t.checker ?? table.checker) === "me" ? "You" : "The Chair";

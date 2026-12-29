@@ -104,6 +104,14 @@ export const TASK_TRANSITIONS: Record<TaskState, readonly TaskState[]> = {
   done: [],
 };
 
+/**
+ * The moves you make by hand. The runner alone puts a task to work (Start), and only a pass or
+ * Approve brings it to Review, because they push the branch and open the pull request.
+ */
+export function handMoves(from: TaskState): TaskState[] {
+  return TASK_TRANSITIONS[from].filter((s) => s !== "working" && s !== "review");
+}
+
 export function canMove(from: TaskState, to: TaskState): boolean {
   return TASK_TRANSITIONS[from].includes(to);
 }

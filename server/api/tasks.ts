@@ -144,6 +144,7 @@ export function tasksApi(db: Database, bus: EventBus, opts: TaskRunHooks = NO_RU
       }
       // Only the runner sets Working, when it starts a seat (POST /tasks/:id/start).
       if (p.state === "working") return c.json({ error: "Use Start to put a seat to work on this task" }, 400);
+      if (p.state === "review") return c.json({ error: "Use Approve to finish this task: it pushes the branch and opens the pull request" }, 400);
     }
     // The AI at work, the Chair's check and the next round all go by these, so they hold until that is over.
     const reworded =

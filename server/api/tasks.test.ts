@@ -1,5 +1,5 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import type { CheckItem, ServerEvent, TaskInfo, TasksResponse } from "../../shared/types.js";
+import { handMoves, type CheckItem, type ServerEvent, type TaskInfo, type TasksResponse } from "../../shared/types.js";
 import { createApp } from "../app.js";
 import { openDb } from "../db/index.js";
 import { createTable } from "../db/tables.js";
@@ -87,9 +87,17 @@ describe("tasks API", () => {
     const bad = await call<{ error: string }>("PATCH", `/tasks/${t.id}`, { state: "done" });
     expect(bad.status).toBe(400);
     expect(bad.json.error).toBe("A task can't go from Working to Done");
-    for (const s of ["checking", "review", "done"] as const) {
-      expect((await call<TaskInfo>("PATCH", `/tasks/${t.id}`, { state: s })).json.state).toBe(s);
+    expect((await call<TaskInfo>("PATCH", `/tasks/${t.id}`, { state: "checking" })).json.state).toBe("checking");
+    // Review comes with a push and a pull request: from a pass or from Approve, never by hand.
+    for (const s of ["checking", "needs_you"] as const) {
+      updateTask(db, t.id, { state: s });
+      const toReview = await call<{ error: string }>("PATCH", `/tasks/${t.id}`, { state: "review" });
+      expect(toReview.status).toBe(400);
+      expect(toReview.json.error).toMatch(/Use Approve/);
+      expect(handMoves(s)).not.toContain("review");
     }
+    updateTask(db, t.id, { state: "review" });
+    expect((await call<TaskInfo>("PATCH", `/tasks/${t.id}`, { state: "done" })).json.state).toBe("done");
     // Done is the end of the line.
     expect((await call("PATCH", `/tasks/${t.id}`, { state: "todo" })).status).toBe(400);
   });
