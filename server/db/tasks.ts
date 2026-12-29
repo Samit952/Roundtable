@@ -28,6 +28,7 @@ type TaskRow = {
   base_branch: string | null;
   pr_url: string | null;
   pr_state: string | null;
+  pr_base: string | null;
   push_hold: string | null;
   issue_url: string | null;
   chair_fills: number;
@@ -103,6 +104,7 @@ function toInfo(row: TaskRow, deps: number[]): TaskInfo {
     baseBranch: row.base_branch ?? null,
     prUrl: row.pr_url,
     prState: row.pr_url ? (PR_STATES.find((s) => s === row.pr_state) ?? null) : null,
+    prBase: row.pr_url ? row.pr_base : null,
     result: resultOf(row),
     pushHold: parseHold(row.push_hold),
     uncommitted: row.uncommitted === 1,

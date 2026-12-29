@@ -10,7 +10,7 @@ import path from "node:path";
 import type { Database } from "better-sqlite3";
 import { SEAT_INFO, holdKind, isAutomaticSeat, seatLabel, type CheckInfo, type PushHold, type RunEventData, type RunInfo, type SeatId, type SeatOut, type TableInfo, type TaskInfo, type PrState } from "../../shared/types.js";
 import { createCheck, failedRounds, firstTry, getCheck, listChecks, noteRows, outdateChecks, setCheckedCommit, setVerdict, untellRun, setUnseen } from "../db/checks.js";
-import { addRunEvent, checkCutOff, checksWaiting, getRun, setCheckLater, setRunStopping, latestNotes, listRunEvents, listRuns, moveTaskIf, runBaseSha, setPushHold, setTaskResult, taskWorktree, uncommittedRun, setPr, setPrState } from "../db/runs.js";
+import { addRunEvent, checkCutOff, checksWaiting, getRun, setCheckLater, setRunStopping, latestNotes, listRunEvents, listRuns, moveTaskIf, runBaseSha, setPushHold, setTaskResult, taskWorktree, uncommittedRun, setPr, setPrBase, setPrState } from "../db/runs.js";
 import { getTable, listTables, setGithubError, tableFor } from "../db/tables.js";
 import { isGenerated } from "../../shared/generated.js";
 import { getTask, listTasks, wouldCycle } from "../db/tasks.js";
@@ -236,6 +236,12 @@ export function prBody(task: TaskInfo, check: CheckInfo | null, note: string | n
   if (note?.trim()) lines.push("", "## For the team", "", githubText(note.trim()));
   lines.push("", "---", "Made with [Roundtable](https://github.com/Samit952/Roundtable).");
   return redactSecrets(lines.join("\n"));
+}
+
+/** The log's line about a pull request that was merged into another branch than the task's base. */
+function elsewhereText(table: TableInfo, task: TaskInfo, into: string): string {
+  const base = task.baseBranch ?? table.baseBranch;
+  return `Pull request ${prName(task)} was merged into ${into}, not ${base}. Tasks that wait for this one start from ${base}, so it moves to Done once its work is there, or when you mark it done.`;
 }
 
 /** The commit a pull request was merged at, when it went into `base`. In any other branch its work isn't in the base. */
@@ -715,7 +721,7 @@ export class CheckLoop {
     const seen = getTask(this.db, taskId);
     if (seen && !seen.prUrl && seen.state === "review" && seen.result === "pushed" && !this.isBusy(taskId)) return this.openMissingPr(seen, timed);
     if (!seen?.prUrl || !(LOOKED_AT.has(seen.state) || doneUnmerged(seen)) || this.isBusy(taskId)) return false;
-    if (seen.state !== "review") {
+    if (seen.state !== "review" || seen.prState === "merged") {
       if ((timed || seen.state === "done") && Date.now() - (this.lookedAt.get(taskId) ?? 0) < OTHERS_MS) return false;
       this.lookedAt.set(taskId, Date.now());
     }
@@ -723,12 +729,18 @@ export class CheckLoop {
     const pr = await prDetails(this.gh, seen.prUrl, cwd, (why) => asked && (asked.trouble = why));
     if (pr && asked) asked.heard = true;
     const state = pr && (await this.prStateNow(seen, pr, cwd));
+    const elsewhere = pr && (await this.goesElsewhere(seen, pr));
     const now = this.unchanged(seen);
     if (!pr || !state || !now) return false;
     const { task, table } = now;
-    this.showPrState(task, state);
+    this.showPrState(task, state, elsewhere);
     if (task.state === "done") {
       if (pr.state === "merged") this.note(task, `Pull request ${prName(task)} was merged on GitHub.`);
+      return false;
+    }
+    // Done means that its work is in the base branch: tasks that wait for it start from there.
+    if (pr.state === "merged" && elsewhere) {
+      if (seen.prState !== "merged") this.note(task, elsewhereText(table, task, elsewhere));
       return false;
     }
     if (pr.state === "merged") return this.foundMerged(table, task, pr);
@@ -815,9 +827,19 @@ export class CheckLoop {
     return m === "blocked" ? "blocked" : "open";
   }
 
-  private showPrState(task: TaskInfo, state: PrState): void {
-    if (task.prState === state) return;
+  /** The branch a pull request goes into on GitHub, when it isn't the task's base branch. Null too once its merged work got there. */
+  private async goesElsewhere(task: TaskInfo, pr: PrDetails): Promise<string | null> {
+    const table = tableFor(this.db, task);
+    if (!table || pr.baseRef === null || pr.baseRef === table.baseBranch) return null;
+    if (pr.state !== "merged" || !pr.mergeSha) return pr.baseRef;
+    const base = await fetchBase(table.path, table.baseBranch);
+    return "sha" in base && (await containsCommit(table.path, base.sha, pr.mergeSha)) ? null : pr.baseRef;
+  }
+
+  private showPrState(task: TaskInfo, state: PrState, base: string | null = task.prBase ?? null): void {
+    if (task.prState === state && (task.prBase ?? null) === base) return;
     setPrState(this.db, task.id, state);
+    setPrBase(this.db, task.id, base);
     this.tasksChanged(task.tableId);
   }
 
@@ -1893,6 +1915,14 @@ export class CheckLoop {
    */
   private async goOnAfterMerge(table: TableInfo, task: TaskInfo, check: CheckInfo | null, worktree: string, pr: PrDetails, from: "checking" | "needs_you"): Promise<true | string | null> {
     const own = pr.headSha ? await commitsNotIn(worktree, "HEAD", pr.headSha, pr.baseRef ?? table.baseBranch) : null;
+    const elsewhere = await this.goesElsewhere(task, pr);
+    if (own === 0 && elsewhere) {
+      this.showPrState(task, "merged", elsewhere);
+      setTaskResult(this.db, task.id, "pr");
+      this.note(task, `This round added nothing. ${elsewhereText(table, task, elsewhere)}`);
+      moveTaskIf(this.db, task.id, from, "review");
+      return null;
+    }
     if (own === 0) {
       this.note(task, `Pull request ${prName(task)} was merged on GitHub meanwhile, and this round added nothing to it.`);
       await this.markMerged(table, task, pr.headSha);

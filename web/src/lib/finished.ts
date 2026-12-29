@@ -27,12 +27,17 @@ export const PR_WORDS: Record<PrState, { line: string; badge: string; tone: "goo
   merged: { line: "Merged on GitHub", badge: "Merged", tone: "good" },
 };
 
+/** The state of a task's pull request in one line. */
+export function prLine(t: Pick<TaskInfo, "prState" | "prBase">): string {
+  return t.prState === "merged" && t.prBase ? `Merged into ${t.prBase}` : PR_WORDS[t.prState ?? "open"].line;
+}
+
 /** What the last check couldn't show the Chair in full, without files nobody writes by hand. */
 const unseenFiles = (last: Partial<Pick<CheckInfo, "unseen" | "checker">> | undefined): string[] => (last?.checker === "chair" ? (last.unseen ?? []).filter((f) => !isGenerated(f)) : []);
 
 /** Does Roundtable merge this pull request by itself, as far as the page can tell? */
-export function mergesItself(t: Pick<TaskInfo, "prState">, table: Pick<TableInfo, "autoMerge">, last: Partial<Pick<CheckInfo, "pass" | "checker" | "unseen">> | undefined): boolean {
-  return table.autoMerge && last?.pass === true && unseenFiles(last).length === 0 && (t.prState === null || PR_WORDS[t.prState].tone !== "attention");
+export function mergesItself(t: Pick<TaskInfo, "prState" | "prBase">, table: Pick<TableInfo, "autoMerge">, last: Partial<Pick<CheckInfo, "pass" | "checker" | "unseen">> | undefined): boolean {
+  return table.autoMerge && !t.prBase && last?.pass === true && unseenFiles(last).length === 0 && (t.prState === null || PR_WORDS[t.prState].tone !== "attention");
 }
 
 /** Is this task's pull request open on GitHub? One in Done with nothing known about it was merged before Roundtable kept that. */
@@ -41,10 +46,14 @@ export function prIsOpen(t: Pick<TaskInfo, "prUrl" | "prState" | "state">): bool
 }
 
 /** The Review card of a task with a pull request. `last` is its newest check, not your feedback. */
-export function reviewText(t: Pick<TaskInfo, "prUrl" | "prState">, table: Pick<TableInfo, "autoMerge" | "baseBranch">, last: (Pick<CheckInfo, "pass" | "checker" | "round"> & Partial<Pick<CheckInfo, "unseen">>) | undefined): ReviewText {
+export function reviewText(t: Pick<TaskInfo, "prUrl" | "prState" | "prBase">, own: Pick<TableInfo, "autoMerge" | "baseBranch">, last: (Pick<CheckInfo, "pass" | "checker" | "round"> & Partial<Pick<CheckInfo, "unseen">>) | undefined): ReviewText {
   const pr = prNumber(t.prUrl);
   const name = pr !== null ? `PR #${pr}` : "The pull request";
+  const table = { ...own, baseBranch: t.prBase ?? own.baseBranch };
   switch (t.prState) {
+    case "merged":
+      if (!t.prBase) break;
+      return { ready: false, title: `${name} was merged into ${t.prBase}, not ${own.baseBranch}.`, text: `Tasks that wait for this one start from ${own.baseBranch}. It moves to Done by itself once ${t.prBase} is merged into ${own.baseBranch}, or mark it done now.` };
     case "closed":
       return { ready: false, title: `${name} was closed without merging.`, text: `Its changes aren't in ${table.baseBranch}. Ask for changes to go on with it, or mark the task done if you don't need it.` };
     case "conflicts":
@@ -62,11 +71,13 @@ export function reviewText(t: Pick<TaskInfo, "prUrl" | "prState">, table: Pick<T
   return {
     ready: true,
     title: `${last ? `${approvedBy(last)}. ` : ""}${t.prState === "checks_running" ? `GitHub's checks are running on ${name}.` : `${name} is ready to merge.`}`,
-    text: !table.autoMerge
-      ? "Auto-merge is off, so this one is yours. It moves to Done as soon as GitHub shows it merged."
-      : last && last.pass !== true
-        ? "Auto-merge leaves this one to you, because its last check didn't pass. It moves to Done as soon as GitHub shows it merged."
-        : "Auto-merge is on: Roundtable merges it once GitHub's checks pass and it merges cleanly. You can merge it yourself first.",
+    text: t.prBase
+      ? `It goes into ${t.prBase}, not ${own.baseBranch}, so merging it is up to you. The task moves to Done once its work is in ${own.baseBranch}.`
+      : !table.autoMerge
+        ? "Auto-merge is off, so this one is yours. It moves to Done as soon as GitHub shows it merged."
+        : last && last.pass !== true
+          ? "Auto-merge leaves this one to you, because its last check didn't pass. It moves to Done as soon as GitHub shows it merged."
+          : "Auto-merge is on: Roundtable merges it once GitHub's checks pass and it merges cleanly. You can merge it yourself first.",
   };
 }
 
@@ -76,12 +87,12 @@ export function onBranch(t: Pick<TaskInfo, "result" | "prUrl" | "branch">): bool
 }
 
 /** The card of a Done task. */
-export function doneText(t: Pick<TaskInfo, "prUrl" | "prState">, baseBranch: string): { title: string; text: string } {
+export function doneText(t: Pick<TaskInfo, "prUrl" | "prState" | "prBase">, baseBranch: string): { title: string; text: string } {
   const pr = prNumber(t.prUrl);
   const name = pr !== null ? `PR #${pr}` : "The pull request";
   const nothing = "Nothing left to do here.";
   if (!t.prUrl || t.prState === null) return { title: "Done", text: nothing };
-  if (t.prState === "merged") return { title: `Merged. ${name} is in ${baseBranch}.`, text: nothing };
+  if (t.prState === "merged") return { title: `Merged. ${name} is in ${t.prBase ? `${t.prBase}, not ${baseBranch}` : baseBranch}.`, text: nothing };
   return t.prState === "closed"
     ? { title: `Done. ${name} was closed without merging.`, text: `Its changes aren't in ${baseBranch}.` }
     : { title: `You marked it done. ${name} isn't merged.`, text: `Its changes aren't in ${baseBranch} until you merge it on GitHub.` };

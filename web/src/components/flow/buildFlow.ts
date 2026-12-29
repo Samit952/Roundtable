@@ -5,7 +5,7 @@ import type { CSSProperties } from "react";
 import { MarkerType, Position, type Edge, type Node } from "@xyflow/react";
 import { SEAT_INFO, STATE_LABELS, type CheckInfo, type PlanTask, type RunInfo, type TaskInfo, type TaskState } from "../../../../shared/types.ts";
 import { roundText, stoppedText } from "../../lib/calls.ts";
-import { PR_WORDS, approvedBy, mergesItself, onBranch, prIsOpen } from "../../lib/finished.ts";
+import { PR_WORDS, approvedBy, mergesItself, onBranch, prIsOpen, prLine } from "../../lib/finished.ts";
 import { prNumber, seatColor } from "../../lib/meta.ts";
 
 export type StepStatus = "done" | "active" | "needs" | "blocked" | "upcoming" | "failed" | "draft";
@@ -202,11 +202,11 @@ export function buildTaskFlow({ task: t, all, maxRounds, checks, lastRun, checkC
   // No pull request comes: no GitHub, so its branch is what you get.
   const local = !github && !t.prUrl && !noCode;
   const prWords = t.prUrl && t.prState ? PR_WORDS[t.prState] : null;
-  const prLine = prWords && !(prIsOpen(t) && s !== "review") ? prWords.line : t.prUrl ? (prIsOpen(t) ? "Open on GitHub" : "On GitHub") : null;
+  const line = prWords && !(prIsOpen(t) && s !== "review") ? prLine(t) : t.prUrl ? (prIsOpen(t) ? "Open on GitHub" : "On GitHub") : null;
   add("pr", {
     kind: "pr",
     title: branch || local ? "Branch" : noCode ? "Result" : pr !== null ? `Pull request #${pr}` : "Pull request",
-    subtitle: branch ?? (noCode ? "Saved as a note, no code changed" : (prLine ?? (local ? "Yours to merge once the check passes" : mine ? "Opened when you approve" : "Opened when the check passes"))),
+    subtitle: branch ?? (noCode ? "Saved as a note, no code changed" : (line ?? (local ? "Yours to merge once the check passes" : mine ? "Opened when you approve" : "Opened when the check passes"))),
     status: s === "review" ? "active" : s === "done" ? "done" : "upcoming",
     badge: s === "review" ? (prWords?.badge ?? (t.prUrl ? "Open" : "Review")) : s === "done" ? "Done" : "Later",
     color: prWords?.tone === "attention" ? "var(--attention)" : "var(--good)",
@@ -227,9 +227,11 @@ export function buildTaskFlow({ task: t, all, maxRounds, checks, lastRun, checkC
             ? "You mark it done"
             : byItself
               ? "Auto-merge is on, so Roundtable merges it"
-              : autoMerge && github
-                ? "Auto-merge leaves this one to you"
-                : "You merge it on GitHub",
+              : s === "review" && t.prState === "merged" && t.prBase
+                ? `Merged into ${t.prBase}`
+                : autoMerge && github
+                  ? "Auto-merge leaves this one to you"
+                  : "You merge it on GitHub",
     status: s === "done" ? "done" : s === "review" ? (byItself ? "active" : "needs") : "upcoming",
     badge: s === "done" ? "Done" : s === "review" ? (byItself ? "Auto-merge" : "Your move") : "Later",
     color: "var(--good)",

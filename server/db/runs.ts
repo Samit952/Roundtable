@@ -326,11 +326,16 @@ export function setTaskResult(db: Database, taskId: number, result: TaskResult):
 
 /** The task's pull request and what GitHub said about it. A task without a link has no state. */
 export function setPr(db: Database, taskId: number, url: string | null, state: PrState | null): void {
-  db.prepare(`UPDATE tasks SET pr_url = ?, pr_state = ?, updated_at = ${NOW} WHERE id = ?`).run(url, url ? state : null, taskId);
+  db.prepare(`UPDATE tasks SET pr_url = ?, pr_state = ?, pr_base = NULL, updated_at = ${NOW} WHERE id = ?`).run(url, url ? state : null, taskId);
 }
 
 export function setPrState(db: Database, taskId: number, state: PrState): void {
   db.prepare("UPDATE tasks SET pr_state = ? WHERE id = ? AND pr_url IS NOT NULL").run(state, taskId);
+}
+
+/** `base`: the branch the pull request goes into when it isn't the task's own base branch, else null. */
+export function setPrBase(db: Database, taskId: number, base: string | null): void {
+  db.prepare("UPDATE tasks SET pr_base = ? WHERE id = ? AND pr_url IS NOT NULL").run(base, taskId);
 }
 
 export function taskWorktree(db: Database, taskId: number): { path: string | null; branch: string | null } {

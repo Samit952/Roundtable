@@ -7,7 +7,7 @@ import { newTaskKey, useDraft } from "../lib/drafts.ts";
 import { hasWords, type TaskEdits } from "../lib/taskEdits.ts";
 import { cx, errorText, prNumber, stateMeta, stateOrder, toneText } from "../lib/meta.ts";
 import { newestFill } from "../lib/plans.ts";
-import { PR_WORDS, onBranch } from "../lib/finished.ts";
+import { PR_WORDS, onBranch, prLine } from "../lib/finished.ts";
 import { youCheck } from "../lib/calls.ts";
 import { useUsage } from "../lib/hooks.ts";
 import { heldBack } from "../lib/seats.ts";
@@ -225,8 +225,7 @@ export function subline(t: TaskInfo, all: TaskInfo[], held: { short: string } | 
   if (t.state === "needs_you") return { text: t.round > 0 ? (mine ? `Round ${t.round} is ready for you to check` : `Waiting for your call on round ${t.round}`) : "Waiting for your call", tone: "text-attention" };
   if (t.state === "waiting_for_limit") return { text: "Waiting for the seat's limit to reset", tone: "text-ink-3" };
   if (t.state === "review" && t.prUrl) {
-    const pr = PR_WORDS[t.prState ?? "open"];
-    return { text: pr.line, tone: { good: "text-good", wait: "text-ink-3", attention: "text-attention" }[pr.tone] };
+    return { text: prLine(t), tone: { good: "text-good", wait: "text-ink-3", attention: "text-attention" }[PR_WORDS[t.prState ?? "open"].tone] };
   }
   if (t.state === "review" && onBranch(t)) return { text: "Merge its branch, then mark it done", tone: "text-good" };
   if (t.state === "review") return { text: "Finished. Mark it done when you're happy", tone: "text-good" };

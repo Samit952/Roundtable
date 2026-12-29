@@ -37,7 +37,7 @@ function git(cwd: string, ...args: string[]): string {
   return r.out;
 }
 
-type Pr = { number: number; state: "open" | "closed"; merged: boolean; mergedAt: string | null; head: string; base: string; sha: string | null; title: string; body: string; state2?: string };
+type Pr = { number: number; state: "open" | "closed"; merged: boolean; mergedAt: string | null; head: string; base: string; sha: string | null; title: string; body: string; state2?: string; mergeSha?: string };
 const ok = (v: unknown): RunResult => ({ code: 0, stdout: typeof v === "string" ? v : JSON.stringify(v), stderr: "", timedOut: false });
 const bad = (stderr: string): RunResult => ({ code: 1, stdout: "", stderr, timedOut: false });
 
@@ -93,7 +93,7 @@ class GitHub {
     if (sh(dir, "merge", "--squash", sha).code !== 0) return false;
     git(dir, "commit", "-q", "--allow-empty", "-m", `${pr.title} (#${n})`);
     git(dir, "push", "-q", "origin", `HEAD:refs/heads/${pr.base}`);
-    Object.assign(pr, { state: "closed", merged: true, mergedAt: new Date().toISOString(), sha });
+    Object.assign(pr, { state: "closed", merged: true, mergedAt: new Date().toISOString(), sha, mergeSha: git(dir, "rev-parse", "HEAD") });
     this.mergedShas.push(sha);
     return true;
   }
@@ -112,6 +112,7 @@ class GitHub {
       state: pr.state,
       merged: pr.merged,
       merged_at: pr.mergedAt,
+      merge_commit_sha: pr.mergeSha ?? null,
       head: { ref: pr.head, sha: pr.state === "open" ? this.head(pr.head) : pr.sha },
       base: { ref: pr.base },
       mergeable_state: pr.state === "open" ? this.mergeable(pr) : "unknown",
@@ -718,6 +719,30 @@ describe("a task you moved to Done yourself", () => {
     w.checks["lookedAt"].clear();
     await w.look([owner]);
     expect(w.get(owner)).toMatchObject({ state: "done", prState: "merged" });
+  });
+});
+
+describe("a pull request you pointed at another branch on GitHub", () => {
+  it("counts as merged once its work is in the base branch, and tasks that wait for it wait until then", async () => {
+    const w = await world({ seat: OWN_FILE });
+    git(w.repo, "push", "-q", "origin", "main:refs/heads/develop");
+    const id = w.add("Footer");
+    await w.work(id);
+    Object.assign(w.gh.prs[0] ?? {}, { base: "develop" });
+    await w.look([id]);
+    expect(w.get(id)).toMatchObject({ state: "review", prState: "open", prBase: "develop" });
+
+    w.gh.merge(5);
+    await w.look([id]);
+    await w.look([id]);
+    expect(w.get(id)).toMatchObject({ state: "review", prState: "merged", prBase: "develop" });
+    expect(w.log(id).split("\n").filter((l) => l.includes("was merged into develop, not main"))).toHaveLength(1);
+
+    const dir = w.gh.clone();
+    git(dir, "merge", "-q", "--no-ff", "-m", "develop into main", "origin/develop");
+    git(dir, "push", "-q", "origin", "main");
+    await w.look([id]);
+    expect(w.get(id)).toMatchObject({ state: "done", prState: "merged", prBase: null });
   });
 });
 

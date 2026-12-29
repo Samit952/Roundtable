@@ -431,6 +431,8 @@ export type PrDetails = {
   mergedAt: string | null;
   /** The branch it merges into. */
   baseRef: string | null;
+  /** The commit a merge left on that branch. */
+  mergeSha: string | null;
   /** GitHub's word on merging: "clean", "unstable", "dirty" (conflicts), "blocked", "behind", "unknown", ... */
   mergeableState: string | null;
 };
@@ -454,6 +456,7 @@ export async function prDetails(gh: GhRunner, url: string, cwd: string, trouble?
     headSha: typeof head?.sha === "string" ? head.sha : null,
     mergedAt: typeof data.merged_at === "string" ? data.merged_at : null,
     baseRef: typeof base?.ref === "string" ? base.ref : null,
+    mergeSha: state === "merged" && typeof data.merge_commit_sha === "string" ? data.merge_commit_sha : null,
     mergeableState: typeof data.mergeable_state === "string" ? data.mergeable_state : null,
   };
 }

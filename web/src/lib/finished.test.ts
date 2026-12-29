@@ -44,6 +44,19 @@ describe("the Review card of a task with a pull request", () => {
     expect(reviewText(pr, on, undefined).title).toBe("PR #5 is ready to merge.");
   });
 
+  it("names the branch it really goes into", () => {
+    const moved = { ...pr, prBase: "develop" };
+    expect(reviewText(moved, on, { pass: true, checker: "chair", round: 1 }).text).toBe("It goes into develop, not main, so merging it is up to you. The task moves to Done once its work is in main.");
+    expect(reviewText({ ...moved, prState: "conflicts" }, on, undefined).title).toBe("PR #5 conflicts with develop.");
+    expect(reviewText({ ...moved, prState: "merged" }, on, undefined)).toEqual({
+      ready: false,
+      title: "PR #5 was merged into develop, not main.",
+      text: "Tasks that wait for this one start from main. It moves to Done by itself once develop is merged into main, or mark it done now.",
+    });
+    expect(doneText({ ...moved, prState: "merged" }, "main").title).toBe("Merged. PR #5 is in develop, not main.");
+    expect(doneText({ ...pr, prState: "merged" }, "main").title).toBe("Merged. PR #5 is in main.");
+  });
+
   it("says when the Chair couldn't see all of it", () => {
     const text = reviewText(pr, on, { pass: true, checker: "chair", round: 1, unseen: ["src/a.js", "package-lock.json"] });
     expect(text.title).toBe("Passed in round 1, but not all of it was seen. Look at PR #5 before you merge.");

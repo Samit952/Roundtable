@@ -316,7 +316,7 @@ function ReviewCard({ table, task: t }: { table: TableInfo; task: TaskInfo }) {
         <Button onClick={() => setChanges((c) => !c)} aria-expanded={changes}>
           Ask for changes
         </Button>
-        {t.prState === "closed" && (
+        {(t.prState === "closed" || t.prState === "merged") && (
           <Button icon={<Check size={16} />} disabled={done.isPending} onClick={() => done.mutate({ state: "done" })}>
             Mark it done
           </Button>
