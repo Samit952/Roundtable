@@ -60,10 +60,13 @@ export async function dropEmptyLinks(worktree: string): Promise<void> {
   }
 }
 
+/** The start of nestedFeedback, so that note can be told apart from the Chair's. */
+export const NESTED_FEEDBACK = "These folders have their own .git inside, so none of their files are in this project's commits or its pull request:";
+
 /** What the seat is told about folders with their own .git. */
 export function nestedFeedback(paths: string[]): string {
   return [
-    "These folders have their own .git inside, so none of their files are in this project's commits or its pull request:",
+    NESTED_FEEDBACK,
     ...paths.map((p) => `- ${p}`),
     "If the project needs the files, delete only the .git inside the folder, and Roundtable commits the files when you finish. This works in any shell:",
     ...paths.slice(0, 5).map((p) => `node -e "require('fs').rmSync('${p.replace(/'/g, "\\'")}/.git', { recursive: true, force: true })"`),

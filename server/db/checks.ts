@@ -1,6 +1,7 @@
 // Queries for checks (A8): one row per round, plus the user's own feedback.
 import type { Database } from "better-sqlite3";
 import type { CheckInfo, Checker } from "../../shared/types.js";
+import type { NoteRow } from "../runs/notes.js";
 
 type CheckRow = {
   id: number;
@@ -82,17 +83,32 @@ export function listChecks(db: Database, taskId: number): CheckInfo[] {
   return (db.prepare("SELECT * FROM checks WHERE task_id = ? ORDER BY id DESC").all(taskId) as CheckRow[]).map(toCheck);
 }
 
+/** A task's checks, oldest first, with what became of the note in each (runs/notes.ts picks from them). */
+export function noteRows(db: Database, taskId: number): NoteRow[] {
+  const rows = db
+    .prepare(
+      `SELECT c.*, c.told_run_id IS NOT NULL AND NOT EXISTS (SELECT 1 FROM runs r WHERE r.id = c.told_run_id AND r.status <> 'finished') AS told
+        FROM checks c WHERE c.task_id = ? ORDER BY c.id`,
+    )
+    .all(taskId) as (CheckRow & { told: number; outdated: number })[];
+  return rows.map((r) => ({ ...toCheck(r), told: r.told === 1, outdated: r.outdated === 1 }));
+}
+
+/** These notes are in this run's TASK.md. They count as told once the run finishes. */
+export function tellRun(db: Database, runId: number, notes: readonly { id: number }[]): void {
+  const set = db.prepare("UPDATE checks SET told_run_id = ? WHERE id = ?");
+  for (const n of notes) set.run(runId, n.id);
+}
+
+/** The run stopped to wait for files, so what it was asked for isn't done: its notes are told again. */
+export function untellRun(db: Database, runId: number): void {
+  db.prepare("UPDATE checks SET told_run_id = NULL WHERE told_run_id = ?").run(runId);
+}
+
 /**
- * The feedback the next run should read in TASK.md: from the task's latest
- * check, when that one failed (or is the user's own feedback). Null otherwise.
+ * The task's text changed after these checks ("all"), or you approved the work, which
+ * settles what the Chair still wanted ("chair") but not what you asked for.
  */
-export function pendingFeedback(db: Database, taskId: number): string | null {
-  const row = db.prepare("SELECT * FROM checks WHERE task_id = ? ORDER BY id DESC LIMIT 1").get(taskId) as CheckRow | undefined;
-  if (!row || row.pass !== 0) return null;
-  const check = toCheck(row);
-  const parts: string[] = [];
-  if (check.feedback?.trim()) parts.push(check.feedback.trim());
-  if (check.problems.length > 0) parts.push(["Problems found:", ...check.problems.map((p) => `- ${p}`)].join("\n"));
-  if (check.commandPassed === false && check.command) parts.push(`The check command \`${check.command}\` failed. Run it yourself and make it pass.`);
-  return parts.length > 0 ? parts.join("\n\n") : null;
+export function outdateChecks(db: Database, taskId: number, which: "all" | "chair"): void {
+  db.prepare(`UPDATE checks SET outdated = 1 WHERE task_id = ? AND outdated = 0${which === "chair" ? " AND source <> 'user'" : ""}`).run(taskId);
 }

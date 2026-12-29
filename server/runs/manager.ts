@@ -46,7 +46,7 @@ import {
   taskWorktree,
   uncommittedRun,
 } from "../db/runs.js";
-import { pendingFeedback } from "../db/checks.js";
+import { noteRows, tellRun } from "../db/checks.js";
 import { clearLimitStops } from "../db/limits.js";
 import { getTable } from "../db/tables.js";
 import { getTask } from "../db/tasks.js";
@@ -65,6 +65,7 @@ import { seatGitEnv } from "../seats/git-env.js";
 import { redactSecrets } from "../secrets.js";
 import { killTree } from "../system/which.js";
 import { buildContext } from "./context.js";
+import { noteKind, notesForRun, notesText } from "./notes.js";
 import { taskMarkdown } from "./task-files.js";
 import { resumeDecision, type ResumeDecision, type ResumeReason } from "./resume.js";
 
@@ -540,13 +541,20 @@ export class RunManager {
       this.tasksChanged(tableId);
       if (entry.stopped) return this.endStopped(entry);
 
-      const run = getRun(this.db, runId);
-      const feedback = [pendingFeedback(this.db, taskId), refused && refusedText(refused.error)].filter(Boolean).join("\n\n") || null;
-      writeRoundtableFile(
-        wt.path,
-        "TASK.md",
-        taskMarkdown(task, { seat, branch: wt.branch, round: run?.round ?? 1, maxRounds: table.maxRounds, feedback, interrupted: entry.interrupted !== null, leftOut: leftOutFiles(wt.path) }),
-      );
+      // A check-loop round, a pickup after an interruption (A13) or after waiting for files resumes
+      // the seat's last session (claude --resume, agy --conversation, codex resume).
+      const waited = noteRows(this.db, taskId).some((n) => noteKind(n) === "wait" && !n.told);
+      const resumeId = entry.resume || entry.interrupted || waited ? this.lastSession(taskId, runId, seat) : null;
+      const round = getRun(this.db, runId)?.round ?? 1;
+      /** Writes TASK.md with the notes this session hasn't had; a fresh session hasn't had any. Returns them. */
+      const writeTask = (fresh: boolean): string | null => {
+        const notes = notesForRun(noteRows(this.db, taskId), fresh);
+        const feedback = [notesText(notes), refused && refusedText(refused.error)].filter(Boolean).join("\n\n") || null;
+        writeRoundtableFile(wt.path, "TASK.md", taskMarkdown(task, { seat, branch: wt.branch, round, maxRounds: table.maxRounds, feedback, interrupted: entry.interrupted !== null, leftOut: leftOutFiles(wt.path) }));
+        tellRun(this.db, runId, notes);
+        return feedback;
+      };
+      let feedback = writeTask(resumeId === null);
       writeRoundtableFile(wt.path, "CONTEXT.md", await buildContext(this.db, tableId, taskId));
       this.log(entry, { kind: "status", text: "Wrote .roundtable/TASK.md and CONTEXT.md." });
 
@@ -555,11 +563,8 @@ export class RunManager {
       const settings = { ...this.tableSettings(tableId), env: await seatGitEnv(wt.path) };
       await noteStash(wt.path, writeRoundtableFile);
       driver.prepare(wt.path, { checkCommand: settings.checkCommand });
-      // A check-loop round, or a pickup after an interruption (A13), resumes the seat's
-      // last session (claude --resume, agy --conversation, codex resume).
-      const resumeId = entry.resume || entry.interrupted ? this.lastSession(taskId, runId, seat) : null;
       if (resumeId) {
-        const what = entry.interrupted ? 'with "You were interrupted"' : "with the check's feedback";
+        const what = entry.interrupted ? 'with "You were interrupted"' : waited ? "with the files it waited for" : "with the check's feedback";
         this.log(entry, { kind: "status", text: `Resuming the seat's last session ${what}.` });
       } else if (entry.interrupted) {
         this.log(entry, { kind: "status", text: "No session to resume, so the seat starts a fresh one in the same worktree. TASK.md says it was interrupted." });
@@ -587,6 +592,7 @@ export class RunManager {
       if (resumeId && !(outcome.exitCode === 0 && outcome.parser.result?.ok)) {
         // The session may be gone (cleaned up, another computer): start fresh, the feedback is in TASK.md.
         const kept = entry.interrupted ? "TASK.md says it was interrupted" : "The feedback is in TASK.md";
+        feedback = writeTask(true);
         this.log(entry, { kind: "status", text: `Couldn't resume the last session, so the seat starts a fresh one. ${kept}.` });
         outcome = await this.runSeat(entry, driver, cmd, wt.path, { ...settings, resumeId: null, model: entry.model, effort: entry.effort });
         if (entry.stopped) return this.endStopped(entry);

@@ -204,6 +204,9 @@ export function holdLine(item: PushHoldItem): string {
   return `${item.file}${item.line === null ? "" : `, line ${item.line}`}: ${item.what}`;
 }
 
+/** The start of the part about secrets in holdFeedback. */
+export const HOLD_FEEDBACK = "Roundtable didn't push this branch, because of these:";
+
 /** What the seat is told when you send feedback about a stopped push. */
 export function holdFeedback(hold: PushHold): string {
   const secrets = hold.items.filter((i) => i.kind === "secret");
@@ -212,7 +215,7 @@ export function holdFeedback(hold: PushHold): string {
   if (secrets.length > 0) {
     parts.push(
       [
-        "Roundtable didn't push this branch, because of these:",
+        HOLD_FEEDBACK,
         ...secrets.slice(0, 50).map((i) => `- ${holdLine(i)}`),
         "Take each one out of the files as they are now: remove the file, or read the value from the environment. Don't copy the value anywhere else. You don't have to change earlier commits; Roundtable leaves them out.",
       ].join("\n"),

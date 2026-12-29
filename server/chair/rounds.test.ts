@@ -10,13 +10,14 @@ import type { TaskInfo } from "../../shared/types.js";
 import { openDb } from "../db/index.js";
 import { getRun, listRunEvents, listRuns, taskWorktree } from "../db/runs.js";
 import { createTable, updateTable } from "../db/tables.js";
-import { createTask, getTask } from "../db/tasks.js";
+import { createTask, getTask, updateTask } from "../db/tasks.js";
 import { EventBus } from "../events.js";
 import { removeWorktree } from "../git/github.js";
 import { RunManager } from "../runs/manager.js";
 import { makeStarter } from "../runs/starter.js";
 import type { RunResult } from "../system/which.js";
 import { CheckLoop } from "./check.js";
+import { Dispatcher } from "./dispatcher.js";
 
 vi.setConfig({ testTimeout: 60_000 });
 
@@ -77,6 +78,7 @@ type Verdict = { pass: boolean; problems?: string[]; feedback_for_seat?: string 
 let verdicts: Verdict[] = [];
 let chairAsked: string[] = [];
 const PASS: Verdict = { pass: true };
+const fails = (problem: string, ask = `Fix this: ${problem}.`): Verdict => ({ pass: false, problems: [problem], feedback_for_seat: ask });
 function chair(...list: Verdict[]): void {
   verdicts = list;
   chairAsked = [];
@@ -304,5 +306,138 @@ describe("when git refuses to commit a seat's work", () => {
     rmSync(path.join(wt, "only copy.txt"));
     expect((await removeWorktree(repo, wt, dataDir)).removed).toBe(true);
     expect(existsSync(wt)).toBe(false);
+  });
+});
+
+describe("the notes a seat gets between rounds", () => {
+  /** The feedback part of a run's TASK.md ("" when it has none). */
+  const feedback = (n: number) => /## Feedback from the last check\n([\s\S]*?)\n\n## How to work/.exec(seatCalls().at(n)?.task ?? "")?.[1] ?? "";
+  /** These words are there, in this order. */
+  const inOrder = (text: string, ...words: string[]) => {
+    const at = words.map((w) => text.indexOf(w));
+    expect(at, text).toEqual([...at].sort((a, b) => a - b));
+    expect(at.every((i) => i >= 0), text).toBe(true);
+  };
+
+  it("hold the Chair's list from the last round and your answer to it", async () => {
+    table({ maxRounds: 1 });
+    chair(fails("cart.ts rounds down the tax"));
+    const t = await run(newTask("Cart"));
+    expect(t.state).toBe("needs_you");
+    await checks.feedback(t.id, "Yes, fix those.");
+    await settle(t.id);
+    inOrder(feedback(1), "The user's words win", "From the Chair's check", "cart.ts rounds down the tax", "From the user", "Yes, fix those.");
+  });
+
+  it("come once: a round that finished with a note doesn't bring it back", async () => {
+    table({ maxRounds: 1 });
+    chair(fails("The title is wrong"), fails("The footer is wrong"));
+    const t = await run(newTask("Once"));
+    await checks.feedback(t.id, "Use a serif font.");
+    await settle(t.id);
+    await checks.feedback(t.id, "Go on.");
+    await settle(t.id);
+    inOrder(feedback(2), "The footer is wrong", "Go on.");
+    expect(feedback(2)).not.toMatch(/The title is wrong|serif/);
+  });
+
+  it("come again after a run that didn't finish", async () => {
+    table({ maxRounds: 1 });
+    chair(fails("The title is wrong"));
+    seat({}, { fail: "Something broke" }, { fail: "Something broke" }, {});
+    let t = await run(newTask("Cut off"));
+    await checks.feedback(t.id, "Use a serif font.");
+    t = await settle(t.id);
+    expect(t.state).toBe("failed");
+    await run(t);
+    inOrder(feedback(-1), "The title is wrong", "Use a serif font.");
+  });
+
+  it("tell a fresh session everything you asked for before", async () => {
+    table({ checker: "me" });
+    seat({}, {}, { noResume: true }, {});
+    const t = await run(newTask("Forgetful"));
+    await checks.feedback(t.id, "Make it blue.");
+    await settle(t.id);
+    // The third run can't resume its session, so the seat starts a fresh one.
+    await checks.feedback(t.id, "Add a footer.");
+    await settle(t.id);
+    expect(feedback(2)).not.toContain("Make it blue.");
+    expect(seatCalls()).toHaveLength(4);
+    expect(seatCalls()[3]?.resumed).toBeNull();
+    inOrder(feedback(3), "Make it blue.", "Add a footer.");
+  });
+
+  it("keep your words while the task waits for a file, and the seat goes on in its old conversation", async () => {
+    table({ checker: "me" });
+    const owner = await run(newTask("Owns the menu"));
+    seat({ write: { "mine.txt": "x\n" } }, { write: { "part.txt": "half\n" }, reply: "Did my part.\n\n## Waiting on files\n- round-0.txt: the purple goes there" }, {});
+    let t = await run(newTask("Needs the menu"));
+    await checks.feedback(t.id, "Make everything PURPLE.");
+    t = await settle(t.id);
+    expect(t).toMatchObject({ state: "todo", dependsOn: [owner.id] });
+
+    db.prepare("UPDATE tasks SET state = 'done' WHERE id = ?").run(owner.id);
+    const dispatcher = new Dispatcher(db, starter, bus, 5);
+    try {
+      await checks.tick();
+      const until = Date.now() + 10_000;
+      while (seatCalls().length < 3 && Date.now() < until) await new Promise((r) => setTimeout(r, 20));
+      await settle(t.id);
+    } finally {
+      dispatcher.stop();
+    }
+    expect(seatCalls()[2]?.resumed).toBe("session-1");
+    inOrder(feedback(2), "Make everything PURPLE.", "round-0.txt: the purple goes there");
+  });
+
+  it("leave out what the Chair wanted before you changed the task or approved the work", async () => {
+    table({ maxRounds: 1 });
+    chair(fails("The button must be red"));
+    let t = await run(newTask("Button", { details: "A red button." }));
+    updateTask(db, t.id, { details: "A blue button." });
+    await run(t);
+    expect(feedback(1)).toBe("");
+    expect(chairAsked[1]).not.toContain("must be red");
+
+    chair(fails("The label is missing"));
+    seat();
+    t = await run(newTask("Label"));
+    t = await checks.approve(t.id);
+    await checks.feedback(t.id, "Make it bigger.");
+    await settle(t.id);
+    expect(feedback(1)).toContain("Make it bigger.");
+    expect(feedback(1)).not.toContain("The label is missing");
+  });
+});
+
+describe("what the Chair hears about your feedback", () => {
+  it("gets your words, told that they win over the task and over what it asked for", async () => {
+    table({ maxRounds: 1 });
+    chair(fails("The button must be red", "Make the button red."), PASS);
+    const t = await run(newTask("Red button", { acceptance: ["the button is red"] }));
+    await checks.feedback(t.id, "I changed my mind: make it BLUE.");
+    await settle(t.id);
+    const asked = chairAsked[1] ?? "";
+    expect(asked).toMatch(/# What the user asked for since\n.*They win over the task's text[\s\S]*After round 1:\nI changed my mind: make it BLUE\./);
+    expect(asked).toMatch(/# What you asked for before the user's last words \(round 1\)[\s\S]*Where their words above differ from it, theirs win/);
+    expect(asked).not.toContain("What you asked for last time");
+    // The first check had nothing of the kind.
+    expect(chairAsked[0]).not.toMatch(/What the user asked for|What you asked for/);
+  });
+
+  it("still knows in later rounds, and says when the task's text is newer", async () => {
+    chair(PASS, fails("The footer is missing"), PASS);
+    const t = await run(newTask("Later rounds"));
+    await checks.feedback(t.id, "Make it BLUE.");
+    await settle(t.id);
+    expect(chairAsked).toHaveLength(3);
+    expect(chairAsked[2]).toMatch(/Make it BLUE\.[\s\S]*# What you asked for last time \(round 2\)\n- The footer is missing/);
+
+    updateTask(db, t.id, { details: "A green button with a footer." });
+    await checks.feedback(t.id, "Add a border.");
+    await settle(t.id);
+    expect(chairAsked[3]).toMatch(/After round 1 \(the user changed the task's text after this, so the text wins where they differ\):\nMake it BLUE\.[\s\S]*After round 3:\nAdd a border\./);
+    expect(chairAsked[3]).not.toContain("The footer is missing");
   });
 });

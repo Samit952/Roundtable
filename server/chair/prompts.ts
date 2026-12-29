@@ -3,6 +3,7 @@
 import { SEAT_INFO, STATE_LABELS, seatLabel, type AnySeatId, type SeatId, type SeatOut, type SeatUsage, type TableInfo, type TaskInfo, type UsageWindow } from "../../shared/types.js";
 import { DIFFICULTIES, TASK_KINDS } from "../../shared/models.js";
 import { highestUse } from "../usage/readings.js";
+import type { EarlierAsk, UserNote } from "../runs/notes.js";
 import { roundAtStart, type NoteLine } from "../runs/task-files.js";
 import { redactSecrets } from "../secrets.js";
 import { clip } from "../seats/claude-stream.js";
@@ -240,8 +241,10 @@ export type CheckRequest = {
   diff: { stat: string; patch: string; truncated: boolean };
   /** Files the runs made that .gitignore skips: in the folder the check command ran in, but not in the pull request. */
   leftOut?: string[];
+  /** What the user asked for after earlier rounds, oldest first: it wins over the task's text. */
+  userNotes?: UserNote[];
   /** What the Chair asked for when it failed the last round, so a later round checks that and doesn't move the goalposts. */
-  earlier?: { round: number; problems: string[]; feedback: string | null } | null;
+  earlier?: EarlierAsk | null;
 };
 
 /** The request for checking a finished run (A8 step 2). */
@@ -269,13 +272,26 @@ export function checkPrompt(req: CheckRequest, retry?: Retry): string {
       "So the diff is all the evidence there is: read it closely. Don't fail the work only because a test or lint result can't be shown, but do fail it for any real bug you can see in the code.",
     );
   }
-  if (req.earlier && (req.earlier.problems.length > 0 || req.earlier.feedback?.trim())) {
-    lines.push("", `# What you asked for last time (round ${req.earlier.round})`);
-    for (const p of req.earlier.problems) lines.push(`- ${clip(p, 400)}`);
-    if (req.earlier.feedback?.trim()) lines.push("", clip(req.earlier.feedback.trim(), 1500));
+  const userNotes = req.userNotes ?? [];
+  if (userNotes.length > 0) {
     lines.push(
       "",
-      "Check these first. Fail again only if one of them is still not done, or the new changes broke something. Don't raise new problems you could have raised last round, unless one is a real bug that breaks a \"done when\" item.",
+      "# What the user asked for since",
+      "The user's own words after earlier rounds, oldest first. They win over the task's text, its \"done when\" list and anything you asked for, and a later one wins over an earlier one. Check that the work does what they say, and never fail it for that.",
+    );
+    for (const n of userNotes) {
+      const edited = n.beforeEdit ? " (the user changed the task's text after this, so the text wins where they differ)" : "";
+      lines.push("", `After round ${n.round}${edited}:`, clip(n.text, 4000));
+    }
+  }
+  if (req.earlier && (req.earlier.problems.length > 0 || req.earlier.feedback?.trim())) {
+    const { round, problems, feedback, answered } = req.earlier;
+    lines.push("", answered ? `# What you asked for before the user's last words (round ${round})` : `# What you asked for last time (round ${round})`);
+    for (const p of problems) lines.push(`- ${clip(p, 400)}`);
+    if (feedback?.trim()) lines.push("", clip(feedback.trim(), 1500));
+    lines.push(
+      "",
+      `${answered ? "The user has read this. Where their words above differ from it, theirs win, and that point is settled. " : ""}Check these first. Fail again only if one of them is still not done, or the new changes broke something. Don't raise new problems you could have raised last round, unless one is a real bug that breaks a "done when" item.`,
     );
   }
   lines.push("", "# What the seat said when it finished", req.summary?.trim() ? clip(req.summary.trim(), 4000) : "(nothing)");
@@ -300,7 +316,7 @@ export function checkPrompt(req: CheckRequest, retry?: Retry): string {
     "# How to check",
     "- Read the diff yourself, line by line. What the seat said is a claim, not evidence: never pass on its word alone.",
     "- Look for real bugs: wrong logic, off-by-one and edge cases that normal use will hit, errors that aren't handled, new code that is never called or wired in, missing imports or files, mismatched names or types, and a \"done when\" item that is met only on paper.",
-    "- Judge the work against the task and its \"done when\" list, nothing more. Pass when it does what the task asks, meets each item and has none of those bugs.",
+    `- Judge the work against the task and its "done when" list${userNotes.length > 0 ? ", as the user's own words changed them" : ""}, nothing more. Pass when it does what the task asks, meets each item and has none of those bugs.`,
     "- Not reasons to fail: style, naming, rare edge cases normal use won't hit, hardening or extras the task didn't ask for, and anything the task gives the seat no way to fill in, like a placeholder domain (example.com) when the project has no real one, or a value only the user knows. Put those in `minor` and pass.",
     "- Fail only when an item is not met, you find a real bug, or the check command failed. Then say exactly what to change, file by file. Every problem must be something the seat can fix by changing files in this project.",
     "- If nothing needs to change, pass. Never fail with feedback that says no changes are needed.",

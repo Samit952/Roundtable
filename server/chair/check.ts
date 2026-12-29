@@ -8,7 +8,7 @@
 import path from "node:path";
 import type { Database } from "better-sqlite3";
 import { SEAT_INFO, isAutomaticSeat, seatLabel, type CheckInfo, type PushHold, type RunEventData, type TableInfo, type TaskInfo } from "../../shared/types.js";
-import { createCheck, getCheck, listChecks, setVerdict } from "../db/checks.js";
+import { createCheck, getCheck, listChecks, noteRows, outdateChecks, setVerdict, untellRun } from "../db/checks.js";
 import { addRunEvent, getRun, moveTaskIf, setPushHold, taskWorktree, uncommittedRun } from "../db/runs.js";
 import { getTable, listTables } from "../db/tables.js";
 import { getTask, listTasks } from "../db/tasks.js";
@@ -27,6 +27,7 @@ import { redactSecrets } from "../secrets.js";
 import { installIfNeeded, runShell } from "./check-command.js";
 import { fileOwners } from "../runs/context.js";
 import { CONFLICT_FEEDBACK, MAX_CONFLICT_FIXES, conflictFeedback, conflictTries } from "../runs/conflicts.js";
+import { WAIT_FEEDBACK, notesForChair } from "../runs/notes.js";
 import { extractWaitingOnFiles, roundOf, type FileWait } from "../runs/task-files.js";
 import { checkPrompt, type CheckRequest, type Retry } from "./prompts.js";
 import { seatChairCall, type ChairCall } from "./runner.js";
@@ -71,9 +72,6 @@ function heldText(hold: PushHold): string {
     ? "It waits in Needs you. Send feedback to have it taken out of the files; the push then goes through, without the earlier commits. If it isn't a real secret, choose Push it anyway."
     : "It waits in Needs you. Send feedback to have it fixed, or choose Push it anyway to send the branch without it.";
 }
-
-/** The start of the feedback a task waiting on another's files gets, so a waiting task can be found. */
-export const WAIT_FEEDBACK = "You set some files aside because another task was changing them.";
 
 /** What a waiting task is told when it picks up again. */
 export function waitFeedback(owners: number[], baseBranch: string, waits: FileWait[]): string {
@@ -169,6 +167,8 @@ export class CheckLoop {
       await this.runs.commitHeldBack(taskId);
       const latest = listChecks(this.db, taskId)[0] ?? null;
       if (latest && latest.pass === null) setVerdict(this.db, latest.id, { checker: "me", pass: true, problems: [], feedback: null });
+      // You took the work as it is, so what the Chair still wanted is settled.
+      outdateChecks(this.db, taskId, "chair");
       // Your verdict on the run, for learning which seat and model work (run_outcomes).
       if (runId !== null) recordOutcome(this.db, runId, "user_approved");
       const check = latest ? getCheck(this.db, latest.id) : null;
@@ -518,6 +518,7 @@ export class CheckLoop {
     this.db.transaction(() => {
       const add = this.db.prepare("INSERT OR IGNORE INTO task_deps (task_id, depends_on) VALUES (?, ?)");
       for (const id of blockers) add.run(task.id, id);
+      untellRun(this.db, runId);
       createCheck(this.db, { taskId: task.id, runId, round: Math.max(1, task.round), checker: "chair", source: "check", pass: false, feedback: waitFeedback(blockers, table.baseBranch, kept) });
       this.db.prepare(`UPDATE tasks SET state = 'todo', queued = 0, round = ?, updated_at = ${NOW} WHERE id = ? AND state = 'checking'`).run(round, task.id);
     })();
@@ -673,7 +674,7 @@ export class CheckLoop {
     say(`The Chair is checking the work (${table.checkModel}).`);
     const diff = worktree ? await branchDiff(worktree, table.baseBranch) : { stat: "", patch: "", truncated: false };
     if (stopped()) return;
-    const verdict = await this.askChair(table, { table, task, round, seat: run.seat, summary: run.summary, command, diff, leftOut: worktree ? leftOutFiles(worktree) : [], earlier: this.earlierAsk(taskId, check.id) }, signal);
+    const verdict = await this.askChair(table, { table, task, round, seat: run.seat, summary: run.summary, command, diff, leftOut: worktree ? leftOutFiles(worktree) : [], ...notesForChair(noteRows(this.db, taskId), check.id) }, signal);
     if (stopped()) return;
     if (!verdict.ok) {
       const error = clip(redactSecrets(verdict.error), 1500);
@@ -732,14 +733,6 @@ export class CheckLoop {
       moveTaskIf(this.db, taskId, "checking", "needs_you");
       this.log(taskId, runId, { kind: "error", text: `Couldn't start round ${round + 1}: ${err instanceof Error ? err.message : String(err)}` });
     }
-  }
-
-  /** What the Chair asked for the last time it failed this task (not a conflict, a file wait or your feedback). */
-  private earlierAsk(taskId: number, currentCheckId: number): CheckRequest["earlier"] {
-    const last = listChecks(this.db, taskId).find(
-      (c) => c.id !== currentCheckId && c.source === "check" && c.checker === "chair" && c.pass === false && !c.feedback?.startsWith(CONFLICT_FEEDBACK) && !c.feedback?.startsWith(WAIT_FEEDBACK),
-    );
-    return last ? { round: last.round, problems: last.problems, feedback: last.feedback } : null;
   }
 
   /** Asks the Chair for a verdict; an answer that doesn't fit gets one more try (like planning). */

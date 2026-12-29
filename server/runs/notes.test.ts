@@ -1,0 +1,78 @@
+import { describe, expect, it } from "vitest";
+import { HOLD_FEEDBACK } from "../git/before-push.js";
+import { nestedFeedback } from "../git/nested.js";
+import { conflictFeedback, conflictFiles } from "./conflicts.js";
+import { notesForChair, notesForRun, notesText, ownWords, type NoteRow } from "./notes.js";
+
+let id = 0;
+const row = (r: Partial<NoteRow>): NoteRow => ({
+  id: ++id,
+  taskId: 1,
+  runId: 1,
+  round: 1,
+  source: "check",
+  command: null,
+  commandPassed: null,
+  commandOutput: null,
+  checker: "chair",
+  pass: false,
+  problems: [],
+  feedback: null,
+  error: null,
+  createdAt: "",
+  told: false,
+  outdated: false,
+  ...r,
+});
+const you = (feedback: string, r: Partial<NoteRow> = {}) => row({ source: "user", checker: "me", feedback, ...r });
+
+describe("notesForRun", () => {
+  it("takes what no finished run had, and only the Chair's newest verdict", () => {
+    const old = row({ feedback: "old", problems: ["a"] });
+    const newest = row({ round: 2, feedback: "new", problems: ["b"] });
+    const mine = you("Use blue.");
+    expect(notesForRun([old, newest, mine], false)).toEqual([newest, mine]);
+    expect(notesForRun([{ ...newest, told: true }, mine], false)).toEqual([mine]);
+    // The work passed since, so that verdict is settled.
+    expect(notesForRun([newest, row({ pass: true }), mine], false)).toEqual([mine]);
+  });
+
+  it("gives a fresh session your earlier words and the Chair's open verdict too", () => {
+    const first = you("Use blue.", { told: true });
+    const verdict = row({ feedback: "Fix the footer.", told: true });
+    const wait = row({ feedback: "You set some files aside because another task was changing them.", told: true });
+    expect(notesForRun([first, verdict, wait], true)).toEqual([first, verdict]);
+    expect(notesForRun([first, { ...verdict, outdated: true }, wait], true)).toEqual([first]);
+  });
+
+  it("names only the newest conflict's files", () => {
+    const before = you(`Fix it.\n\n${conflictFeedback("main", ["old.ts"])}`);
+    const now = row({ feedback: conflictFeedback("main", ["new.ts"]) });
+    const text = notesText(notesForRun([before, now], false));
+    expect(text).toContain("Fix it.");
+    expect(conflictFiles(text)).toEqual(["new.ts"]);
+  });
+
+  it("keeps a folder with its own .git apart from the Chair's verdict", () => {
+    const verdict = row({ feedback: "Fix the footer.", told: true });
+    const nested = row({ round: 2, feedback: nestedFeedback(["vendor/lib"]) });
+    expect(notesForRun([verdict, nested], false)).toEqual([nested]);
+    expect(notesForChair([verdict, nested], 0).earlier).toMatchObject({ round: 1, feedback: "Fix the footer." });
+  });
+});
+
+describe("notesText", () => {
+  it("is a verdict as it stands, or your words with a line that they win", () => {
+    expect(notesText([row({ feedback: "Fix it.", problems: ["a"] })])).toBe("Fix it.\n\nProblems found:\n- a");
+    expect(notesText([you("Use blue.")])).toBe("The user wrote this. It wins over the task text above where they differ:\n\nUse blue.");
+    expect(notesText([you("Use blue.", { outdated: true })])).toMatch(/before the task text above was last changed\. Where they differ, the task text wins:/);
+    expect(notesText([])).toBeNull();
+  });
+});
+
+describe("ownWords", () => {
+  it("cuts off what Roundtable added, not what you quoted", () => {
+    expect(ownWords(`Fix it.\n\n${HOLD_FEEDBACK}\n- a.ts\n\n${conflictFeedback("main", ["a.ts"])}`)).toBe("Fix it.");
+    expect(ownWords("GitHub says this pull request conflicts with main. Please look.")).toBe("GitHub says this pull request conflicts with main. Please look.");
+  });
+});

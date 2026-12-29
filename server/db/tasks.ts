@@ -2,6 +2,7 @@
 import { readdirSync } from "node:fs";
 import path from "node:path";
 import type { Database } from "better-sqlite3";
+import { outdateChecks } from "./checks.js";
 import { AUTOMATIC_SEATS_SQL } from "./runs.js";
 import { SEAT_IDS, TASK_STATES, type Checker, type LimitRule, type PushHold, type SeatId, type TaskInfo, type TaskState } from "../../shared/types.js";
 import { asLimitRule } from "./tables.js";
@@ -212,8 +213,17 @@ export type TaskPatch = {
 
 /** Applies a patch (already validated) and bumps updated_at. Returns null if the task doesn't exist. */
 export function updateTask(db: Database, id: number, patch: TaskPatch): TaskInfo | null {
-  if (!getTask(db, id)) return null;
+  const before = getTask(db, id);
+  if (!before) return null;
+  const textChanged =
+    (patch.title !== undefined && patch.title !== before.title) ||
+    (patch.details !== undefined && patch.details !== before.details) ||
+    (patch.acceptance !== undefined && JSON.stringify(patch.acceptance) !== JSON.stringify(before.acceptance));
+  // Moving finished work on by hand is an approval too.
+  const accepted = before.state === "needs_you" && (patch.state === "review" || patch.state === "done");
   db.transaction(() => {
+    if (textChanged) outdateChecks(db, id, "all");
+    else if (accepted) outdateChecks(db, id, "chair");
     const sets: string[] = [`updated_at = ${NOW}`];
     const values: unknown[] = [];
     const set = (column: string, value: unknown) => {
