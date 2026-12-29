@@ -39,17 +39,19 @@ const secretFiles: Look = async ({ worktree, tip, range }) => {
   );
 };
 
-/** Unquotes a path from a diff header ("b/caf\303\251.md"). */
-function headerPath(raw: string): string {
-  const name = raw.replace(/\t$/, "");
-  if (!name.startsWith('"')) return name.replace(/^b\//, "");
+/** A path as git prints it: plain, or in quotes with escapes ("caf\303\251.md"). */
+export function unquotePath(name: string): string {
+  if (!name.startsWith('"')) return name;
   const simple: Record<string, number> = { n: 10, t: 9, r: 13, a: 7, b: 8, f: 12, v: 11, '"': 34, "\\": 92 };
   const bytes: Buffer[] = [];
   for (const m of name.slice(1, -1).matchAll(/\\([0-7]{3})|\\(.)|([^\\]+)/g)) {
     bytes.push(m[1] ? Buffer.from([parseInt(m[1], 8)]) : m[2] ? Buffer.from([simple[m[2]] ?? m[2].charCodeAt(0)]) : Buffer.from(m[3] ?? "", "utf8"));
   }
-  return Buffer.concat(bytes).toString("utf8").replace(/^b\//, "");
+  return Buffer.concat(bytes).toString("utf8");
 }
+
+/** The file named in a diff header ("b/caf\303\251.md"). */
+const headerPath = (raw: string) => unquotePath(raw.replace(/\t$/, "")).replace(/^b\//, "");
 
 /** Reads `git log -p` line by line and keeps the known keys in added lines and commit messages. Tested directly. */
 export class KeyReader {

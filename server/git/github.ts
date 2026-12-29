@@ -7,7 +7,7 @@ import type { PushHold } from "../../shared/types.js";
 import { isSecretFile, redactSecrets } from "../secrets.js";
 import { runProgram, which, type RunResult } from "../system/which.js";
 import { baseAfterMergedPr, containsCommit } from "./base.js";
-import { beforePush } from "./before-push.js";
+import { beforePush, unquotePath } from "./before-push.js";
 import { mergeOwnBranch, pushRefused } from "./remote-branch.js";
 import { git } from "./repo.js";
 import { RT_DIR, filesWithConflictMarkers, uncommittedFiles } from "./worktrees.js";
@@ -90,21 +90,32 @@ export async function mergeBaseIntoBranch(worktree: string, baseBranch: string, 
 export const DIFF_PER_FILE = 8_000;
 export const DIFF_TOTAL = 40_000;
 
+/** The names in a file's block of a diff: one, or two for a rename. Null when they can't be read. */
+function blockNames(block: string): string[] | null {
+  const renamed = [...block.matchAll(/(?<=\n)(?:rename|copy) (?:from|to) ([^\n]+)/g)].map((m) => unquotePath(m[1] ?? ""));
+  if (renamed.length === 2) return renamed;
+  // "a/<name> b/<name>": the same name twice, each in quotes when it has odd characters.
+  const both = /^diff --git ([^\n]+)/.exec(block)?.[1] ?? "";
+  const middle = (both.length - 1) / 2;
+  const [a, b] = [unquotePath(both.slice(0, middle)), unquotePath(both.slice(middle + 1))];
+  return both[middle] === " " && a.startsWith("a/") && b.startsWith("b/") && a.slice(2) === b.slice(2) ? [a.slice(2)] : null;
+}
+
 /**
  * Splits a unified diff into one block per file, drops secret files (A14 rule 6:
  * a seat could have committed a .env), hides secrets in the rest, and trims each
  * file and the whole. Pure, tested directly.
  */
 export function trimDiff(patch: string, perFile = DIFF_PER_FILE, total = DIFF_TOTAL): { patch: string; truncated: boolean; hidden: string[] } {
-  const blocks = patch.split(/^(?=diff --git )/m).filter((b) => b.trim());
+  const blocks = patch.split(/(?<![^\n])(?=diff --git )/).filter((b) => b.trim());
   const out: string[] = [];
   const hidden: string[] = [];
   let used = 0;
   let truncated = false;
   for (const block of blocks) {
-    const m = /^diff --git a\/(.+?) b\/(.+)$/m.exec(block);
-    const file = m?.[2] ?? m?.[1] ?? "";
-    if (isSecretFile(file) || (m?.[1] && isSecretFile(m[1]))) {
+    const names = blockNames(block);
+    const file = names?.at(-1) ?? "A name that can't be read";
+    if (!names || names.some(isSecretFile)) {
       hidden.push(file);
       continue;
     }
@@ -130,7 +141,8 @@ export async function branchDiff(worktree: string, baseBranch: string): Promise<
   const ref = await baseRef(worktree, baseBranch);
   const [stat, patch] = await Promise.all([
     git(["diff", "--stat", "--no-color", `${ref}...HEAD`], { cwd: worktree }),
-    git(["diff", "--no-color", "--no-ext-diff", `${ref}...HEAD`], { cwd: worktree, timeoutMs: 30_000 }),
+    // Said out loud, because the user's git settings can write the names in other ways.
+    git(["-c", "core.quotePath=false", "diff", "--no-color", "--no-ext-diff", "--submodule=short", "--src-prefix=a/", "--dst-prefix=b/", `${ref}...HEAD`], { cwd: worktree, timeoutMs: 30_000 }),
   ]);
   const trimmed = trimDiff(patch.code === 0 ? patch.stdout : "");
   return { stat: stat.code === 0 ? stat.stdout : "", patch: trimmed.patch, truncated: trimmed.truncated };
