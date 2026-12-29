@@ -193,11 +193,6 @@ export class CheckRunner {
       const r = await git(["show", `${commit}:./${file}`], { cwd: o.worktree, maxOutput: 4_000_000 });
       return r.code === 0 ? r.stdout : null;
     };
-    for (const w of words) {
-      const file = w.replace(/\\/g, "/").replace(/^\.\//, "");
-      if (/^[\w@-][\w@./-]*\.\w+$/.test(file) && (await at(sha, file)) === null && (await at("HEAD", file)) !== null) return true;
-    }
-    if (!words.some((w) => /^(npm|pnpm|yarn|bun)(\.cmd)?$/i.test(w))) return false;
     const scripts = async (commit: string) => {
       try {
         return Object.keys((JSON.parse((await at(commit, "package.json")) ?? "{}") as { scripts?: object }).scripts ?? {});
@@ -205,7 +200,13 @@ export class CheckRunner {
         return [];
       }
     };
-    const [before, now] = [await scripts(sha), await scripts("HEAD")];
+    const npm = words.some((w) => /^(npm|pnpm|yarn|bun)(\.cmd)?$/i.test(w));
+    const [before, now] = npm ? [await scripts(sha), await scripts("HEAD")] : [[], []];
+    for (const w of words.filter((x) => !now.includes(x))) {
+      const file = w.replace(/\\/g, "/").replace(/^\.\//, "");
+      // A file (test.mjs), or a folder the command works in (cd web && npm test).
+      if (/^[\w@-][\w@./-]*$/.test(file) && (await at(sha, file)) === null && (await at("HEAD", file)) !== null) return true;
+    }
     return words.some((w) => now.includes(w) && !before.includes(w));
   }
 
