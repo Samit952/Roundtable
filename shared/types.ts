@@ -235,10 +235,10 @@ export type PickFolderResponse = { path: string | null };
 
 // ---- Tasks (Step 3) ----
 
-/** One thing the look before a push found. `line` is null when the whole file is meant. */
-export type PushHoldItem = { file: string; line: number | null; what: string };
+/** One thing the look before a push found. `line` is null when the whole file is meant. "missing": files that would not be in the pull request. */
+export type PushHoldItem = { kind: "secret" | "missing"; file: string; line: number | null; what: string };
 
-/** Why a finished branch wasn't pushed: what looks like a secret in it. `key` stands for exactly these items. */
+/** Why a finished branch wasn't pushed. `key` stands for exactly these items. */
 export type PushHold = { key: string; items: PushHoldItem[] };
 
 export type TaskInfo = {
@@ -263,7 +263,7 @@ export type TaskInfo = {
   round: number;
   branch: string | null;
   prUrl: string | null;
-  /** Set while a push waits for your word, because something in the branch looks like a secret. */
+  /** Set while a push waits for your word, because of what the look before it found. */
   pushHold: PushHold | null;
   /** The task's GitHub issue (A12 Issues sync), when it has one. */
   issueUrl: string | null;

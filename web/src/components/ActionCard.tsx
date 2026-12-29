@@ -110,10 +110,13 @@ function ApprovalCard({ table, task: t }: { table: TableInfo; task: TaskInfo }) 
   const seatName = t.seat ? SEAT_INFO[t.seat].name : "the seat";
   const mine = (t.checker ?? table.checker) === "me";
   const hold = t.pushHold;
+  const secret = hold?.items.some((i) => i.kind === "secret") ?? false;
   const title = refused
     ? "Git refused to commit the work."
     : hold
-      ? "Not pushed: the branch holds what looks like a secret."
+      ? secret
+        ? "Not pushed: the branch holds what looks like a secret."
+        : "Not pushed: some of the work isn't in the branch."
       : last?.error
         ? `The Chair couldn't check round ${last.round}. Your call.`
         : mine
@@ -126,7 +129,7 @@ function ApprovalCard({ table, task: t }: { table: TableInfo; task: TaskInfo }) 
         <CommitRefused run={refused} />
       ) : (
         <p className="mt-1 text-sm text-ink-2">
-          {hold ? "Nothing left your computer. Send feedback to have it taken out, or push it as it is if it isn't a real secret." : mine ? "The Checker for this task is you." : t.round >= table.maxRounds ? "That was the last round, so nothing runs until you choose." : "Nothing runs until you choose."}
+          {hold ? (secret ? "Nothing left your computer. Send feedback to have it taken out, or push it as it is if it isn't a real secret." : "Send feedback to have it fixed, or push the branch without it.") : mine ? "The Checker for this task is you." : t.round >= table.maxRounds ? "That was the last round, so nothing runs until you choose." : "Nothing runs until you choose."}
         </p>
       )}
       {!refused && last && (last.command || last.problems.length > 0 || last.feedback || last.error) && (

@@ -4,6 +4,7 @@
 import { appendFileSync, existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { isLocalEnvFile, redactSecrets } from "../secrets.js";
+import { dropEmptyLinks, untrackedRepos } from "./nested.js";
 import { GitError, git } from "./repo.js";
 
 const FETCH_TIMEOUT = 2 * 60_000;
@@ -200,6 +201,7 @@ function commitProblem(r: { stdout: string; stderr: string; error?: string; time
  * file, never the command line (A15).
  */
 export async function commitLeftovers(worktree: string, message: string): Promise<CommitResult> {
+  await dropEmptyLinks(worktree);
   const status = await git(["status", "--porcelain"], { cwd: worktree, timeoutMs: GIT_TIMEOUT });
   if (status.code !== 0) return { committed: false, reason: "failed", error: lastLine(status) };
   if (!status.stdout.trim()) return { committed: false, reason: "clean" };
@@ -210,11 +212,14 @@ export async function commitLeftovers(worktree: string, message: string): Promis
     const left = await filesWithConflictMarkers(worktree);
     if (left.length > 0) return { committed: false, reason: "failed", error: `conflict markers are still in ${left.slice(0, 10).join(", ")}, so the merge wasn't finished. Resolve them (send feedback), or fix it on GitHub.`, conflicts: left };
   }
-  const add = await git(["add", "-A"], { cwd: worktree, timeoutMs: GIT_TIMEOUT });
+  // A folder with its own .git would go in as a bare link (or stop the whole add); the check deals with it.
+  const nested = await untrackedRepos(worktree);
+  const skip = nested.length > 0 ? ["--", ".", ...nested.map((p) => `:(exclude,literal)${p}`)] : [];
+  const add = await git(["add", "-A", ...skip], { cwd: worktree, timeoutMs: GIT_TIMEOUT });
   if (add.code !== 0) return { committed: false, reason: "failed", error: lastLine(add) };
   const envFiles = await unstageNewEnvFiles(worktree, merging.code === 0);
   const leftOut = envFiles.length > 0 ? { leftOut: envFiles } : {};
-  if (envFiles.length > 0 && merging.code !== 0) {
+  if ((envFiles.length > 0 || nested.length > 0) && merging.code !== 0) {
     const staged = await git(["diff", "--cached", "--quiet"], { cwd: worktree });
     if (staged.code === 0) return { committed: false, reason: "clean", ...leftOut };
   }

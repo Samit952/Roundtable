@@ -7,7 +7,7 @@
 // the table's auto-merge opt-in, after a final recheck (see autoMerge).
 import path from "node:path";
 import type { Database } from "better-sqlite3";
-import { SEAT_INFO, isAutomaticSeat, seatLabel, type CheckInfo, type RunEventData, type TableInfo, type TaskInfo } from "../../shared/types.js";
+import { SEAT_INFO, isAutomaticSeat, seatLabel, type CheckInfo, type PushHold, type RunEventData, type TableInfo, type TaskInfo } from "../../shared/types.js";
 import { createCheck, getCheck, listChecks, setVerdict } from "../db/checks.js";
 import { addRunEvent, getRun, moveTaskIf, setPushHold, taskWorktree, uncommittedRun } from "../db/runs.js";
 import { getTable, listTables } from "../db/tables.js";
@@ -16,6 +16,7 @@ import type { EventBus } from "../events.js";
 import { holdFeedback } from "../git/before-push.js";
 import { branchDiff, ciState, mergeBaseIntoBranch, mergePr, parsePrUrl, prDetails, publishBranch, realGh, removeWorktree, type GhRunner, type PrDetails } from "../git/github.js";
 import { fileList, keepLeftOut, leftOutFiles } from "../git/left-out.js";
+import { nestedFeedback, nestedRepos } from "../git/nested.js";
 import { RunError, type RunManager } from "../runs/manager.js";
 import type { Starter } from "../runs/starter.js";
 import { clip } from "../seats/claude-stream.js";
@@ -64,8 +65,11 @@ export const NO_CHANGES_NEEDED = /\bno (?:file |code |further |more )?changes? (
 export { CONFLICT_FEEDBACK, MAX_CONFLICT_FIXES, conflictFeedback };
 
 /** What to do about a stopped push. */
-const HELD =
-  "It waits in Needs you. Send feedback to have it taken out of the files; the push then goes through, without the earlier commits. If it isn't a real secret, choose Push it anyway.";
+function heldText(hold: PushHold): string {
+  return hold.items.some((i) => i.kind === "secret")
+    ? "It waits in Needs you. Send feedback to have it taken out of the files; the push then goes through, without the earlier commits. If it isn't a real secret, choose Push it anyway."
+    : "It waits in Needs you. Send feedback to have it fixed, or choose Push it anyway to send the branch without it.";
+}
 
 /** The start of the feedback a task waiting on another's files gets, so a waiting task can be found. */
 export const WAIT_FEEDBACK = "You set some files aside because another task was changing them.";
@@ -325,6 +329,11 @@ export class CheckLoop {
     this.tasksChanged(table.id);
     const wt = taskWorktree(this.db, task.id).path;
     if (wt) {
+      const nested = await nestedRepos(wt);
+      if (nested.length > 0) {
+        this.note(task, `Kept the task's folder ${wt}: ${fileList(nested.map((n) => n.path))} ${nested.length === 1 ? "holds" : "hold"} work that isn't in the pull request. Delete it when you don't need it.`);
+        return true;
+      }
       const leftOut = leftOutFiles(wt);
       if (leftOut.length > 0) {
         const kept = path.join(this.opts.dataDir, "kept", String(table.id), `task-${task.id}`);
@@ -441,7 +450,7 @@ export class CheckLoop {
       if (result.hold) {
         setPushHold(this.db, task.id, result.hold);
         moveTaskIf(this.db, task.id, "review", "needs_you");
-        this.note(task, HELD);
+        this.note(task, heldText(result.hold));
         this.tasksChanged(table.id);
         return;
       }
@@ -583,6 +592,27 @@ export class CheckLoop {
     const round = run.round;
     const worktree = run.worktreePath ?? taskWorktree(this.db, taskId).path;
     say(`Checking ${roundOf(round, table.maxRounds)}.`);
+
+    // A folder with its own .git isn't in the branch: checking it would test files the pull request doesn't have.
+    const nested = worktree ? (await nestedRepos(worktree)).filter((n) => n.kind === "repo").map((n) => n.path) : [];
+    if (nested.length > 0) {
+      const names = fileList(nested);
+      say(`${names} ${nested.length === 1 ? "has its" : "have their"} own .git inside, so none of ${nested.length === 1 ? "its" : "their"} files are in the branch. The check can't start like this.`);
+      createCheck(this.db, { taskId, runId, round, checker: "chair", pass: false, feedback: nestedFeedback(nested) });
+      if (!isAutomaticSeat(run.seat) || round >= table.maxRounds) {
+        moveTaskIf(this.db, taskId, "checking", "needs_you");
+        say(`It waits in Needs you. Send feedback to have the .git inside ${names} removed.`);
+        return;
+      }
+      say(`Sending it back to ${seatLabel(run.seat)} for round ${round + 1}.`);
+      try {
+        this.runs.start(taskId, undefined, { resume: true, round: round + 1 });
+      } catch (err) {
+        moveTaskIf(this.db, taskId, "checking", "needs_you");
+        this.log(taskId, runId, { kind: "error", text: `Couldn't start round ${round + 1}: ${err instanceof Error ? err.message : String(err)}` });
+      }
+      return;
+    }
 
     // 1. The project's own check command (no AI usage).
     let command: { line: string; passed: boolean; output: string } | null = null;
@@ -753,7 +783,7 @@ export class CheckLoop {
     setPushHold(this.db, task.id, result.hold ?? null);
     if (result.outcome === "held") {
       if (from === "checking") moveTaskIf(this.db, task.id, "checking", "needs_you");
-      say(HELD);
+      if (result.hold) say(heldText(result.hold));
       return;
     }
     moveTaskIf(this.db, task.id, from, "review");

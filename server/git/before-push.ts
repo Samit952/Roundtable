@@ -9,6 +9,7 @@ import type { PushHold, PushHoldItem } from "../../shared/types.js";
 import { isPublicEnvFile, isSecretFile, redactSecrets } from "../secrets.js";
 import { spawnProgram, killTree } from "../system/which.js";
 import { isKeyBody, knownKeys, startsPrivateKey } from "./known-keys.js";
+import { nestedFeedback, nestedRepos } from "./nested.js";
 import { git, gitBinary } from "./repo.js";
 import { writeRoundtableFile } from "./worktrees.js";
 
@@ -33,7 +34,7 @@ const secretFiles: Look = async ({ worktree, tip, range }) => {
   return Promise.all(
     files.map(async (file) => {
       const blob = await git(["rev-parse", "--verify", "--quiet", `${tip}:${file}`], { cwd: worktree });
-      return { file, line: null, what: "a file that usually holds secrets", id: `file:${file}:${blob.stdout.trim()}` };
+      return { kind: "secret", file, line: null, what: "a file that usually holds secrets", id: `file:${file}:${blob.stdout.trim()}` };
     }),
   );
 };
@@ -109,7 +110,7 @@ export class KeyReader {
     const id = `key:${file}:${hash(match)}`;
     if (this.ids.has(id) || this.found.length >= MAX_FINDINGS) return;
     this.ids.add(id);
-    this.found.push({ file, line, what: `what looks like ${what}`, id });
+    this.found.push({ kind: "secret", file, line, what: `what looks like ${what}`, id });
   }
 }
 
@@ -144,7 +145,17 @@ const keysInCode: Look = ({ worktree, range }) =>
     });
   });
 
-const LOOKS: Look[] = [secretFiles, keysInCode];
+/** Folders whose files no commit of this project holds. */
+const ownGit: Look = async ({ worktree }) =>
+  (await nestedRepos(worktree)).map((n) => ({
+    kind: "missing",
+    file: n.path,
+    line: null,
+    what: n.kind === "repo" ? "a folder with its own .git, so its files aren't in the pull request" : "a submodule with changes that this pull request can't hold",
+    id: `git:${n.path}`,
+  }));
+
+const LOOKS: Look[] = [secretFiles, keysInCode, ownGit];
 
 /** Every commit of `tip` that isn't on the remote yet. */
 function outgoing(worktree: string, tip: string): Outgoing {
@@ -195,11 +206,20 @@ export function holdLine(item: PushHoldItem): string {
 
 /** What the seat is told when you send feedback about a stopped push. */
 export function holdFeedback(hold: PushHold): string {
-  return [
-    "Roundtable didn't push this branch, because of these:",
-    ...hold.items.slice(0, 50).map((i) => `- ${holdLine(i)}`),
-    "Take each one out of the files as they are now: remove the file, or read the value from the environment. Don't copy the value anywhere else. You don't have to change earlier commits; Roundtable leaves them out.",
-  ].join("\n");
+  const secrets = hold.items.filter((i) => i.kind === "secret");
+  const missing = hold.items.filter((i) => i.kind === "missing");
+  const parts: string[] = [];
+  if (secrets.length > 0) {
+    parts.push(
+      [
+        "Roundtable didn't push this branch, because of these:",
+        ...secrets.slice(0, 50).map((i) => `- ${holdLine(i)}`),
+        "Take each one out of the files as they are now: remove the file, or read the value from the environment. Don't copy the value anywhere else. You don't have to change earlier commits; Roundtable leaves them out.",
+      ].join("\n"),
+    );
+  }
+  if (missing.length > 0) parts.push(nestedFeedback(missing.map((i) => i.file)));
+  return parts.join("\n\n");
 }
 
 /**
@@ -225,12 +245,12 @@ export async function beforePush(o: { worktree: string; branch: string; base: st
 
   const key = holdKey(now);
   if (now.length > 0 && o.anyway !== key) {
-    const items = now.map(({ file, line, what }) => ({ file, line, what }));
+    const items = now.map(({ kind, file, line, what }) => ({ kind, file, line, what }));
     const more = items.length > 10 ? ` And ${items.length - 10} more.` : "";
     return {
       ok: false,
       hold: { key, items },
-      reason: `Nothing was pushed, because the branch holds what looks like a secret. ${items.slice(0, 10).map((i) => `${holdLine(i)}.`).join(" ")}${more}`,
+      reason: `Nothing was pushed. ${items.some((i) => i.kind === "secret") ? "The branch holds what looks like a secret" : "Some of the work isn't in the branch"}: ${items.slice(0, 10).map((i) => `${holdLine(i)}.`).join(" ")}${more}`,
     };
   }
   const messages = now.length > 0 ? [`You chose to push these anyway: ${now.slice(0, 10).map(holdLine).join("; ")}.`] : [];

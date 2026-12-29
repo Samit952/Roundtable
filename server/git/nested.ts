@@ -1,0 +1,72 @@
+// Folders with their own .git inside a worktree. Git saves such a folder as a bare
+// link, so its files are in no commit of this project: a cloned starter, a scaffolder
+// that ran `git init`, or a submodule with changes of its own.
+import { existsSync, readdirSync } from "node:fs";
+import path from "node:path";
+import { git } from "./repo.js";
+
+const MAX = 64_000_000;
+export type Nested = { path: string; kind: "repo" | "submodule" };
+
+/** Links to other repos in the index: path only. */
+async function links(worktree: string): Promise<string[]> {
+  const r = await git(["ls-files", "--stage", "-z"], { cwd: worktree, timeoutMs: 60_000, maxOutput: MAX });
+  return r.stdout.split("\0").flatMap((l) => (l.startsWith("160000 ") ? [l.slice(l.indexOf("\t") + 1)] : []));
+}
+
+async function submodulePaths(worktree: string): Promise<Set<string>> {
+  if (!existsSync(path.join(worktree, ".gitmodules"))) return new Set();
+  const r = await git(["config", "--file", ".gitmodules", "-z", "--get-regexp", "^submodule\\..*\\.path$"], { cwd: worktree });
+  return new Set(r.stdout.split("\0").filter(Boolean).map((l) => l.slice(l.indexOf("\n") + 1)));
+}
+
+/** New folders with their own .git that nothing tracks yet. */
+export async function untrackedRepos(worktree: string): Promise<string[]> {
+  // Git lists every untracked file by name, and only another repo as "folder/".
+  const r = await git(["ls-files", "--others", "--exclude-standard", "-z"], { cwd: worktree, timeoutMs: 60_000, maxOutput: MAX });
+  return r.stdout.split("\0").filter((f) => f.endsWith("/")).map((f) => f.slice(0, -1));
+}
+
+/** Does this submodule hold work that its own remote doesn't have? */
+async function unsavedSubmodule(dir: string): Promise<boolean> {
+  if (!existsSync(path.join(dir, ".git"))) return false; // never fetched here: nothing of its own
+  const status = await git(["status", "--porcelain", "--untracked-files=normal"], { cwd: dir, timeoutMs: 60_000 });
+  if (status.code === 0 && status.stdout.trim()) return true;
+  const saved = await git(["rev-list", "--max-count=1", "HEAD", "--not", "--remotes", "--tags"], { cwd: dir });
+  return saved.code === 0 && saved.stdout.trim() !== "";
+}
+
+/** Everything in the worktree that this project's commits can't hold. */
+export async function nestedRepos(worktree: string): Promise<Nested[]> {
+  const known = await submodulePaths(worktree);
+  const out: Nested[] = (await untrackedRepos(worktree)).map((p) => ({ path: p, kind: "repo" }));
+  for (const p of await links(worktree)) {
+    if (!known.has(p)) {
+      if (existsSync(path.join(worktree, p, ".git"))) out.push({ path: p, kind: "repo" });
+    } else if (await unsavedSubmodule(path.join(worktree, p))) out.push({ path: p, kind: "submodule" });
+  }
+  return out;
+}
+
+/** A link whose folder lost its .git since holds plain files now: forget the link, so `git add` takes the files. */
+export async function dropEmptyLinks(worktree: string): Promise<void> {
+  const all = await links(worktree);
+  if (all.length === 0) return;
+  const known = await submodulePaths(worktree);
+  for (const p of all) {
+    const dir = path.join(worktree, p);
+    if (known.has(p) || !existsSync(dir) || existsSync(path.join(dir, ".git")) || readdirSync(dir).length === 0) continue;
+    await git(["--literal-pathspecs", "rm", "--cached", "--force", "--quiet", "--", p], { cwd: worktree });
+  }
+}
+
+/** What the seat is told about folders with their own .git. */
+export function nestedFeedback(paths: string[]): string {
+  return [
+    "These folders have their own .git inside, so none of their files are in this project's commits or its pull request:",
+    ...paths.map((p) => `- ${p}`),
+    "If the project needs the files, delete only the .git inside the folder, and Roundtable commits the files when you finish. This works in any shell:",
+    ...paths.slice(0, 5).map((p) => `node -e "require('fs').rmSync('${p.replace(/'/g, "\\'")}/.git', { recursive: true, force: true })"`),
+    "If the project doesn't need a folder (you only looked something up in it), delete the whole folder.",
+  ].join("\n");
+}

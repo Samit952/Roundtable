@@ -19,7 +19,7 @@ describe("the card of a task in Needs you", () => {
   });
 
   it("after a stopped push, lists what was found and offers to push it anyway", () => {
-    const html = card({ ...task, pushHold: { key: "k", items: [{ file: "src/client.ts", line: 4, what: "what looks like a GitHub token" }] } });
+    const html = card({ ...task, pushHold: { key: "k", items: [{ kind: "secret", file: "src/client.ts", line: 4, what: "what looks like a GitHub token" }] } });
     expect(html).toContain("Not pushed");
     expect(html).toMatch(/src\/client\.ts<\/code>, line 4: what looks like a GitHub token/);
     expect(html).toContain("Push it anyway");
