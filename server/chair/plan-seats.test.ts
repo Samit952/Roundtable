@@ -120,3 +120,28 @@ describe("a quick task for one AI", () => {
     expect(reply("claude")).toMatch(/^Added #3 for Claude Code\. Claude Code is out of usage until .*, so it follows the table's limit rule\.$/);
   });
 });
+
+describe("an AI whose role rules a task out", () => {
+  const roles = (agy: string) => updateTable(db, tableId, { seats: (getTable(db, tableId)?.seats ?? []).map((s) => ({ seat: s.seat, role: s.seat === "agy" ? agy : s.role, enabled: true })) });
+
+  it("doesn't get it, however cheap it would be", async () => {
+    roles("Captions and social posts only. Never code");
+    // Everyone else is busy enough that the router would like the idle one.
+    reads("claude", 80);
+    reads("codex", 80);
+    answer = { difficulty: "easy", seat: "claude" };
+    expect((await plan())?.seat).toBe("agy");
+    answer = { difficulty: "easy", seat: "claude", not_for: ["agy"] };
+    expect((await plan())?.seat).not.toBe("agy");
+    expect(asked[1]).toMatch(/not_for: the seats whose role says/);
+    expect(asked[1]).toContain('not_for: Array<"claude" | "agy" | "codex">;');
+  });
+
+  it("still gets it when no other AI is left, and a wrong answer doesn't lose the plan", async () => {
+    only("agy");
+    answer = { seat: "agy", not_for: ["agy"] };
+    expect((await plan())?.seat).toBe("agy");
+    answer = { seat: "agy", not_for: "everyone" };
+    expect((await plan())?.seat).toBe("agy");
+  });
+});

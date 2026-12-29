@@ -272,9 +272,11 @@ export const HINT_MARGIN = 0.1;
  * Picks the seat, model and effort for a task (plan time).
  * `seat` limits it to one seat (you picked the seat, or it's a fill task that has one).
  * `hint` is the Chair's suggested seat: it wins only a near tie (within HINT_MARGIN).
+ * `not` are seats whose role rules the task out: left out while another seat is there.
  */
-export function route(task: TaskShape, ctx: RouteContext, opts: { seat?: SeatId; hint?: SeatId; model?: string | null; effort?: Effort | null } = {}): RouteInfo | null {
-  const seats = opts.seat ? [opts.seat] : ctx.seats;
+export function route(task: TaskShape, ctx: RouteContext, opts: { seat?: SeatId; hint?: SeatId; not?: readonly SeatId[]; model?: string | null; effort?: Effort | null } = {}): RouteInfo | null {
+  const fit = ctx.seats.filter((s) => !opts.not?.includes(s));
+  const seats = opts.seat ? [opts.seat] : fit.length > 0 ? fit : ctx.seats;
   const list = candidates(task, ctx, seats, { model: opts.model, effort: opts.effort });
   const chosen = choose(list, ctx.mode, ctx.usagePct);
   if (!chosen) return null;
@@ -304,7 +306,7 @@ export function route(task: TaskShape, ctx: RouteContext, opts: { seat?: SeatId;
  * instead of piling onto the cheapest one.
  */
 export function routePlan<
-  T extends { kind: TaskKind; difficulty: Difficulty; seat?: SeatId; keepSeat?: boolean; model?: string | null; effort?: Effort | null; key?: string; depends_on?: readonly string[] },
+  T extends { kind: TaskKind; difficulty: Difficulty; seat?: SeatId; keepSeat?: boolean; model?: string | null; effort?: Effort | null; key?: string; depends_on?: readonly string[]; not_for?: readonly SeatId[] },
 >(tasks: readonly T[], ctx: RouteContext): (RouteInfo | null)[] {
   // Each earlier pick adds queue load to its seat, except for tasks this one
   // waits for (directly or not): those are done before it starts, so they don't compete.
@@ -329,7 +331,7 @@ export function routePlan<
       const k = tasks[j]?.key;
       if (p && !(k && before.has(k))) load[p.seat] = (load[p.seat] ?? 0) + 1;
     }
-    picks.push(route(t, { ...ctx, load }, { seat: t.keepSeat ? t.seat : undefined, hint: t.seat, model: t.model, effort: t.effort }));
+    picks.push(route(t, { ...ctx, load }, { seat: t.keepSeat ? t.seat : undefined, hint: t.seat, not: t.not_for, model: t.model, effort: t.effort }));
   });
   return picks;
 }

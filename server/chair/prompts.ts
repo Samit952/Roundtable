@@ -87,6 +87,7 @@ function seatsSection(ctx: ChairContext): string[] {
     `- kind: one of ${TASK_KINDS.map((k) => `"${k}"`).join(", ")}.`,
     "- difficulty: \"easy\" = small and well scoped (one or two files, a clear fix, a test, a script, docs). \"medium\" = an ordinary feature or fix across a few files. \"hard\" = many files, tricky logic, concurrency, security, data migrations, or a design decision.",
     "- seat: the seat whose role and strengths fit best. Roundtable uses it only to break a near tie. No seat is better by default, including the one you run on: don't favor any.",
+    "- not_for: the seats whose role says they must not do this kind of work (\"never code\", \"captions only\"). Roundtable never gives the task to those. Only what the role itself rules out, not a seat that fits less well; usually [].",
     ...(refused ? [`- Never pick a seat marked "never assign it". Roundtable refuses those (it stops giving work at ${ctx.stopAt}% used).`] : []),
     "Say in why_this_seat, in a few words, why this seat fits.",
   );
@@ -140,6 +141,7 @@ const PLAN_TYPE = `type Plan = {
     kind: KIND;                 // what kind of work it is
     difficulty: DIFFICULTY;     // how hard it is
     seat: "claude" | "agy" | "codex";
+    not_for: Array<"claude" | "agy" | "codex">; // seats whose role rules this task out; usually []
     why_this_seat: string;      // one short line, shown on the card
     acceptance: string[];       // 2 to 5 checkable criteria
     depends_on: string[];       // keys of tasks that must be merged first; usually []
@@ -155,6 +157,7 @@ const FILL_TYPE = `type Fill = {
     kind: KIND;                 // what kind of work it is
     difficulty: DIFFICULTY;     // how hard it is
     seat: "claude" | "agy" | "codex";
+    not_for: Array<"claude" | "agy" | "codex">; // seats whose role rules this task out; usually []
     why_this_seat: string;      // one short line, shown on the card
     acceptance: string[];       // 2 to 5 checkable criteria
   }>;

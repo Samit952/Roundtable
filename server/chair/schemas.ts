@@ -19,6 +19,8 @@ const acceptance = z
 const routing = {
   kind: z.enum(TASK_KINDS).optional().catch(undefined),
   difficulty: z.enum(DIFFICULTIES).optional().catch(undefined),
+  /** Seats whose role rules this task out. */
+  not_for: z.array(seat).optional().catch(undefined),
   /** A model or effort you pinned in plan review; null = picked per task. */
   model: z.string().trim().refine(isModelName, "model must be a model name like sonnet or gpt-6.2-sol").nullable().optional(),
   effort: z.enum(EFFORT_LEVELS).nullable().optional(),

@@ -646,6 +646,8 @@ export type PlanTask = {
   /** What kind of work and how hard (the Chair says; Roundtable guesses if it doesn't). */
   kind?: TaskKind;
   difficulty?: Difficulty;
+  /** Seats whose role rules this task out (the Chair says): the router leaves them out. */
+  not_for?: SeatId[];
   /** A model or effort you pinned in plan review. Null or missing = picked per task. */
   model?: string | null;
   effort?: Effort | null;
@@ -667,6 +669,7 @@ export type FillTask = {
   acceptance: string[];
   kind?: TaskKind;
   difficulty?: Difficulty;
+  not_for?: SeatId[];
   model?: string | null;
   effort?: Effort | null;
   route?: RouteInfo;
