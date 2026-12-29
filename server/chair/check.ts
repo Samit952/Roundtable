@@ -1517,7 +1517,7 @@ export class CheckLoop {
     if (result.prUrl) this.db.prepare(`UPDATE tasks SET pr_url = ?, updated_at = ${NOW} WHERE id = ?`).run(result.prUrl, task.id);
     if (result.outcome === "failed") {
       if (from === "checking") moveTaskIf(this.db, task.id, "checking", "needs_you");
-      say("It waits in Needs you. Fix the problem above, then press Approve to push again.");
+      say(result.feedbackFirst ? "It waits in Needs you for your feedback." : "It waits in Needs you. Fix the problem above, then press Approve to push again.");
       return;
     }
     setPushHold(this.db, task.id, result.hold ?? null);

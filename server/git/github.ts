@@ -11,7 +11,7 @@ import { beforePush, unquotePath } from "./before-push.js";
 import { hasNoted, mergeHead, noteConflicts, unmergedFiles, unsettled, type Conflict, type Unsettled } from "./conflict-files.js";
 import { backOnBranch } from "./own-branch.js";
 import { mergeOwnBranch, notePushed, pushRefused } from "./remote-branch.js";
-import { fetchBranch, git, mainRemote, remoteAddress } from "./repo.js";
+import { fetchBranch, git, gitSaid, mainRemote, remoteAddress } from "./repo.js";
 import { takeSubmodulesAlong } from "./submodules.js";
 import { RT_DIR, commitLeftovers, forgetWorktree, uncommittedFiles } from "./worktrees.js";
 
@@ -63,7 +63,7 @@ export async function mergeBaseIntoBranch(worktree: string, baseBranch: string, 
   const open = await openMerge(worktree, baseBranch);
   if (open) return open;
   const status = await git(["status", "--porcelain", "--untracked-files=no"], { cwd: worktree });
-  if (status.code !== 0) return { outcome: "failed", files: [], message: lastLine(status) };
+  if (status.code !== 0) return { outcome: "failed", files: [], message: gitSaid(status) };
   if (status.stdout.trim()) return { outcome: "failed", files: [], message: "the worktree has uncommitted changes" };
   const branch = (await git(["symbolic-ref", "--quiet", "--short", "HEAD"], { cwd: worktree })).stdout.trim();
   const online = (await git(["remote", "get-url", "origin"], { cwd: worktree })).code === 0;
@@ -74,13 +74,13 @@ export async function mergeBaseIntoBranch(worktree: string, baseBranch: string, 
   }
   const from = online ? `origin/${baseBranch}` : `refs/heads/${baseBranch}`;
   const fetched = online ? await fetchBranch(worktree, baseBranch) : null;
-  if (fetched && fetched.code !== 0) return { outcome: "failed", files: [], message: `couldn't fetch ${baseBranch}: ${lastLine(fetched)}`, offline: true };
+  if (fetched && fetched.code !== 0) return { outcome: "failed", files: [], message: `couldn't fetch ${baseBranch}: ${gitSaid(fetched)}`, offline: true };
   const joined = online && mergedHead && !(await containsCommit(worktree, "HEAD", `origin/${baseBranch}`)) ? await baseAfterMergedPr(worktree, baseBranch, mergedHead) : null;
   const merge = await takeSubmodulesAlong(worktree, () => git(["-c", "merge.conflictStyle=merge", ...(joined ? ["merge", "-m", `Merge origin/${baseBranch}`, "--no-ff", joined] : ["merge", "--no-edit", "--no-ff", ...(online ? [] : ["-m", `Merge ${baseBranch}`]), from])], { cwd: worktree, timeoutMs: 2 * 60_000 }));
   if (merge.code === 0) return { outcome: "merged", files: [], message: `Merged origin/${baseBranch}.` };
   if ((await unmergedFiles(worktree)).length === 0) {
     await abortMerge(worktree);
-    return { outcome: "failed", files: [], message: lastLine(merge) };
+    return { outcome: "failed", files: [], message: gitSaid(merge) };
   }
   const files = await noteConflicts(worktree, baseBranch);
   return stopped(files, `${files.length} file(s) conflict.`);
@@ -185,6 +185,8 @@ export type PublishResult = {
   prUrl: string | null;
   /** Plain words for the log. */
   messages: string[];
+  /** With "failed": only another round can put it right, so pressing Approve again won't help. */
+  feedbackFirst?: true;
   /** With "held": what was found. */
   hold?: PushHold;
 };
@@ -258,7 +260,7 @@ export async function publishBranch(o: PublishOptions): Promise<PublishResult> {
   const own = await mergeOwnBranch(o.worktree, o.branch, ref);
   if (own.outcome === "conflicts") {
     await abortMerge(o.worktree);
-    return { outcome: "failed", prUrl: null, messages: [`Couldn't push ${o.branch}: commits were added to it on GitHub that change the same lines (${own.files.slice(0, 10).join(", ")}). Send feedback: Roundtable merges them first, and the seat sorts out these files.`] };
+    return { outcome: "failed", prUrl: null, messages: [`Couldn't push ${o.branch}: commits were added to it on GitHub that change the same lines (${own.files.slice(0, 10).join(", ")}). Send feedback: Roundtable merges them first, and the seat sorts out these files.`], feedbackFirst: true };
   }
   if (own.outcome === "failed") return { outcome: "failed", prUrl: null, messages: [`Couldn't push ${o.branch}: ${own.message}.`] };
   if (own.outcome === "merged") messages.push(own.message);

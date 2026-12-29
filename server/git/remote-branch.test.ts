@@ -4,7 +4,7 @@ import path from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { TaskInfo } from "../../shared/types.js";
 import { git, world } from "../world.kit.js";
-import { resetTracked } from "./base.js";
+import { fetchBase, resetTracked } from "./base.js";
 import { mergeOwnBranch, pushRefused } from "./remote-branch.js";
 
 vi.setConfig({ testTimeout: 60_000 });
@@ -67,6 +67,7 @@ describe("a task's branch that changed on GitHub", () => {
     w.db.prepare("UPDATE tasks SET state = 'needs_you' WHERE id = ?").run(t.id);
     expect((await w.checks.approve(t.id)).state).toBe("needs_you");
     expect(w.log(t.id)).toMatch(/Couldn't push rt\/1-footer: commits were added to it on GitHub that change the same lines \(footer\.html\)\. Send feedback/);
+    expect(w.log(t.id)).toMatch(/waits in Needs you for your feedback\.$/);
     expect(git(w.folder(t.id), "status", "--porcelain")).toBe("");
 
     w.seat(`put("footer.html", "both\\n"); put("task.md", task);`);
@@ -134,6 +135,16 @@ describe("a task's branch that changed on GitHub", () => {
     expect(git(folder, "ls-tree", "--name-only", "HEAD").split("\n")).toContain("edit.txt");
   });
 
+  it("says why GitHub can't be reached, not git's advice below it", async () => {
+    w = world();
+    const t = w.task("Footer");
+    const first = await w.run(t.id, `put("footer.html", "1\\n");`);
+    git(w.repo, "remote", "set-url", "origin", path.join(w.root, "gone.git"));
+    const { message } = await mergeOwnBranch(w.folder(t.id), first.branch ?? "", "origin/main");
+    expect(message).toMatch(/^couldn't read rt\/1-footer on GitHub: .*gone\.git' does not appear to be a git repository$/);
+    expect(await fetchBase(w.folder(t.id), "main")).toEqual({ error: expect.stringMatching(/does not appear to be a git repository$/) });
+  });
+
   it("another branch of the same name is not merged in, and is left alone", async () => {
     w = world();
     git(w.origin, "branch", "rt/1-footer", "main");
@@ -153,6 +164,6 @@ describe("the reason a push was refused", () => {
     expect(pushRefused(r("To x\n!\tHEAD:refs/heads/rt/1-x\t[remote rejected] (push declined due to repository rule violations)\n", "remote: error: GH013: Repository rule violations found\nremote: \nremote: - Commits must be signed\nerror: failed to push"))).toBe(
       "[remote rejected] (push declined due to repository rule violations) error: GH013: Repository rule violations found - Commits must be signed",
     );
-    expect(pushRefused(r("", "fatal: unable to access"))).toBe("fatal: unable to access");
+    expect(pushRefused(r("", "fatal: unable to access"))).toBe("unable to access");
   });
 });

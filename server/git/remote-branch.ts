@@ -5,7 +5,7 @@ import { redactSecrets } from "../secrets.js";
 import type { RunResult } from "../system/which.js";
 import { abortMerge } from "./base.js";
 import { mergeHead, noteConflicts, type Conflict } from "./conflict-files.js";
-import { fetchBranch, git } from "./repo.js";
+import { fetchBranch, git, gitSaid } from "./repo.js";
 import { takeSubmodulesAlong } from "./submodules.js";
 
 export type OwnBranch = {
@@ -16,10 +16,8 @@ export type OwnBranch = {
   message: string;
 };
 
-function said(r: RunResult): string {
-  if (r.timedOut) return "timed out";
-  return redactSecrets(r.error ?? (r.stderr || r.stdout).trim().split(/\r?\n/).slice(-2).join(" "));
-}
+/** Without the full stop: the sentence around it has its own. */
+const said = (r: RunResult) => gitSaid(r).replace(/\.$/, "");
 
 /** Has this branch been on the remote? */
 export async function wasPushed(worktree: string, branch: string): Promise<boolean> {
