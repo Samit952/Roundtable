@@ -212,6 +212,18 @@ describe("at run time", () => {
     expect(escalate("claude", { model: "fable", effort: "xhigh" }, { autoModel: true, autoEffort: true })).toBeNull();
   });
 
+  it("starts the next round with the model or effort you chose since, not the old one raised", () => {
+    const ran = { model: "sonnet", effort: "low" as const };
+    expect(pickForRun("claude", { ...task, model: "opus" }, ctx(), ran)).toMatchObject({ model: "opus", why: expect.not.stringContaining("Sonnet") });
+    const setting = ctx({ settings: [{ seat: "claude", model: "opus", effort: "auto" }] });
+    expect(pickForRun("claude", task, setting, ran).model).toBe("opus");
+    // The model you chose already ran: it is raised as usual.
+    expect(pickForRun("claude", { ...task, model: "sonnet" }, ctx(), ran)).toMatchObject({ model: "sonnet", effort: "medium" });
+    // An effort you chose holds for the stronger model.
+    expect(pickForRun("claude", { ...task, effort: "xhigh" }, ctx(), ran)).toMatchObject({ model: "opus", effort: "xhigh" });
+    expect(pickForRun("agy", { ...task, effort: "xhigh" }, ctx(), { model: "gemini-4-hydrogen", effort: "xhigh" })).toMatchObject({ model: "gemini-4-carbon", effort: "high" });
+  });
+
   it("picks only the models the account has, and never steps up to one it doesn't", () => {
     const free = ctx({ models: { agy: ["gemini-4-hydrogen"] } });
     const hard = { kind: "feature" as const, difficulty: "hard" as const, model: null, effort: null };

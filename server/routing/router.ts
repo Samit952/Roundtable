@@ -342,7 +342,8 @@ export type RunPick = { model: string | null; effort: Effort | null; why: string
  * The model and effort a run starts with, for a seat that's already chosen.
  * Order: the task's own pin, then the seat's setting ("default" = no flag), and
  * "auto" asks the router. On a later round after the check failed, the
- * auto-picked parts go one step up: effort first, then a stronger model.
+ * auto-picked parts go one step up: effort first, then a stronger model. What you
+ * chose since that round counts as it is.
  */
 export function pickForRun(
   seat: SeatId,
@@ -355,8 +356,11 @@ export function pickForRun(
   const autoModel = options[0]?.autoModel ?? false;
   const autoEffort = options[0]?.autoEffort ?? false;
 
-  if (previous && (autoModel || autoEffort)) {
-    const up = escalate(seat, previous, { autoModel, autoEffort }, ctx.models?.[seat]);
+  // A model you chose since the last round is a new start: raising the old one would ignore you.
+  const sameModel = autoModel || options[0]?.model === previous?.model;
+  if (previous && sameModel && (autoModel || autoEffort)) {
+    const from = autoEffort ? previous : { model: previous.model, effort: options[0]?.effort ?? null };
+    const up = escalate(seat, from, { autoModel, autoEffort }, ctx.models?.[seat]);
     if (up) return up;
   }
 
@@ -391,7 +395,8 @@ export function escalate(
   if (auto.autoModel && info) {
     const stronger = strongerModel(seat, info.id, available?.length ? available : undefined);
     if (stronger) {
-      const effort = auto.autoEffort ? stronger.defaultEffort : previous.effort;
+      const own = previous.effort && !stronger.efforts.includes(previous.effort) ? closestEffort(stronger, previous.effort) : previous.effort;
+      const effort = auto.autoEffort ? stronger.defaultEffort : own;
       return { model: stronger.id, effort, why: `The check failed last round, so ${describe({ seat, model: stronger.id, effort, pass: 0, cost: 0, perSuccess: 0 })} (a stronger model).` };
     }
   }
