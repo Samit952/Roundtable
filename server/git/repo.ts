@@ -108,6 +108,28 @@ export function fetchBranch(cwd: string, branch: string, timeoutMs = 2 * 60_000)
 /** Account and project names on GitHub. A company's managed accounts have a `_`. */
 const OWNER_REPO = "([A-Za-z0-9][A-Za-z0-9_-]{0,38})/([A-Za-z0-9._-]{1,100}?)";
 
+/** Git's own closing words and advice: true for every failure, so they don't say why. */
+const NOT_A_REASON = /^(?:hint:|To |Done$|error: failed to push\b|Everything up-to-date|-+$)/;
+
+/**
+ * Everything git said about a failure, without secrets, where one line isn't enough (see gitSaid). GitHub's answer and a hook's output stand
+ * above git's last lines, so up to 15 lines are kept: the first ones and the last ones.
+ */
+export function gitReason(r: RunResult): string {
+  if (r.timedOut) return "timed out";
+  if (r.error) return r.error;
+  const lines = redactSecrets(`${r.stdout}\n${r.stderr}`)
+    // eslint-disable-next-line no-control-regex
+    .replace(/\u001b\[[0-9;]*[A-Za-z]/g, "")
+    .split(/\r?\n|\r/)
+    // "remote: ..." is GitHub speaking; "!<tab>ref<tab>why" is git's line for a refused push.
+    .map((l) => l.replace(/^remote: ?/, "").replace(/^!\t[^\t]*\t/, "").replace(/^fatal: /, "").trimEnd())
+    .filter((l) => l.trim() && !NOT_A_REASON.test(l.trim()));
+  const some = lines.length > 15 ? [...lines.slice(0, 4), "...", ...lines.slice(-10)] : lines;
+  const text = some.map((l) => (l.length > 300 ? `${l.slice(0, 300)}...` : l)).join("\n");
+  return text || `git ended with code ${r.code ?? "none"}`;
+}
+
 /** "owner/name" from a GitHub URL or shorthand, or null if it isn't one. */
 export function parseGithubRepo(input: string): { owner: string; repo: string } | null {
   const s = input.trim();
@@ -274,10 +296,6 @@ export async function cloneRepo(url: string, parentDir: string): Promise<string>
   const cloneUrl = `https://github.com/${gh.owner}/${gh.repo.replace(/\.git$/, "")}.git`;
   const r = await git(["clone", "--", cloneUrl, target], { timeoutMs: 15 * 60_000 });
   if (r.timedOut) throw new GitError("The clone took too long and was stopped.");
-  if (r.code !== 0) throw new GitError(`git clone failed: ${lastLines(r.stderr || r.stdout)}`);
+  if (r.code !== 0) throw new GitError(`git clone failed: ${gitReason(r)}`);
   return target;
-}
-
-function lastLines(text: string, n = 3): string {
-  return text.trim().split(/\r?\n/).slice(-n).join(" ");
 }

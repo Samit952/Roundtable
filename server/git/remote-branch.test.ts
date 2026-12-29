@@ -162,7 +162,7 @@ describe("the reason a push was refused", () => {
   it("is git's reason, with what GitHub said", () => {
     expect(pushRefused(r("To x\n!\tHEAD:refs/heads/rt/1-x\t[rejected] (fetch first)\nDone\n", "hint: Updates were rejected\nhint: see the note"))).toMatch(/^commits were added to it on GitHub just now/);
     expect(pushRefused(r("To x\n!\tHEAD:refs/heads/rt/1-x\t[remote rejected] (push declined due to repository rule violations)\n", "remote: error: GH013: Repository rule violations found\nremote: \nremote: - Commits must be signed\nerror: failed to push"))).toBe(
-      "[remote rejected] (push declined due to repository rule violations) error: GH013: Repository rule violations found - Commits must be signed",
+      "[remote rejected] (push declined due to repository rule violations)\nerror: GH013: Repository rule violations found\n- Commits must be signed",
     );
     expect(pushRefused(r("", "fatal: unable to access"))).toBe("unable to access");
   });

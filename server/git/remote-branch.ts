@@ -1,11 +1,10 @@
 // The task's own branch on GitHub can move without Roundtable: "Update branch", an
 // edit or a conflict fixed on the website. Those commits are merged into the worktree
 // before the next round and before every push. Nothing is ever forced over them.
-import { redactSecrets } from "../secrets.js";
 import type { RunResult } from "../system/which.js";
 import { abortMerge } from "./base.js";
 import { mergeHead, noteConflicts, type Conflict } from "./conflict-files.js";
-import { fetchBranch, git, gitSaid } from "./repo.js";
+import { fetchBranch, git, gitSaid, gitReason } from "./repo.js";
 import { takeSubmodulesAlong } from "./submodules.js";
 
 export type OwnBranch = {
@@ -95,14 +94,12 @@ export async function mergeOwnBranch(worktree: string, branch: string, base: str
   const files = await noteConflicts(worktree, `origin/${branch}`);
   if (files.length > 0) return result("conflicts", `${files.length} file(s) conflict with the commits that were added to ${branch} on GitHub.`, files);
   await abortMerge(worktree);
-  return result("failed", said(merge));
+  return result("failed", gitReason(merge));
 }
 
 /** Why GitHub (or git) refused a push, from `git push --porcelain`. */
 export function pushRefused(r: RunResult): string {
   const reason = /^!\t[^\t]*\t(.+)$/m.exec(r.stdout)?.[1];
-  if (!reason) return said(r);
-  if (/fetch first|non-fast-forward|stale info/.test(reason)) return "commits were added to it on GitHub just now. Press Approve to bring them in and try again.";
-  const remote = r.stderr.split(/\r?\n/).flatMap((l) => /^remote: +(\S.*)$/.exec(l)?.[1]?.trim() ?? []).filter((l) => !/^-+$/.test(l));
-  return redactSecrets([reason, ...remote.slice(0, 6)].join(" ").slice(0, 600));
+  if (reason && /fetch first|non-fast-forward|stale info/.test(reason)) return "commits were added to it on GitHub just now. Press Approve to bring them in and try again.";
+  return gitReason(r);
 }

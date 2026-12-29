@@ -4,7 +4,7 @@
 import { lstatSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { isLocalEnvFile } from "../secrets.js";
-import { git } from "./repo.js";
+import { git, gitReason, gitSaid } from "./repo.js";
 import { commitLeftovers, parsePorcelainZ, writeRoundtableFile, type CommitResult } from "./worktrees.js";
 
 /** When a file last changed, or its folder when the file is gone. A copy can keep an old date, but not an old ctime. */
@@ -43,10 +43,9 @@ export async function commitHandEdits(worktree: string, files: string[], message
   const list = writeRoundtableFile(worktree, "COMMIT_FILES", "");
   writeFileSync(list, files.join("\0"), "utf8");
   const add = await git(["--literal-pathspecs", "add", "-A", `--pathspec-from-file=${list}`, "--pathspec-file-nul"], { cwd: worktree, timeoutMs: 60_000 });
-  const failed = (r: typeof add): CommitResult => ({ committed: false, reason: "failed", error: r.error ?? (r.timedOut ? "it took too long" : (r.stderr.trim() || r.stdout.trim()).split(/\r?\n/).slice(-15).join("\n")) });
-  if (add.code !== 0) return failed(add);
+  if (add.code !== 0) return { committed: false, reason: "failed", error: gitSaid(add) };
   const commit = await git(["commit", "-F", writeRoundtableFile(worktree, "COMMIT_MSG", `${message}\n`)], { cwd: worktree, timeoutMs: 10 * 60_000 });
-  if (commit.code !== 0) return failed(commit);
+  if (commit.code !== 0) return { committed: false, reason: "failed", error: gitReason(commit) };
   const sha = await git(["rev-parse", "--short", "HEAD"], { cwd: worktree });
   return { committed: true, sha: sha.stdout.trim() };
 }

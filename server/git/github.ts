@@ -12,7 +12,7 @@ import { beforePush, unquotePath } from "./before-push.js";
 import { hasNoted, mergeHead, noteConflicts, unmergedFiles, unsettled, type Conflict, type Unsettled } from "./conflict-files.js";
 import { backOnBranch } from "./own-branch.js";
 import { mergeOwnBranch, notePushed, pushRefused } from "./remote-branch.js";
-import { fetchBranch, git, gitSaid, mainRemote, remoteAddress } from "./repo.js";
+import { fetchBranch, git, gitSaid, mainRemote, remoteAddress, gitReason } from "./repo.js";
 import { takeSubmodulesAlong } from "./submodules.js";
 import { RT_DIR, commitLeftovers, forgetWorktree, uncommittedFiles } from "./worktrees.js";
 
@@ -32,10 +32,15 @@ export function isRtBranch(branch: string, baseBranch: string): boolean {
   return /^rt\/\d+-[a-z0-9-]+$/.test(branch) && branch !== baseBranch;
 }
 
-function lastLine(r: RunResult): string {
+/** Why `gh` failed. GitHub's own reason is in the answer: "Validation Failed" alone says nothing. */
+function ghSaid(r: RunResult): string {
   if (r.timedOut) return "timed out";
   if (r.error) return r.error;
-  return redactSecrets((r.stderr || r.stdout).trim().split(/\r?\n/).slice(-2).join(" "));
+  const answer = parseJson(r.stdout) as Json | null;
+  const errors = Array.isArray(answer?.errors) ? (answer.errors as unknown[]) : [];
+  const more = errors.flatMap((e) => (typeof e === "string" ? [e] : e && typeof (e as Json).message === "string" ? [(e as Json).message as string] : []));
+  const words = r.stderr.trim().split(/\r?\n/).slice(-2).join(" ") || (typeof answer?.message === "string" ? answer.message : r.stdout.trim().slice(0, 300));
+  return redactSecrets([words, ...more].filter(Boolean).join(": ")) || `gh ended with code ${r.code ?? "none"}`;
 }
 
 /** What the branch is compared with: origin/<base> when the remote has it, else the local base. */
@@ -48,7 +53,7 @@ export async function baseRef(worktree: string, baseBranch: string): Promise<str
 export async function commitsAheadOf(worktree: string, ref: string): Promise<number | { problem: string }> {
   const r = await git(["rev-list", "--count", `${ref}..HEAD`], { cwd: worktree, timeoutMs: 60_000 });
   const n = Number(r.stdout.trim());
-  return r.code === 0 && r.stdout.trim() !== "" && Number.isInteger(n) ? n : { problem: lastLine(r) || "no answer" };
+  return r.code === 0 && r.stdout.trim() !== "" && Number.isInteger(n) ? n : { problem: gitSaid(r) };
 }
 
 /**
@@ -82,7 +87,7 @@ export async function mergeBaseIntoBranch(worktree: string, baseBranch: string, 
   if (merge.code === 0) return { outcome: "merged", files: [], message: `Merged origin/${baseBranch}.` };
   if ((await unmergedFiles(worktree)).length === 0) {
     await abortMerge(worktree);
-    return { outcome: "failed", files: [], message: gitSaid(merge) };
+    return { outcome: "failed", files: [], message: gitReason(merge) };
   }
   const files = await noteConflicts(worktree, baseBranch);
   return stopped(files, `${files.length} file(s) conflict.`);
@@ -324,7 +329,7 @@ export async function publishBranch(o: PublishOptions): Promise<PublishResult> {
   const made = await o.gh(["api", "-X", "POST", `repos/${o.githubRepo}/pulls`, "--input", file], o.worktree);
   const pr = made.code === 0 ? (parseJson(made.stdout) as Json | null) : null;
   const url = typeof pr?.html_url === "string" ? pr.html_url : null;
-  if (!url) return noPr(`Couldn't open the pull request: ${lastLine(made)}.`);
+  if (!url) return noPr(`Couldn't open the pull request: ${ghSaid(made)}.`);
   messages.push(`Opened the pull request: ${url}`);
 
   // A11: request the user's review. GitHub refuses a review request from the PR's own author,
@@ -336,7 +341,7 @@ export async function publishBranch(o: PublishOptions): Promise<PublishResult> {
     const asked = await o.gh(["api", "-X", "POST", `repos/${o.githubRepo}/pulls/${pr.number}/requested_reviewers`, "--input", reviewFile], o.worktree);
     if (asked.code === 0) messages.push(`Asked ${login} to review it.`);
     else if (/author/i.test(`${asked.stdout} ${asked.stderr}`)) messages.push("GitHub doesn't let you request your own review on a pull request you opened, so no review request was sent. It's in your pull requests on GitHub.");
-    else messages.push(`Couldn't request a review: ${lastLine(asked)}.`);
+    else messages.push(`Couldn't request a review: ${ghSaid(asked)}.`);
   }
   return { outcome: "pr", prUrl: url, messages };
 }
@@ -444,7 +449,7 @@ export async function mergePr(gh: GhRunner, url: string, sha: string, cwd: strin
   const r = await gh(["api", "-X", "PUT", `repos/${pr.repo}/pulls/${pr.number}/merge`, "-f", "merge_method=squash", "-f", `sha=${sha}`], cwd);
   const data = r.code === 0 ? (parseJson(r.stdout) as Json | null) : null;
   if (data?.merged === true) return { merged: true, message: "Merged the pull request (squash)." };
-  return { merged: false, message: `GitHub didn't merge it: ${lastLine(r)}` };
+  return { merged: false, message: `GitHub didn't merge it: ${ghSaid(r)}` };
 }
 
 /**
@@ -468,5 +473,5 @@ export async function removeWorktree(repoPath: string, worktree: string, dataDir
   }
   // --force: git wants it for a folder with submodules, or with ignored files like node_modules.
   const r = await git(["worktree", "remove", "--force", target], { cwd: repoPath, timeoutMs: 60_000 });
-  return r.code === 0 ? { removed: true, message: "Removed the task's worktree." } : { removed: false, message: `Couldn't remove the worktree: ${lastLine(r)}` };
+  return r.code === 0 ? { removed: true, message: "Removed the task's worktree." } : { removed: false, message: `Couldn't remove the worktree: ${gitSaid(r)}` };
 }

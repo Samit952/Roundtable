@@ -37,3 +37,31 @@ describe("a task whose folder was deleted", () => {
     expect(w.log(t.id)).not.toMatch(/nothing to merge/);
   });
 });
+
+describe("a push that is refused", () => {
+  const GITHUB = `#!/bin/sh
+cat >&2 <<'X'
+error: GH013: Repository rule violations found for refs/heads/rt/1-pay.
+
+- GITHUB PUSH PROTECTION
+  -----------------------------------------
+    - Push cannot contain secrets
+      -- Stripe API Key ------------
+       locations:
+         - commit: 5c71ce3
+           path: src/pay.ts:3
+X
+exit 1
+`;
+  it.each([
+    ["GitHub", (x: NonNullable<typeof w>) => path.join(x.origin, "hooks", "pre-receive"), GITHUB, ["pre-receive hook declined", "GH013", "Push cannot contain secrets", "path: src/pay.ts:3"]],
+    ["your own hook", (x: NonNullable<typeof w>) => path.join(x.repo, ".git", "hooks", "pre-push"), "#!/bin/sh\necho 'Tests failed: 2 of 30 (login.test.ts)'\nexit 1\n", ["Tests failed: 2 of 30 (login.test.ts)"]],
+  ])("by %s says why in the log", async (_n, hook, script, wanted) => {
+    w = world();
+    writeFileSync(hook(w), script, { mode: 0o755 });
+    const t = w.task("Pay");
+    expect((await w.run(t.id, `put("src/pay.ts", "x");`)).state).toBe("needs_you");
+    for (const text of wanted) expect(w.log(t.id)).toContain(text);
+    expect(w.log(t.id)).not.toMatch(/failed to push some refs/);
+  });
+});

@@ -5,7 +5,7 @@ import { appendFileSync, existsSync, mkdirSync, readFileSync, rmSync, statSync }
 import path from "node:path";
 import { isSecretFile } from "../secrets.js";
 import { untrackedRepos } from "./nested.js";
-import { GitError, NO_IDENTITY, git, initRepo } from "./repo.js";
+import { GitError, NO_IDENTITY, git, gitSaid, initRepo } from "./repo.js";
 
 const MAX_FILES = 50_000;
 const MAX_BYTES = 500_000_000;
@@ -57,7 +57,7 @@ async function firstCommit(root: string): Promise<string[]> {
   if (size > MAX_BYTES) throw new GitError("That folder holds more than 50,000 files or 500 MB, so it may not be the project itself. Pick the project's own folder, or make the first commit yourself");
 
   const add = await git(["add", "-A"], { cwd: root, timeoutMs: 10 * 60_000 });
-  if (add.code !== 0) throw new GitError(`git couldn't add the files: ${add.timedOut ? "it took too long" : add.stderr.trim().split(/\r?\n/).slice(-2).join(" ")}`);
+  if (add.code !== 0) throw new GitError(`git couldn't add the files: ${gitSaid(add)}`);
   const commit = await git(["commit", "--quiet", "--allow-empty", "-m", "First commit"], { cwd: root, timeoutMs: 10 * 60_000 });
   if (commit.code !== 0) throw new GitError(`git couldn't make the first commit: ${commit.timedOut ? "it took too long" : (commit.stderr || commit.stdout).trim().split(/\r?\n/).slice(-3).join(" ")}`);
   return out;
