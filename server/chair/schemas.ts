@@ -57,6 +57,9 @@ export const planSchema = z
     tasks: z.array(planTask).min(1, "A plan needs at least one task").max(MAX_PLAN_TASKS, `Keep a plan to ${MAX_PLAN_TASKS} tasks or fewer`),
   })
   .superRefine((plan, ctx) => {
+    // Each problem in the Chair's words (its keys) and in yours (the number on the page).
+    const add = (say: (name: (key: string) => string) => string) =>
+      ctx.addIssue({ code: "custom", message: say((k) => k), params: { you: say((k) => String(plan.tasks.findIndex((t) => t.key === k) + 1 || k)) } });
     const keys = new Set<string>();
     for (const t of plan.tasks) {
       if (keys.has(t.key)) ctx.addIssue({ code: "custom", message: `Two tasks share the key "${t.key}"` });
@@ -64,12 +67,15 @@ export const planSchema = z
     }
     for (const t of plan.tasks) {
       for (const d of t.depends_on) {
-        if (d === t.key) ctx.addIssue({ code: "custom", message: `Task ${t.key} can't wait for itself` });
-        else if (!keys.has(d)) ctx.addIssue({ code: "custom", message: `Task ${t.key} waits for "${d}", which isn't a task in this plan` });
+        if (d === t.key) add((n) => `Task ${n(t.key)} can't wait for itself`);
+        else if (!keys.has(d)) add((n) => `Task ${n(t.key)} waits for "${d}", which isn't a task in this plan`);
       }
     }
     const loop = findLoop(plan.tasks);
-    if (loop) ctx.addIssue({ code: "custom", message: `Tasks wait for each other in a loop: ${loop.join(" → ")}` });
+    if (loop && loop.length > 2) {
+      const you = loop.map((k) => `Task ${plan.tasks.findIndex((t) => t.key === k) + 1}`).join(" → ");
+      ctx.addIssue({ code: "custom", message: `Tasks wait for each other in a loop: ${loop.join(" → ")}`, params: { you: `Tasks wait for each other in a loop: ${you}` } });
+    }
   });
 
 const fillTask = z.object({
@@ -123,6 +129,24 @@ export function describeIssues(err: z.ZodError): string {
     .join("\n");
 }
 
+/** Who reads what is wrong: the Chair (field names and keys) or you (labels and numbers on the page). */
+export type Reader = "chair" | "you";
+
+/** The same problems for the person at the plan editor. */
+function issuesForYou(err: z.ZodError, taskName: (index: number) => string): string {
+  return err.issues
+    .slice(0, 5)
+    .map((i) => {
+      const you = i.code === "custom" ? (i.params?.you as string | undefined) : undefined;
+      const words = (you ?? i.message)
+        .replace("Keep acceptance under 20 criteria", 'Keep "Done when" under 20 lines')
+        .replace("Keep each criterion under", 'Keep each line of "Done when" under')
+        .replace("Keep why_this_seat under", 'Keep "Why this seat" under');
+      return i.path[0] === "tasks" && typeof i.path[1] === "number" ? `${taskName(i.path[1])}: ${words}` : words;
+    })
+    .join("\n");
+}
+
 /** Where the object that starts at `at` ends (after its last brace), or -1. Braces inside strings don't count. */
 function objectEnd(text: string, at: number): number {
   let depth = 0;
@@ -173,29 +197,33 @@ export function extractJson(answer: string): Checked<unknown> {
   return last ?? whole;
 }
 
-function seatsProblem(tasks: { seat: SeatId }[], enabled: readonly SeatId[]): string | null {
+function seatsProblem(tasks: { seat: SeatId }[], enabled: readonly SeatId[], reader: Reader): string | null {
   const off = [...new Set(tasks.map((t) => t.seat).filter((s) => !enabled.includes(s)))];
   if (off.length === 0) return null;
+  if (reader === "you") return `${off.map((s) => SEAT_INFO[s].name).join(" and ")} ${off.length === 1 ? "is" : "are"} off at this table. Turn ${off.length === 1 ? "it" : "them"} on, or pick another seat.`;
   return `These seats are turned off or out of usage, or not set up, so they can't take tasks: ${off.map((s) => `${s} (${SEAT_INFO[s].name})`).join(", ")}. Use only: ${enabled.join(", ")}.`;
 }
 
 /** Checks a goal plan: the schema, then that every seat is on at this table. */
-export function checkPlan(raw: unknown, enabled: readonly SeatId[]): Checked<Plan> {
+export function checkPlan(raw: unknown, enabled: readonly SeatId[], reader: Reader = "chair"): Checked<Plan> {
   const parsed = planSchema.safeParse(raw);
-  if (!parsed.success) return { ok: false, error: describeIssues(parsed.error) };
-  const off = seatsProblem(parsed.data.tasks, enabled);
+  if (!parsed.success) return { ok: false, error: reader === "you" ? issuesForYou(parsed.error, (i) => `Task ${i + 1}`) : describeIssues(parsed.error) };
+  const off = seatsProblem(parsed.data.tasks, enabled, reader);
   return off ? { ok: false, error: off } : { ok: true, value: parsed.data };
 }
 
 /** Checks a fill plan: the schema, the seats, and that it fills exactly the tasks asked about. */
-export function checkFill(raw: unknown, enabled: readonly SeatId[], taskIds: readonly number[]): Checked<FillPlan> {
+export function checkFill(raw: unknown, enabled: readonly SeatId[], taskIds: readonly number[], reader: Reader = "chair"): Checked<FillPlan> {
   const parsed = fillSchema.safeParse(raw);
-  if (!parsed.success) return { ok: false, error: describeIssues(parsed.error) };
+  if (!parsed.success) {
+    const ids = (raw as { tasks?: { id?: unknown }[] } | null)?.tasks;
+    return { ok: false, error: reader === "you" ? issuesForYou(parsed.error, (i) => `Task #${String(ids?.[i]?.id ?? i + 1)}`) : describeIssues(parsed.error) };
+  }
   const ids = parsed.data.tasks.map((t) => t.id);
   const unknown = ids.filter((id) => !taskIds.includes(id));
   if (unknown.length > 0) return { ok: false, error: `Only fill in the tasks you were given (${taskIds.map((i) => `#${i}`).join(", ")}). Not these: ${unknown.map((i) => `#${i}`).join(", ")}.` };
   if (new Set(ids).size !== ids.length) return { ok: false, error: "Each task should appear once." };
-  const off = seatsProblem(parsed.data.tasks, enabled);
+  const off = seatsProblem(parsed.data.tasks, enabled, reader);
   return off ? { ok: false, error: off } : { ok: true, value: parsed.data };
 }
 

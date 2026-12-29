@@ -151,7 +151,7 @@ export class Chair {
     let ids: number[];
     let skipped: number[] = [];
     if (plan.kind === "goal") {
-      const final = this.checked(draft === undefined ? plan.draft : draft, (raw) => checkPlan(raw, enabledSeats(table)));
+      const final = this.checked(draft === undefined ? plan.draft : draft, (raw) => checkPlan(raw, enabledSeats(table), "you"));
       ids = this.db.transaction(() => {
         if (!movePlan(this.db, planId, "ready", "approved", { draft: final })) throw new ChairError("Someone else approved or cancelled this plan just now.", 409);
         return this.makeTasks(table.id, planId, final);

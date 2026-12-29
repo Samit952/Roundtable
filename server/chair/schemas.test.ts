@@ -164,6 +164,31 @@ function taskInfo(id: number, extra: Partial<TaskInfo> = {}): TaskInfo {
   };
 }
 
+describe("problems in a plan you edited", () => {
+  const plan = (...tasks: object[]) => ({ tasks: tasks.map((t, i) => ({ key: `t${i + 2}`, title: `Task called ${i}`, seat: "claude", ...t })) });
+  const said = (raw: unknown, on = ON) => {
+    const r = checkPlan(raw, on, "you");
+    return r.ok ? null : r.error;
+  };
+
+  it("name each task by its number on the page, and each box by its label", () => {
+    expect(said(plan({ depends_on: ["t3"] }, { depends_on: ["t2"] }))).toBe("Tasks wait for each other in a loop: Task 1 → Task 2 → Task 1");
+    expect(said(plan({}, { depends_on: ["t3"] }))).toBe("Task 2 can't wait for itself");
+    expect(said(plan({ title: " " }))).toBe("Task 1: Every task needs a title");
+    expect(said(plan({}, { acceptance: Array.from({ length: 21 }, () => "x") }))).toBe('Task 2: Keep "Done when" under 20 lines');
+    expect(said(plan({ acceptance: ["x".repeat(501)] }))).toBe('Task 1: Keep each line of "Done when" under 500 characters');
+    expect(said(plan({ why_this_seat: "x".repeat(301) }))).toBe('Task 1: Keep "Why this seat" under 300 characters');
+    expect(said(plan({ seat: "codex" }), ["claude"])).toBe("Codex CLI is off at this table. Turn it on, or pick another seat.");
+    const fill = checkFill({ tasks: [{ id: 7, title: "", seat: "claude" }] }, ON, [7], "you");
+    expect(fill.ok ? "" : fill.error).toBe("Task #7: Every task needs a title");
+  });
+
+  it("keep the Chair's own words in what the Chair gets", () => {
+    const r = checkPlan(plan({ depends_on: ["t3"] }, { depends_on: ["t2"] }), ON);
+    expect(r.ok ? "" : r.error).toBe("Tasks wait for each other in a loop: t2 → t3 → t2");
+  });
+});
+
 describe("the Chair's request", () => {
   const ctx: ChairContext = {
     table,
