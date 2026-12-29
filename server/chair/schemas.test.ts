@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import type { SeatId, TableInfo, TaskInfo } from "../../shared/types.js";
 import { readyToStart } from "./dispatcher.js";
 import { fillPrompt, planPrompt, type ChairContext } from "./prompts.js";
-import { checkFill, checkPlan, extractJson, findLoop, readPlanAnswer } from "./schemas.js";
+import { checkFill, checkPlan, extractJson, findLoop, readCheckAnswer, readPlanAnswer } from "./schemas.js";
 
 const ON: SeatId[] = ["claude", "agy"];
 
@@ -61,6 +61,24 @@ describe("plan rules", () => {
     expect(problem({ tasks: [task("t1", { depends_on: ["t1"] })] })).toMatch(/can't wait for itself/);
     expect(problem({ tasks: [task("t1", { depends_on: ["t2"] }), task("t2", { depends_on: ["t1"] })] })).toMatch(/loop: t1 → t2 → t1/);
     expect(problem({ tasks: [task("t1"), task("t2", { depends_on: ["t1"] }), task("t3", { depends_on: ["t1", "t2"] })] })).toBeNull();
+  });
+
+  it("reads an answer with a code block inside it", () => {
+    const details = "Change it like this:\n```js\nconst a = { b: 1 };\n```\nand run the tests.";
+    const plan = { summary: "s", tasks: [task("t1", { details })] };
+    for (const answer of [JSON.stringify(plan), `Here it is:\n\`\`\`json\n${JSON.stringify(plan, null, 2)}\n\`\`\``, `The fix for {footer} is small.\n${JSON.stringify(plan)}`]) {
+      const read = readPlanAnswer(answer, ON);
+      expect(read.ok && read.value.tasks[0]?.details).toBe(details);
+    }
+  });
+
+  it("takes the corrected answer when there are two", () => {
+    const a = JSON.stringify({ pass: true });
+    const b = JSON.stringify({ pass: false, problems: ["The link is wrong"] });
+    for (const answer of [`\`\`\`json\n${a}\n\`\`\`\nWait, corrected:\n\`\`\`json\n${b}\n\`\`\``, `${a}\nWait, corrected:\n${b}`]) {
+      const read = readCheckAnswer(answer);
+      expect(read.ok && read.value.pass).toBe(false);
+    }
   });
 
   it("refuses seats that are turned off at the table", () => {

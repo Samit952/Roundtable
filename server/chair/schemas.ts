@@ -121,22 +121,54 @@ export function describeIssues(err: z.ZodError): string {
     .join("\n");
 }
 
-/**
- * The JSON object in an answer. Models sometimes wrap it in a ```json fence or
- * add a line before it, so take the outermost {...}.
- */
-export function extractJson(answer: string): Checked<unknown> {
-  let body = answer.trim();
-  const fence = /```(?:json)?\s*\n?([\s\S]*?)```/i.exec(body);
-  if (fence?.[1]) body = fence[1].trim();
-  const start = body.indexOf("{");
-  const end = body.lastIndexOf("}");
-  if (start === -1 || end <= start) return { ok: false, error: "The answer has no JSON object in it." };
+/** Where the object that starts at `at` ends (after its last brace), or -1. Braces inside strings don't count. */
+function objectEnd(text: string, at: number): number {
+  let depth = 0;
+  let inString = false;
+  for (let i = at; i < text.length; i++) {
+    const c = text[i];
+    if (inString) {
+      if (c === "\\") i++;
+      else if (c === '"') inString = false;
+    } else if (c === '"') inString = true;
+    else if (c === "{") depth++;
+    else if (c === "}" && --depth === 0) return i + 1;
+  }
+  return -1;
+}
+
+function parseObject(text: string): Checked<unknown> {
   try {
-    return { ok: true, value: JSON.parse(body.slice(start, end + 1)) as unknown };
+    return { ok: true, value: JSON.parse(text) as unknown };
   } catch (err) {
     return { ok: false, error: `The JSON doesn't parse: ${(err as Error).message}` };
   }
+}
+
+/**
+ * The JSON object in an answer. Models sometimes wrap it in a ```json fence, add a line
+ * before it, or answer twice to correct themselves: the last object counts. Code blocks
+ * and braces inside its strings, or in the words around it, don't.
+ */
+export function extractJson(answer: string): Checked<unknown> {
+  const body = answer.trim();
+  const start = body.indexOf("{");
+  const end = body.lastIndexOf("}");
+  if (start === -1 || end <= start) return { ok: false, error: "The answer has no JSON object in it." };
+  const whole = parseObject(body.slice(start, end + 1));
+  if (whole.ok) return whole;
+  let last: Checked<unknown> | null = null;
+  for (let at = start; at !== -1; ) {
+    // An object starts with a quoted key; "{footer}" in a sentence is something else.
+    if (!/^\{\s*"/.test(body.slice(at, at + 200))) {
+      at = body.indexOf("{", at + 1);
+      continue;
+    }
+    const to = objectEnd(body, at);
+    last = parseObject(body.slice(at, to === -1 ? undefined : to));
+    at = to === -1 ? -1 : body.indexOf("{", to);
+  }
+  return last ?? whole;
 }
 
 function seatsProblem(tasks: { seat: SeatId }[], enabled: readonly SeatId[]): string | null {
