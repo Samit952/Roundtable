@@ -4,9 +4,10 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
 import { SEAT_IDS, SEAT_INFO, type SeatId, type UsageSettings } from "../../../shared/types.ts";
 import { api } from "../api.ts";
+import { sendDraft, useDraft } from "../lib/drafts.ts";
 import { errorText } from "../lib/meta.ts";
 import { keys } from "../useTableEvents.ts";
-import { Button, InlineError } from "./ui.tsx";
+import { Button, InlineError, Unsaved } from "./ui.tsx";
 
 /** "75, 90" → [75, 90]; null when it doesn't read as levels from 1 to 100. */
 export function parseLevels(text: string): number[] | null {
@@ -30,7 +31,7 @@ export function UsageSettingsSection() {
         <p className="text-xs text-ink-3">The same for every table: usage belongs to each AI account.</p>
       </div>
       {settings.error && <InlineError>Couldn't load the usage settings.</InlineError>}
-      {settings.data && <UsageForm key={JSON.stringify(settings.data)} saved={settings.data} />}
+      {settings.data && <UsageForm saved={settings.data} />}
       <BridgeRow />
     </section>
   );
@@ -38,10 +39,11 @@ export function UsageSettingsSection() {
 
 function UsageForm({ saved }: { saved: UsageSettings }) {
   const qc = useQueryClient();
-  const [stopAt, setStopAt] = useState(String(saved.stopAt));
-  const [levels, setLevels] = useState<Record<SeatId, string>>(
-    () => Object.fromEntries(SEAT_IDS.map((s) => [s, saved.alertLevels[s].join(", ")])) as Record<SeatId, string>,
-  );
+  // Only the boxes you typed in; the others follow what is saved, also from another tab.
+  const draft = useDraft<{ stopAt?: string; levels?: Partial<Record<SeatId, string>> }>("usage-settings");
+  const typed = draft.value ?? {};
+  const stopAt = typed.stopAt ?? String(saved.stopAt);
+  const levels = Object.fromEntries(SEAT_IDS.map((s) => [s, typed.levels?.[s] ?? saved.alertLevels[s].join(", ")])) as Record<SeatId, string>;
   const save = useMutation({
     mutationFn: api.saveUsageSettings,
     onSuccess: (s) => {
@@ -60,8 +62,8 @@ function UsageForm({ saved }: { saved: UsageSettings }) {
       className="space-y-2.5"
       onSubmit={(e) => {
         e.preventDefault();
-        if (!stopOk || bad) return;
-        save.mutate({ stopAt: stop, alertLevels: parsed as Record<SeatId, number[]> });
+        if (!dirty || !stopOk || bad) return;
+        void sendDraft("usage-settings", typed, () => save.mutateAsync({ stopAt: stop, alertLevels: parsed as Record<SeatId, number[]> }));
       }}
     >
       {SEAT_IDS.map((s) => (
@@ -69,7 +71,7 @@ function UsageForm({ saved }: { saved: UsageSettings }) {
           <label htmlFor={`levels-${s}`} className="text-ink-2">
             {SEAT_INFO[s].name} <span className="text-xs text-ink-3">alert at, in %</span>
           </label>
-          <input id={`levels-${s}`} value={levels[s]} placeholder="75, 90" onChange={(e) => setLevels({ ...levels, [s]: e.target.value })} className={`${inputClass} sm:w-40`} aria-invalid={parsed[s] === null} />
+          <input id={`levels-${s}`} value={levels[s]} placeholder="75, 90" onChange={(e) => draft.set({ ...typed, levels: { ...typed.levels, [s]: e.target.value } })} className={`${inputClass} sm:w-40`} aria-invalid={parsed[s] === null} />
         </div>
       ))}
       <div className="grid items-center gap-2 sm:grid-cols-[1fr_auto]">
@@ -77,18 +79,19 @@ function UsageForm({ saved }: { saved: UsageSettings }) {
           Stop assigning at <span className="text-xs text-ink-3">The Chair gives a seat this full nothing new</span>
         </label>
         <div className="flex items-center gap-1.5 sm:w-40">
-          <input id="stop-at" inputMode="numeric" value={stopAt} onChange={(e) => setStopAt(e.target.value)} className={`${inputClass} w-full`} aria-invalid={!stopOk} />
+          <input id="stop-at" inputMode="numeric" value={stopAt} onChange={(e) => draft.set({ ...typed, stopAt: e.target.value })} className={`${inputClass} w-full`} aria-invalid={!stopOk} />
           <span className="text-ink-3">%</span>
         </div>
       </div>
       <div className="flex items-center gap-3">
-        <Button type="submit" size="sm" disabled={!dirty || !stopOk || !!bad || save.isPending}>
-          {save.isPending ? "Saving" : "Save usage settings"}
+        <Button type="submit" size="sm" disabled={!dirty || !stopOk || !!bad || draft.sending}>
+          {draft.sending ? "Saving" : "Save usage settings"}
         </Button>
+        {(dirty || bad || !stopOk) && !draft.sending && <Unsaved onUndo={() => draft.set(undefined)} />}
         {bad && <span className="text-xs text-danger">Use whole numbers from 1 to 100, like 75, 90.</span>}
         {!stopOk && !bad && <span className="text-xs text-danger">Stop assigning at takes a number from 1 to 100.</span>}
       </div>
-      {save.error && <InlineError>{errorText(save.error)}</InlineError>}
+      {draft.error && <InlineError>{draft.error}</InlineError>}
     </form>
   );
 }

@@ -6,10 +6,11 @@ import { Check, Copy } from "lucide-react";
 import { useMemo, useState } from "react";
 import { NOTIFY_EVENTS, type NotifyEvent, type NotifySettings } from "../../../shared/types.ts";
 import { api } from "../api.ts";
+import { sendDraft, useDraft } from "../lib/drafts.ts";
 import { cx, errorText } from "../lib/meta.ts";
 import { makeQr, qrPath } from "../lib/qr.ts";
 import { keys } from "../useTableEvents.ts";
-import { Button, InlineError } from "./ui.tsx";
+import { Button, InlineError, Unsaved } from "./ui.tsx";
 
 export const NOTIFY_LABELS: Record<NotifyEvent, string> = {
   pr_ready: "A pull request is ready to merge, or got new work",
@@ -34,7 +35,8 @@ export function NotifySettingsSection() {
 
 function NotifyForm({ saved }: { saved: NotifySettings }) {
   const qc = useQueryClient();
-  const [server, setServer] = useState(saved.server);
+  const server = useDraft<{ url: string }>("ntfy-server");
+  const typed = server.value?.url ?? saved.server;
   const [confirmTopic, setConfirmTopic] = useState(false);
   const [tested, setTested] = useState(false);
   const [copied, setCopied] = useState(false);
@@ -42,7 +44,6 @@ function NotifyForm({ saved }: { saved: NotifySettings }) {
     mutationFn: api.saveNotify,
     onSuccess: (s) => {
       qc.setQueryData(keys.notify, s);
-      setServer(s.server);
       setConfirmTopic(false);
       setTested(false);
     },
@@ -161,18 +162,19 @@ function NotifyForm({ saved }: { saved: NotifySettings }) {
         className="grid items-center gap-2 sm:grid-cols-[1fr_auto]"
         onSubmit={(e) => {
           e.preventDefault();
-          save.mutate({ server: server.trim() });
+          if (server.value && typed.trim() !== saved.server) void sendDraft("ntfy-server", server.value, (s) => save.mutateAsync({ server: s.url.trim() }));
         }}
       >
         <label htmlFor="ntfy-server" className="text-ink-2">
           ntfy server <span className="text-xs text-ink-3">Change it only if you run your own</span>
         </label>
         <div className="flex gap-2">
-          <input id="ntfy-server" value={server} spellCheck={false} onChange={(e) => setServer(e.target.value)} className={`${inputClass} sm:w-56`} />
-          <Button type="submit" size="sm" disabled={server.trim() === saved.server || save.isPending}>
+          <input id="ntfy-server" value={typed} spellCheck={false} onChange={(e) => server.set(e.target.value === saved.server ? undefined : { url: e.target.value })} className={`${inputClass} sm:w-56`} />
+          <Button type="submit" size="sm" disabled={typed.trim() === saved.server || server.sending || save.isPending}>
             Save
           </Button>
         </div>
+        {typed.trim() !== saved.server && !server.sending && <Unsaved onUndo={() => server.set(undefined)} />}
       </form>
       {save.error && <InlineError>{errorText(save.error)}</InlineError>}
     </div>
