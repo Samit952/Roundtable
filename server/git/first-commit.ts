@@ -3,7 +3,7 @@
 // and what tools make are left out, through git's own list in .git, so no file changes.
 import { appendFileSync, existsSync, mkdirSync, readFileSync, rmSync, statSync } from "node:fs";
 import path from "node:path";
-import { isPublicEnvFile, isSecretFile } from "../secrets.js";
+import { isSecretFile } from "../secrets.js";
 import { untrackedRepos } from "./nested.js";
 import { GitError, NO_IDENTITY, git, initRepo } from "./repo.js";
 
@@ -18,7 +18,7 @@ export async function needsFirstCommit(root: string): Promise<boolean> {
 }
 
 function holdsSecret(root: string, file: string): boolean {
-  if (!isSecretFile(file) || isPublicEnvFile(file)) return false;
+  if (!isSecretFile(file)) return false;
   if (path.posix.basename(file).toLowerCase() !== ".npmrc") return true;
   // Most projects' .npmrc only sets an option or two, and the install needs it.
   try {

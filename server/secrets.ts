@@ -1,9 +1,10 @@
 // A14 rule 6: .env files and anything that looks like a secret never go into
 // prompts, notes or the saved log. The patterns are in shared/secrets.ts.
-export { redactSecrets } from "../shared/secrets.js";
+export { HIDDEN, redactSecrets } from "../shared/secrets.js";
 
-/** True for files that can hold secrets: .env, .env.local, foo.env, *.pem, id_rsa, credentials.json ... */
+/** True for files that can hold secrets: .env, .env.local, foo.env, *.pem, id_rsa, credentials.json ... Not .env.example. */
 export function isSecretFile(file: string): boolean {
+  if (isPublicEnvFile(file)) return false;
   const name = file.split(/[\\/]/).pop()?.toLowerCase() ?? "";
   return (
     /^\.env(\..*)?$/.test(name) ||

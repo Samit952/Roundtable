@@ -5,7 +5,7 @@ import { DIFFICULTIES, TASK_KINDS } from "../../shared/models.js";
 import { assignableSeats, seatProblem, type SeatView } from "../../shared/usable.js";
 import type { EarlierAsk, UserNote } from "../runs/notes.js";
 import { roundAtStart, type NoteLine } from "../runs/task-files.js";
-import { redactSecrets } from "../secrets.js";
+import { HIDDEN, redactSecrets } from "../secrets.js";
 import { clip } from "../seats/claude-stream.js";
 
 /** The only words on the command line. Fixed, never task-specific. */
@@ -194,7 +194,10 @@ function retrySection(retry: Retry | undefined): string[] {
 export type Retry = { answer: string; problem: string };
 
 function finish(lines: string[]): string {
-  return redactSecrets(lines.join("\n")) + "\n";
+  const text = redactSecrets(lines.join("\n"));
+  // Right after the first paragraph, before anything that holds one.
+  const said = text.includes(HIDDEN) ? text.replace("\n\n", () => `\n\n"${HIDDEN}" below stands where Roundtable hid something that looks like a key or password. The real text is in the file or note itself, so it isn't a mistake there.\n\n`) : text;
+  return `${said}\n`;
 }
 
 /** The request for planning a goal (A8). */

@@ -6,7 +6,7 @@
 // push, puts the task in Needs you and is listed there.
 import { createHash } from "node:crypto";
 import { holdKind, type PushHold, type PushHoldItem } from "../../shared/types.js";
-import { isPublicEnvFile, isSecretFile, redactSecrets } from "../secrets.js";
+import { isSecretFile, redactSecrets } from "../secrets.js";
 import { awakeTimeout } from "../system/awake.js";
 import { spawnProgram, killTree } from "../system/which.js";
 import { isKeyBody, knownKeys, startsPrivateKey } from "./known-keys.js";
@@ -31,7 +31,7 @@ const hash = (text: string) => createHash("sha256").update(text).digest("hex").s
 const secretFiles: Look = async ({ worktree, tip, range }) => {
   const r = await git(["log", "--format=", "-z", "--name-only", "--no-renames", "--cc", "--diff-filter=d", ...range], { cwd: worktree, timeoutMs: LOOK_TIMEOUT, maxOutput: 64_000_000 });
   if (r.code !== 0) return null;
-  const files = [...new Set(r.stdout.split("\0").filter((f) => f && isSecretFile(f) && !isPublicEnvFile(f)))].slice(0, MAX_FINDINGS);
+  const files = [...new Set(r.stdout.split("\0").filter((f) => f && isSecretFile(f)))].slice(0, MAX_FINDINGS);
   return Promise.all(
     files.map(async (file) => {
       const blob = await git(["rev-parse", "--verify", "--quiet", `${tip}:${file}`], { cwd: worktree });
