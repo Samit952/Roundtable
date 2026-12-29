@@ -40,6 +40,7 @@ import {
   setRunStopping,
   earlierRuns,
   runBaseSha,
+  taskBaseShas,
   setRunChanges,
   setRunModel,
   setRunSession,
@@ -56,6 +57,7 @@ import { followDefaultBranch, getTable, moveTaskBases, tableFor } from "../db/ta
 import { getTask } from "../db/tasks.js";
 import type { EventBus } from "../events.js";
 import { refreshGithubRepo } from "../git/address.js";
+import { keepHistory } from "../git/own-branch.js";
 import { BaseBranchGone, changedFiles, commitLeftovers, commitsAhead, headSha, lineCounts, prepareWorktree, writeRoundtableFile } from "../git/worktrees.js";
 import { filesWithMarkers, lastConflicts, unsettledText } from "../git/conflict-files.js";
 import { baseRef } from "../git/github.js";
@@ -689,6 +691,8 @@ export class RunManager {
       const asked = mergeLeft.length === 0 ? conflictFiles(feedback) : [];
       const start = runBaseSha(this.db, runId);
       const committedLeft = asked.length > 0 ? await filesWithMarkers(wt.path, [...asked, ...lastConflicts(wt.path)], [wt.startPoint], start ? [start] : []) : [];
+      const kept = commit.committed || commit.reason === "clean" ? await keepHistory(wt.path, wt.startPoint, taskBaseShas(this.db, taskId), `rt(${seat}): ${task.title}`) : null;
+      if (kept) this.log(entry, { kind: "status", text: kept });
       if (commit.moved) this.log(entry, { kind: "status", text: commit.moved });
       if (commit.committed) this.log(entry, { kind: "status", text: `Committed the leftover changes (${commit.sha}).` });
       if (commit.leftOut) this.log(entry, { kind: "status", text: `Left ${commit.leftOut.join(", ")} out of the commit: .env files stay on this computer, and the pull request doesn't have them.` });

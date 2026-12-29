@@ -70,6 +70,15 @@ describe("a seat that leaves the task's branch", () => {
     expect(git(w.origin, "show", "rt/1-work:a.txt")).toBe("both");
   });
 
+  it.each([["amended", `put("a.txt", "1"); sh("add", "-A"); sh("commit", "-q", "--amend", "-m", "all in one");`], ["replaced by a new start", `put("a.txt", "1"); sh("add", "-A"); sh("reset", "-q", "--soft", sh("commit-tree", "HEAD^{tree}", "-m", "new")); `]])("still has a pull request when the project's first commit was %s", async (_n, js) => {
+    w = world();
+    const t = await w.run(w.task("Work").id, js);
+    expect(t).toMatchObject({ state: "review", prUrl: expect.stringContaining("/pull/1") as string });
+    expect(w.log(t.id)).toMatch(/The seat rewrote the project's first commit/);
+    expect(git(w.repo, "merge-base", "main", "rt/1-work")).toBe(git(w.repo, "rev-parse", "main"));
+    expect(git(w.repo, "diff", "--name-only", "main", "rt/1-work")).toBe("a.txt");
+  });
+
   it("with a rebase that isn't finished is asked to finish it, and nothing is committed", async () => {
     w = world();
     const t = await w.run(w.task("Work").id, `put("a.txt", "1\\n");`);

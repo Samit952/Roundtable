@@ -136,6 +136,11 @@ export function runBaseSha(db: Database, id: number): string | null {
   return row?.base_sha ?? null;
 }
 
+/** The commits this task's runs started from, the newest first. */
+export function taskBaseShas(db: Database, taskId: number): string[] {
+  return (db.prepare("SELECT base_sha AS sha FROM runs WHERE task_id = ? AND base_sha IS NOT NULL ORDER BY id DESC").all(taskId) as { sha: string }[]).map((r) => r.sha);
+}
+
 /** What the run changed, worked out once it has ended. */
 export function setRunChanges(db: Database, id: number, c: { headSha: string | null; files: ChangedFile[] }): void {
   db.prepare("UPDATE runs SET head_sha = ?, files = ? WHERE id = ?").run(c.headSha, JSON.stringify(c.files), id);

@@ -6,6 +6,7 @@ import { existsSync } from "node:fs";
 import path from "node:path";
 import { abortMerge } from "./base.js";
 import { mergeHead, unmergedFiles } from "./conflict-files.js";
+import { commitText } from "./github-text.js";
 import { git, gitSaid } from "./repo.js";
 import { takeSubmodulesAlong } from "./submodules.js";
 
@@ -86,6 +87,23 @@ export async function bringBack(worktree: string, branch: string, away: Away): P
   await open(head);
   const why = files.length > 0 ? `it changes the same lines as ${branch} (${files.slice(0, 10).join(", ")})` : `git can't bring it onto ${branch} (${gitSaid(r)})`;
   return { problem: `the work was done on ${away.on}, and ${why}. It is in commit ${head.slice(0, 7)}. Open ${branch} in the task's folder and bring that commit in` };
+}
+
+/**
+ * An amend or a reset can reach the project's very first commit. The branch then shares nothing
+ * with the base any more, and git can neither compare nor merge the two. The files, as the
+ * seat left them, go on top of the newest of the commits in `starts` that does share something.
+ */
+export async function keepHistory(worktree: string, base: string, starts: string[], message: string): Promise<string | null> {
+  const shares = async (commit: string) => (await git(["merge-base", commit, base], { cwd: worktree })).code !== 1;
+  if (await shares("HEAD")) return null;
+  for (const start of starts) {
+    if (!(await shares(start))) continue;
+    const made = await out(worktree, "commit-tree", "HEAD^{tree}", "-p", start, "-m", commitText(message));
+    if (!made || (await git(["reset", "--quiet", "--soft", made], { cwd: worktree })).code !== 0) return null;
+    return `The seat rewrote the project's first commit, so its work is one new commit on top of ${start.slice(0, 7)} now.`;
+  }
+  return null;
 }
 
 /** Both steps, for a folder with nothing uncommitted. A merge that is still open stays as it is. */
