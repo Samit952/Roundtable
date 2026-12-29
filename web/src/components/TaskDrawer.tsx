@@ -7,7 +7,7 @@ import { useEffect, useRef, useState, type ReactNode } from "react";
 import { ArrowUpRight, Check, X } from "lucide-react";
 import {
   DIFFICULTIES,
-  EFFORT_LEVELS,
+  seatEfforts,
   EFFORT_NAMES,
   KIND_NAMES,
   SEAT_MODELS,
@@ -500,8 +500,7 @@ function Routing({ table, task: t }: { table: TableInfo; task: TaskInfo }) {
   const seat = table.seats.find((s) => s.seat === seatId);
   const seatSays = (v: string | undefined, label: (x: string) => string) =>
     !v || v === "auto" ? "Auto" : v === "default" ? "CLI default" : label(v);
-  const efforts =
-    (seatId && findModel(seatId, t.model)?.efforts) || EFFORT_LEVELS;
+  const efforts = seatId ? seatEfforts(seatId, t.model ?? seat?.model) : [];
   return (
     <div>
       <h3 className="mb-1.5 font-semibold">Model</h3>

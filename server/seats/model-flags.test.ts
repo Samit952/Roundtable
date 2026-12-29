@@ -1,7 +1,9 @@
 // The model and effort flags each CLI gets (A8 "routing"), and that nothing else
 // can reach a command line through them.
 import { describe, expect, it } from "vitest";
-import { agySlug, isModelName } from "../../shared/models.js";
+import { agySlug, isModelName, seatEfforts } from "../../shared/models.js";
+import type { SeatId } from "../../shared/types.js";
+import { seatOptions } from "../routing/router.js";
 import { FIXED_PROMPT } from "../runs/task-files.js";
 import { agyArgs, agyModelFlags } from "./agy.js";
 import { chairArgs, claudeArgs, modelFlags } from "./claude.js";
@@ -49,10 +51,6 @@ describe("Codex CLI", () => {
     ]);
   });
 
-  it("has no max effort, so leaves it to the CLI", () => {
-    expect(codexModelFlags("gpt-6.3-astra", "max")).toEqual(["-m", "gpt-6.3-astra"]);
-  });
-
   it("runs the Chair read-only, outside any repo, with the request on stdin", () => {
     expect(chairCodexArgs("gpt-6.1-terra", "low")).toEqual([
       "exec",
@@ -82,10 +80,34 @@ describe("Antigravity CLI", () => {
     expect(agySlug("gemini-5-pro-low", "high")).toBe("gemini-5-pro-low");
   });
 
-  it("passes --model only with a model, since agy has no separate effort flag", () => {
+  it("passes the effort in the model's slug, or by itself without a model", () => {
     expect(agyModelFlags("gemini-4-hydrogen", "low")).toEqual(["--model", "gemini-4-hydrogen-low"]);
-    expect(agyModelFlags(null, "high")).toEqual([]);
+    expect(agyModelFlags(null, "high")).toEqual(["--effort", "high"]);
+    expect(agyModelFlags(null, null)).toEqual([]);
     expect(agyArgs({ model: "gemini-4-neon", effort: "medium" })).toEqual(expect.arrayContaining(["--model", "gemini-4-neon-medium"]));
     expect(agyArgs()).not.toContain("--model");
+  });
+});
+
+describe("an effort a program doesn't take", () => {
+  it("becomes the nearest one it does, on the command line and in the log", () => {
+    expect(codexModelFlags("gpt-6.3-astra", "max")).toEqual(["-m", "gpt-6.3-astra", "-c", "model_reasoning_effort=xhigh"]);
+    expect(chairCodexArgs(null, "max")).toContain("model_reasoning_effort=xhigh");
+    // agy takes an effort without a model too; a typed-in slug has its own.
+    expect(agyModelFlags(null, "max")).toEqual(["--effort", "xhigh"]);
+    expect(agyModelFlags("gemini-5-pro-low", "high")).toEqual(["--model", "gemini-5-pro-low"]);
+    const level = (seat: SeatId, model: string) => seatOptions(seat, { model, effort: "max" }).map((o) => o.effort);
+    expect(level("codex", "default")).toEqual(["xhigh"]);
+    expect(level("codex", "gpt-6-luna")).toEqual(["xhigh"]);
+    expect(level("agy", "gemini-4-carbon")).toEqual(["high"]);
+    expect(level("agy", "gemini-5-pro-low")).toEqual([null]);
+    expect(level("claude", "default")).toEqual(["max"]);
+  });
+
+  it("isn't offered", () => {
+    expect(seatEfforts("codex", "default")).toEqual(["low", "medium", "high", "xhigh"]);
+    expect(seatEfforts("agy", "auto")).toEqual(["low", "medium", "high", "xhigh"]);
+    expect(seatEfforts("agy", "gemini-4-carbon")).toEqual(["low", "medium", "high"]);
+    expect(seatEfforts("claude", null)).toContain("max");
   });
 });

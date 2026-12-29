@@ -13,7 +13,7 @@
 // picks whose pass is at or above the table's quality floor. If none reach it,
 // it takes the one most likely to pass.
 import {
-  EFFORT_LEVELS,
+  effortSent,
   QUALITY_FLOOR,
   SEAT_MODELS,
   findModel,
@@ -203,19 +203,11 @@ export function seatOptions(
     } else if (effortSetting === "default" || !isEffort(effortSetting)) {
       efforts = [null];
     } else {
-      efforts = [info && !info.efforts.includes(effortSetting) ? closestEffort(info, effortSetting) : effortSetting];
+      efforts = [effortSent(seat, model, effortSetting)];
     }
     for (const effort of efforts) out.push({ model, effort, autoModel, autoEffort });
   }
   return out;
-}
-
-/** The nearest level a model takes to the one asked for (agy carbon has no xhigh). */
-function closestEffort(m: ModelInfo, want: Effort): Effort {
-  const w = EFFORT_LEVELS.indexOf(want);
-  let best = m.defaultEffort;
-  for (const e of m.efforts) if (Math.abs(EFFORT_LEVELS.indexOf(e) - w) < Math.abs(EFFORT_LEVELS.indexOf(best) - w)) best = e;
-  return best;
 }
 
 function settingOf(ctx: RouteContext, seat: SeatId) {
@@ -399,7 +391,7 @@ export function escalate(
   if (auto.autoModel && info) {
     const stronger = strongerModel(seat, info.id, available?.length ? available : undefined);
     if (stronger) {
-      const own = previous.effort && !stronger.efforts.includes(previous.effort) ? closestEffort(stronger, previous.effort) : previous.effort;
+      const own = previous.effort && !stronger.efforts.includes(previous.effort) ? effortSent(seat, stronger.id, previous.effort) : previous.effort;
       const effort = auto.autoEffort ? stronger.defaultEffort : own;
       return { model: stronger.id, effort, why: `The check failed last round, so ${describe({ seat, model: stronger.id, effort, pass: 0, cost: 0, perSuccess: 0 })} (a stronger model).` };
     }
@@ -417,6 +409,8 @@ const MODEL_PROBLEMS = [
   /\bmodel\b[^\n.]{0,40}\brequires a newer version of (?:codex|claude|antigravity|agy|the (?:codex |claude |antigravity )?cli)\b/i,
   /\b(?:opus|sonnet|haiku|fable)(?: \d[\d.]*)? is not available (?:with|on|for|in)\b/i,
   /\bissue with the selected model\b/i,
+  // An older CLI without the flag.
+  /\b(?:unknown|unrecognized|unexpected|invalid|undefined) (?:flag|option|argument)[^\n]{0,20}-effort\b|not defined: -+effort\b/i,
 ];
 
 /** True when an error reads like the CLI refused the model or effort Roundtable passed. */

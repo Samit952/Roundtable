@@ -256,6 +256,8 @@ describe("at run time", () => {
     expect(modelRefused("Error: model 'gpt-9' not found")).toBe(true);
     expect(modelRefused("error: invalid reasoning effort 'max'")).toBe(true);
     expect(modelRefused("Unknown model: gemini-4-carbon-xhigh")).toBe(true);
+    // An older CLI without the flag.
+    for (const said of ["unknown flag: --effort", "error: unknown option '--effort'", "flag provided but not defined: -effort", "error: unexpected argument '--effort' found"]) expect(modelRefused(said), said).toBe(true);
     expect(modelRefused("You've hit your usage limit.")).toBe(false);
     expect(modelRefused("TypeError: cannot read properties of undefined")).toBe(false);
     expect(modelRefused(null)).toBe(false);

@@ -1,7 +1,7 @@
 // The Antigravity CLI automatic seat (A5): starts the user's own, unmodified
 // `agy` program in headless mode. Roundtable never touches its login (A14 rule 2).
 import type { ChildProcess } from "node:child_process";
-import { agySlug, isEffort, isModelName, type Effort } from "../../shared/models.js";
+import { agySlug, effortSent, isEffort, isModelName, type Effort } from "../../shared/models.js";
 import { FIXED_PROMPT } from "../runs/task-files.js";
 import { freshEnv, spawnProgram, which } from "../system/which.js";
 import { OWN_GROUP } from "../system/ending.js";
@@ -74,10 +74,13 @@ export function agyArgs(opts: { resumeConversationId?: string | null; skipPermis
 /**
  * `--model <slug>` (antigravity.google/docs/cli/headless): the effort is part of
  * the slug, "gemini-4-neon-high". A model the catalog doesn't know goes as typed.
- * No model = no flag (agy's default), even with an effort, since agy has no separate effort flag.
+ * No model = agy's default model, with `--effort <level>` when one is picked.
  */
 export function agyModelFlags(model: string | null | undefined, effort: Effort | null | undefined): string[] {
-  if (!model || !isModelName(model)) return [];
+  if (!model || !isModelName(model)) {
+    const level = effortSent("agy", null, isEffort(effort) ? effort : null);
+    return level ? ["--effort", level] : [];
+  }
   return ["--model", agySlug(model, effort && isEffort(effort) ? effort : null)];
 }
 

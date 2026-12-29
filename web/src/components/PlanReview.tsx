@@ -14,7 +14,7 @@ import {
 } from "../../../shared/types.ts";
 import {
   DIFFICULTIES,
-  EFFORT_LEVELS,
+  seatEfforts,
   EFFORT_NAMES,
   KIND_NAMES,
   SEAT_MODELS,
@@ -405,9 +405,7 @@ export function PlanEditor({
                           ? ` (${EFFORT_NAMES[t.route.effort]})`
                           : ""}
                       </option>
-                      {(
-                        findModel(t.seat, t.model)?.efforts ?? EFFORT_LEVELS
-                      ).map((e) => (
+                      {seatEfforts(t.seat, t.model).map((e) => (
                         <option key={e} value={e}>
                           {EFFORT_NAMES[e]}
                         </option>
