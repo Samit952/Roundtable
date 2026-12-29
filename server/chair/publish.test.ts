@@ -202,3 +202,39 @@ describe("bringing the base branch into an open pull request", () => {
     expect(told[0]).toMatch(/GitHub still wants the pull request updated with main first, although it has the latest main/);
   });
 });
+
+describe("auto-merge in a repo with its own rules", () => {
+  const ready = async () => {
+    w = world();
+    w.db.prepare("UPDATE tables SET auto_merge = 1").run();
+    const t = w.task("Footer");
+    await w.run(t.id, `put("footer.html", "1");`);
+    const told: string[] = [];
+    w.bus.subscribe((e) => void (e.type === "waits" && told.push(e.text)));
+    return { w, id: t.id, told };
+  };
+
+  it.each([
+    [{ allow_squash_merge: true, allow_merge_commit: true }, "squash", "squash"],
+    [{ allow_squash_merge: false, allow_merge_commit: true, allow_rebase_merge: true }, "merge", "merge commit"],
+    [{ allow_squash_merge: false, allow_merge_commit: false, allow_rebase_merge: true }, "rebase", "rebase"],
+  ])("merges the way it allows (%o)", async (repo, method, words) => {
+    const { w, id } = await ready();
+    const asked: string[] = [];
+    w.github.answer = (call, args) => (call === "GET repos/me/demo" ? repo : call.endsWith("/merge") ? (asked.push(args.find((a) => a.startsWith("merge_method=")) ?? ""), { merged: true }) : call.includes("/commits/") ? { check_runs: [], statuses: [] } : undefined);
+    await w.checks.tick();
+    expect(asked).toEqual([`merge_method=${method}`]);
+    expect(w.get(id).state).toBe("done");
+    expect(w.log(id)).toContain(`Merged the pull request (${words}).`);
+  });
+
+  it("asks once when GitHub says no for good, tells you, and stops for that commit", async () => {
+    const { w, id, told } = await ready();
+    let asked = 0;
+    w.github.answer = (call) => (call.endsWith("/merge") ? (asked++, "gh: Merges must go through the merge queue (HTTP 405)") : call.includes("/commits/") ? { check_runs: [], statuses: [] } : undefined);
+    for (let i = 0; i < 10; i++) await w.checks.tick();
+    expect(asked).toBe(1);
+    expect(told).toEqual([expect.stringMatching(/waits for you to merge\. GitHub didn't merge it: gh: Merges must go through the merge queue/)]);
+    expect(w.get(id)).toMatchObject({ state: "review", prState: "blocked" });
+  });
+});

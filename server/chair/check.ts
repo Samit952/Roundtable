@@ -18,7 +18,7 @@ import { saverFor, savingProblem, type Saver } from "../db/saver.js";
 import type { EventBus } from "../events.js";
 import { abortMerge, commitsNotIn, containsCommit, fetchBase, fetchPrHead, filesOnBase, onlyBaseMerges, resetTracked, sameFiles } from "../git/base.js";
 import { PUSHED_ANYWAY, holdFeedback, holdLine, secretsInMerge } from "../git/before-push.js";
-import { baseRef, branchDiff, ciState, mergeBaseIntoBranch, mergePr, openMerge, parsePrUrl, prDetails, publishBranch, realGh, removeWorktree, findPullRequest, openPullRequest, type GhRunner, type PrDetails, type CiState } from "../git/github.js";
+import { baseRef, branchDiff, ciState, mergeBaseIntoBranch, mergePr, openMerge, parsePrUrl, prDetails, publishBranch, realGh, removeWorktree, findPullRequest, openPullRequest, mergeMethod, type GhRunner, type PrDetails, type CiState } from "../git/github.js";
 import { githubText } from "../git/github-text.js";
 import { commitHandEdits, handEdits } from "../git/hand-edits.js";
 import { fileList, keepLeftOut, leftOutFiles } from "../git/left-out.js";
@@ -110,6 +110,9 @@ const doneUnmerged = (t: TaskInfo) => t.state === "done" && t.prState !== "merge
 
 /** Outside Review a pull request rarely changes, so the timer looks at those only this often. The page getting focus always looks. */
 const OTHERS_MS = 5 * 60_000;
+
+/** How often Roundtable asks GitHub to merge one commit before it leaves that to you. */
+const MAX_MERGE_TRIES = 5;
 
 /** How long GitHub may take to notice that a pull request has the latest base branch, before it needs you. */
 const STUCK_MS = 10 * 60_000;
@@ -268,6 +271,8 @@ export class CheckLoop {
   private readonly expectCi = new Map<number, { sha: string; until: number }>();
   /** The commit each pull request in Review is at, and since when, as far as Roundtable saw. */
   private readonly headSeen = new Map<number, { sha: string; at: number }>();
+  /** How often GitHub refused to merge a pull request's commit, per task. */
+  private readonly mergeTries = new Map<number, { sha: string; tries: number }>();
   /** The commit with the latest base branch in it that GitHub still calls conflicting or behind, and since when, per task. */
   private readonly stuck = new Map<number, { sha: string; at: number }>();
   /** The pushed commit GitHub refused a pull request for, per task. */
@@ -736,7 +741,7 @@ export class CheckLoop {
     // GitHub is still working it out: what it said before stands.
     if (m === null || m === "unknown") return task.prState === null || task.prState === "closed" ? "open" : task.prState;
     if (m === "dirty") return "conflicts";
-    if (m === "draft") return "blocked";
+    if (m === "draft" || this.mergeRefused(task.id, pr.headSha)) return "blocked";
     if (m !== "unstable" && m !== "blocked") return "open";
     let ci = this.ciSeen.get(task.id);
     if (task.state === "review" && pr.headSha && (ci?.sha !== pr.headSha || Date.now() - ci.at >= CI_CARD_MS)) {
@@ -920,7 +925,7 @@ export class CheckLoop {
     if (uncommittedRun(this.db, task.id)) return leave("Auto-merge is on, but git refused to commit this task's last changes, so the pull request lacks them. It waits for you.");
     const latest = listChecks(this.db, task.id)[0] ?? null;
     if (!latest || latest.pass !== true) return leave("Auto-merge is on, but this task's last check didn't pass, so it waits for you to merge.");
-    if (this.stopped.get(task.id) === latest.id) return false;
+    if (this.stopped.get(task.id) === latest.id || this.mergeRefused(task.id, pr.headSha)) return false;
     const unseen = latest.checker === "chair" ? unseenCode(latest.unseen) : [];
     if (unseen.length > 0) return leave(`Auto-merge is on, but the changes were too long to show the Chair all of ${fileList(unseen)}. It waits for you: look at those files, then merge it yourself.`);
     const repo = parsePrUrl(task.prUrl ?? "")?.repo;
@@ -1011,20 +1016,31 @@ export class CheckLoop {
         return;
       }
 
+      const method = await mergeMethod(this.gh, task.prUrl ?? "", table.path);
       // The last look: nothing between here and the merge waits for anything.
       const fresh = getTable(this.db, table.id);
       if (signal.aborted || !fresh?.autoMerge || fresh.baseBranch !== table.baseBranch || getTask(this.db, task.id)?.state !== "review" || listChecks(this.db, task.id)[0]?.id !== latest.id) return;
       const busy = this.active.get(task.id);
       if (busy) busy.tooLate = true;
-      const result = await mergePr(this.gh, task.prUrl ?? "", head, table.path);
+      const result = await mergePr(this.gh, task.prUrl ?? "", head, table.path, method);
       const tested = untested ? ` ${table.baseBranch} moved on since the check, and this table has no check command and GitHub runs no checks, so nothing has tested the two together.` : "";
       say(
         result.merged
           ? `Auto-merge: the check passed, GitHub's checks are ${ci.state === "none" ? "not set up (none to wait for)" : "green"}, and GitHub says it merges cleanly with no conflicts (${pr.mergeableState}, commit ${head.slice(0, 7)}).${tested} ${result.message}`
           : `Auto-merge failed. ${result.message}`,
       );
-      if (result.merged) merged = await this.markMerged(table, task);
-      else this.endTurn(table.id, task.id);
+      if (result.merged) {
+        merged = await this.markMerged(table, task);
+        return;
+      }
+      this.endTurn(table.id, task.id);
+      const tries = this.mergeTries.get(task.id)?.sha === head ? (this.mergeTries.get(task.id)?.tries ?? 0) + 1 : 1;
+      this.mergeTries.set(task.id, { sha: head, tries: result.final ? MAX_MERGE_TRIES : tries });
+      if (!result.final && tries < MAX_MERGE_TRIES) return;
+      const text = `Auto-merge stops here for this commit, so it waits for you to merge. ${result.message}`;
+      this.bus.publish({ type: "waits", tableId: table.id, taskId: task.id, text });
+      this.note(task, text);
+      this.showPrState(task, "blocked");
     });
     return merged;
   }
@@ -1032,6 +1048,12 @@ export class CheckLoop {
   /** Did you press "Push it anyway" for this task? */
   private pushedAnyway(taskId: number): boolean {
     return this.db.prepare("SELECT 1 FROM run_events e JOIN runs r ON r.id = e.run_id WHERE r.task_id = ? AND e.kind = 'status' AND instr(e.data, ?) > 0 LIMIT 1").get(taskId, PUSHED_ANYWAY) !== undefined;
+  }
+
+  /** Did GitHub refuse to merge this very commit for good, or too often? */
+  private mergeRefused(taskId: number, sha: string | null): boolean {
+    const last = this.mergeTries.get(taskId);
+    return last !== undefined && last.sha === sha && last.tries >= MAX_MERGE_TRIES;
   }
 
   private endTurn(tableId: number, taskId: number): void {

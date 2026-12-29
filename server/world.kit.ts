@@ -79,12 +79,15 @@ export function world(o: { checkCommand?: string; files?: Record<string, string>
   };
   const prs: { number: number; title: string; head: string; base: string; html_url: string; state: string; merged: boolean; /** Where a merged one stays. */ sha?: string }[] = [];
   const said = (v: unknown) => ({ code: 0, stdout: JSON.stringify(v), stderr: "", timedOut: false });
-  /** `ask` runs before each call to `gh`. `fail`: calls (like "GET repos/me/demo/pulls/1") that GitHub answers with a 502. */
-  const github: { mergeable: string; ask?: (args: string[]) => unknown; fail?: (call: string) => boolean } = { mergeable: "clean" };
+  /** `ask` runs before each call to `gh`. `fail`: calls (like "GET repos/me/demo/pulls/1") that GitHub answers with a 502. `answer`: your own answer to a call, a text being an error. */
+  const github: { mergeable: string; ask?: (args: string[]) => unknown; fail?: (call: string) => boolean; answer?: (call: string, args: string[]) => object | string | undefined } = { mergeable: "clean" };
   const gh: GhRunner = async (args) => {
     await github.ask?.(args);
     const at = args.find((a) => a.startsWith("repos/")) ?? "";
-    if (github.fail?.(`${args.includes("-X") ? args[args.indexOf("-X") + 1] : "GET"} ${at}`)) return { code: 1, stdout: "", stderr: "gh: Server Error (HTTP 502)", timedOut: false };
+    const call_ = `${args.includes("-X") ? args[args.indexOf("-X") + 1] : "GET"} ${at}`;
+    const own = github.answer?.(call_, args);
+    if (own !== undefined) return typeof own === "string" ? { code: 1, stdout: "", stderr: own, timedOut: false } : said(own);
+    if (github.fail?.(call_)) return { code: 1, stdout: "", stderr: "gh: Server Error (HTTP 502)", timedOut: false };
     const view = (p: (typeof prs)[number]) => ({ ...p, head: { sha: p.sha ?? git(origin, "rev-parse", p.head) } });
     const list = /pulls\?state=(open|all)&(?:.*&)?head=[^:]+:(.+)$/.exec(at);
     if (list) return said(prs.filter((p) => p.head === list[2] && (p.state === "open" || list[1] === "all")).reverse().map(view));

@@ -472,18 +472,32 @@ export async function ciState(gh: GhRunner, repo: string, sha: string, cwd: stri
   return runs && statuses ? summarizeCi({ check_runs: runs }, { statuses }) : null;
 }
 
+export type MergeMethod = "squash" | "merge" | "rebase";
+
+/** How the repo lets pull requests be merged: squash when it may be, else what it allows. */
+export async function mergeMethod(gh: GhRunner, url: string, cwd: string): Promise<MergeMethod> {
+  const pr = parsePrUrl(url);
+  const r = pr && gh ? await gh(["api", `repos/${pr.repo}`], cwd) : null;
+  const repo = r?.code === 0 ? (parseJson(r.stdout) as Json | null) : null;
+  if (repo?.allow_squash_merge !== false) return "squash";
+  return repo.allow_merge_commit === true ? "merge" : repo.allow_rebase_merge === true ? "rebase" : "squash";
+}
+
 /**
- * Merges a PR (only with the table's auto-merge opt-in, A12). Squash, and only if the
- * branch still points at `sha`: a commit pushed after the check makes GitHub refuse.
+ * Merges a PR (only with the table's auto-merge opt-in, A12), and only if the branch
+ * still points at `sha`: a commit pushed after the check makes GitHub refuse.
+ * `final`: GitHub's answer won't change by asking again.
  */
-export async function mergePr(gh: GhRunner, url: string, sha: string, cwd: string): Promise<{ merged: boolean; message: string }> {
+export async function mergePr(gh: GhRunner, url: string, sha: string, cwd: string, method: MergeMethod = "squash"): Promise<{ merged: boolean; message: string; final?: boolean }> {
   const pr = parsePrUrl(url);
   if (!pr || !gh) return { merged: false, message: "The GitHub CLI isn't available, so Roundtable can't merge." };
   if (!/^[0-9a-f]{7,40}$/i.test(sha)) return { merged: false, message: "The pull request's commit couldn't be read." };
-  const r = await gh(["api", "-X", "PUT", `repos/${pr.repo}/pulls/${pr.number}/merge`, "-f", "merge_method=squash", "-f", `sha=${sha}`], cwd);
+  const r = await gh(["api", "-X", "PUT", `repos/${pr.repo}/pulls/${pr.number}/merge`, "-f", `merge_method=${method}`, "-f", `sha=${sha}`], cwd);
   const data = r.code === 0 ? (parseJson(r.stdout) as Json | null) : null;
-  if (data?.merged === true) return { merged: true, message: "Merged the pull request (squash)." };
-  return { merged: false, message: `GitHub didn't merge it: ${ghSaid(r)}` };
+  if (data?.merged === true) return { merged: true, message: `Merged the pull request (${method === "merge" ? "merge commit" : method}).` };
+  // 403 and "not allowed" are settings; "modified" and "not mergeable" can be over in a moment.
+  const final = /HTTP 40[35]/.test(r.stderr) && !/modified|not mergeable|try .*again|rate limit/i.test(`${r.stderr} ${r.stdout}`);
+  return { merged: false, message: `GitHub didn't merge it: ${ghSaid(r)}`, final };
 }
 
 /**
