@@ -8,6 +8,7 @@ import { SEAT_INFO, seatLabel, type AgentsResponse, type SeatConfig, type SeatId
 import { needsSetup, seatProblem, type SeatProblem } from "../../../shared/usable.ts";
 import { api } from "../api.ts";
 import { sendDraft, useTextDraft } from "../lib/drafts.ts";
+import { githubLines } from "../lib/github-lines.ts";
 import { useTicking } from "../lib/hooks.ts";
 import { ago, cx, errorText, seatColor, tooLong } from "../lib/meta.ts";
 import { keys } from "../useTableEvents.ts";
@@ -26,12 +27,12 @@ export function RightPanel({ table, tasks, onSelect }: { table: TableInfo | unde
   return (
     <aside aria-label="Seats, usage and notes" className="scroll-quiet h-full space-y-6 overflow-y-auto px-4 pt-4 pb-8">
       <Alerts />
-      {table.issuesSync && table.issuesError && (
-        <p role="status" className="flex items-start gap-1.5 text-xs text-ink-3">
+      {githubLines(table).map((line) => (
+        <p key={line} role="status" className="flex items-start gap-1.5 text-xs text-ink-3">
           <AlertTriangle size={13} className="mt-px shrink-0 text-attention" aria-hidden="true" />
-          <span>GitHub Issues sync didn't work: {table.issuesError}. Tasks carry on as usual.</span>
+          <span>{line}</span>
         </p>
-      )}
+      ))}
       <Seats table={table} tasks={tasks ?? []} onSelect={onSelect} />
       <Notes table={table} />
     </aside>

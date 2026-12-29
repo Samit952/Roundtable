@@ -4,6 +4,7 @@ import path from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { createCheck } from "../db/checks.js";
 import { createRun, endRun } from "../db/runs.js";
+import { getTable } from "../db/tables.js";
 import { updateTask } from "../db/tasks.js";
 import { git, world } from "../world.kit.js";
 import { CheckLoop, MAX_CONFLICT_FIXES, conflictFeedback } from "./check.js";
@@ -250,6 +251,36 @@ describe("news about a pull request", () => {
     pr.state = "closed";
     await loop.tick();
     expect(closed()).toBe(2);
+  });
+});
+
+describe("when GitHub can't be read", () => {
+  it("says so on the page after a few looks, until it can be again", async () => {
+    w = world();
+    const t = w.task("Footer");
+    await w.run(t.id, `put("footer.html", "1");`);
+    const said = () => getTable(w!.db, w!.tableId)?.githubError ?? null;
+    w.github.answer = (call) => (/pulls\/1$/.test(call) ? "To get started with GitHub CLI, please run:  gh auth login" : undefined);
+    await w.checks.tick();
+    await w.checks.tick();
+    expect(said()).toBeNull();
+    let told = 0;
+    w.bus.subscribe((e) => void (e.type === "table" && told++));
+    await w.checks.tick();
+    await w.checks.tick();
+    expect(said()).toBe("The GitHub CLI is signed out. Run gh auth login in a terminal.");
+    expect(told).toBe(1);
+    delete w.github.answer;
+    await w.checks.tick();
+    expect(said()).toBeNull();
+
+    // With nothing left to look at, the line goes too.
+    w.github.fail = (call) => /pulls\/1$/.test(call);
+    for (let i = 0; i < 3; i++) await w.checks.tick();
+    expect(said()).toMatch(/HTTP 502/);
+    w.db.prepare("DELETE FROM tasks").run();
+    await w.checks.tick();
+    expect(said()).toBeNull();
   });
 });
 

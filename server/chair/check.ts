@@ -11,7 +11,7 @@ import type { Database } from "better-sqlite3";
 import { SEAT_INFO, holdKind, isAutomaticSeat, seatLabel, type CheckInfo, type PushHold, type RunEventData, type RunInfo, type SeatId, type SeatOut, type TableInfo, type TaskInfo, type PrState } from "../../shared/types.js";
 import { createCheck, failedRounds, firstTry, getCheck, listChecks, noteRows, outdateChecks, setCheckedCommit, setVerdict, untellRun, setUnseen } from "../db/checks.js";
 import { addRunEvent, checkCutOff, checksWaiting, getRun, setCheckLater, setRunStopping, latestNotes, listRunEvents, listRuns, moveTaskIf, runBaseSha, setPushHold, setTaskResult, taskWorktree, uncommittedRun, setPr, setPrState } from "../db/runs.js";
-import { getTable, listTables, tableFor } from "../db/tables.js";
+import { getTable, listTables, setGithubError, tableFor } from "../db/tables.js";
 import { isGenerated } from "../../shared/generated.js";
 import { getTask, listTasks, wouldCycle } from "../db/tasks.js";
 import { LastSaid } from "../db/said.js";
@@ -117,6 +117,9 @@ const MAX_MERGE_TRIES = 5;
 
 /** How long GitHub may take to notice that a pull request has the latest base branch, before it needs you. */
 const STUCK_MS = 10 * 60_000;
+
+/** So many looks in a row have to fail before the page says that GitHub can't be read. */
+const SILENT_LOOKS = 3;
 
 /** How often the timer tries again to open a pull request that couldn't be opened. */
 const PR_RETRY_MS = 2 * 60_000;
@@ -248,6 +251,9 @@ export type ChairLimits = {
   markOut: (seat: SeatId, text: string) => string | null;
 };
 
+/** What GitHub told in one look at a table's pull requests. */
+type Asked = { heard: boolean; trouble: string | null };
+
 /** Work going on for a task that no seat does. "pull-request": the task sits in Review and gives way when you send feedback. */
 type Busy = { done: Promise<void>; abort: AbortController; kind: "check" | "pull-request"; /** What is going to GitHub right now can't be called back. */ tooLate?: boolean };
 
@@ -292,6 +298,8 @@ export class CheckLoop {
   private readonly prRefused = new Map<number, string>();
   /** What GitHub's checks said for the card, per task. */
   private readonly ciSeen = new Map<number, { sha: string; at: number; state: CiState | null }>();
+  /** Per table: the looks in a row in which GitHub told nothing about any pull request. */
+  private readonly silent = new Map<number, number>();
   /** When the pull request of a task outside Review was last looked at. */
   private readonly lookedAt = new Map<number, number>();
   /** Tasks whose log says that their pull request was merged without their newest work (by task, the PR's link). */
@@ -660,19 +668,38 @@ export class CheckLoop {
     this.checkWaiting();
     for (const table of listTables(this.db)) {
       await this.releaseWaiting(table);
+      const asked: Asked = { heard: false, trouble: null };
       for (const task of listTasks(this.db, table.id)) {
         try {
-          if (await this.lookAtPr(task.id, timed)) merged++;
+          if (await this.lookAtPr(task.id, timed, asked)) merged++;
         } catch (err) {
           console.error(`Couldn't look at the pull request of task ${task.id}:`, err instanceof Error ? err.message : err);
         }
       }
+      this.showTrouble(table.id, asked);
     }
     return merged;
   }
 
+  /** A line on the page when GitHub can't be read: until then, merged pull requests go unseen. */
+  private showTrouble(tableId: number, asked: Asked): void {
+    const shown = getTable(this.db, tableId)?.githubError ?? null;
+    let next = shown;
+    if (asked.trouble && !asked.heard) {
+      const looks = (this.silent.get(tableId) ?? 0) + 1;
+      this.silent.set(tableId, looks);
+      if (looks >= SILENT_LOOKS) next = asked.trouble;
+    } else if (asked.heard || !listTasks(this.db, tableId).some((t) => t.prUrl && (LOOKED_AT.has(t.state) || doneUnmerged(t)))) {
+      this.silent.delete(tableId);
+      next = null;
+    }
+    if (next === shown) return;
+    setGithubError(this.db, tableId, next);
+    this.bus.publish({ type: "table", tableId });
+  }
+
   /** One look at one task's pull request. True when it was found merged, or merged here. */
-  private async lookAtPr(taskId: number, timed: boolean): Promise<boolean> {
+  private async lookAtPr(taskId: number, timed: boolean, asked?: Asked): Promise<boolean> {
     const seen = getTask(this.db, taskId);
     if (seen && !seen.prUrl && seen.state === "review" && seen.result === "pushed" && !this.isBusy(taskId)) return this.openMissingPr(seen, timed);
     if (!seen?.prUrl || !(LOOKED_AT.has(seen.state) || doneUnmerged(seen)) || this.isBusy(taskId)) return false;
@@ -681,7 +708,8 @@ export class CheckLoop {
       this.lookedAt.set(taskId, Date.now());
     }
     const cwd = getTable(this.db, seen.tableId)?.path ?? "";
-    const pr = await prDetails(this.gh, seen.prUrl, cwd);
+    const pr = await prDetails(this.gh, seen.prUrl, cwd, (why) => asked && (asked.trouble = why));
+    if (pr && asked) asked.heard = true;
     const state = pr && (await this.prStateNow(seen, pr, cwd));
     const now = this.unchanged(seen);
     if (!pr || !state || !now) return false;

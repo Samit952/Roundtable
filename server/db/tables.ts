@@ -25,6 +25,7 @@ type TableRow = {
   limit_fallback: string;
   issues_sync: number;
   issues_error: string | null;
+  github_error: string | null;
   created_at: string;
 };
 type SeatRow = { seat: string; role: string; enabled: number; model: string | null; effort: string | null };
@@ -69,6 +70,7 @@ function toInfo(db: Database, row: TableRow): TableInfo {
     limitFallback: asLimitRule(row.limit_fallback) ?? "ask",
     issuesSync: row.issues_sync === 1,
     issuesError: row.issues_error ?? null,
+    githubError: row.github_error ?? null,
     createdAt: row.created_at,
     seats: seatsFor(db, row.id),
   };
@@ -133,6 +135,11 @@ export function setGithubRepo(db: Database, id: number, githubRepo: string): boo
     db.prepare("UPDATE tables SET github_repo = ?, issues_error = NULL, issues_sync = CASE WHEN github_repo IS NULL THEN 0 ELSE issues_sync END, issues_since = strftime('%Y-%m-%dT%H:%M:%fZ', 'now') WHERE id = ? AND github_repo IS NOT ?").run(githubRepo, id, githubRepo)
       .changes > 0
   );
+}
+
+/** Saves (or clears) why the project's pull requests can't be read. */
+export function setGithubError(db: Database, id: number, why: string | null): void {
+  db.prepare("UPDATE tables SET github_error = ? WHERE id = ?").run(why, id);
 }
 
 /** Follows GitHub's default branch, unless you picked the base branch yourself. True when it changed. */

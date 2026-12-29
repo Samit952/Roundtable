@@ -44,6 +44,15 @@ function ghSaid(r: RunResult): string {
   return redactSecrets([words, ...more].filter(Boolean).join(": ")) || `gh ended with code ${r.code ?? "none"}`;
 }
 
+/** Why GitHub couldn't be read, and what to do about it, for the page. */
+export function githubTrouble(r: RunResult): string {
+  if (r.code === null && r.error === "gh isn't installed") return "The GitHub CLI isn't installed.";
+  const said = ghSaid(r).replace(/\.$/, "");
+  if (/gh auth login|HTTP 401|bad credentials/i.test(`${r.stderr} ${said}`)) return "The GitHub CLI is signed out. Run gh auth login in a terminal.";
+  if (/rate limit/i.test(said)) return "GitHub's limit of requests per hour is used up. It goes on by itself.";
+  return `It said: ${said.slice(0, 300)}. If it stays like this, run gh auth login in a terminal.`;
+}
+
 /** What the branch is compared with: origin/<base> when the remote has it, else the local base. */
 export async function baseRef(worktree: string, baseBranch: string): Promise<string> {
   const remote = await git(["rev-parse", "--verify", "--quiet", `refs/remotes/origin/${baseBranch}^{commit}`], { cwd: worktree });
@@ -415,13 +424,16 @@ export type PrDetails = {
   mergeableState: string | null;
 };
 
-/** The PR as GitHub sees it, or null when gh couldn't tell. */
-export async function prDetails(gh: GhRunner, url: string, cwd: string): Promise<PrDetails | null> {
+/** The PR as GitHub sees it, or null when gh couldn't tell; `trouble` hears why. */
+export async function prDetails(gh: GhRunner, url: string, cwd: string, trouble?: (why: string) => void): Promise<PrDetails | null> {
   const pr = parsePrUrl(url);
   if (!pr || !gh) return null;
   const r = await gh(["api", `repos/${pr.repo}/pulls/${pr.number}`], cwd);
   const data = r.code === 0 ? (parseJson(r.stdout) as Json | null) : null;
-  if (!data) return null;
+  if (!data) {
+    trouble?.(githubTrouble(r));
+    return null;
+  }
   const state = data.merged === true || typeof data.merged_at === "string" ? "merged" : data.state === "closed" ? "closed" : data.state === "open" ? "open" : null;
   if (!state) return null;
   const head = data.head && typeof data.head === "object" ? (data.head as Json) : null;
