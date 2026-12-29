@@ -29,13 +29,27 @@ export const CLAUDE_ALLOWED_TOOLS = ["Read(./**)", "Edit(./**)", "Bash(git:*)", 
 /** Denied even though git is allowed: Roundtable and the user push, and the stash is shared with the user's own folder (see git-env.ts). */
 export const CLAUDE_DENIED_TOOLS = ["Bash(git push:*)", "Bash(git send-pack:*)", "Bash(git stash:*)"];
 
-/** A check command simple enough to allow as a Bash rule. One with a key in it isn't handed to the seat. */
+/** A command simple enough to allow as a rule. */
 const SIMPLE_COMMAND = /^[\w .:/\\=-]{1,200}$/;
+/** Programs no rule is made for, even when a check command starts them. */
+const NOT_ALONE = /^(?:rm|del|erase|rmdir|rd|format|sudo)\b/i;
+
+/**
+ * The commands of a check command like `pytest && ruff check .`, when each is simple enough
+ * to allow. Empty when one isn't, or when the line has a key in it: that isn't handed to a seat.
+ */
+export function checkParts(checkCommand: string | null | undefined): string[] {
+  const line = checkCommand ?? "";
+  const parts = line.split("&&").map((p) => p.trim());
+  return redactSecrets(line) === line && parts.every((p) => SIMPLE_COMMAND.test(p) && (parts.length === 1 || !NOT_ALONE.test(p))) ? parts : [];
+}
 
 export function claudeArgs(opts: { checkCommand?: string | null; resumeSessionId?: string | null; model?: string | null; effort?: Effort | null } = {}): string[] {
   const tools = [...CLAUDE_ALLOWED_TOOLS];
-  const check = opts.checkCommand?.trim();
-  if (check && SIMPLE_COMMAND.test(check) && redactSecrets(check) === check) tools.push(`Bash(${check})`, `Bash(${check}:*)`);
+  const [check, ...more] = checkParts(opts.checkCommand);
+  // Claude Code looks at each command of an && line by itself.
+  if (check && more.length === 0) tools.push(`Bash(${check})`, `Bash(${check}:*)`);
+  else if (check) tools.push(...[check, ...more].map((c) => `Bash(${c})`));
   return [
     // The prompt comes right after -p: --allowedTools takes a list, so anything after it would be read as a tool name.
     "-p",

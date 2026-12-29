@@ -124,6 +124,13 @@ describe("agy command line and settings", () => {
     expect(agyArgs({ resumeConversationId: "abc" }).join(" ")).toContain("--conversation abc");
   });
 
+  it("allows an && line as it is set, and each of its commands", () => {
+    const rules = agyPermissions("cd web && npm.cmd test && ruff check .").allow.map((r) => new RegExp(`^(?:${r.slice("command(regex:".length, -1)})$`));
+    const ok = (cmd: string) => rules.some((r) => r.test(cmd));
+    for (const good of ["cd web && npm.cmd test && ruff check .", "cd web&&npm.cmd test&&ruff check .", "ruff check .", "cd web"]) expect(ok(good), good).toBe(true);
+    for (const bad of ["ruff check . && del a", "cd web && npm.cmd test && ruff check . && del a", "cd ..", "ruff clean", "ruff check x"]) expect(ok(bad), bad).toBe(false);
+  });
+
   it("allows git, npm and node and the check command, and denies git push", () => {
     const { allow, deny } = agyPermissions("npm.cmd run check");
     expect(allow).toHaveLength(5);

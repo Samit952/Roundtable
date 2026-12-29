@@ -40,8 +40,13 @@ describe("claude arguments", () => {
     expect(denied).toEqual(expect.arrayContaining(["Bash(git push:*)", "Bash(git stash:*)"]));
   });
 
+  it("allows each command of an && line, and only as it is set", () => {
+    const tools = claudeArgs({ checkCommand: "pytest -q && ruff check ." });
+    expect(tools.slice(-2)).toEqual(["Bash(pytest -q)", "Bash(ruff check .)"]);
+  });
+
   it("leaves out a check command it can't allow safely", () => {
-    expect(claudeArgs({ checkCommand: 'npm run "check" && rm -rf x' }).join(" ")).not.toContain("rm -rf");
+    for (const checkCommand of ['npm run "check" && rm -rf x', "npm test && rm -rf x", "npm test & rm -rf x", "npm test && $(rm -rf x)"]) expect(claudeArgs({ checkCommand }).join(" ")).not.toContain("rm -rf");
   });
 });
 

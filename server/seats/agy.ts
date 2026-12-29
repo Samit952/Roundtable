@@ -3,10 +3,9 @@
 import type { ChildProcess } from "node:child_process";
 import { agySlug, isEffort, isModelName, type Effort } from "../../shared/models.js";
 import { FIXED_PROMPT } from "../runs/task-files.js";
-import { redactSecrets } from "../secrets.js";
 import { freshEnv, spawnProgram, which } from "../system/which.js";
 import { OWN_GROUP } from "../system/ending.js";
-import type { SeatCommand } from "./claude.js";
+import { checkParts, type SeatCommand } from "./claude.js";
 
 export function findAgy(): SeatCommand | null {
   const file = which("agy");
@@ -19,9 +18,6 @@ export const AGY_SETTINGS_FILE = "agy-settings.json";
 function escapeRegex(text: string): string {
   return text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 }
-
-/** A check command simple enough to allow as a rule (same test as the Claude seat). */
-const SIMPLE_COMMAND = /^[\w .:/\\=-]{1,200}$/;
 
 /**
  * What may follow an allowed program's name. On Windows agy matches a rule
@@ -46,8 +42,10 @@ const GIT_OPTIONS = '( -[^ ]+( ("[^"]*"|[^ "-][^ ]*))?)*';
 export function agyPermissions(checkCommand?: string | null): { allow: string[]; deny: string[] } {
   const rule = (program: string) => `command(regex:${program}( ${PLAIN_TAIL})?)`;
   const allow = ["git", "npm", "npm\\.cmd", "node"].map(rule);
-  const check = checkCommand?.trim();
-  if (check && SIMPLE_COMMAND.test(check) && redactSecrets(check) === check) allow.push(rule(escapeRegex(check)));
+  const [check, ...more] = checkParts(checkCommand);
+  if (check && more.length === 0) allow.push(rule(escapeRegex(check)));
+  // The whole line as it is set, and each of its commands by itself.
+  else if (check) allow.push(...[[check, ...more].map(escapeRegex).join(" *&& *"), ...[check, ...more].map(escapeRegex)].map((c) => `command(regex:${c})`));
   return { allow, deny: ["push", "send-pack", "stash"].map((command) => `command(regex:git${GIT_OPTIONS} ${command}( .*)?)`).concat("command(sudo)") };
 }
 

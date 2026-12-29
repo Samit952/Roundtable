@@ -4,6 +4,7 @@
 import type { CheckInfo } from "../../shared/types.js";
 import { HOLD_FEEDBACK } from "../git/before-push.js";
 import { NESTED_FEEDBACK } from "../git/nested.js";
+import { redactSecrets } from "../secrets.js";
 import { CONFLICT_FEEDBACK } from "./conflicts.js";
 
 /** The start of the feedback a task waiting on another's files gets, so a waiting task can be found. */
@@ -93,13 +94,26 @@ export function heldRound(rows: NoteRow[], lastRunId: number | null): { resume?:
   return { resume: true, ...(kinds.includes("user") ? { keep: true } : kinds.includes("chair") ? { escalate: true } : {}) };
 }
 
+/** Of a failed check command's output: the end, where the errors are. */
+const MAX_OUTPUT = 4000;
+
+/** The seat may not be allowed to run the command, so it gets what it printed too. */
+function commandText(command: string, output: string | null): string {
+  const said = redactSecrets(output?.trim() ?? "");
+  if (!said) return `The check command \`${command}\` failed. Run it yourself and make it pass.`;
+  const cut = said.length - MAX_OUTPUT;
+  const end = cut <= 0 ? said : said.slice(said.indexOf("\n", cut) + 1 || cut);
+  const fence = "`".repeat(Math.max(3, ...[...end.matchAll(/`+/g)].map((m) => m[0].length + 1)));
+  return `The check command \`${command}\` failed. Make it pass, and run it yourself if you may. The end of its output:\n${fence}\n${end}\n${fence}`;
+}
+
 /** One note's own words, for TASK.md. */
 function noteText(c: NoteRow, keepConflict: boolean): string {
   const words = c.feedback?.trim() ?? "";
   // Told before: only your words still count, not what was in the way back then.
   const parts = [c.told && noteKind(c) === "user" ? ownWords(words) : keepConflict ? words : withoutConflict(words)];
   if (c.problems.length > 0) parts.push(["Problems found:", ...c.problems.map((p) => `- ${p}`)].join("\n"));
-  if (c.commandPassed === false && c.command) parts.push(`The check command \`${c.command}\` failed. Run it yourself and make it pass.`);
+  if (c.commandPassed === false && c.command) parts.push(commandText(c.command, c.commandOutput));
   return parts.filter(Boolean).join("\n\n");
 }
 

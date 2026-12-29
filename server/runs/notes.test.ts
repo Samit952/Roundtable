@@ -96,3 +96,17 @@ describe("ownWords", () => {
     expect(ownWords("GitHub says this pull request conflicts with main. Please look.")).toBe("GitHub says this pull request conflicts with main. Please look.");
   });
 });
+
+describe("a failed check command in TASK.md", () => {
+  it("comes with the end of what it printed", () => {
+    const fail = (commandOutput: string | null) => notesText([row({ command: "pytest && ruff check .", commandPassed: false, commandOutput, feedback: "Fix it." })]) ?? "";
+    const text = fail(`${"passed line\n".repeat(1000)}E   assert 1 == 2\nAPI_KEY=abcdef123456`);
+    expect(text).toContain("The check command `pytest && ruff check .` failed.");
+    expect(text).toContain("E   assert 1 == 2\nAPI_KEY=[hidden]\n```");
+    expect(text.length).toBeLessThan(4500);
+    expect(text).toMatch(/```\npassed line\n/);
+    // Output with a code fence of its own stays inside.
+    expect(fail("```\nx\n```")).toContain("````\n```\nx\n```\n````");
+    expect(fail(null)).toContain("Run it yourself and make it pass.");
+  });
+});
