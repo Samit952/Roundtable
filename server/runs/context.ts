@@ -10,8 +10,8 @@ import { git } from "../git/repo.js";
 import { RT_DIR, parsePorcelainZ } from "../git/worktrees.js";
 import { contextMarkdown, type BusyTask } from "./task-files.js";
 
-/** Files named per busy task in CONTEXT.md. */
-const MAX_FILES = 10;
+/** Files named per busy task in CONTEXT.md. A file that isn't named isn't left alone, so this only stops a runaway list. */
+const MAX_FILES = 300;
 const GIT_TIMEOUT = 10_000;
 
 /**

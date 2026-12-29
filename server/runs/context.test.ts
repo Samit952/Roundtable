@@ -132,4 +132,17 @@ describe("touchedFiles and buildContext", () => {
     expect(md).not.toContain("Moved the footer into index.html.");
     expect(md).not.toContain('"Reel"');
   });
+
+  it("names every file of a task that changes many, so none of them looks free", async () => {
+    const wt = path.join(root, "many files");
+    git(repo, "worktree", "add", "-q", "-b", "rt/20-many", wt, "main");
+    for (let i = 1; i <= 40; i++) writeFileSync(path.join(wt, `page-${i}.html`), "x");
+    const busy = createTask(db, { tableId, title: "Many", details: "", seat: "claude", acceptance: [], dependsOn: [] });
+    db.prepare("UPDATE tasks SET state = 'working' WHERE id = ?").run(busy.id);
+    setTaskWorktree(db, busy.id, wt, "rt/20-many");
+    const me = createTask(db, { tableId, title: "Other", details: "", seat: "agy", acceptance: [], dependsOn: [] });
+    const md = await buildContext(db, tableId, me.id);
+    for (let i = 1; i <= 40; i++) expect(md).toContain(`\`page-${i}.html\``);
+    expect(md).not.toMatch(/and \d+ more/);
+  });
 });

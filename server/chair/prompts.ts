@@ -103,11 +103,15 @@ function projectSection(ctx: ChairContext): string[] {
   ];
 }
 
+const MAX_OPEN = 200;
+
 function tasksSection(ctx: ChairContext, skip: readonly number[] = []): string[] {
   const open = ctx.tasks.filter((t) => t.state !== "done" && !skip.includes(t.id));
   const lines = ["# Open tasks at this table (already planned: don't plan them again)"];
   if (open.length === 0) lines.push("- None.");
-  for (const t of open.slice(-30)) {
+  // Named so that they aren't planned twice; the newest when there are very many.
+  if (open.length > MAX_OPEN) lines.push(`- ${open.length - MAX_OPEN} older ones that aren't listed here.`);
+  for (const t of open.slice(-MAX_OPEN)) {
     const who = t.seat ? SEAT_INFO[t.seat].name : "no seat yet";
     lines.push(`- #${t.id} [${STATE_LABELS[t.state]}, ${who}] ${clip(t.title, 160)}`);
   }
