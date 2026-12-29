@@ -77,6 +77,18 @@ describe("the Antigravity CLI's usage", () => {
     expect(agyUsage(JSON.stringify({ groups: { pro: { name: "Gemini 4 Neon", weekly: { remaining_fraction: 0.5 } } } }), "", now)?.models).toBeUndefined();
   });
 
+  it("counts only the groups with a model Roundtable uses, when the groups name theirs", () => {
+    const week = (remaining_fraction: number) => ({ window: "weekly", remaining_fraction, reset_time: "2027-01-02T00:00:00Z" });
+    const gemini = { name: "Gemini models", description: "Models within this group: Gemini 4 Hydrogen, Gemini 4 Carbon", buckets: [week(0.9)] };
+    const other = { name: "Claude and GPT models", description: "Models within this group: Claude Sonnet, GPT-OSS", buckets: [week(0)] };
+    expect(agyUsage(JSON.stringify({ groups: [gemini, other] }), "", now)?.weekly?.pct).toBe(10);
+    expect(agyUsage(JSON.stringify({ groups: [gemini, { ...gemini, buckets: [week(0.2)] }, other] }), "", now)?.weekly?.pct).toBe(80);
+    // Models in a list, and a group that names none, count as before.
+    expect(agyUsage(JSON.stringify({ groups: [{ models: ["gemini-4-neon"], quota: { weekly: { remaining_fraction: 0.7 } } }, { models: ["claude-sonnet"], quota: { weekly: { remaining_fraction: 0 } } }] }), "", now)?.weekly?.pct).toBe(30);
+    expect(agyUsage(JSON.stringify({ groups: [gemini, { name: "Shared", buckets: [week(0)] }] }), "", now)?.weekly?.pct).toBe(100);
+    expect(agyUsage(JSON.stringify({ groups: [{ ...gemini, description: "" }, { ...other, description: "" }] }), "", now)?.weekly?.pct).toBe(100);
+  });
+
   it("gives nothing for text it can't read", () => {
     expect(agyUsage("not json", "", now)).toBeNull();
     expect(agyUsage(JSON.stringify({ status: "SUCCESS" }), "", now)).toBeNull();

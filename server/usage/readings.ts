@@ -62,7 +62,7 @@ export function claudeUsage(info: unknown, readAt: string, now: Date = new Date(
   return { fiveHour, weekly, readAt, source: "Claude Code's last run", ...(extra ? { extra } : {}) };
 }
 
-type Bucket = { window: "fiveHour" | "weekly"; used: number; resetsAt: string | null };
+type Bucket = { window: "fiveHour" | "weekly"; used: number; resetsAt: string | null; ours: boolean | null };
 
 const WEEK = /week|7d|seven|7_day|7-day/i;
 const FIVE_HOUR = /5h|5_hour|5-hour|five|hour/i;
@@ -82,18 +82,28 @@ function windowOf(obj: Json, path: string[]): Bucket["window"] | null {
   return null;
 }
 
-function collect(v: unknown, path: string[], out: Bucket[]): void {
+/** `ours`: whether the group around it names a model Roundtable uses; null = it names none. */
+function collect(v: unknown, path: string[], out: Bucket[], ours: boolean | null = null): void {
   if (Array.isArray(v)) {
-    v.forEach((x, i) => collect(x, [...path, String(i)], out));
+    v.forEach((x, i) => collect(x, [...path, String(i)], out, ours));
     return;
   }
   if (!isObj(v)) return;
+  const named = groupModels(v);
+  if (named) ours = inCatalog(named, SEAT_MODELS.agy.models).length > 0;
   const remaining = num(v.remaining_fraction) ?? num(v.remainingFraction);
   if (remaining !== null) {
     const window = windowOf(v, path);
-    if (window) out.push({ window, used: 1 - remaining, resetsAt: toIso(v.reset_time ?? v.resetTime ?? v.resets_at) });
+    if (window) out.push({ window, used: 1 - remaining, resetsAt: toIso(v.reset_time ?? v.resetTime ?? v.resets_at), ours });
   }
-  for (const [k, child] of Object.entries(v)) if (isObj(child) || Array.isArray(child)) collect(child, [...path, k], out);
+  for (const [k, child] of Object.entries(v)) if (isObj(child) || Array.isArray(child)) collect(child, [...path, k], out, ours);
+}
+
+/** The models an object names itself, not in the objects below it, or null when it names none. */
+function groupModels(v: Json): string | null {
+  const names: string[] = [];
+  for (const [k, x] of Object.entries(v)) if (typeof x === "string" || (Array.isArray(x) && x.every((s) => typeof s === "string"))) modelNames(x, k, names);
+  return names.length > 0 ? names.join(" | ") : null;
 }
 
 /** A key whose value names models: "models", "model", "model_names" and the like. */
@@ -123,8 +133,11 @@ function modelNames(v: unknown, key: string, out: string[]): void {
 export function agyModels(json: unknown, catalog: readonly { id: string; label: string }[]): string[] {
   const names: string[] = [];
   modelNames(json, "", names);
-  const text = names.join(" | ").toLowerCase();
-  if (!text) return [];
+  return inCatalog(names.join(" | "), catalog);
+}
+
+function inCatalog(names: string, catalog: readonly { id: string; label: string }[]): string[] {
+  const text = names.toLowerCase();
   return catalog.filter((m) => text.includes(m.label.toLowerCase()) || text.includes(m.id.toLowerCase())).map((m) => m.id);
 }
 
@@ -138,8 +151,11 @@ export function agyUsage(stdout: string, readAt: string, now: Date = new Date())
   }
   const buckets: Bucket[] = [];
   collect(json, [], buckets);
+  // Groups have limits of their own, and Roundtable uses only its own models: a used-up
+  // group of others (Claude and GPT) says nothing about them.
+  const counted = buckets.some((b) => b.ours) ? buckets.filter((b) => b.ours !== false) : buckets;
   const fullest = (window: Bucket["window"]): UsageWindow | null => {
-    const list = buckets.filter((b) => b.window === window);
+    const list = counted.filter((b) => b.window === window);
     if (list.length === 0) return null;
     const top = list.reduce((a, b) => (b.used > a.used ? b : a));
     return windowFrom(top.used, top.resetsAt, now);
