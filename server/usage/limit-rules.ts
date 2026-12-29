@@ -60,7 +60,7 @@ export function sinceBack(usage: SeatUsage | null, backAt: string | undefined): 
  *                model. Your quota will reset after ..."
  */
 const LIMIT_MESSAGES: RegExp[] = [
-  new RegExp(`\\b(?:hit|reached|exceeded|exceeds?|used up|exhausted) your (?:${PLAN_LIMIT} ){0,4}(?:limits?|quota|spend cap|credits|capacity on this model)\\b`, "i"),
+  new RegExp(`\\b(?:hit|reached|exceeded|exceeds?|used up|exhausted) your (?:${PLAN_LIMIT} (?:\\d(?:\\.\\d)? )?){0,4}(?:limits?|quota|spend cap|credits|capacity on this model)\\b`, "i"),
   new RegExp(`\\b${PLAN_LIMIT}[ _]limits?[ _](?:has been |have been |was |is )?(?:reached|exceeded|hit)\\b`, "i"),
   new RegExp(`\\b${PLAN_LIMIT}[ _]limits?\\b[^.\\n]{0,40}\\b(?:try again|retry (?:in|at|after)|resets?)\\b`, "i"),
   /\blimit reached\s*(?:\|\s*\d{10}|[^\w\n]{1,3}\s*resets?\b)/i,
@@ -76,10 +76,16 @@ const LIMIT_MESSAGES: RegExp[] = [
 /** Said about something other than the plan's limit: taken out before looking. */
 const NOT_THE_LIMIT: RegExp[] = [
   /\bnot (?:your|a|the) usage limit\b/gi,
+  // A heads-up while there is still usage left.
+  /\bapproaching (?:your |the )?[^\n]{0,40}?\blimit\b[^\n]{0,80}/gi,
+  /\bused \d{1,2}(?:\.\d+)?% of your [^\n]{0,40}?\blimit\b[^\n]{0,80}/gi,
+  // GitHub's own limit, as git and gh print it.
+  /\bAPI rate limit exceeded for\b/gi,
   // Google's servers are full, not your quota.
   /\b(?:429\W+)?resource[ _]?exhausted\b[^\n]{0,80}\bno capacity available\b/gi,
-  // A 429 from somewhere else (npm's registry, GitHub), as tools print it: with the address next to it.
+  // A 429 from somewhere else (npm's registry, GitHub), as tools print it: with the address next to it, on either side.
   /\b429\b[^\n]{0,60}?https?:\/\/(?![\w.-]*(?:anthropic|claude|openai|chatgpt|googleapis|google|antigravity)\.(?:com|ai|google|dev))\S+/gi,
+  /https?:\/\/(?![\w.-]*(?:anthropic|claude|openai|chatgpt|googleapis|google|antigravity)\.(?:com|ai|google|dev))\S+[^\n]{0,60}?\b429\b(?:[ :]+too many requests\b)?/gi,
 ];
 
 /** Does a run's error text read as "out of usage"? */

@@ -66,6 +66,7 @@ describe("limit messages, one by one", () => {
     "You\u2019ve hit your weekly limit · resets Mon 12:00am",
     "You've hit your Opus limit · resets 3:45pm",
     "You've hit your Sonnet limit",
+    "You've reached your Opus 5 limit",
     "You've hit your monthly spend limit",
     "You've hit your individual spend limit · resets Jan 1 at 12am",
     "You've reached your organization's monthly usage limit",
@@ -75,6 +76,8 @@ describe("limit messages, one by one", () => {
     "5-hour limit reached ∙ resets 3pm",
     "Weekly limit reached ∙ resets Mon 12:00am",
     "You're out of extra usage · resets 3pm",
+    "You've used 100% of your weekly limit · weekly limit reached",
+    "Your request to https://api.openai.com/v1/responses failed with status 429",
     "Credit balance is too low",
     "Request rejected (429)",
     "API Error: 429 {\"type\":\"error\",\"error\":{\"type\":\"rate_limit_error\"}}",
@@ -112,6 +115,10 @@ describe("limit messages, one by one", () => {
     "Error: Build failed at app.ts line 429",
     "The page shows how much usage is left before the weekly reset",
     "TypeError: x is undefined",
+    "Approaching usage limit · resets at 7pm",
+    "You've used 90% of your weekly limit · resets Oct 9 at 5pm",
+    "gh: API rate limit exceeded for user ID 1. (HTTP 403)",
+    "fatal: unable to access 'https://github.com/me/demo/': The requested URL returned error: 429",
   ])("isn't a limit: %s", (text) => expect(isLimitText(text)).toBe(false));
 });
 
