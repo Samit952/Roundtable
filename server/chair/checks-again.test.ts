@@ -2,8 +2,8 @@
 // limit, and for a task whose blocker is gone. And what your Approve counts for.
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { listChecks } from "../db/checks.js";
-import { getPlan } from "../db/plans.js";
-import { deleteTask, updateTask } from "../db/tasks.js";
+import { getPlan, latestMessages } from "../db/plans.js";
+import { createTask, deleteTask, updateTask } from "../db/tasks.js";
 import { updateTable } from "../db/tables.js";
 import { LimitService } from "../usage/limits.js";
 import { UsageService } from "../usage/service.js";
@@ -183,5 +183,24 @@ describe("a task that waits for another one's file", () => {
     updateTask(w.db, id, { queued: false });
     await w.checks.tick();
     expect(w.get(id).queued).toBe(false);
+  });
+});
+
+describe("the Chair's details for a one-line task", () => {
+  it("leave a task alone that you edited meanwhile, and the chat says so", async () => {
+    w = world();
+    const make = (title: string) => createTask(w.db, { tableId: w.tableId, title, details: "", seat: null, acceptance: [], dependsOn: [], chairFills: true }).id;
+    const [mine, other] = [make("Mine"), make("Other")];
+    w.answers.splice(0, 1, { summary: "Filled in.", tasks: [mine, other].map((id) => ({ id, title: `Chair's ${id}`, details: "Chair's words", seat: "claude", why_this_seat: "x", acceptance: ["Chair's point"] })) });
+    const chair = new Chair(w.db, w.bus, { dataDir: w.dataDir, call: w.call });
+    await new Promise((r) => setTimeout(r, 5));
+    const { plan } = chair.fill(w.tableId);
+    await new Promise((r) => setTimeout(r, 5));
+    updateTask(w.db, mine, { title: "Mine, better", details: "My words" });
+    await chair.whenDone(plan.id);
+    chair.approve(plan.id);
+    expect(w.get(mine)).toMatchObject({ title: "Mine, better", details: "My words", chairFills: true, queued: false });
+    expect(w.get(other)).toMatchObject({ title: `Chair's ${other}`, chairFills: false, queued: true });
+    expect(latestMessages(w.db, w.tableId).map((m) => m.text).join("\n")).toContain(`Left #${mine} as they were: they changed or started meanwhile.`);
   });
 });

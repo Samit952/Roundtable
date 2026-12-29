@@ -162,7 +162,7 @@ export class Chair {
 
     const verb = plan.kind === "goal" ? "Added" : "Filled in";
     let text = ids.length > 0 ? `Approved. ${verb} ${list(ids)}.` : "Approved, but there was nothing left to change.";
-    if (skipped.length > 0) text += ` Left ${list(skipped)} as they were: they changed or started meanwhile.`;
+    if (skipped.length > 0) text += ` Left ${list(skipped)} as they were: they changed or started meanwhile. Ask the Chair again if you want details for how they are now.`;
     if (ids.length > 0) text += " Tasks start by themselves once what they wait for is done and their seat is free.";
     addMessage(this.db, { tableId: table.id, role: "chair", text, planId });
     this.tasksChanged(table.id);
@@ -426,7 +426,7 @@ export class Chair {
     return [...idByKey.values()];
   }
 
-  /** Writes the Chair's details into one-line tasks that are still waiting for them. */
+  /** Writes the Chair's details into one-line tasks that still wait for them, as they were when it was asked. */
   private fillTasks(tableId: number, planId: number, fill: FillPlan): { ids: number[]; skipped: number[] } {
     const ids: number[] = [];
     const skipped: number[] = [];
@@ -434,7 +434,7 @@ export class Chair {
       `UPDATE tasks SET title = ?, details = ?, seat = ?, why_this_seat = ?, acceptance = ?, kind = ?, difficulty = ?, model = ?, effort = ?,
                         chair_fills = 0, queued = 1, plan_id = ?, updated_at = ${NOW}
        WHERE id = ? AND table_id = ? AND chair_fills = 1 AND state = 'todo'
-         AND created_at <= (SELECT created_at FROM plans WHERE id = ?)`,
+         AND updated_at <= (SELECT created_at FROM plans WHERE id = ?)`,
     );
     for (const t of fill.tasks) {
       const shape = this.shape(t);
