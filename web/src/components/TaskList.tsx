@@ -191,7 +191,7 @@ function TaskCard({ task: t, tasks, held, mine, maxRounds, selected, onSelect }:
         <span className="line-clamp-2 flex-1 text-sm font-medium text-ink">{t.title}</span>
       </div>
       <div className="mt-2 flex flex-wrap items-center gap-x-2 gap-y-1 pl-[22px]">
-        <SeatBadge seat={t.seat} />
+        <SeatBadge seat={t.seat} chairPicks={t.chairFills} />
         {round && <span className="tabular text-xs text-ink-3">{round}</span>}
         {pr !== null && (
           <span className="inline-flex items-center gap-1 text-xs text-ink-2">

@@ -292,7 +292,7 @@ export type TaskInfo = {
   tableId: number;
   title: string;
   details: string;
-  /** null = "let the Chair pick". */
+  /** null = none yet: the Chair picks it for a one-line task (chairFills), else you do at Start. */
   seat: SeatId | null;
   whyThisSeat: string | null;
   /** What kind of work it is and how hard, for routing. Null = not known yet (guessed at start). */

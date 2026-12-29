@@ -1,6 +1,6 @@
 // Seat colours and task-state icons for the table screen.
 import { CheckCircle2, CircleDashed, CircleDot, GitPullRequestArrow, Hand, Hourglass, ScanSearch, XCircle, type LucideIcon } from "lucide-react";
-import { STATE_LABELS, seatLabel, type AnySeatId, type SeatId, type TaskState } from "../../../shared/types.ts";
+import { STATE_LABELS, type AnySeatId, type SeatId, type TaskState } from "../../../shared/types.ts";
 
 export const seatColor = (seat: AnySeatId | null): string => (seat ? `var(--seat-${seat})` : "var(--ink-3)");
 
@@ -36,10 +36,6 @@ export const toneText: Record<Tone, string> = {
 
 export function cx(...parts: (string | false | null | undefined)[]): string {
   return parts.filter(Boolean).join(" ");
-}
-
-export function seatName(seat: AnySeatId | null): string {
-  return seat ? seatLabel(seat) : "Chair picks";
 }
 
 /** "#48" from a GitHub pull request URL, or null. */

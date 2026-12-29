@@ -124,7 +124,7 @@ function TaskHeader({ table, task: t, onOverview, onDetails }: { table: TableInf
         </div>
         <h1 className="mt-1 text-xl font-semibold tracking-[-0.015em] text-ink">{t.title}</h1>
         <div className="mt-1.5 flex flex-wrap items-center gap-2">
-          <SeatBadge seat={t.seat} />
+          <SeatBadge seat={t.seat} chairPicks={t.chairFills} />
           {t.whyThisSeat && <span className="text-xs text-ink-3">{t.whyThisSeat}</span>}
         </div>
       </div>

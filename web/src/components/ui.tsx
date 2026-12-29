@@ -1,8 +1,8 @@
 // Buttons, badges, meters and the dialog.
 import { forwardRef, useEffect, useRef, useState, type AnchorHTMLAttributes, type ButtonHTMLAttributes, type ReactNode } from "react";
 import { X } from "lucide-react";
-import type { SeatId, TaskState } from "../../../shared/types.ts";
-import { cx, seatColor, seatName, stateMeta, tooLong, toneText } from "../lib/meta.ts";
+import { seatLabel, type SeatId, type TaskState } from "../../../shared/types.ts";
+import { cx, seatColor, stateMeta, tooLong, toneText } from "../lib/meta.ts";
 
 type Variant = "primary" | "secondary" | "ghost" | "danger" | "attention";
 type Size = "sm" | "md";
@@ -69,19 +69,20 @@ export function SeatDot({ seat, size = 8 }: { seat: SeatId | null; size?: number
   );
 }
 
-export function SeatBadge({ seat, className }: { seat: SeatId | null; className?: string }) {
+/** `chairPicks`: the Chair will pick the seat (a one-line task). Without it, Start asks you. */
+export function SeatBadge({ seat, chairPicks = false, className }: { seat: SeatId | null; chairPicks?: boolean; className?: string }) {
   if (!seat)
     return (
       <span className={cx("inline-flex items-center gap-1.5 text-xs text-ink-3", className)}>
         <SeatDot seat={null} />
-        Chair picks
+        {chairPicks ? "Chair picks" : "No seat yet"}
       </span>
     );
   const color = seatColor(seat);
   return (
     <span className={cx("inline-flex items-center gap-1.5 rounded-full px-2 py-0.5 text-xs font-medium whitespace-nowrap", className)} style={{ color, background: `color-mix(in oklab, ${color} 13%, transparent)` }}>
       <SeatDot seat={seat} size={6} />
-      {seatName(seat)}
+      {seatLabel(seat)}
     </span>
   );
 }

@@ -160,7 +160,7 @@ export function TaskDrawer({
           </div>
           <h2 className="mt-1 text-lg font-semibold">{t.title}</h2>
           <div className="mt-1.5">
-            <SeatBadge seat={t.seat} />
+            <SeatBadge seat={t.seat} chairPicks={t.chairFills} />
           </div>
         </>
       }

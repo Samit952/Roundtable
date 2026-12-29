@@ -74,7 +74,7 @@ export function TaskNodeView({ data, selected }: NodeProps<TaskNode>) {
     >
       <Handle type="target" position={Position.Left} isConnectable={false} />
       <div className="flex items-center justify-between gap-2">
-        <SeatBadge seat={task.seat} />
+        <SeatBadge seat={task.seat} chairPicks={task.chairFills} />
         <StateBadge state={task.state} />
       </div>
       <p className="mt-2 line-clamp-2 text-sm font-semibold text-ink">

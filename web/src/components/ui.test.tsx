@@ -1,6 +1,6 @@
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
-import { Meter, TooLong, backdropPress } from "./ui.tsx";
+import { Meter, SeatBadge, TooLong, backdropPress } from "./ui.tsx";
 
 describe("a click beside a dialog", () => {
   const dialog = {}, inside = {};
@@ -38,5 +38,12 @@ describe("a usage bar", () => {
     expect(bar(80, 75)).toContain("var(--attention)");
     expect(bar(80, null)).not.toMatch(/left:|var\(--attention\)/);
     expect(bar(95, null)).toContain("var(--danger)");
+  });
+});
+
+describe("the badge of a task without a seat", () => {
+  it("names the Chair only when the Chair will pick", () => {
+    expect(renderToStaticMarkup(<SeatBadge seat={null} chairPicks />)).toContain("Chair picks");
+    expect(renderToStaticMarkup(<SeatBadge seat={null} />)).toContain("No seat yet");
   });
 });

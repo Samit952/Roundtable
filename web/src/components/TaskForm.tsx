@@ -6,7 +6,7 @@ import { dependents } from "../graph.ts";
 import { useUsage } from "../lib/hooks.ts";
 import { tooLong } from "../lib/meta.ts";
 import { seatChoices } from "../lib/seats.ts";
-import { MAX_TITLE, formFields, type TaskEdits } from "../lib/taskEdits.ts";
+import { MAX_TITLE, formFields, newTask, type TaskEdits } from "../lib/taskEdits.ts";
 import { isPending } from "../taskMutations.ts";
 
 /** Enter submits, Shift+Enter makes a new line. */
@@ -36,6 +36,8 @@ export function TaskForm({ table, tasks, task, edits, onEdit, busy, error, onSav
   const usage = useUsage();
   const { title, details, seat, acceptance, dependsOn } = formFields(task, edits);
   const request = edits.request ?? "";
+  // Only a one-line task goes to the Chair, which writes the rest and picks the seat.
+  const forChair = task ? task.chairFills : newTask(edits, []).chairFills;
   const [more, setMore] = useState(() => !!(edits.title || edits.details || edits.acceptance || edits.seat || edits.waits));
   // The AI at work and the Chair's check go by these words, so the server keeps them until that is over.
   const locked = task !== undefined && (task.running || task.state === "checking");
@@ -99,7 +101,7 @@ export function TaskForm({ table, tasks, task, edits, onEdit, busy, error, onSav
           Details
         </label>
         <textarea id="task-details" name="details" className="input textarea" rows={isNew ? 3 : 5} value={details} disabled={locked} onChange={(e) => edit({ details: e.target.value })} />
-        <span className="field__help">{isNew ? "Goes under what you wrote above. Leave empty and the Chair fills them in." : "What to do, in plain words."}</span>
+        <span className="field__help">{isNew ? `Goes under what you wrote above.${forChair ? " Leave empty and the Chair fills them in." : ""}` : "What to do, in plain words."}</span>
       </div>
 
       <div className="field">
@@ -114,7 +116,7 @@ export function TaskForm({ table, tasks, task, edits, onEdit, busy, error, onSav
           disabled={locked}
           onChange={(e) => edit({ seat: e.target.value === "" ? null : (e.target.value as SeatId) })}
         >
-          <option value="">Let the Chair pick</option>
+          <option value="">{forChair ? "Let the Chair pick" : "Pick when it starts"}</option>
           {seatChoices(table, usage, { off: true, current: seat }).map((s) => (
             <option key={s.seat} value={s.seat}>
               {s.text}
