@@ -213,7 +213,11 @@ export class IssueSync {
     const have = await this.gh_(table, ["api", `repos/${repo}/labels?per_page=100`]);
     const names = new Set(Array.isArray(have) ? have.map((l) => String((l as Json).name).toLowerCase()) : []);
     for (const [name, label] of Object.entries(LABELS)) {
-      if (!names.has(name)) await this.ghBody(table, "POST", `repos/${repo}/labels`, { name, ...label });
+      if (names.has(name)) continue;
+      await this.ghBody(table, "POST", `repos/${repo}/labels`, { name, ...label }).catch((err: unknown) => {
+        // It exists: a project can have more labels than the 100 GitHub lists at once.
+        if (!(err instanceof GhError) || err.status !== 422) throw err;
+      });
     }
     this.labelsReady.add(repo);
   }

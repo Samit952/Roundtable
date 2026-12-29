@@ -82,6 +82,17 @@ describe("titles", () => {
   });
 });
 
+describe("labels", () => {
+  it("goes on when GitHub has a label already that its first 100 don't show", async () => {
+    refuse = [[/^POST repos\/o\/r\/labels /, "Validation Failed (HTTP 422)"]];
+    await sync.sync(tableId);
+    task();
+    await sync.sync(tableId);
+    expect(getTable(db, tableId)?.issuesError).toBeNull();
+    expect(listTasks(db, tableId)[0]?.issueUrl).toContain("/issues/40");
+  });
+});
+
 describe("pieces", () => {
   it("reads a seat label", () => {
     expect(seatFromLabels([{ name: "roundtable" }, { name: "seat:agy" }])).toBe("agy");
