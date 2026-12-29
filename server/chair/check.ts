@@ -476,7 +476,12 @@ export class CheckLoop {
     const runId = task.runId ?? held?.id ?? last?.runId ?? null;
     if (task.state !== "needs_you" || !table || runId === null || (!held && !again)) throw new RunError("This task has no work waiting to be committed or checked again.", 400);
     const abort = new AbortController();
-    const done = held ? this.runs.commitHeldBack(taskId) : last?.commandPassed === false ? this.latestBase(task, table) : Promise.resolve();
+    const prepare = async () => {
+      // What you changed in the task's folder to fix it is tested with the rest, so it has to be in the pull request too.
+      await this.takeHandEdits(task, last ?? null);
+      if (last?.commandPassed === false) await this.latestBase(task, table);
+    };
+    const done = held ? this.runs.commitHeldBack(taskId) : prepare();
     this.active.set(taskId, { done: done.catch(() => undefined), abort, kind: "check" });
     try {
       await done;

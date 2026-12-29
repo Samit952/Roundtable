@@ -8,6 +8,7 @@ import { cpSync, existsSync, lstatSync, readdirSync, renameSync, rmSync, rmdirSy
 import path from "node:path";
 import { isPublicEnvFile, isSecretFile } from "../secrets.js";
 import { resetTracked } from "./base.js";
+import { newPackages, packageFolder } from "./nested.js";
 import { git } from "./repo.js";
 import { RT_DIR, headSha, parsePorcelainZ } from "./worktrees.js";
 
@@ -110,9 +111,6 @@ export async function newFiles(worktree: string): Promise<string[]> {
   return [...((await untrackedFiles(worktree)) ?? []), ...(await secretFiles(worktree))];
 }
 
-/** `web/node_modules/a/b.js` -> `web/node_modules`: one entry instead of thousands. */
-const packageFolder = (f: string) => /^(?:.*?\/)?node_modules(?=\/)/.exec(f)?.[0] ?? null;
-
 const under = (f: string, folder: string) => f === folder || f.startsWith(`${folder}/`);
 
 /** HEAD where it was, and no branch moved: a check that opened another branch leaves that one alone. Files stay as they are. */
@@ -171,16 +169,11 @@ async function putBack(worktree: string, before: Before): Promise<PutBack> {
   const changed = await restoreTracked(worktree, before);
   const made = [...((await untrackedFiles(worktree)) ?? [])].filter((f) => !before.untracked.has(f) && !before.changed.has(f));
 
-  // A node_modules goes as a whole, but not one that holds files of the project or from before.
-  const whole = new Map<string, boolean>();
-  for (const folder of new Set(made.map(packageFolder))) {
-    if (folder === null) continue;
-    const tracked = (await git(["--literal-pathspecs", "ls-tree", "-z", "--name-only", "HEAD", "--", folder], { cwd: worktree })).stdout !== "";
-    whole.set(folder, !tracked && ![...before.untracked].some((f) => under(f, folder)));
-  }
+  // A node_modules goes as a whole, one entry instead of thousands, but not one that holds files of the project or from before.
+  const whole = new Set((await newPackages(worktree, made)).filter((folder) => ![...before.untracked].some((f) => under(f, folder))));
   const gone = new Set(made.map((f) => {
     const folder = packageFolder(f);
-    return folder && whole.get(folder) ? folder : f.replace(/\/$/, "");
+    return folder && whole.has(folder) ? folder : f.replace(/\/$/, "");
   }));
   const secrets = [...(await secretFiles(worktree))].filter((f) => !before.secrets.has(f));
   const known = (at: string) => [...before.untracked, ...before.changed].some((f) => under(f, at));

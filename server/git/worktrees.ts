@@ -9,7 +9,7 @@ import { abortMerge, baseRef, refName } from "./base.js";
 import { mergeHead, unsettled, unsettledText } from "./conflict-files.js";
 import { bringBackBranch, isMergedBranch } from "./done-branches.js";
 import { commitText } from "./github-text.js";
-import { dropEmptyLinks, untrackedFiles, untrackedRepos } from "./nested.js";
+import { dropEmptyLinks, newPackages, packageFolder, untrackedFiles, untrackedRepos } from "./nested.js";
 import { mergeOwnBranch, wasPushed } from "./remote-branch.js";
 import { backOnBranch, bringBack, leaveOtherBranch } from "./own-branch.js";
 import { GitError, branchGone, fetchBranch, git, gitSaid, realPath, remoteAddress, remoteDefaultBranch, rtTaken } from "./repo.js";
@@ -337,6 +337,8 @@ export type CommitResult = (
   moved?: string;
   /** New files whose names Windows reserves. Git can't save those. */
   reserved?: string[];
+  /** New node_modules folders, which stay out although .gitignore doesn't skip them. */
+  packages?: string[];
 };
 
 /** New files that git for Windows refuses, and with them the whole save: `some command > nul` in Git Bash makes one. */
@@ -359,12 +361,18 @@ export function parsePorcelainZ(output: string): string[] {
   return files;
 }
 
-/** Files in the worktree that aren't committed (ignored files and Roundtable's own left out), or null when git can't say. */
+/** Files in the worktree that aren't committed (ignored files, installed packages and Roundtable's own left out), or null when git can't say. */
 export async function uncommittedFiles(worktree: string): Promise<string[] | null> {
   // Said out loud, because the user's git settings can hide untracked files.
   const r = await git(["--no-optional-locks", "status", "--porcelain", "-z", "--untracked-files=normal"], { cwd: worktree, timeoutMs: GIT_TIMEOUT });
   if (r.code !== 0) return null;
-  return parsePorcelainZ(r.stdout).filter((f) => f !== `${RT_DIR}/` && !f.startsWith(`${RT_DIR}/`));
+  const files = parsePorcelainZ(r.stdout).filter((f) => f !== `${RT_DIR}/` && !f.startsWith(`${RT_DIR}/`));
+  if (!files.some((f) => f.endsWith("/"))) return files;
+  // A new folder that only holds installed packages is nobody's work.
+  const untracked = await untrackedFiles(worktree);
+  const packages = new Set(await newPackages(worktree, untracked));
+  const work = untracked.filter((f) => !packages.has(packageFolder(f) ?? ""));
+  return files.filter((f) => !f.endsWith("/") || work.some((u) => u.startsWith(f)));
 }
 
 /** The end of what a failed commit printed: a hook says what it didn't like over several lines. */
@@ -415,13 +423,15 @@ async function commitHere(worktree: string, message: string): Promise<CommitResu
   }
   // A folder with its own .git would go in as a bare link (or stop the whole add); the check deals with it.
   const nested = await untrackedRepos(worktree);
-  const reserved = reservedOnWindows(await untrackedFiles(worktree));
-  const out = [...nested, ...reserved];
+  const untracked = await untrackedFiles(worktree);
+  const reserved = reservedOnWindows(untracked);
+  const packages = await newPackages(worktree, untracked);
+  const out = [...nested, ...reserved, ...packages];
   const skip = out.length > 0 ? ["--", ".", ...out.map((p) => `:(exclude,literal)${p}`)] : [];
   const add = await git(["add", "-A", ...skip], { cwd: worktree, timeoutMs: COMMIT_TIMEOUT });
   if (add.code !== 0) return { committed: false, reason: "failed", error: gitSaid(add) };
   const envFiles = await unstageNewEnvFiles(worktree, merging !== null);
-  const leftOut = { ...(envFiles.length > 0 ? { leftOut: envFiles } : {}), ...(reserved.length > 0 ? { reserved } : {}) };
+  const leftOut = { ...(envFiles.length > 0 ? { leftOut: envFiles } : {}), ...(reserved.length > 0 ? { reserved } : {}), ...(packages.length > 0 ? { packages } : {}) };
   if ((envFiles.length > 0 || out.length > 0) && !merging) {
     const staged = await git(["diff", "--cached", "--quiet"], { cwd: worktree });
     if (staged.code === 0) return { committed: false, reason: "clean", ...leftOut };

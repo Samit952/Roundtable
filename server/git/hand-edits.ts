@@ -4,6 +4,7 @@
 import { lstatSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { isLocalEnvFile } from "../secrets.js";
+import { newPackages, packageFolder } from "./nested.js";
 import { git, gitReason, gitSaid } from "./repo.js";
 import { commitLeftovers, parsePorcelainZ, writeRoundtableFile, type CommitResult } from "./worktrees.js";
 
@@ -32,8 +33,11 @@ export async function handEdits(worktree: string, since: number): Promise<HandEd
   if (r.code !== 0) return null;
   // A folder with its own .git ends in a slash; the look before the push deals with it.
   const files = parsePorcelainZ(r.stdout).filter((f) => !f.startsWith(".roundtable/") && !f.endsWith("/") && !isLocalEnvFile(f));
-  const yours = files.filter((f) => changedAt(worktree, f) > since);
-  return { yours, others: files.filter((f) => !yours.includes(f)) };
+  const packages = await newPackages(worktree, files);
+  const inPackages = (f: string) => packages.includes(packageFolder(f) ?? "");
+  const kept = files.filter((f) => !inPackages(f));
+  const yours = kept.filter((f) => changedAt(worktree, f) > since);
+  return { yours, others: kept.filter((f) => !yours.includes(f)) };
 }
 
 /** Commits exactly these files. The rest stays as it is. */

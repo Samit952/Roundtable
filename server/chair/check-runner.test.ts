@@ -56,6 +56,18 @@ describe("the folder a check runs in", () => {
     expect(w.log(t.id)).toMatch(/The check command changed files that git tracks: README\.md, gone\.txt\. They are back/);
   });
 
+  it("has installed packages in no commit, also when .gitignore doesn't name them", async () => {
+    w = world({ files: { "libs/b/node_modules/own/index.js": "kept in git\n" } });
+    const t = w.task("Installs by itself");
+    const done = await w.run(t.id, `put("a.txt", "a"); put("web/node_modules/x/i.js", "x"); put("libs/b/node_modules/own/more.js", "m");`);
+    expect(git(w.origin, "ls-tree", "-r", "--name-only", done.branch ?? "").split("\n")).toEqual(["README.md", "a.txt", "libs/b/node_modules/own/index.js", "libs/b/node_modules/own/more.js"]);
+    expect(w.log(t.id)).toContain("Left web/node_modules out of the commit: installed packages don't belong in one.");
+    w.prs[0]!.merged = true;
+    await w.checks.tick();
+    expect(w.get(t.id).state).toBe("done");
+    expect(w.log(t.id)).toContain("Removed the task's worktree.");
+  });
+
   it("holds none of Roundtable's own files while the check command runs", async () => {
     w = world({ checkCommand: "node check.mjs", files: { "check.mjs": `${START}need(!fs.existsSync(".roundtable"), "Code style issues in .roundtable/TASK.md"); if (fs.existsSync("slow.txt")) { fs.writeFileSync("started", ""); await new Promise((r) => setTimeout(r, 30000)); }\n` } });
     const t = w.task("Tidy");
@@ -229,6 +241,22 @@ describe("a check that already fails without the task", () => {
     await w.checks.commitAndCheck(t.id);
     expect(await w.settle(t.id)).toMatchObject({ state: "review", round: 1 });
     expect(runCount(t.id)).toBe(1);
+  });
+
+  it("is checked again with what you changed in the task's folder, and the pull request has that", async () => {
+    w = world({ checkCommand: "node check.mjs", files: { "check.mjs": `process.exit(1);\n` } });
+    const t = w.task("Fixed there");
+    expect((await w.run(t.id, `put("a.txt", "a");`)).state).toBe("needs_you");
+    await new Promise((r) => setTimeout(r, 50));
+    writeFileSync(path.join(w.folder(t.id), "check.mjs"), "");
+    mkdirSync(path.join(w.folder(t.id), "node_modules", "x"), { recursive: true });
+    writeFileSync(path.join(w.folder(t.id), "node_modules", "x", "i.js"), "");
+    await w.checks.commitAndCheck(t.id);
+    const done = await w.settle(t.id);
+    expect(done).toMatchObject({ state: "review", round: 1 });
+    expect(git(w.origin, "show", `${done.branch}:check.mjs`)).toBe("");
+    expect(git(w.origin, "ls-tree", "-r", "--name-only", done.branch ?? "").split("\n")).toEqual(["README.md", "a.txt", "check.mjs"]);
+    expect(w.log(t.id)).toMatch(/Committed what you changed in the task's folder \([0-9a-f]+\): check\.mjs\./);
   });
 
   it("takes a secret file that the check command copied in out again", async () => {

@@ -795,6 +795,7 @@ export class RunManager {
     if (commit.moved) this.log(entry, { kind: "status", text: commit.moved });
     if (commit.committed) this.log(entry, { kind: "status", text: `Committed the leftover changes (${commit.sha}).` });
     if (commit.leftOut) this.log(entry, { kind: "status", text: `Left ${commit.leftOut.join(", ")} out of the commit: .env files stay on this computer, and the pull request doesn't have them.` });
+    if (commit.packages) this.log(entry, { kind: "status", text: `Left ${commit.packages.join(", ")} out of the commit: installed packages don't belong in one. Add node_modules to .gitignore.` });
     if (commit.reserved) this.log(entry, { kind: "status", text: `Left ${commit.reserved.join(", ")} out of the commit: Windows reserves that name, so git can't save the file.` });
     const refusedNow = !commit.committed && commit.reason === "failed" && mergeLeft.length === 0 ? commit.error : null;
     if (refusedNow === null && mergeLeft.length === 0) clearCommitErrors(this.db, taskId);
