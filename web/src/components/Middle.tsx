@@ -7,6 +7,7 @@ import { type Plan, type PlanInfo, type TableInfo, type TaskInfo } from "../../.
 import { useApprovePlan, useCancelPlan } from "../chairMutations.ts";
 import { editKey, feedbackKey, planKey, setDraft, useDraft, useDraftValues, useTextDraft } from "../lib/drafts.ts";
 import { youCheck } from "../lib/calls.ts";
+import { mapTasks } from "../graph.ts";
 import { useReducedMotion, useUsage, useWidth } from "../lib/hooks.ts";
 import { cx, errorText } from "../lib/meta.ts";
 import { graphPreview, openPlansText, previewPlanId } from "../lib/plans.ts";
@@ -230,6 +231,8 @@ function Overview({ table, tasks, plans, vertical, onSelect }: { table: TableInf
   }, [plans, edits]);
   const planning = preview ? undefined : plans.find((p) => p.status === "planning" && p.kind === "goal");
   const several = openPlansText(plans);
+  const shown = useMemo(() => mapTasks(tasks), [tasks]);
+  const older = tasks.length - shown.length;
   const empty = tasks.length === 0 && !preview && !planning;
   return (
     <>
@@ -240,7 +243,7 @@ function Overview({ table, tasks, plans, vertical, onSelect }: { table: TableInf
       {!empty && (
         <div className="flex flex-wrap items-baseline justify-between gap-2 px-1">
           <h1 className="text-base font-semibold">All tasks</h1>
-          <p className="text-xs text-ink-3">{preview ? "Planned tasks are dashed until you approve" : "Click a task to open it"}</p>
+          <p className="text-xs text-ink-3">{preview ? "Planned tasks are dashed until you approve" : "Click a task to open it"}{older > 0 && `. ${older} older finished ${older === 1 ? "one is" : "ones are"} in the list only`}</p>
         </div>
       )}
       <div className={cx("relative overflow-hidden rounded-lg border border-line bg-surface", vertical ? "h-[560px] shrink-0" : "min-h-[300px] flex-1")}>
@@ -257,7 +260,7 @@ function Overview({ table, tasks, plans, vertical, onSelect }: { table: TableInf
             return <StepFlow nodes={f.nodes} edges={f.edges} shapeKey={`p${planning.id}-planning`} vertical={vertical} reducedMotion={reduced} label="The Chair's plan" onOpenStep={() => {}} />;
           })()
         ) : (
-          <Workflow tasks={tasks} maxRounds={table.maxRounds} selected={null} onSelect={onSelect} preview={preview} onPreview={(key) => navigate(planUrl(table.id, previewPlanId(key)))} />
+          <Workflow tasks={shown} maxRounds={table.maxRounds} selected={null} onSelect={onSelect} preview={preview} onPreview={(key) => navigate(planUrl(table.id, previewPlanId(key)))} />
         )}
       </div>
     </>
