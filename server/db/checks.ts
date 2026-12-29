@@ -80,8 +80,8 @@ export function setVerdict(db: Database, id: number, v: { checker?: Checker; pas
   );
 }
 
-/** The commit a passed check stands for: the one it was made on, or that one with the base branch merged in and the check command run again. */
-export function setCheckedCommit(db: Database, id: number, sha: string): void {
+/** The commit a passed check stands for: the one it was made on, or that one with the base branch merged in and the check command run again. Null = that still has to run. */
+export function setCheckedCommit(db: Database, id: number, sha: string | null): void {
   db.prepare("UPDATE checks SET commit_sha = ? WHERE id = ?").run(sha, id);
 }
 

@@ -26,6 +26,38 @@ export async function onlyBaseMerges(worktree: string, from: string, baseBranch:
   return own.code === 0 && own.stdout.trim() === "0";
 }
 
+/**
+ * How many of a branch's own commits (not merges of the base) are missing from `from`,
+ * the commit its pull request was merged at. Null when git can't tell.
+ */
+export async function commitsNotIn(cwd: string, branch: string, from: string, baseBranch: string): Promise<number | null> {
+  const r = await git(["rev-list", "--no-merges", "--count", branch, `^${from}`, `^refs/remotes/origin/${baseBranch}`], { cwd });
+  const n = Number(r.stdout.trim());
+  return r.code === 0 && r.stdout.trim() !== "" && Number.isInteger(n) ? n : null;
+}
+
+/** Makes sure a pull request's last commit is in this repo, also when it was pushed from somewhere else. */
+export async function fetchPrHead(cwd: string, number: number, sha: string): Promise<boolean> {
+  const here = async () => (await git(["cat-file", "-e", `${sha}^{commit}`], { cwd })).code === 0;
+  if (await here()) return true;
+  await git(["fetch", "origin", `refs/pull/${number}/head`], { cwd, timeoutMs: 2 * 60_000 });
+  return here();
+}
+
+/**
+ * The commit to merge into a branch whose pull request is in the base already. A squash
+ * merge puts the branch's work on the base as one new commit that git can't connect to
+ * the branch, so merging the base as it is would conflict with the branch's own work.
+ * This makes a commit with exactly the base's files that comes after both the base and
+ * the merged commit: git then sees only what is new on each side. Null when that fails.
+ */
+export async function baseAfterMergedPr(worktree: string, baseBranch: string, mergedHead: string): Promise<string | null> {
+  const base = `refs/remotes/origin/${baseBranch}`;
+  const r = await git(["commit-tree", `${base}^{tree}`, "-p", mergedHead, "-p", base, "-m", `Bring in ${baseBranch} after the pull request was merged`], { cwd: worktree });
+  const sha = r.stdout.trim();
+  return r.code === 0 && SHA.test(sha) ? sha : null;
+}
+
 /** Did any of these files change between two commits? */
 export async function changedBetween(worktree: string, from: string, to: string, files: string[]): Promise<boolean> {
   return (await git(["diff", "--quiet", from, to, "--", ...files], { cwd: worktree })).code === 1;

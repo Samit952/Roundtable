@@ -98,9 +98,9 @@ export const TASK_TRANSITIONS: Record<TaskState, readonly TaskState[]> = {
   waiting_for_limit: ["todo"],
   working: ["checking", "failed"],
   checking: ["working", "needs_you", "review"],
-  needs_you: ["working", "review"],
+  needs_you: ["working", "review", "done"],
   review: ["done", "working"],
-  failed: ["todo"],
+  failed: ["todo", "done"],
   done: [],
 };
 

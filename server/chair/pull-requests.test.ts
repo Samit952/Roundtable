@@ -503,3 +503,116 @@ describe("auto-merge when the base branch moved since the check", () => {
     expect(w.log(id)).toMatch(/nothing has tested the two together/);
   });
 });
+
+describe("a pull request merged on GitHub while its task is somewhere else than Review", () => {
+  const failsRound2 = (_: string, n: number) => (n === 2 ? { pass: false, problems: ["Not blue"], feedback_for_seat: "Make it blue." } : { pass: true, problems: [], feedback_for_seat: "" });
+
+  it("moves a task that waits in Needs you to Done when you merge what is there, and keeps the newer work", async () => {
+    const w = await world({ seat: OWN_FILE, verdict: failsRound2, table: { maxRounds: 1 } });
+    const id = w.add("Merge anyway");
+    await w.work(id);
+    await w.checks.feedback(id, "Make it blue.");
+    expect((await w.settle(id)).state).toBe("needs_you");
+    await sleep(20);
+    w.gh.merge(5);
+    await w.look([id]);
+    expect(w.get(id).state).toBe("done");
+    // Round 2's commit isn't in the pull request: the branch keeps it, and the log says so.
+    const branch = w.get(id).branch ?? "?";
+    expect(git(w.repo, "show", `${branch}:file-${id}.txt`)).toBe("round 2");
+    expect(w.log(id)).toContain(`1 newer commit isn't in the pull request. The branch ${branch} in your project keeps it.`);
+  });
+
+  it("moves a Failed task and one that waits for a file to Done, and cleans up when nothing is left over", async () => {
+    const w = await world({
+      files: { "a.txt": "a\n" },
+      seat: 'if (id === 1) { fs.writeFileSync("a.txt", "one\\n"); say(end); } else if (round === 1) { fs.writeFileSync(`file-${id}.txt`, "x\\n"); say(end); } else if (id === 2) crash(); else say("Part.\\n\\n## Waiting on files\\n- a.txt: add my line\\n\\n## For the team\\nok");',
+    });
+    const [owner, failed, waits] = [w.add("Owns a"), w.add("Fails"), w.add("Waits")];
+    for (const id of [owner, failed, waits]) await w.work(id);
+    await w.checks.feedback(failed, "More.");
+    await w.checks.feedback(waits, "More.");
+    expect((await w.settle(failed)).state).toBe("failed");
+    expect((await w.settle(waits)).state).toBe("todo");
+    await sleep(20);
+    w.gh.merge(6);
+    w.gh.merge(7);
+    await w.look([failed, waits]);
+    expect([w.get(failed).state, w.get(waits).state]).toEqual(["done", "done"]);
+    expect(taskWorktree(w.db, failed).path).toBeNull();
+  });
+
+  it("a round that ends after the merge opens a new pull request with only the new work, on the latest base", async () => {
+    const w = await world({
+      files: { "page.txt": "title\n", "check.mjs": 'import fs from "node:fs";\nfs.appendFileSync("../checked.log", "x");\n' },
+      seat: 'if (round === 2) await sleep(700); fs.writeFileSync("page.txt", round === 1 ? "title\\nfooter\\n" : "title\\nblue footer\\n"); say(end);',
+      table: { checkCommand: "node check.mjs" },
+    });
+    const id = w.add("Add a footer");
+    await w.work(id);
+    await w.checks.feedback(id, "Make it blue.");
+    w.gh.merge(5);
+    w.gh.push("main", { "other.txt": "other\n" });
+    await w.look([]);
+    // A working task isn't Done: its new round isn't in main.
+    expect(w.get(id).state).toBe("working");
+    const t = await w.settle(id);
+    expect(t).toMatchObject({ state: "review", prUrl: "https://github.com/me/demo/pull/6" });
+    expect(w.log(id)).toMatch(/Pull request #5 was merged on GitHub meanwhile/);
+    expect(git(w.origin, "diff", "main", t.branch ?? "", "--stat")).toMatch(/^page\.txt \| 2 \+-\n 1 file changed/);
+    // Round 1, round 2, and round 2 together with the latest main.
+    expect(readFileSync(path.join(path.dirname(w.folder(id)), "checked.log"), "utf8")).toBe("xxx");
+    expect(w.gh.merge(6)).toBe(true);
+    await w.look([id]);
+    expect(w.get(id).state).toBe("done");
+    expect(git(w.origin, "show", "main:page.txt")).toBe("title\nblue footer");
+  });
+
+  it("a round that added nothing after the merge ends in Done, with no second pull request", async () => {
+    const w = await world({ seat: 'if (round === 1) fs.writeFileSync("a.txt", "a\\n"); else await sleep(500); say(end);' });
+    const id = w.add("Nothing more");
+    await w.work(id);
+    await w.checks.feedback(id, "Is that all?");
+    w.gh.merge(5);
+    expect((await w.settle(id)).state).toBe("done");
+    expect(w.gh.prs).toHaveLength(1);
+  });
+
+  it("newer work that conflicts with main waits for you, and your feedback gives the seat the files", async () => {
+    const w = await world({
+      files: { "page.txt": "title\n" },
+      seat: 'if (round === 2) await sleep(500); fs.writeFileSync("page.txt", round === 1 ? "title\\nfooter\\n" : round === 2 ? "title\\nblue footer\\n" : "title\\nred and blue footer\\n"); fs.writeFileSync("seen.txt", task); say(end);',
+    });
+    const id = w.add("Add a footer");
+    await w.work(id);
+    await w.checks.feedback(id, "Make it blue.");
+    w.gh.merge(5);
+    w.gh.push("main", { "page.txt": "title\nred footer\n" });
+    const t = await w.settle(id);
+    expect(t.state).toBe("needs_you");
+    expect(w.gh.prs).toHaveLength(1);
+    expect(git(w.folder(id), "status", "--porcelain")).toBe("");
+    await w.checks.feedback(id, "Keep both colors.");
+    expect(await w.settle(id)).toMatchObject({ state: "review", prUrl: "https://github.com/me/demo/pull/6" });
+    expect(git(w.folder(id), "show", "HEAD:seen.txt")).toMatch(/- page\.txt/);
+    expect(w.gh.merge(6)).toBe(true);
+  });
+
+  it("work that ended after the merge and didn't pass stays with you: approve it, or mark it done", async () => {
+    const w = await world({ seat: 'if (round === 2) await sleep(500); fs.writeFileSync(`file-${id}.txt`, `round ${round}\\n`); say(end);', verdict: failsRound2, table: { maxRounds: 1 } });
+    const [a, b] = [w.add("Approve it"), w.add("Drop it")];
+    await w.work(a);
+    await w.checks.feedback(a, "Make it blue.");
+    w.gh.merge(5);
+    expect((await w.settle(a)).state).toBe("needs_you");
+    await w.look([a]);
+    expect(w.get(a).state).toBe("needs_you");
+    expect(w.log(a)).toMatch(/Pull request #5 was merged on GitHub before this round ended/);
+    expect(await w.checks.approve(a)).toMatchObject({ state: "review", prUrl: "https://github.com/me/demo/pull/6" });
+
+    w.db.prepare("UPDATE tasks SET state = 'needs_you' WHERE id = ?").run(b);
+    expect((await w.api("PATCH", `/tasks/${b}`, { state: "done" })).status).toBe(200);
+    w.db.prepare("UPDATE tasks SET state = 'failed' WHERE id = ?").run(b);
+    expect((await w.api("PATCH", `/tasks/${b}`, { state: "done" })).status).toBe(200);
+  });
+});

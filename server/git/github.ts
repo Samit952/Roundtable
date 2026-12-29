@@ -6,6 +6,7 @@ import path from "node:path";
 import type { PushHold } from "../../shared/types.js";
 import { isSecretFile, redactSecrets } from "../secrets.js";
 import { runProgram, which, type RunResult } from "../system/which.js";
+import { baseAfterMergedPr, containsCommit } from "./base.js";
 import { beforePush } from "./before-push.js";
 import { mergeOwnBranch, pushRefused } from "./remote-branch.js";
 import { git } from "./repo.js";
@@ -51,8 +52,9 @@ export async function commitsAheadOf(worktree: string, ref: string): Promise<num
  * the merge is left in progress with markers in `files`, for the seat to finish.
  * "failed": nothing changed (a merge already in progress, uncommitted work, no remote).
  * Commits added to the task's own branch on GitHub come first; `from` names the branch when it is those that conflict.
+ * `mergedHead`: the commit the branch's earlier pull request was merged at, when there was one.
  */
-export async function mergeBaseIntoBranch(worktree: string, baseBranch: string): Promise<{ outcome: "merged" | "conflicts" | "failed"; files: string[]; message: string; resumed?: boolean; from?: string }> {
+export async function mergeBaseIntoBranch(worktree: string, baseBranch: string, mergedHead: string | null = null): Promise<{ outcome: "merged" | "conflicts" | "failed"; files: string[]; message: string; resumed?: boolean; from?: string }> {
   const busy = await git(["rev-parse", "--verify", "--quiet", "MERGE_HEAD"], { cwd: worktree });
   if (busy.code === 0) {
     // A fix from before that the seat didn't finish: send the same files back.
@@ -71,7 +73,8 @@ export async function mergeBaseIntoBranch(worktree: string, baseBranch: string):
   }
   const fetched = await git(["fetch", "origin", baseBranch], { cwd: worktree, timeoutMs: 2 * 60_000 });
   if (fetched.code !== 0) return { outcome: "failed", files: [], message: `couldn't fetch ${baseBranch}: ${lastLine(fetched)}` };
-  const merge = await git(["merge", "--no-edit", "--no-ff", `origin/${baseBranch}`], { cwd: worktree, timeoutMs: 2 * 60_000 });
+  const joined = mergedHead && !(await containsCommit(worktree, "HEAD", `origin/${baseBranch}`)) ? await baseAfterMergedPr(worktree, baseBranch, mergedHead) : null;
+  const merge = await git(joined ? ["merge", "-m", `Merge origin/${baseBranch}`, "--no-ff", joined] : ["merge", "--no-edit", "--no-ff", `origin/${baseBranch}`], { cwd: worktree, timeoutMs: 2 * 60_000 });
   if (merge.code === 0) return { outcome: "merged", files: [], message: `Merged origin/${baseBranch}.` };
   const conflicted = await git(["diff", "--name-only", "--diff-filter=U"], { cwd: worktree });
   const files = conflicted.stdout.split(/\r?\n/).map((f) => f.trim()).filter(Boolean);
@@ -261,6 +264,8 @@ export type PrDetails = {
   state: "merged" | "closed" | "open";
   /** The commit the PR's branch points at. */
   headSha: string | null;
+  /** When it was merged (ISO). */
+  mergedAt: string | null;
   /** The branch it merges into. */
   baseRef: string | null;
   /** GitHub's word on merging: "clean", "unstable", "dirty" (conflicts), "blocked", "behind", "unknown", ... */
@@ -281,6 +286,7 @@ export async function prDetails(gh: GhRunner, url: string, cwd: string): Promise
   return {
     state,
     headSha: typeof head?.sha === "string" ? head.sha : null,
+    mergedAt: typeof data.merged_at === "string" ? data.merged_at : null,
     baseRef: typeof base?.ref === "string" ? base.ref : null,
     mergeableState: typeof data.mergeable_state === "string" ? data.mergeable_state : null,
   };

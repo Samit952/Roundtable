@@ -59,24 +59,26 @@ const ghCalls: string[][] = [];
 let merged = false;
 /** What GitHub says about PR #5 and its checks, for the auto-merge test. */
 let mergeableState = "clean";
-/** The commit PR #5 points at: what the last test pushed (GitHub reads it from the branch). */
-let prHead = "abc1234";
+/** The branch PR #5 was opened for last, and the commit it points at. */
+let prBranch = "";
+const prHead = () => git(origin, "rev-parse", prBranch);
 let ciRuns: { name: string; status: string; conclusion: string | null }[] = [];
 const ok = (stdout: string): RunResult => ({ code: 0, stdout, stderr: "", timedOut: false });
 async function fakeGh(args: string[]): Promise<RunResult> {
   ghCalls.push(args);
   const endpoint = args.find((a) => a.startsWith("repos/") || a === "user") ?? "";
   if (endpoint.includes("pulls?state=open")) return ok("[]");
+  if (endpoint === "repos/me/demo/pulls") prBranch = (JSON.parse(readFileSync(args[args.indexOf("--input") + 1] ?? "", "utf8")) as { head: string }).head;
   if (endpoint === "repos/me/demo/pulls") return ok(JSON.stringify({ html_url: "https://github.com/me/demo/pull/5", number: 5 }));
   if (endpoint === "user") return ok("me\n");
   if (endpoint.endsWith("requested_reviewers")) return { code: 1, stdout: "", stderr: "Review cannot be requested from pull request author.", timedOut: false };
-  if (endpoint === "repos/me/demo/pulls/5") return ok(JSON.stringify({ state: merged ? "closed" : "open", merged, head: { sha: prHead }, mergeable_state: mergeableState }));
+  if (endpoint === "repos/me/demo/pulls/5") return ok(JSON.stringify({ state: merged ? "closed" : "open", merged, head: { sha: prHead() }, mergeable_state: mergeableState }));
   if (endpoint === "repos/me/demo/pulls/5/merge") {
     merged = true;
     return ok(JSON.stringify({ merged: true, sha: "def5678" }));
   }
-  if (endpoint.startsWith(`repos/me/demo/commits/${prHead}/check-runs`)) return ok(JSON.stringify({ total_count: ciRuns.length, check_runs: ciRuns }));
-  if (endpoint === `repos/me/demo/commits/${prHead}/status`) return ok(JSON.stringify({ state: "pending", statuses: [] }));
+  if (endpoint.startsWith(`repos/me/demo/commits/${prHead()}/check-runs`)) return ok(JSON.stringify({ total_count: ciRuns.length, check_runs: ciRuns }));
+  if (endpoint === `repos/me/demo/commits/${prHead()}/status`) return ok(JSON.stringify({ state: "pending", statuses: [] }));
   return { code: 1, stdout: "", stderr: "unknown", timedOut: false };
 }
 
@@ -263,7 +265,6 @@ describe("the check loop", () => {
     const done = await settle(task.id);
     expect(done).toMatchObject({ state: "review", prUrl: "https://github.com/me/demo/pull/5" });
     expect(logText(done.runId ?? 0)).toMatch(/Auto-merge is on/);
-    prHead = git(origin, "rev-parse", done.branch ?? "");
 
     ciRuns = [{ name: "check", status: "in_progress", conclusion: null }];
     await checks.tick();
@@ -287,9 +288,9 @@ describe("the check loop", () => {
     expect(await checks.tick()).toBe(1);
     expect(getTask(db, task.id)?.state).toBe("done");
     const mergeCall = ghCalls.find((a) => a.includes("repos/me/demo/pulls/5/merge")) ?? [];
-    expect(mergeCall).toEqual(expect.arrayContaining(["-X", "PUT", "merge_method=squash", `sha=${prHead}`]));
+    expect(mergeCall).toEqual(expect.arrayContaining(["-X", "PUT", "merge_method=squash", `sha=${prHead()}`]));
     expect(logText(done.runId ?? 0)).toMatch(/Merged the pull request \(squash\)/);
-    expect(logText(done.runId ?? 0)).toContain(`merges cleanly with no conflicts (clean, commit ${prHead.slice(0, 7)})`);
+    expect(logText(done.runId ?? 0)).toContain(`merges cleanly with no conflicts (clean, commit ${prHead().slice(0, 7)})`);
 
     updateTable(db, tableId, { autoMerge: false });
     merged = false;
