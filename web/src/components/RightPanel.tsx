@@ -123,7 +123,7 @@ function Seats({ table, tasks, onSelect }: { table: TableInfo; tasks: TaskInfo[]
               chairToday={usage.data?.chairToday[s.seat] ?? 0}
               reading={usage.data ? usage.data.seats[s.seat] : undefined}
               out={usage.data?.out[s.seat] ?? null}
-              alertAt={usage.data?.alertLevels[s.seat][0] ?? 75}
+              alertAt={usage.data ? (usage.data.alertLevels[s.seat][0] ?? null) : 75}
               stopAt={usage.data?.stopAt ?? 90}
               onSelect={onSelect}
             />
@@ -165,7 +165,8 @@ export function SeatCard({
   /** undefined while loading, null when the seat hasn't reported usage. */
   reading: SeatUsage | null | undefined;
   out: SeatOut | null;
-  alertAt: number;
+  /** Its lowest alert level. null: you took them all off. */
+  alertAt: number | null;
   stopAt: number;
   onSelect: (id: number) => void;
 }) {
@@ -258,7 +259,7 @@ function windowSub(w: UsageWindow | null): string | undefined {
  * Antigravity CLI through `agy usage`, the Codex CLI in its session files. Codex
  * shows nothing until a run has numbers (an API-key login never has any).
  */
-function UsageMeters({ seat, reading, alertAt, stopAt }: { seat: SeatConfig["seat"]; reading: SeatUsage | null | undefined; alertAt: number; stopAt: number }) {
+function UsageMeters({ seat, reading, alertAt, stopAt }: { seat: SeatConfig["seat"]; reading: SeatUsage | null | undefined; alertAt: number | null; stopAt: number }) {
   if (reading === undefined) return null;
   if (seat === "codex" && reading === null) return null;
   const empty = seat === "claude" ? "After its first run" : "Not read yet";

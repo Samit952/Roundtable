@@ -97,16 +97,16 @@ export function StateBadge({ state, className }: { state: TaskState; className?:
   );
 }
 
-/** A usage bar. With no reading (null) it draws an empty track and says so: never a made-up number. */
-export function Meter({ pct, label, sub, alertAt = 75, stopAt = 90, emptyText = "No reading yet" }: { pct: number | null; label: string; sub?: string | undefined; alertAt?: number; stopAt?: number; emptyText?: string }) {
+/** A usage bar. With no reading (null) it draws an empty track and says so: never a made-up number. `alertAt` null: no alert level, so no mark and no amber. */
+export function Meter({ pct, label, sub, alertAt = 75, stopAt = 90, emptyText = "No reading yet" }: { pct: number | null; label: string; sub?: string | undefined; alertAt?: number | null; stopAt?: number; emptyText?: string }) {
   const known = pct !== null;
   const value = pct ?? 0;
-  const tone = value >= stopAt ? "var(--danger)" : value >= alertAt ? "var(--attention)" : "var(--ink-2)";
+  const tone = value >= stopAt ? "var(--danger)" : alertAt !== null && value >= alertAt ? "var(--attention)" : "var(--ink-2)";
   return (
     <div>
       <div className="flex items-baseline justify-between gap-2 text-xs">
         <span className="text-ink-2">{label}</span>
-        <span className={cx("tabular", known ? "font-medium" : "text-ink-3")} style={known ? { color: value >= alertAt ? tone : "var(--ink)" } : undefined}>
+        <span className={cx("tabular", known ? "font-medium" : "text-ink-3")} style={known ? { color: tone === "var(--ink-2)" ? "var(--ink)" : tone } : undefined}>
           {known ? `${Math.round(value)}%` : emptyText}
         </span>
       </div>
@@ -119,7 +119,7 @@ export function Meter({ pct, label, sub, alertAt = 75, stopAt = 90, emptyText = 
         {...(known ? { "aria-valuenow": value } : { "aria-valuetext": emptyText })}
       >
         {known && <div className="h-full origin-left rounded-full transition-transform duration-700 ease-out" style={{ transform: `scaleX(${Math.min(value, 100) / 100})`, background: tone }} />}
-        {known && <span aria-hidden="true" className="absolute top-0 h-full w-px bg-line-strong" style={{ left: `${alertAt}%` }} />}
+        {known && alertAt !== null && <span aria-hidden="true" className="absolute top-0 h-full w-px bg-line-strong" style={{ left: `${alertAt}%` }} />}
       </div>
       {sub && <div className="mt-1 text-xs text-ink-3">{sub}</div>}
     </div>

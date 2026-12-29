@@ -1,6 +1,6 @@
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
-import { TooLong, backdropPress } from "./ui.tsx";
+import { Meter, TooLong, backdropPress } from "./ui.tsx";
 
 describe("a click beside a dialog", () => {
   const dialog = {}, inside = {};
@@ -27,5 +27,16 @@ describe("a text over the limit", () => {
   it("says how many characters are too many", () => {
     expect(renderToStaticMarkup(<TooLong text={"x".repeat(2100)} max={2000} />)).toContain("100 characters too many. 2,000 is the most.");
     expect(renderToStaticMarkup(<TooLong text={"x".repeat(2000)} max={2000} />)).toBe("");
+  });
+});
+
+describe("a usage bar", () => {
+  const bar = (pct: number, alertAt: number | null) => renderToStaticMarkup(<Meter label="Weekly" pct={pct} alertAt={alertAt} stopAt={90} />);
+
+  it("has its mark and its amber at the alert level, and neither without one", () => {
+    expect(bar(80, 75)).toContain("left:75%");
+    expect(bar(80, 75)).toContain("var(--attention)");
+    expect(bar(80, null)).not.toMatch(/left:|var\(--attention\)/);
+    expect(bar(95, null)).toContain("var(--danger)");
   });
 });
