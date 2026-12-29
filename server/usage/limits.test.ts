@@ -143,6 +143,26 @@ describe("coming back", () => {
     expect(getTask(db, t.id)?.state).toBe("todo");
   });
 
+  it("remembers the AI you picked at Start, so the task starts with it once it is back", () => {
+    const t = createTask(db, { tableId, title: "No seat yet", details: "", seat: null, acceptance: [], dependsOn: [] });
+    limits.setOut("claude", later(1), "x", true, NOW);
+    expect(() => limits.gate(t.id, "claude", NOW)).toThrow(LimitWait);
+    expect(getTask(db, t.id)).toMatchObject({ state: "waiting_for_limit", seat: "claude" });
+    limits.tick(new Date(later(0.5)));
+    expect(getTask(db, t.id)?.state).toBe("waiting_for_limit");
+    limits.tick(new Date(later(1.1)));
+    expect(getTask(db, t.id)).toMatchObject({ state: "todo", seat: "claude", queued: true });
+  });
+
+  it("a waiting task whose AI you took off goes to To do for you to start", () => {
+    const t = task();
+    limits.setOut("claude", later(1), "x", true, NOW);
+    expect(() => limits.gate(t.id, undefined, NOW)).toThrow(LimitWait);
+    updateTask(db, t.id, { seat: null });
+    limits.tick(NOW);
+    expect(getTask(db, t.id)).toMatchObject({ state: "todo", seat: null, queued: false });
+  });
+
   it("Back to To do (not queued) isn't started by a release", () => {
     const t = task();
     limits.setOut("claude", later(1), "x", true, NOW);

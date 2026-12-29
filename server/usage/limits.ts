@@ -157,7 +157,8 @@ export class LimitService {
         return to;
       }
     }
-    this.db.prepare(`UPDATE tasks SET state = 'waiting_for_limit', queued = 1, updated_at = ${NOW} WHERE id = ? AND state IN ('todo', 'failed')`).run(taskId);
+    // Like a start: the seat you picked is kept, and a one-line task stops waiting for the Chair.
+    this.db.prepare(`UPDATE tasks SET state = 'waiting_for_limit', seat = ?, chair_fills = 0, queued = 1, updated_at = ${NOW} WHERE id = ? AND state IN ('todo', 'failed')`).run(seat, taskId);
     const task = getTask(this.db, taskId);
     if (task) this.bus.publish({ type: "tasks", tableId: task.tableId });
     return null;
@@ -179,7 +180,7 @@ export class LimitService {
     const dropped = model ? ` You chose ${modelLabel(from, model)} for ${SEAT_INFO[from].name}, so Roundtable picks the model there.` : "";
     const why = `Moved from ${SEAT_INFO[from].name} while it's out of usage.${dropped}`;
     this.db
-      .prepare(`UPDATE tasks SET seat = ?, model = NULL, why_this_seat = ?, state = 'todo', queued = 1, updated_at = ${NOW} WHERE id = ? AND state IN ('todo', 'failed', 'waiting_for_limit')`)
+      .prepare(`UPDATE tasks SET seat = ?, chair_fills = 0, model = NULL, why_this_seat = ?, state = 'todo', queued = 1, updated_at = ${NOW} WHERE id = ? AND state IN ('todo', 'failed', 'waiting_for_limit')`)
       .run(to, why, taskId);
     const task = getTask(this.db, taskId);
     if (task) this.bus.publish({ type: "tasks", tableId: task.tableId });
@@ -208,7 +209,7 @@ export class LimitService {
     this.bus.publish({ type: "tasks", tableId: task.tableId });
   }
 
-  /** Tasks waiting for a limit whose seat is back go to To do, queued, so they start by themselves. */
+  /** Tasks waiting for a limit whose seat is back go to To do, queued, so they start by themselves. One whose seat you took off waits there for you. */
   release(now: Date = new Date()): number {
     const waiting = this.db.prepare("SELECT id, table_id, seat FROM tasks WHERE state = 'waiting_for_limit' AND queued = 1").all() as {
       id: number;
@@ -221,7 +222,7 @@ export class LimitService {
     let released = 0;
     for (const t of waiting) {
       if (t.seat && out[t.seat as SeatId]) continue;
-      const moved = this.db.prepare(`UPDATE tasks SET state = 'todo', queued = 1, updated_at = ${NOW} WHERE id = ? AND state = 'waiting_for_limit'`).run(t.id);
+      const moved = this.db.prepare(`UPDATE tasks SET state = 'todo', queued = ?, updated_at = ${NOW} WHERE id = ? AND state = 'waiting_for_limit'`).run(t.seat ? 1 : 0, t.id);
       if (moved.changes > 0) {
         tables.add(t.table_id);
         released++;
