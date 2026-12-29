@@ -134,7 +134,7 @@ function TaskHeader({ table, task: t, onOverview, onDetails }: { table: TableInf
         <h1 className="mt-1 text-xl font-semibold tracking-[-0.015em] text-ink">{t.title}</h1>
         <div className="mt-1.5 flex flex-wrap items-center gap-2">
           <SeatBadge seat={t.seat} chairPicks={t.chairFills} />
-          {t.whyThisSeat && <span className="min-w-0 text-xs text-ink-3">{t.whyThisSeat}</span>}
+          {t.whyThisSeat && <span dir="auto" className="min-w-0 text-xs text-ink-3">{t.whyThisSeat}</span>}
         </div>
       </div>
       <div className="flex flex-wrap items-center gap-2">
@@ -326,7 +326,7 @@ function PlanHeader({ table, plan }: { table: TableInfo; plan: PlanInfo }) {
             {((edits ? editedPlan(plan, edits) : plan.draft)?.tasks ?? []).map((pt, i) => (
               <li key={i} className="flex flex-wrap items-center gap-2 text-sm">
                 <span className="tabular text-ink-3">{i + 1}.</span>
-                <span className="font-medium">{pt.title}</span>
+                <span dir="auto" className="font-medium">{pt.title}</span>
                 <SeatBadge seat={pt.seat} />
                 {"depends_on" in pt && pt.depends_on.length > 0 && <span className="text-xs text-ink-3">waits for {pt.depends_on.length === 1 ? "another task" : `${pt.depends_on.length} tasks`}</span>}
               </li>

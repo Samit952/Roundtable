@@ -39,7 +39,7 @@ function Row({ e, tone = "text-ink-2", children }: { e: RunEvent; tone?: string;
   return (
     <li className="anim-fade-up flex gap-3 py-0.5">
       <span className="tabular shrink-0 text-ink-3">{clock(e.ts)}</span>
-      <span className={cx("min-w-0 whitespace-pre-wrap [overflow-wrap:anywhere]", tone)}>{children}</span>
+      <span dir="auto" className={cx("min-w-0 whitespace-pre-wrap [overflow-wrap:anywhere]", tone)}>{children}</span>
     </li>
   );
 }
@@ -73,7 +73,7 @@ function Line({ e }: { e: RunEvent }) {
     case "note":
       return (
         <Row e={e} tone="text-[var(--seat-chair)]">
-          For the team: {e.text}
+          For the team: <bdi>{e.text}</bdi>
         </Row>
       );
     case "status":

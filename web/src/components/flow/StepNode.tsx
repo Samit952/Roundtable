@@ -51,7 +51,7 @@ export const StepNode = memo(function StepNode({ data }: NodeProps<StepNodeType>
           <span className="grid size-6 shrink-0 place-items-center rounded-full" style={{ background: `color-mix(in oklab, ${color} 16%, transparent)`, color }} aria-hidden="true">
             <Icon size={13} strokeWidth={2.2} className={st === "active" && data.kind === "check" ? "anim-pulse" : undefined} />
           </span>
-          <span className="truncate text-sm font-semibold text-ink">{data.title}</span>
+          <span dir="auto" className="truncate text-sm font-semibold text-ink">{data.title}</span>
         </div>
         <p className="mt-1.5 line-clamp-2 text-xs text-ink-2">{data.subtitle}</p>
         {data.badge && (

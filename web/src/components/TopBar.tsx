@@ -102,7 +102,7 @@ export function TopBar({ table, tables, tasks, live, onSettings, onHelp }: Props
                   if (t.id !== table.id) navigate(tableUrl(t.id));
                 }}
               >
-                <span className="truncate" title={t.path}>
+                <span dir="auto" className="truncate" title={t.path}>
                   {tableLabel(t, tables ?? [])}
                 </span>
                 {t.id === table.id && <span className="text-xs text-ink-3">open</span>}

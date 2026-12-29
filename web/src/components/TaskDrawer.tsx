@@ -333,7 +333,7 @@ export function Overview({
                   )}
                   aria-hidden="true"
                 />
-                <span className="min-w-0">{a}</span>
+                <span dir="auto" className="min-w-0">{a}</span>
               </li>
             ))}
           </ul>
@@ -794,7 +794,7 @@ function TaskLinks({
             className="min-w-0 truncate text-left text-ink underline decoration-line-strong underline-offset-2 hover:decoration-ink"
             onClick={() => onSelect(x.id)}
           >
-            <span className="tabular text-ink-3">#{x.id}</span> {x.title}
+            <span className="tabular text-ink-3">#{x.id}</span> <bdi>{x.title}</bdi>
           </button>
           <StateBadge state={x.state} />
         </li>

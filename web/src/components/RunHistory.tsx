@@ -96,7 +96,7 @@ function RunDetail({ run, number, open }: { run: RunInfo; number: number; open: 
         {run.note && (
           <div className="runlog__note">
             <span className="runlog__note-head">For the team</span>
-            {run.note}
+            <p>{run.note}</p>
           </div>
         )}
         <RunLog runId={run.id} running={run.status === "running"} label={`Log of run ${number}`} />

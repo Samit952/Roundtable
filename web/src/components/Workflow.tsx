@@ -52,8 +52,8 @@ export function PreviewNodeView({ id, data }: NodeProps<PreviewNode>) {
           <SeatBadge seat={data.task.seat} />
           <span className="text-xs text-ink-3">Planned</span>
         </span>
-        <span className="mt-2 line-clamp-2 text-sm font-semibold text-ink">{data.task.title}</span>
-        {data.task.why_this_seat && <span className="mt-1 line-clamp-1 text-xs text-ink-3">{data.task.why_this_seat}</span>}
+        <span dir="auto" className="mt-2 line-clamp-2 text-sm font-semibold text-ink">{data.task.title}</span>
+        {data.task.why_this_seat && <span dir="auto" className="mt-1 line-clamp-1 text-xs text-ink-3">{data.task.why_this_seat}</span>}
       </button>
       <Handle type="source" position={Position.Right} isConnectable={false} />
     </>
@@ -94,7 +94,7 @@ export function TaskNodeView({ id, data, selected }: NodeProps<TaskNode>) {
           <SeatBadge seat={task.seat} chairPicks={task.chairFills} />
           <StateBadge state={task.state} />
         </span>
-        <span className="mt-2 line-clamp-2 text-sm font-semibold text-ink">
+        <span dir="auto" className="mt-2 line-clamp-2 text-sm font-semibold text-ink">
           <span className="tabular mr-1 font-normal text-ink-3">{task.id < 0 ? "…" : task.id}</span>
           {task.title}
         </span>

@@ -223,7 +223,7 @@ function ApprovalCard({ table, task: t }: { table: TableInfo; task: TaskInfo }) 
                   ))}
                 </ul>
               )}
-              {last.feedback && <p className="pl-3.5 text-ink-2">Suggestion: {last.feedback}</p>}
+              {last.feedback && <p className="pl-3.5 text-ink-2">Suggestion: <bdi>{last.feedback}</bdi></p>}
             </>
           )}
         </div>

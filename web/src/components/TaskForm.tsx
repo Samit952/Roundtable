@@ -156,7 +156,7 @@ export function TaskForm({ table, tasks, task, edits, onEdit, busy, error, onSav
                     onChange={(e) => edit({ waits: { ...edits.waits, [t.id]: e.target.checked } })}
                   />
                   <span>
-                    <span className="task-card__id">#{t.id}</span> {t.title}
+                    <span className="task-card__id">#{t.id}</span> <bdi>{t.title}</bdi>
                   </span>
                 </label>
               </li>

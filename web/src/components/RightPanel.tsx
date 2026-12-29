@@ -233,7 +233,7 @@ export function SeatCard({
           <LimitRow seat={s.seat} out={out} />
           {busy && (
             <button type="button" className="block max-w-full text-left text-xs text-ink-2 hover:text-ink hover:underline" onClick={() => onSelect(busy.id)}>
-              Busy with <span className="tabular">#{busy.id}</span> {busy.title}
+              Busy with <span className="tabular">#{busy.id}</span> <bdi>{busy.title}</bdi>
             </button>
           )}
         </div>

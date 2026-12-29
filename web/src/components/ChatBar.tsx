@@ -159,7 +159,7 @@ function ChatBarReady({ table, inputRef }: { table: TableInfo; inputRef: RefObje
         >
           <ChevronDown size={14} className={cx("shrink-0 transition-transform", !threadOpen && "-rotate-90")} aria-hidden="true" />
           <span className="shrink-0 font-medium text-ink-2">Chair thread</span>
-          {!threadOpen && <span className="truncate">{planning.length > 0 ? "Planning…" : last ? last.text : "Tell the Chair what you want done"}</span>}
+          {!threadOpen && <span dir="auto" className="truncate">{planning.length > 0 ? "Planning…" : last ? last.text : "Tell the Chair what you want done"}</span>}
         </button>
         {(CHAIR_SEAT_IDS as readonly SeatId[]).includes(table.chairSeat) && <ModelPicker table={table} />}
       </div>
@@ -275,7 +275,9 @@ function Message({ message: m, plan, table }: { message: ChatMessage; plan: Plan
             <Crown size={12} aria-hidden="true" /> Chair
           </span>
         )}
-        {m.text}
+        <span dir="auto" className="block">
+          {m.text}
+        </span>
         {plan && (
           <span className="mt-1 flex flex-wrap items-center gap-2 whitespace-normal">
             <span className="text-xs text-ink-3">{PLAN_STATUS[plan.status]}</span>

@@ -73,7 +73,7 @@ export function CheckHistory({ table, task }: { table: TableInfo; task: TaskInfo
                 ))}
               </ul>
             )}
-            {c.feedback && <p className="mt-1.5 whitespace-pre-wrap text-ink-3">{feedbackLabel(c, all[i - 1], task.state) + c.feedback}</p>}
+            {c.feedback && <p className="mt-1.5 whitespace-pre-wrap text-ink-3">{feedbackLabel(c, all[i - 1], task.state)}<bdi>{c.feedback}</bdi></p>}
             {c.unseen.length > 0 && <p className="mt-1.5 text-ink-2 [overflow-wrap:anywhere]">Too long for the Chair to see in full: {c.unseen.join(", ")}</p>}
             {c.error && <p className="mt-1.5 whitespace-pre-wrap text-danger [overflow-wrap:anywhere]">{c.error}</p>}
             {c.commandOutput && (
