@@ -53,6 +53,8 @@ export type RouteContext = {
   outcomes?: readonly OutcomeCount[];
   /** The models each seat's account can use, where known (usableModels). Auto picks stay inside these. */
   models?: Partial<Record<SeatId, readonly string[]>>;
+  /** The models each seat's CLI refused since Roundtable started. One you chose is left out too, until you change it. */
+  refused?: Partial<Record<SeatId, ReadonlySet<string>>>;
 };
 
 export type TaskShape = { kind: TaskKind; difficulty: Difficulty };
@@ -350,6 +352,9 @@ export function pickForRun(
   const autoModel = options[0]?.autoModel ?? false;
   const autoEffort = options[0]?.autoEffort ?? false;
 
+  const chosen = autoModel ? null : (options[0]?.model ?? null);
+  if (chosen && ctx.refused?.[seat]?.has(chosen)) return { model: null, effort: null, why: `${SEAT_INFO[seat].name} on its own default model, because it refused ${refusedAdvice(seat, chosen, task.model !== null)}` };
+
   // A model you chose since the last round is a new start: raising the old one would ignore you.
   const sameModel = autoModel || options[0]?.model === previous?.model;
   if (previous && sameModel && (autoModel || autoEffort)) {
@@ -368,6 +373,12 @@ export function pickForRun(
   const r = route(task, ctx, { seat, model: task.model, effort: task.effort });
   if (!r) return { model: null, effort: null, why: "The CLI's own defaults." };
   return { model: r.model, effort: r.effort, why: r.why };
+}
+
+/** "Opus, the model set on this task. Pick another one there, ...": what to do about a model you chose and the CLI refused. */
+export function refusedAdvice(seat: SeatId, model: string, onTask: boolean): string {
+  const label = findModel(seat, model)?.label ?? model;
+  return `${label}, the model you set ${onTask ? "on this task. Pick another one there" : "for this AI. Pick another one in Models and usage"}, or restart Roundtable to try it again.`;
 }
 
 /**

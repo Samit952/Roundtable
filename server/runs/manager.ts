@@ -25,7 +25,7 @@ import { recordOutcome } from "../db/outcomes.js";
 import { classifyTask } from "../routing/classify.js";
 import { routeContext } from "../routing/context.js";
 import { noteRefusedModel } from "../routing/refused.js";
-import { modelRefused, pickForRun, type RunPick } from "../routing/router.js";
+import { modelRefused, pickForRun, refusedAdvice, type RunPick } from "../routing/router.js";
 import {
   addNote,
   addRunError,
@@ -726,8 +726,12 @@ export class RunManager {
           // Don't pick that model again: this account's plan doesn't have it (a free agy plan has Hydrogen only).
           const modelGone = entry.model !== null && !/effort/i.test(said);
           if (modelGone && entry.model) noteRefusedModel(seat, entry.model);
-          const after = modelGone ? ` Roundtable won't pick ${entry.model} for ${driver.name} again until it restarts.` : "";
-          this.log(entry, { kind: "status", text: `${driver.name} refused the model or effort Roundtable picked, so it runs again with its own defaults.${after}` });
+          const onTask = getTask(this.db, taskId)?.model === entry.model;
+          const yours = modelGone && (onTask || table.seats.find((s) => s.seat === seat)?.model === entry.model);
+          const text = yours && entry.model
+            ? `${driver.name} runs again with its own defaults, because it refused ${refusedAdvice(seat, entry.model, onTask)}`
+            : `${driver.name} refused the model or effort Roundtable picked, so it runs again with its own defaults.${modelGone ? ` Roundtable won't pick ${entry.model} for ${driver.name} again until it restarts.` : ""}`;
+          this.log(entry, { kind: "status", text });
           entry.model = null;
           entry.effort = null;
           setRunModel(this.db, runId, { model: null, effort: null, routeWhy: "The CLI refused the picked model, so it ran with its own defaults." });

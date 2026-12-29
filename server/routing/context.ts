@@ -54,6 +54,7 @@ export function routeContext(
   table: TableInfo,
   opts: { seats: readonly SeatId[]; usage?: Partial<Record<SeatId, SeatUsage | null>> | null; exceptTaskId?: number; refused?: Partial<Record<SeatId, ReadonlySet<string>>> },
 ): RouteContext {
+  const refused = opts.refused ?? refusedModels();
   return {
     seats: opts.seats,
     settings: table.seats,
@@ -61,6 +62,7 @@ export function routeContext(
     usagePct: usagePercents(opts.usage),
     load: seatLoad(db, opts.exceptTaskId),
     outcomes: outcomeCounts(db),
-    models: usableModels(opts.usage, opts.refused ?? refusedModels()),
+    models: usableModels(opts.usage, refused),
+    refused,
   };
 }

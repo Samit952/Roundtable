@@ -203,6 +203,18 @@ describe("at run time", () => {
     expect(pickForRun("claude", task, fixed, null)).toMatchObject({ model: "sonnet", effort: "medium", why: expect.stringMatching(/seat's setting/) });
   });
 
+  it("leaves out a model you chose once the CLI has refused it, and says what to do", () => {
+    const refused = { claude: new Set(["opus"]) };
+    expect(pickForRun("claude", { ...task, model: "opus" }, ctx({ refused }), null)).toEqual({
+      model: null,
+      effort: null,
+      why: "Claude Code on its own default model, because it refused Opus, the model you set on this task. Pick another one there, or restart Roundtable to try it again.",
+    });
+    const fixed = ctx({ refused, settings: [{ seat: "claude", model: "opus", effort: "high" }] });
+    expect(pickForRun("claude", task, fixed, null)).toMatchObject({ model: null, why: expect.stringContaining("Pick another one in Models and usage") as string });
+    expect(pickForRun("claude", { ...task, model: "sonnet" }, fixed, null).model).toBe("sonnet");
+  });
+
   it("steps up after a failed check: effort first, then a stronger model", () => {
     expect(pickForRun("claude", task, ctx(), { model: "haiku", effort: "low" })).toMatchObject({ model: "haiku", effort: "medium" });
     expect(escalate("claude", { model: "haiku", effort: "xhigh" }, { autoModel: true, autoEffort: true })).toMatchObject({ model: "sonnet", effort: "medium" });
