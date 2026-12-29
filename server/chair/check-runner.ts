@@ -161,6 +161,7 @@ export class CheckRunner {
     const { table } = o;
     const sha = await this.startOf(o);
     if (!sha) return null;
+    if (await this.bringsCommand(o, sha)) return null;
     const key = [table.id, sha, table.checkCommand, table.installFirst].join("\n");
     let passes = this.bases.get(key);
     if (passes === undefined) {
@@ -183,6 +184,29 @@ export class CheckRunner {
       lines.push("Otherwise, fix");
     } else lines.push("Fix");
     return `${lines.join(" ").replace(/\n\n /g, "\n\n")} the check on ${table.baseBranch}, then check again. If fixing it is what this task is for, send feedback and the rounds go on. You can also approve the work as it is.`;
+  }
+
+  /** Did the task itself add what the command runs (a new project's package.json or test script)? Then the base fails without it, and that says nothing. */
+  private async bringsCommand(o: CheckRun, sha: string): Promise<boolean> {
+    const words = (o.table.checkCommand ?? "").split(/[\s;&|()"']+/).filter(Boolean);
+    const at = async (commit: string, file: string) => {
+      const r = await git(["show", `${commit}:./${file}`], { cwd: o.worktree, maxOutput: 4_000_000 });
+      return r.code === 0 ? r.stdout : null;
+    };
+    for (const w of words) {
+      const file = w.replace(/\\/g, "/").replace(/^\.\//, "");
+      if (/^[\w@-][\w@./-]*\.\w+$/.test(file) && (await at(sha, file)) === null && (await at("HEAD", file)) !== null) return true;
+    }
+    if (!words.some((w) => /^(npm|pnpm|yarn|bun)(\.cmd)?$/i.test(w))) return false;
+    const scripts = async (commit: string) => {
+      try {
+        return Object.keys((JSON.parse((await at(commit, "package.json")) ?? "{}") as { scripts?: object }).scripts ?? {});
+      } catch {
+        return [];
+      }
+    };
+    const [before, now] = [await scripts(sha), await scripts("HEAD")];
+    return words.some((w) => now.includes(w) && !before.includes(w));
   }
 
   /** Runs the command on `sha` in a folder made for it. Null = it couldn't be tried. */

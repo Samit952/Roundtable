@@ -231,6 +231,16 @@ describe("a check that already fails without the task", () => {
     expect(await w.run(t.id, `if (task.includes("Round 2")) fs.rmSync("bad.txt"); else put("bad.txt", "x"); put("a.txt", task);`)).toMatchObject({ state: "review", round: 2 });
   });
 
+  it.each([["the script it runs", "node test/check.mjs", {}], ["the project itself", "npm test", { "package.json": JSON.stringify({ name: "new", scripts: { test: "node test/check.mjs" } }) }]])("that the task adds with %s goes back to the seat", async (_n, checkCommand, more) => {
+    w = world({ checkCommand });
+    w.answers.splice(0, 1, FAIL, PASS);
+    const t = w.task("Starts the project");
+    const files = { ...more, "test/check.mjs": `${START}need(fs.existsSync("ok.txt"), "no ok.txt");\n` };
+    const done = await w.run(t.id, `for (const [f, text] of Object.entries(${JSON.stringify(files)})) put(f, text); if (task.includes("Round 2")) put("ok.txt", "ok");`);
+    expect(done).toMatchObject({ state: "review", round: 2 });
+    expect(w.log(t.id)).not.toMatch(/without this task's work/);
+  });
+
   it("is checked again on the latest base once that is fixed", async () => {
     w = world({ checkCommand: "node check.mjs", files: { "check.mjs": `process.exit(1);\n` } });
     const t = w.task("Later");
