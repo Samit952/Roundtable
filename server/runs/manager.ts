@@ -61,6 +61,7 @@ import { getTask } from "../db/tasks.js";
 import type { EventBus } from "../events.js";
 import { refreshGithubRepo } from "../git/address.js";
 import { keepHistory } from "../git/own-branch.js";
+import { mergesOwnBranch } from "../git/remote-branch.js";
 import { BaseBranchGone, changedFiles, commitLeftovers, commitsAhead, headSha, lineCounts, prepareWorktree, writeRoundtableFile, RT_DIR } from "../git/worktrees.js";
 import { filesWithMarkers, lastConflicts, unsettledText } from "../git/conflict-files.js";
 import { baseRef } from "../git/base.js";
@@ -810,7 +811,7 @@ export class RunManager {
     // A run that broke off (out of usage, a crash) says nothing about the conflict: it fails like any other, below.
     if (finished && (mergeLeft.length > 0 || committedLeft.length > 0)) {
       const left = (!commit.committed && commit.reason === "failed" && commit.unsettled) || unsettledText({ markers: committedLeft, undecided: [] }) || "";
-      this.conflictLeft(entry, task, driver.name, left, mergeLeft.length > 0, exitCode, result.text);
+      this.conflictLeft(entry, task, driver.name, left, mergeLeft.length > 0, await mergesOwnBranch(wt.path, wt.branch), exitCode, result.text);
       return;
     }
 
@@ -933,15 +934,15 @@ export class RunManager {
    * A conflict fix ended with something not settled (`left` says what). Nothing is checked or
    * pushed. With the merge still open and a PR to watch, the task goes back to Review,
    * where the next look at the PR sends it back for the next try (or leaves it to you
-   * after MAX_CONFLICT_FIXES). Markers that were committed, or a task with no PR, wait
-   * in Needs you: pushing that would put the markers on GitHub.
+   * after MAX_CONFLICT_FIXES). A conflict GitHub doesn't show (`unseen`), markers that were
+   * committed, or a task with no PR, wait in Needs you: pushing that would put the markers on GitHub.
    */
-  private conflictLeft(entry: Active, task: TaskInfo, seatName: string, left: string, mergeOpen: boolean, exitCode: number | null, text: string | null): void {
+  private conflictLeft(entry: Active, task: TaskInfo, seatName: string, left: string, mergeOpen: boolean, unseen: boolean, exitCode: number | null, text: string | null): void {
     const { taskId, runId } = entry;
     const summary = text ? clip(redactSecrets(text), 4000) : null;
     endRun(this.db, runId, { status: "failed", exitCode, summary });
     recordOutcome(this.db, runId, "fail_run");
-    if (mergeOpen && task.prUrl && moveTaskIf(this.db, taskId, "working", "review")) {
+    if (mergeOpen && !unseen && task.prUrl && moveTaskIf(this.db, taskId, "working", "review")) {
       const tries = conflictTries(this.db, taskId);
       const next =
         tries < MAX_CONFLICT_FIXES

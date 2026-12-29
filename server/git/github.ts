@@ -12,7 +12,7 @@ import { beforePush, unquotePath } from "./before-push.js";
 import { hasNoted, mergeHead, noteConflicts, unmergedFiles, unsettled, type Conflict, type Unsettled } from "./conflict-files.js";
 import { backOnBranch } from "./own-branch.js";
 import { markOwnText, newOwnText } from "./pr-text.js";
-import { mergeOwnBranch, notePushed, pushRefused } from "./remote-branch.js";
+import { mergeOwnBranch, mergesOwnBranch, notePushed, pushRefused } from "./remote-branch.js";
 import { fetchBranch, git, gitSaid, mainRemote, remoteAddress, gitReason } from "./repo.js";
 import { takeSubmodulesAlong } from "./submodules.js";
 import { RT_DIR, commitLeftovers, deleteWorktree, forgetWorktree, uncommittedFiles } from "./worktrees.js";
@@ -111,12 +111,14 @@ function stopped(files: Conflict[], message: string): BaseMerge {
 export async function openMerge(worktree: string, baseBranch: string): Promise<BaseMerge | null> {
   const head = await mergeHead(worktree);
   if (!head) return null;
-  if (!hasNoted(worktree, head)) await noteConflicts(worktree, baseBranch);
+  const branch = (await git(["symbolic-ref", "--quiet", "--short", "HEAD"], { cwd: worktree })).stdout.trim();
+  const from = branch && (await mergesOwnBranch(worktree, branch)) ? branch : baseBranch;
+  if (!hasNoted(worktree, head)) await noteConflicts(worktree, from);
   const { open, markers, undecided } = await unsettled(worktree, head);
   const files = open.length > 0 ? open : await settledByHand(worktree);
   const all = [...files, ...markers.filter((m) => !files.some((f) => f.path === m)).map((m) => ({ path: m, how: null }))];
-  if (all.length > 0) return { ...stopped(all, `${all.length} file(s) still conflict.`), resumed: true, left: { markers, undecided } };
-  const done = await commitLeftovers(worktree, `Merge origin/${baseBranch}`);
+  if (all.length > 0) return { ...stopped(all, `${all.length} file(s) still conflict.`), resumed: true, left: { markers, undecided }, ...(from === baseBranch ? {} : { from }) };
+  const done = await commitLeftovers(worktree, `Merge origin/${from}`);
   return done.committed ? null : { outcome: "failed", files: [], message: `a merge is open in the worktree, and git can't finish it${done.reason === "failed" ? `: ${done.error}` : ""}` };
 }
 

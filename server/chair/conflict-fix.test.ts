@@ -48,6 +48,35 @@ describe("feedback on a branch you merge by hand", () => {
   });
 });
 
+describe("a conflict with what was added to the branch on GitHub", () => {
+  it("that the seat leaves open waits in Needs you, since GitHub sees no conflict", async () => {
+    w = world({ maxRounds: 1 });
+    w.answers.push({ pass: false, problems: ["Not yet"], feedback_for_seat: "More." });
+    const id = w.task("Edited there").id;
+    const branch = (await w.run(id, 'put("README.md", "one\\n");')).branch ?? "";
+    w.seat('put("README.md", "two\\n");');
+    await w.checks.feedback(id, "Change it.");
+    expect((await w.settle(id)).state).toBe("needs_you");
+    const web = path.join(w.root, "web");
+    git(w.root, "clone", "-q", "-b", branch, w.origin, web);
+    for (const [k, v] of [["user.name", "Web"], ["user.email", "web@example.com"]] as const) git(web, "config", k, v);
+    writeFileSync(path.join(web, "README.md"), "web\n");
+    git(web, "commit", "-q", "-am", "edited on the website");
+    git(web, "push", "-q");
+
+    w.seat("");
+    await w.checks.feedback(id, "Now both.");
+    expect(await w.settle(id)).toMatchObject({ state: "needs_you" });
+    expect(w.log(id)).toMatch(/conflict markers are still in README\.md, so the merge isn't done/);
+    expect(w.log(id)).not.toMatch(/at its next look at the pull request/);
+    w.answers.push({ pass: true, problems: [], feedback_for_seat: "" });
+    w.seat('put("README.md", "both\\n");');
+    await w.checks.feedback(id, "Finish it.");
+    expect(await w.settle(id)).toMatchObject({ state: "review" });
+    expect(git(w.origin, "show", `${branch}:README.md`)).toBe("both");
+  });
+});
+
 describe("a conflict fix that broke off", () => {
   it("at the usage limit waits for the reset, and is no try", async () => {
     w = world();

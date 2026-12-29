@@ -23,6 +23,12 @@ export async function wasPushed(worktree: string, branch: string): Promise<boole
   return (await git(["rev-parse", "--verify", "--quiet", `refs/remotes/origin/${branch}`], { cwd: worktree })).code === 0;
 }
 
+/** Is the merge that is open here one of what was added to this branch on GitHub, not of the base? GitHub sees no conflict then. */
+export async function mergesOwnBranch(worktree: string, branch: string): Promise<boolean> {
+  const [head, own] = await Promise.all([mergeHead(worktree), git(["rev-parse", "--verify", "--quiet", `refs/remotes/origin/${branch}`], { cwd: worktree })]);
+  return head !== null && own.stdout.trim() === head;
+}
+
 /** What the remote has of this branch now, for a clone that doesn't keep a copy of every branch by itself. */
 export async function notePushed(worktree: string, branch: string, sha: string): Promise<void> {
   await git(["update-ref", "-m", "roundtable: on the remote", `refs/remotes/origin/${branch}`, sha], { cwd: worktree });

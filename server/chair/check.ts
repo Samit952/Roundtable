@@ -575,7 +575,7 @@ export class CheckLoop {
       this.active.set(taskId, { done: Promise.resolve(), abort, kind: "check" });
       try {
         const open = await openMerge(wt.path, table.baseBranch);
-        if (open?.outcome === "conflicts") full = `${full}\n\n${conflictFeedback(table.baseBranch, open.files, open)}`;
+        if (open?.outcome === "conflicts") full = `${full}\n\n${conflictFeedback(open.from ?? table.baseBranch, open.files, open)}`;
         if (open?.outcome === "failed") this.note(task, `Couldn't finish the merge in the task's folder first: ${open.message}`);
         const own = !open && (await wasPushed(wt.path, wt.branch)) ? await mergeOwnBranch(wt.path, wt.branch, await baseRef(wt.path, table.baseBranch)) : null;
         await stopped(open?.outcome === "conflicts" || own?.outcome === "conflicts");
