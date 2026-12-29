@@ -87,13 +87,16 @@ import { goesOn, resumeDecision, sessionGone, type ResumeDecision, type ResumeRe
 import { isLimitText } from "../usage/limit-rules.js";
 
 /**
- * What a failed run said that may read as "out of usage" (A10): the program's own
- * error output, and the error a failed result reports. Never the seat's own words
+ * What a failed run said that may read as "out of usage" (A10): the error a failed
+ * result reports, or without one the program's error output. That can hold anything (the
+ * name of a test it ran), so it counts beside a reason only for agy, whose words for a
+ * limit aren't known yet. Never the seat's own words
  * from a run that went fine, or its last message: a seat working on rate-limit code
  * says "rate limit" and "429" all the time, and that must not mark it out.
  */
-export function limitEvidence(result: { ok: boolean; text: string } | null, stderrTail: string): string {
-  return [stderrTail, result && !result.ok ? result.text : ""].filter(Boolean).join(" \n");
+export function limitEvidence(seat: SeatId, result: { ok: boolean; text: string } | null, errors: string): string {
+  const reason = result && !result.ok ? result.text : "";
+  return reason && seat !== "agy" ? reason : [errors, reason].filter(Boolean).join(" \n");
 }
 
 /** The note for a finished run whose reply had no "For the team" block. */
@@ -300,9 +303,9 @@ type SeatDriver = {
 };
 
 /** How a seat's program ended, for settle(). */
-type EndedSeat = { exitCode: number | null; result: SeatResult | null; lastText: string | null; stderrTail: string; elapsedMs: number };
+type EndedSeat = { exitCode: number | null; result: SeatResult | null; lastText: string | null; stderrTail: string; limitLine: string; elapsedMs: number };
 
-type SeatOutcome = { exitCode: number | null; parser: SeatParser; stderrTail: string };
+type SeatOutcome = { exitCode: number | null; parser: SeatParser; stderrTail: string; /** The last line of its error output that reads as a usage limit. */ limitLine: string };
 
 /** stderr lines kept per run; a runaway program can't flood the log. */
 const MAX_STDERR_LINES = 200;
@@ -643,7 +646,7 @@ export class RunManager {
       const { path: folder, branch } = taskWorktree(this.db, taskId);
       if (answer && folder && branch) {
         const wt = { path: folder, branch, startPoint: await baseRef(folder, table.baseBranch) };
-        return await this.settle(entry, seat, task, wt, { exitCode: 0, result: answer, lastText: answer.text, stderrTail: "", elapsedMs: 0 }, readTask(folder), []);
+        return await this.settle(entry, seat, task, wt, { exitCode: 0, result: answer, lastText: answer.text, stderrTail: "", limitLine: "", elapsedMs: 0 }, readTask(folder), []);
       }
 
       this.log(entry, { kind: "status", text: "Getting the worktree ready." });
@@ -729,8 +732,8 @@ export class RunManager {
           if (entry.stopped) return this.endStopped(entry);
         }
       }
-      const saidWhy = limitEvidence(outcome.parser.result, outcome.stderrTail);
-      if (resumeId && !(outcome.exitCode === 0 && outcome.parser.result?.ok) && sessionGone({ said: saidWhy, opened: entry.opened, worked: entry.worked, limit: isLimitText(saidWhy), ended: entry.wakeStalled })) {
+      const saidWhy = [outcome.stderrTail, outcome.parser.result?.ok ? "" : outcome.parser.result?.text].filter(Boolean).join(" \n");
+      if (resumeId && !(outcome.exitCode === 0 && outcome.parser.result?.ok) && sessionGone({ said: saidWhy, opened: entry.opened, worked: entry.worked, limit: isLimitText(limitEvidence(seat, outcome.parser.result, `${outcome.limitLine} \n${outcome.stderrTail}`)), ended: entry.wakeStalled })) {
         // The session is gone (cleaned up, another computer): start fresh, the feedback is in TASK.md.
         const kept = cutOff ? "TASK.md says it was interrupted" : "The feedback is in TASK.md";
         feedback = writeTask(true);
@@ -738,8 +741,8 @@ export class RunManager {
         outcome = await runSeat({ ...settings, resumeId: null, model: entry.model, effort: entry.effort });
         if (entry.stopped) return this.endStopped(entry);
       }
-      const { exitCode, parser, stderrTail } = outcome;
-      await this.settle(entry, seat, task, wt, { exitCode, result: parser.result, lastText: parser.lastText, stderrTail, elapsedMs: Date.now() - startedAt }, feedback, ignoredBefore);
+      const { exitCode, parser, stderrTail, limitLine } = outcome;
+      await this.settle(entry, seat, task, wt, { exitCode, result: parser.result, lastText: parser.lastText, stderrTail, limitLine, elapsedMs: Date.now() - startedAt }, feedback, ignoredBefore);
     } catch (err) {
       if (entry.stopped) this.endStopped(entry);
       else {
@@ -763,7 +766,7 @@ export class RunManager {
   private async settle(entry: Active, seat: StartableSeat, task: TaskInfo, wt: { path: string; branch: string; startPoint: string }, ended: EndedSeat, feedback: string | null, ignoredBefore: string[]): Promise<void> {
     const { taskId, tableId, runId } = entry;
     const driver = this.drivers[seat];
-    const { exitCode, result, lastText, stderrTail } = ended;
+    const { exitCode, result, lastText, stderrTail, limitLine } = ended;
 
     if (result && result.denied.length > 0) {
       const names = [...new Set(result.deniedWhat ?? result.denied)];
@@ -850,7 +853,7 @@ export class RunManager {
       } else if (mergeLeft.length > 0) setCommitError(this.db, runId, `Conflict markers are still in ${mergeLeft.slice(0, 10).join(", ")}, so the merge isn't done.`);
       endRun(this.db, runId, { status: "failed", exitCode, summary });
       moveTaskIf(this.db, taskId, "working", "failed");
-      const hitLimit = this.checkLimit(entry, seat, limitEvidence(result, stderrTail));
+      const hitLimit = this.checkLimit(entry, seat, limitEvidence(seat, result, `${limitLine} \n${stderrTail}`));
       this.afterWakeFailure(entry);
       // A sleep that cut a run off says nothing about its model.
       if (hitLimit || (!entry.wakeStalled && !entry.resumeAfter)) recordOutcome(this.db, runId, hitLimit ? "limit" : "fail_run");
@@ -1060,8 +1063,9 @@ export class RunManager {
   ): Promise<SeatOutcome> {
     const parser = driver.parser();
     const lastErr: string[] = [];
+    let limitLine = "";
     return new Promise((done) => {
-      const resolve = (exitCode: number | null) => done({ exitCode, parser, stderrTail: clip(lastErr.join(" "), 400) });
+      const resolve = (exitCode: number | null) => done({ exitCode, parser, stderrTail: clip(redactSecrets(lastErr.join(" ")), 400), limitLine });
       let child: ChildProcess;
       try {
         child = driver.spawn(cmd, driver.args(settings), cwd, { env: settings.env });
@@ -1103,10 +1107,12 @@ export class RunManager {
       let errCount = 0;
       const takeErr = (lines: string[]) => {
         for (const l of lines) {
-          if (!l.trim() || errCount >= MAX_STDERR_LINES) continue;
-          errCount++;
-          lastErr.push(redactSecrets(l.trim()));
+          const line = l.trim().slice(0, 2_000);
+          if (!line) continue;
+          lastErr.push(line);
           if (lastErr.length > 3) lastErr.shift();
+          if (isLimitText(line)) limitLine = redactSecrets(line);
+          if (errCount++ >= MAX_STDERR_LINES) continue;
           this.log(entry, { kind: "stderr", text: logged(l, 600) });
         }
       };

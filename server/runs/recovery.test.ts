@@ -237,6 +237,16 @@ describe("a run that was cut off goes on where it was", () => {
     expect(calls()[1]).toMatchObject({ resumed: "s1", task: expect.stringContaining("You were interrupted") as string });
   });
 
+  it("knows a limit from any line of the error output", async () => {
+    w = world();
+    const heard: string[] = [];
+    w.runs.setLimitHook((_task, _seat, text) => (heard.push(text), null));
+    const id = w.task("Long error").id;
+    await w.run(id, `for (let i = 0; i < 250; i++) console.error("note " + i); console.error("Error: usage limit reached. Try again in 3 hours."); console.error("  at a (x.js:1)\\n  at b (x.js:2)\\n  at c (x.js:3)"); await new Promise((r) => setTimeout(r, 50)); process.exit(1);`);
+    expect(heard).toEqual([expect.stringContaining("usage limit reached. Try again in 3 hours.")]);
+    expect(w.log(id)).toMatch(/Last output: at a \(x\.js:1\) at b \(x\.js:2\) at c \(x\.js:3\)/);
+  });
+
   it("after a sleep, waits for the internet and tries once more", async () => {
     w = world({ runs: { pickupWaitMs: 400 } });
     const id = w.task("Sleepy").id;

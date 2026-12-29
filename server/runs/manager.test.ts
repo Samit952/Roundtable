@@ -555,11 +555,18 @@ describe("runs API", () => {
 
 describe("limitEvidence", () => {
   it("passes on the program's errors and a failed result's error", () => {
-    expect(limitEvidence({ ok: false, text: "Claude AI usage limit reached|1765555200" }, "")).toContain("usage limit reached");
-    expect(limitEvidence(null, "stream error: 429 Too Many Requests")).toContain("429");
+    expect(limitEvidence("claude", { ok: false, text: "Claude AI usage limit reached|1765555200" }, "")).toContain("usage limit reached");
+    expect(limitEvidence("codex", null, "stream error: 429 Too Many Requests")).toContain("429");
+  });
+
+  it("goes by the program's own reason, not by what else it printed", () => {
+    const failed = { ok: false, text: "stream disconnected before completion" };
+    expect(limitEvidence("codex", failed, "FAIL api.test.ts > says rate limit exceeded")).toBe(failed.text);
+    // Its words for a limit aren't known, so everything counts.
+    expect(limitEvidence("agy", failed, "RESOURCE_EXHAUSTED")).toContain("RESOURCE_EXHAUSTED");
   });
 
   it("never passes on the seat's words from a result that went fine", () => {
-    expect(limitEvidence({ ok: true, text: "Added rate limit handling for 429 Too Many Requests." }, "")).toBe("");
+    expect(limitEvidence("claude", { ok: true, text: "Added rate limit handling for 429 Too Many Requests." }, "")).toBe("");
   });
 });
