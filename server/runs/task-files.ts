@@ -145,7 +145,7 @@ function projectPath(name: string, roots: readonly string[]): string | null {
     if (root && file.toLowerCase().startsWith(`${root.toLowerCase()}/`)) file = file.slice(root.length + 1);
   }
   // Another spelling of a task's own folder (a short name, /c/ for C:).
-  file = file.replace(/^(?:[A-Za-z]:|\/).*\/worktrees\/\d+\/task-\d+\//i, "");
+  file = file.replace(/^(?:[A-Za-z]:|\/).*\/worktrees\/\d+\/task-\d+(?:-\d+)?\//i, "");
   if (/^[A-Za-z]:/.test(file)) return null;
   file = file.replace(/^(?:\.?\/)+/, "").replace(/\/+$/, "");
   return file && file !== "." && !file.split("/").includes("..") ? file : null;

@@ -59,6 +59,7 @@ describe("extractWaitingOnFiles", () => {
     `- ${task}\\src\\user-menu.ts: add a Log out link`,
     `- ${task.replaceAll("\\", "/")}/src/user-menu.ts: add a Log out link`,
     `- \`${task}\\src\\user-menu.ts\`: add a Log out link`,
+    "- C:\\data\\worktrees\\1\\task-2-3\\src\\user-menu.ts: add a Log out link",
     "- /c/Users/me/AppData/Local/Roundtable/worktrees/1/task-2/src/user-menu.ts: add a Log out link",
   ])("reads %s", (item) => expect(read(item)).toEqual(menu));
 
