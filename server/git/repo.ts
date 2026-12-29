@@ -60,15 +60,41 @@ export function gitSaid(r: { stdout: string; stderr: string; error?: string; tim
   return redactSecrets(said.map((l) => l.replace(/^(?:fatal|error): /, "")).join(" "));
 }
 
+/** Commands that talk to the remote. */
+const NETWORK = ["fetch", "push", "ls-remote", "clone"];
+
+/**
+ * ssh asks for a key's passphrase, or about a host it doesn't know, in a window nobody sees.
+ * With this it says at once why it can't go on. Your own ssh settings for git stay as they are,
+ * and so does a program of yours that shows the question (SSH_ASKPASS).
+ */
+async function quietSsh(dir: string | undefined, env: NodeJS.ProcessEnv = process.env): Promise<NodeJS.ProcessEnv> {
+  if (env.GIT_SSH_COMMAND || env.GIT_SSH || env.SSH_ASKPASS) return {};
+  const own = await runProgram(gitBinary(), ["config", "--get", "core.sshCommand"], { ...(dir ? { cwd: dir } : {}) });
+  return own.code === 0 && own.stdout.trim() ? {} : { GIT_SSH_COMMAND: "ssh -o BatchMode=yes" };
+}
+
+/** The reason first, where git's own last lines only say to check the access rights, and what to do about it. */
+export function sayWhy(r: RunResult): RunResult {
+  if (r.timedOut) return { ...r, timedOut: false, error: "it took too long. Git may be waiting for a sign-in: run git fetch in the project's folder in a terminal, then try again" };
+  const line = /^.*(?:Permission denied \(|Host key verification failed|Could not resolve hostname|UNPROTECTED PRIVATE KEY).*$/m.exec(r.stderr)?.[0].trim();
+  if (r.code === 0 || !line) return r;
+  const how = /resolve/.test(line) ? "Is the internet connection on?" : "Run git fetch in the project's folder in a terminal: ssh may ask for a passphrase or about the host there. A key with a passphrase has to be in ssh-agent (ssh-add) for Roundtable";
+  return { ...r, stderr: `${line.replace(/\.$/, "")}. ${how}` };
+}
+
 export async function git(args: string[], opts: { cwd?: string; timeoutMs?: number; maxOutput?: number } = {}): Promise<RunResult> {
   const dir = opts.cwd ?? (args[0] === "-C" ? args[1] : undefined);
   const extra = dir && args.includes("origin") ? await asOrigin(dir) : [];
-  return runProgram(gitBinary(), [...extra, ...args], {
+  const network = args.some((a) => NETWORK.includes(a));
+  const r = await runProgram(gitBinary(), [...extra, ...args], {
     timeoutMs: opts.timeoutMs ?? 15_000,
     ...(opts.cwd ? { cwd: opts.cwd } : {}),
     ...(opts.maxOutput ? { maxOutput: opts.maxOutput } : {}),
-    env: gitEnv(dir),
+    env: { ...gitEnv(dir), ...(network ? await quietSsh(dir) : {}) },
   });
+  // A clone has words of its own for a long wait.
+  return network && !(r.timedOut && args.includes("clone")) ? sayWhy(r) : r;
 }
 
 /**
