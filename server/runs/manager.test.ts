@@ -353,8 +353,12 @@ describe("RunManager picking up interrupted runs (A13)", () => {
     resumer.start(task.id);
     resumer.noteWake(Date.now() + 1);
     await resumer.whenDone(task.id);
+    // In Failed for a moment only, so nobody is told.
+    expect(getTask(db, task.id)?.state).toBe("failed");
+    expect(resumer.picksUp(task.id)).toBe(true);
     await waitFor(() => getTask(db, task.id)?.state === "needs_you");
     expect(listRuns(db, task.id).map((r) => r.status).sort()).toEqual(["failed", "finished"]);
+    expect(resumer.picksUp(task.id)).toBe(false);
 
     const stopped = newTask("Stopped after sleep");
     modes.push("hang");

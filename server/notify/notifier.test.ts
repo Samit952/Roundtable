@@ -5,7 +5,7 @@ import { openDb } from "../db/index.js";
 import { cleanServer, getNotifySettings, saveNotifySettings } from "../db/notify.js";
 import { createCheck } from "../db/checks.js";
 import { createPlan } from "../db/plans.js";
-import { addRunEvent, createRun, endRun } from "../db/runs.js";
+import { addRunEvent, createRun, endRun, setRunStopping } from "../db/runs.js";
 import { createTable } from "../db/tables.js";
 import { createTask } from "../db/tasks.js";
 import { EventBus } from "../events.js";
@@ -221,5 +221,42 @@ describe("the notifier", () => {
     expect(sent[0]?.body.title).toBe("Roundtable test");
     answer = async () => Promise.reject(new Error("getaddrinfo ENOTFOUND"));
     await expect(notifier.test()).rejects.toThrow("Couldn't reach https://ntfy.sh: getaddrinfo ENOTFOUND");
+  });
+});
+
+describe("a failed task that needs nothing from you", () => {
+  const failed = (id: number, status: "stopped" | "failed" | "finished") => {
+    const run = createRun(db, { taskId: id, seat: "claude", round: 1 });
+    endRun(db, run.id, { status });
+    return run;
+  };
+
+  it("sends nothing when you pressed Stop, during the run or its check", async () => {
+    saveNotifySettings(db, { on: true });
+    const [a, b] = [task("In its run"), task("In its check")];
+    notifier.start();
+    failed(a.id, "stopped");
+    move(a.id, "failed");
+    setRunStopping(db, failed(b.id, "finished").id);
+    move(b.id, "failed");
+    await notifier.idle();
+    expect(sent).toEqual([]);
+  });
+
+  it("sends nothing while Roundtable picks it up again by itself, and tells you when that didn't work", async () => {
+    saveNotifySettings(db, { on: true });
+    let again = true;
+    notifier = new Notifier({ db, bus, fetch: fakeFetch, picksUp: () => again });
+    const t = task();
+    notifier.start();
+    move(t.id, "working");
+    failed(t.id, "failed");
+    move(t.id, "failed");
+    await notifier.idle();
+    expect(sent).toEqual([]);
+    again = false;
+    bus.publish({ type: "tasks", tableId });
+    await notifier.idle();
+    expect(sent.map((s) => s.body.title)).toEqual(["Failed: Fix the header"]);
   });
 });

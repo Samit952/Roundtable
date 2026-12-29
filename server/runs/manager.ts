@@ -358,9 +358,16 @@ export class RunManager {
   /** When the computer last woke up (ms), or 0. */
   private lastWakeAt = 0;
   private readonly timers = new Set<NodeJS.Timeout>();
+  /** Tasks in Failed for a moment only: Roundtable picks them up again by itself. */
+  private readonly pickups = new Set<number>();
 
   isActive(taskId: number): boolean {
     return this.active.has(taskId);
+  }
+
+  /** The task's run failed, but Roundtable is about to start it again by itself. */
+  picksUp(taskId: number): boolean {
+    return this.pickups.has(taskId);
   }
 
   /** Attaches the check loop: finished runs go to Checking and then to it. Without one they wait in Needs you. */
@@ -854,11 +861,14 @@ export class RunManager {
   private resumeLater(entry: Active, o: { why: Interruption; waitMs: number }): void {
     const timer = setTimeout(() => {
       this.timers.delete(timer);
+      this.pickups.delete(entry.taskId);
       try {
         if (o.waitMs > 0 && (getTask(this.db, entry.taskId)?.runId !== entry.runId || !this.resumable(entry.taskId, "restart").resume)) return;
         this.resumer(entry.taskId, o.why);
       } catch (err) {
         console.error("Couldn't resume an interrupted run:", err instanceof Error ? err.message : err);
+      } finally {
+        if (!this.active.has(entry.taskId)) this.tasksChanged(entry.tableId);
       }
     }, o.waitMs);
     this.timers.add(timer);
@@ -962,6 +972,7 @@ export class RunManager {
       if (decision.resume) {
         const waitMs = sleptThrough || entry.wakeStalled ? 0 : (this.opts.pickupWaitMs ?? DEFAULT_PICKUP_WAIT_MS);
         entry.resumeAfter = { why: "wake", waitMs };
+        this.pickups.add(entry.taskId);
         const text = waitMs === 0 ? "The computer slept during this run, so Roundtable picks it back up in a new run." : "This failed soon after the computer woke up, maybe because the internet isn't back yet. Roundtable waits a minute and tries once more.";
         this.log(entry, { kind: "status", text });
       } else {

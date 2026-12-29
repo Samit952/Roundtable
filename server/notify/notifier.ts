@@ -18,6 +18,8 @@ export type NotifierOptions = {
   bus: EventBus;
   fetch?: FetchFn;
   log?: (line: string) => void;
+  /** Is this failed task about to start again by itself? Then nothing is sent for it. */
+  picksUp?: (taskId: number) => boolean;
 };
 
 const clip = (s: string, n: number) => (s.length > n ? s.slice(0, n - 1).trimEnd() + "…" : s);
@@ -30,6 +32,8 @@ export type PushFacts = {
   approvedBy?: "chair" | "you" | null;
   /** The task's latest run ended without finishing (a conflict fix that left markers). */
   runFailed?: boolean;
+  /** You pressed Stop. */
+  stopped?: boolean;
   /** The last thing the task's log said: why it stopped or waits. */
   why?: string | null;
 };
@@ -79,6 +83,7 @@ export function taskPush(task: TaskInfo, tableName: string, state: TaskState, fa
         },
       };
     case "failed":
+      if (facts.stopped) return null;
       return {
         event: "task_failed",
         push: { title: `Failed: ${title}`, message: `${tableName}: ${why ?? `${seat} stopped. The log in Roundtable says why.`}`, tags: ["x"], priority: 4 },
@@ -109,6 +114,7 @@ export class Notifier {
   private readonly bus: EventBus;
   private readonly fetchFn: FetchFn;
   private readonly log: (line: string) => void;
+  private readonly picksUp: (taskId: number) => boolean;
   /** Last seen state of every task, per table. */
   private readonly seen = new Map<number, Map<number, TaskState>>();
   /** Pull requests a push already announced (or that were open before Roundtable started). */
@@ -122,6 +128,7 @@ export class Notifier {
     this.db = opts.db;
     this.bus = opts.bus;
     this.fetchFn = opts.fetch ?? ((url, init) => fetch(url, init));
+    this.picksUp = opts.picksUp ?? (() => false);
     this.log = opts.log ?? ((line) => console.log(line));
   }
 
@@ -191,6 +198,11 @@ export class Notifier {
     for (const task of tasks) {
       const was = before.get(task.id) ?? "todo";
       if (was === task.state) continue;
+      if (task.state === "failed" && this.picksUp(task.id)) {
+        // Looked at again when it has started, or hasn't.
+        this.seen.get(tableId)?.set(task.id, was);
+        continue;
+      }
       const push = taskPush(task, name, task.state, this.facts(task, was));
       if (push) this.send(push.event, push.push);
       if (task.state === "review" && task.prUrl && push) this.prsSeen.add(task.prUrl);
@@ -200,7 +212,7 @@ export class Notifier {
 
   /** What the push for this task's move needs from its latest run and check. */
   private facts(task: TaskInfo, was: TaskState): PushFacts {
-    const run = task.runId ? (this.db.prepare("SELECT status FROM runs WHERE id = ?").get(task.runId) as { status: string } | undefined) : undefined;
+    const run = task.runId ? (this.db.prepare("SELECT status, stopping FROM runs WHERE id = ?").get(task.runId) as { status: string; stopping: number } | undefined) : undefined;
     const check = this.db.prepare("SELECT checker, pass FROM checks WHERE task_id = ? ORDER BY id DESC LIMIT 1").get(task.id) as { checker: string; pass: number | null } | undefined;
     // Approve in Needs you is you, whatever the last check said; otherwise the check that passed.
     const approvedBy = was === "needs_you" ? "you" : check?.pass === 1 ? (check.checker === "chair" ? "chair" : "you") : null;
@@ -216,7 +228,7 @@ export class Notifier {
     } catch {
       why = null;
     }
-    return { prSeenBefore: task.prUrl ? this.prsSeen.has(task.prUrl) : false, approvedBy, runFailed: was === "working" && run?.status === "failed", why };
+    return { prSeenBefore: task.prUrl ? this.prsSeen.has(task.prUrl) : false, approvedBy, runFailed: was === "working" && run?.status === "failed", stopped: run?.status === "stopped" || run?.stopping === 1, why };
   }
 
   private waits(taskId: number, text: string): void {

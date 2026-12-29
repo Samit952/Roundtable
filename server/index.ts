@@ -144,7 +144,7 @@ wake.onWake((at, sleptMs) => {
 });
 const keepAwake = new KeepAwake(db, bus, demo ? { helper: null } : {});
 // Phone notifications (A11): task moves and usage alerts, each event can be turned off.
-const notifier = new Notifier({ db, bus });
+const notifier = new Notifier({ db, bus, picksUp: (taskId) => runs.picksUp(taskId) });
 limits.onAlert((alert) => notifier.alert(alert));
 // GitHub Issues sync (A12): best-effort, never blocks a task.
 const issues = demo ? undefined : new IssueSync(db, bus, { gh: realGh(), dataDir: dir });
