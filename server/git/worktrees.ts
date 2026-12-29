@@ -4,6 +4,7 @@
 import { appendFileSync, existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { isLocalEnvFile, redactSecrets } from "../secrets.js";
+import { commitText } from "./github-text.js";
 import { dropEmptyLinks, untrackedRepos } from "./nested.js";
 import { mergeOwnBranch, wasPushed } from "./remote-branch.js";
 import { GitError, fetchBranch, git, remoteAddress, remoteDefaultBranch } from "./repo.js";
@@ -277,7 +278,7 @@ export async function commitLeftovers(worktree: string, message: string): Promis
     const staged = await git(["diff", "--cached", "--quiet"], { cwd: worktree });
     if (staged.code === 0) return { committed: false, reason: "clean", ...leftOut };
   }
-  const msgFile = writeRoundtableFile(worktree, "COMMIT_MSG", `${message}\n`);
+  const msgFile = writeRoundtableFile(worktree, "COMMIT_MSG", `${commitText(message)}\n`);
   const commit = await git(["commit", "-F", msgFile], { cwd: worktree, timeoutMs: COMMIT_TIMEOUT });
   if (commit.code !== 0) {
     const text = `${commit.stderr}\n${commit.stdout}`;

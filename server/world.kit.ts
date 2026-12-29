@@ -74,7 +74,7 @@ export function world(o: { checkCommand?: string; files?: Record<string, string>
     asked.push(r.input);
     return Promise.resolve({ ok: true, text: JSON.stringify(answers[Math.min(asked.length, answers.length) - 1]) });
   };
-  const prs: { number: number; head: string; base: string; html_url: string; state: string; merged: boolean }[] = [];
+  const prs: { number: number; title: string; head: string; base: string; html_url: string; state: string; merged: boolean }[] = [];
   const said = (v: unknown) => ({ code: 0, stdout: JSON.stringify(v), stderr: "", timedOut: false });
   const github = { mergeable: "clean" };
   const gh: GhRunner = (args) => {
@@ -82,9 +82,9 @@ export function world(o: { checkCommand?: string; files?: Record<string, string>
     const open = /pulls\?state=open&head=[^:]+:(.+)$/.exec(at);
     if (open) return Promise.resolve(said(prs.filter((p) => p.head === open[1] && p.state === "open")));
     if (/\/pulls$/.test(at)) {
-      const body = JSON.parse(spawnSync(process.execPath, ["-p", "fs.readFileSync(process.argv[1], 'utf8')", args.at(-1) ?? ""], { encoding: "utf8" }).stdout) as { head: string; base: string };
+      const body = JSON.parse(spawnSync(process.execPath, ["-p", "fs.readFileSync(process.argv[1], 'utf8')", args.at(-1) ?? ""], { encoding: "utf8" }).stdout) as { head: string; base: string; title: string };
       const number = prs.length + 1;
-      prs.push({ number, head: body.head, base: body.base, html_url: `https://github.com/me/demo/pull/${number}`, state: "open", merged: false });
+      prs.push({ number, title: body.title, head: body.head, base: body.base, html_url: `https://github.com/me/demo/pull/${number}`, state: "open", merged: false });
       return Promise.resolve(said(prs.at(-1)));
     }
     const one = prs[Number(/\/pulls\/(\d+)$/.exec(at)?.[1] ?? 0) - 1];

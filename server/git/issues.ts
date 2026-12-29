@@ -13,6 +13,7 @@ import { createTask, getTask, listTasks, updateTask } from "../db/tasks.js";
 import type { EventBus } from "../events.js";
 import { redactSecrets } from "../secrets.js";
 import type { RunResult } from "../system/which.js";
+import { githubText } from "./github-text.js";
 import type { GhRunner } from "./github.js";
 
 export const ROUNDTABLE_LABEL = "roundtable";
@@ -93,8 +94,8 @@ export function seatFromLabels(labels: unknown): SeatId | null {
 
 /** The issue Roundtable opens for a task. */
 export function issueBody(task: TaskInfo): string {
-  const parts = [redactSecrets(task.details.trim()) || "_No details._"];
-  if (task.acceptance.length > 0) parts.push("**Done when**\n" + task.acceptance.map((a) => `- [ ] ${redactSecrets(a)}`).join("\n"));
+  const parts = [githubText(redactSecrets(task.details.trim())) || "_No details._"];
+  if (task.acceptance.length > 0) parts.push("**Done when**\n" + task.acceptance.map((a) => `- [ ] ${githubText(redactSecrets(a))}`).join("\n"));
   parts.push(`---\n${MADE_BY}. This issue closes by itself when the task is done.`);
   return parts.join("\n\n");
 }
@@ -231,7 +232,7 @@ export class IssueSync {
       if (opened >= MAX_NEW_PER_PASS || refused >= MAX_NEW_PER_PASS) break;
       const labels = [ROUNDTABLE_LABEL, ...(task.seat ? [`seat:${task.seat}`] : [])];
       try {
-        const got = (await this.ghBody(table, "POST", `repos/${table.githubRepo}/issues`, { title: task.title.slice(0, 250), body: issueBody(task), labels })) as Json | null;
+        const got = (await this.ghBody(table, "POST", `repos/${table.githubRepo}/issues`, { title: githubText(task.title.slice(0, 250)), body: issueBody(task), labels })) as Json | null;
         const number = typeof got?.number === "number" ? got.number : null;
         const url = typeof got?.html_url === "string" ? got.html_url : null;
         if (number === null || !url) throw new Error("GitHub didn't say which issue it opened");

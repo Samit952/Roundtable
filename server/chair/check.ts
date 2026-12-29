@@ -18,6 +18,7 @@ import type { EventBus } from "../events.js";
 import { abortMerge, changedBetween, commitsNotIn, containsCommit, fetchBase, fetchPrHead, onlyBaseMerges, resetTracked, sameFiles } from "../git/base.js";
 import { holdFeedback, holdLine, secretsOnTopOf } from "../git/before-push.js";
 import { baseRef, branchDiff, ciState, mergeBaseIntoBranch, mergePr, parsePrUrl, prDetails, publishBranch, realGh, removeWorktree, type GhRunner, type PrDetails } from "../git/github.js";
+import { githubText } from "../git/github-text.js";
 import { fileList, keepLeftOut, leftOutFiles } from "../git/left-out.js";
 import { nestedFeedback, nestedRepos } from "../git/nested.js";
 import { mergeOwnBranch, wasPushed } from "../git/remote-branch.js";
@@ -130,15 +131,18 @@ function contradicts(v: CheckVerdict, command: CheckRequest["command"]): boolean
 
 /** The pull request's text (A12): task, done-when, check results, the seat's note, and the Roundtable line. */
 export function prBody(task: TaskInfo, check: CheckInfo | null, note: string | null, maxRounds: number): string {
-  const lines = ["## Task", "", task.details.trim() || task.title, "", "## Done when", ""];
-  if (task.acceptance.length > 0) for (const c of task.acceptance) lines.push(`- [x] ${c}`);
+  // The issue this task was imported from is the one number here that means an issue.
+  const source = `From GitHub issue #${/\/(\d+)$/.exec(task.issueUrl ?? "")?.[1]}.`;
+  const details = githubText(task.details.trim() || task.title).replace(githubText(source), source);
+  const lines = ["## Task", "", details, "", "## Done when", ""];
+  if (task.acceptance.length > 0) for (const c of task.acceptance) lines.push(`- [x] ${githubText(c)}`);
   else lines.push("- The task above is done and nothing else is broken.");
   lines.push("", `## Check (${roundOf(check?.round ?? task.round, maxRounds)})`, "");
   if (check?.command) lines.push(`- Check command \`${check.command}\`: ${check.commandPassed ? "passed" : "failed"}`);
   else lines.push("- No check command is set for this project.");
   if (check?.checker === "chair" && check.pass) lines.push("- The Chair checked the work against the list above: passed.");
   else lines.push("- Approved by you in Roundtable.");
-  if (note?.trim()) lines.push("", "## For the team", "", note.trim());
+  if (note?.trim()) lines.push("", "## For the team", "", githubText(note.trim()));
   lines.push("", "---", "Made with [Roundtable](https://github.com/Samit952/Roundtable).");
   return redactSecrets(lines.join("\n"));
 }
@@ -146,6 +150,11 @@ export function prBody(task: TaskInfo, check: CheckInfo | null, note: string | n
 /** The commit a pull request was merged at, when it went into `base`. In any other branch its work isn't in the base. */
 function mergedInto(pr: PrDetails, base: string): string | null {
   return pr.baseRef === null || pr.baseRef === base ? pr.headSha : null;
+}
+
+/** The pull request's title: the task's, on one line. */
+function prTitle(task: TaskInfo): string {
+  return githubText(task.title.replace(/[\r\n]+/g, " ").trim());
 }
 
 /** Work going on for a task that no seat does. "pull-request": the task sits in Review and gives way when you send feedback. */
@@ -794,7 +803,7 @@ export class CheckLoop {
       branch: wt.branch,
       baseBranch: table.baseBranch,
       githubRepo: table.githubRepo,
-      title: task.title.replace(/[\r\n]+/g, " ").trim(),
+      title: prTitle(task),
       body: "",
       gh: this.gh,
     });
@@ -1231,7 +1240,7 @@ export class CheckLoop {
       branch: wt.branch,
       baseBranch: table.baseBranch,
       githubRepo: table.githubRepo,
-      title: task.title.replace(/[\r\n]+/g, " ").trim(),
+      title: prTitle(task),
       body: prBody(task, check, note, table.maxRounds),
       gh: this.gh,
       pushAnyway: pushAnyway ?? null,
