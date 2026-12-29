@@ -24,7 +24,9 @@ import {
   type TaskInfo,
 } from "../../../shared/types.ts";
 import { api } from "../api.ts";
+import { useUsage } from "../lib/hooks.ts";
 import { cx, errorText, prNumber } from "../lib/meta.ts";
+import { heldBack } from "../lib/seats.ts";
 import { DRAWER_TABS, type DrawerTab } from "../router.ts";
 import { useUpdateTask } from "../taskMutations.ts";
 import { formatTime, queuedText, roundText } from "./bits.tsx";
@@ -237,6 +239,7 @@ function Overview({
   onClose: () => void;
   onSelect: (id: number) => void;
 }) {
+  const usage = useUsage();
   const [editing, setEditing] = useState(false);
   // A failed save brings the form back with what was typed.
   const [draft, setDraft] = useState<TaskDraft | undefined>(undefined);
@@ -279,7 +282,7 @@ function Overview({
   // Only the runner moves a task into Working (A7): Start lives on the task's card.
   const nextStates = TASK_TRANSITIONS[t.state].filter((s) => s !== "working");
   const round = roundText(t.round, table.maxRounds);
-  const queued = queuedText(t, tasks);
+  const queued = queuedText(t, tasks, heldBack(t, table, usage));
   const checker = (t.checker ?? table.checker) === "me" ? "You" : "The Chair";
 
   return (

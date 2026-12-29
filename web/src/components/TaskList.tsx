@@ -5,6 +5,8 @@ import type { TableInfo, TaskInfo } from "../../../shared/types.ts";
 import { useChat, useFill } from "../chairMutations.ts";
 import { cx, errorText, prNumber, stateMeta, stateOrder, toneText } from "../lib/meta.ts";
 import { onBranch } from "../lib/finished.ts";
+import { useUsage } from "../lib/hooks.ts";
+import { heldBack } from "../lib/seats.ts";
 import { isPending } from "../taskMutations.ts";
 import { roundText } from "./bits.tsx";
 import { Button, Kbd, SeatBadge } from "./ui.tsx";
@@ -56,6 +58,7 @@ type Props = {
 };
 
 export function TaskList({ table, tasks, error, selected, onSelect, onNew }: Props) {
+  const usage = useUsage();
   const [doneOpen, setDoneOpen] = useState(false);
   const listRef = useRef<HTMLDivElement>(null);
   const groups = useMemo(() => stateOrder.map((s) => ({ state: s, tasks: (tasks ?? []).filter((t) => t.state === s) })).filter((g) => g.tasks.length), [tasks]);
@@ -125,7 +128,7 @@ export function TaskList({ table, tasks, error, selected, onSelect, onNew }: Pro
                   <ul className="space-y-1.5">
                     {g.tasks.map((t) => (
                       <li key={t.id}>
-                        <TaskCard task={t} tasks={tasks} maxRounds={table?.maxRounds ?? 3} selected={t.id === selected} onSelect={() => onSelect(t.id)} />
+                        <TaskCard task={t} tasks={tasks} held={table ? heldBack(t, table, usage) : null} maxRounds={table?.maxRounds ?? 3} selected={t.id === selected} onSelect={() => onSelect(t.id)} />
                       </li>
                     ))}
                   </ul>
@@ -138,9 +141,9 @@ export function TaskList({ table, tasks, error, selected, onSelect, onNew }: Pro
   );
 }
 
-function TaskCard({ task: t, tasks, maxRounds, selected, onSelect }: { task: TaskInfo; tasks: TaskInfo[]; maxRounds: number; selected: boolean; onSelect: () => void }) {
+function TaskCard({ task: t, tasks, held, maxRounds, selected, onSelect }: { task: TaskInfo; tasks: TaskInfo[]; held: { short: string } | null; maxRounds: number; selected: boolean; onSelect: () => void }) {
   const pending = isPending(t);
-  const sub = subline(t, tasks);
+  const sub = subline(t, tasks, held);
   const round = !["done", "todo"].includes(t.state) ? roundText(t.round, maxRounds) : null;
   const pr = prNumber(t.prUrl);
   return (
@@ -177,7 +180,7 @@ function TaskCard({ task: t, tasks, maxRounds, selected, onSelect }: { task: Tas
 }
 
 /** The line under a task in the list. */
-export function subline(t: TaskInfo, all: TaskInfo[]): { text: string; tone: string } | null {
+export function subline(t: TaskInfo, all: TaskInfo[], held: { short: string } | null = null): { text: string; tone: string } | null {
   if (t.chairFills && t.state === "todo") return { text: "Chair will fill in the details", tone: "text-ink-3 italic" };
   if (t.state === "needs_you" && t.uncommitted) return { text: "Git refused to commit the work", tone: "text-attention" };
   if (t.state === "needs_you" && t.pushHold) return { text: "Not pushed. Look at what it found", tone: "text-attention" };
@@ -191,6 +194,6 @@ export function subline(t: TaskInfo, all: TaskInfo[]): { text: string; tone: str
     const open = t.dependsOn.filter((d) => all.find((x) => x.id === d)?.state !== "done");
     if (open.length) return { text: `Waits for ${open.map((d) => `#${d}`).join(", ")}`, tone: "text-ink-3" };
   }
-  if (t.state === "todo" && t.queued) return { text: "Queued. Starts when the seat is free", tone: "text-ink-3" };
+  if (t.state === "todo" && t.queued) return { text: `Queued. ${held?.short ?? "Starts when the seat is free"}`, tone: "text-ink-3" };
   return null;
 }

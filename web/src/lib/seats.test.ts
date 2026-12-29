@@ -1,6 +1,9 @@
 import { describe, expect, it } from "vitest";
-import type { CheckStatus, SeatConfig, SeatId, UsageResponse } from "../../../shared/types.ts";
-import { seatChoices, startingChair, suggestedSeat } from "./seats.ts";
+import type { CheckStatus, SeatConfig, SeatId, TaskInfo, UsageResponse } from "../../../shared/types.ts";
+import { queuedText } from "../components/bits.tsx";
+import { buildTaskFlow } from "../components/flow/buildFlow.ts";
+import { subline } from "../components/TaskList.tsx";
+import { heldBack, seatChoices, startingChair, suggestedSeat } from "./seats.ts";
 
 const table = (...on: SeatId[]) => ({ seats: (["claude", "agy", "codex"] as const).map((seat): SeatConfig => ({ seat, role: "", enabled: on.includes(seat), model: "auto", effort: "auto" })) });
 const usage = (setup: Partial<Record<SeatId, CheckStatus>> = {}, out: SeatId[] = []) =>
@@ -28,6 +31,27 @@ describe("the AIs a list offers", () => {
     expect(suggestedSeat(table("codex"), usage())).toBe("codex");
     expect(suggestedSeat(table("claude"), usage({}, ["claude"]))).toBe("claude");
     expect(suggestedSeat(all, usage({ claude: "missing", agy: "missing", codex: "signed-out" }))).toBeNull();
+  });
+});
+
+describe("a queued task whose AI can't start it", () => {
+  const task = { id: 1, title: "T", seat: "codex", state: "todo", queued: true, round: 0, dependsOn: [], planId: null, prUrl: null, pushHold: null } as unknown as TaskInfo;
+  const everywhere = (held: ReturnType<typeof heldBack>) => [
+    subline(task, [], held)?.text,
+    queuedText(task, [], held),
+    buildTaskFlow({ task, all: [task], maxRounds: 3, checks: [], lastRun: undefined, checkCommand: null, vertical: false, held }).nodes.find((n) => n.id === "run")?.data.subtitle,
+  ];
+
+  it("says what is in the way instead of promising a start", () => {
+    expect(everywhere(heldBack(task, table("claude"), usage()))).toEqual(["Queued. Codex CLI is off", "Codex CLI is off. Turn it on or pick another seat.", "Queued. Codex CLI is off"]);
+    expect(heldBack(task, table("codex"), usage({ codex: "signed-out" }))?.text).toBe("Codex CLI isn't signed in. Sign in or pick another seat.");
+    expect(heldBack(task, table("codex"), usage({ codex: "missing" }))?.text).toBe("Codex CLI isn't installed. Install it or pick another seat.");
+  });
+
+  it("promises it when only its turn is missing", () => {
+    expect(heldBack(task, table("codex"), usage())).toBeNull();
+    expect(everywhere(null)).toEqual(["Queued. Starts when the seat is free", "Starts as soon as Codex CLI is free.", "Queued. Starts when the seat is free"]);
+    expect(heldBack({ ...task, queued: false }, table(), usage())).toBeNull();
   });
 });
 

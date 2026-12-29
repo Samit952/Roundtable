@@ -1,5 +1,5 @@
 // What the page offers and says about AIs, from the one answer in shared/usable.ts.
-import { CHAIR_SEATS, SEAT_INFO, type ChairSeat, type CheckStatus, type SeatConfig, type SeatId, type TableInfo, type UsageResponse } from "../../../shared/types.ts";
+import { CHAIR_SEATS, SEAT_INFO, type ChairSeat, type CheckStatus, type SeatConfig, type SeatId, type TableInfo, type TaskInfo, type UsageResponse } from "../../../shared/types.ts";
 import { needsSetup, seatProblem } from "../../../shared/usable.ts";
 
 type Seats = Pick<TableInfo, "seats">;
@@ -30,6 +30,25 @@ export function suggestedSeat(table: Seats, usage: UsageResponse | undefined): S
   const can = table.seats.map((s) => s.seat).filter((s) => problem(s)?.why !== "off" && !needsSetup(problem(s)));
   can.sort((a, b) => Number(b === "claude") - Number(a === "claude"));
   return can.find((s) => problem(s)?.why !== "out") ?? can[0] ?? null;
+}
+
+/**
+ * Why a queued task doesn't start although its turn may have come: its AI is off or can't
+ * run. `short` for lists and boxes, `text` with what to do. Null: it starts by itself.
+ */
+export function heldBack(task: Pick<TaskInfo, "queued" | "state" | "seat">, table: Seats, usage: UsageResponse | undefined): { short: string; text: string } | null {
+  if (!task.queued || task.state !== "todo" || !task.seat) return null;
+  const name = SEAT_INFO[task.seat].name;
+  switch (seatProblem(task.seat, table, usage)?.why) {
+    case "off":
+      return { short: `${name} is off`, text: `${name} is off. Turn it on or pick another seat.` };
+    case "missing":
+      return { short: `${name} isn't installed`, text: `${name} isn't installed. Install it or pick another seat.` };
+    case "signed-out":
+      return { short: `${name} isn't signed in`, text: `${name} isn't signed in. Sign in or pick another seat.` };
+    default:
+      return null;
+  }
 }
 
 /**

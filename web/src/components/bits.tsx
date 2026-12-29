@@ -21,10 +21,11 @@ export function StateChip({ state }: { state: TaskState }) {
  * A queued task (from an approved plan or "@seat ...") starts by itself.
  * Says what it is waiting for, or null when it isn't queued.
  */
-export function queuedText(task: Pick<TaskInfo, "queued" | "state" | "seat" | "dependsOn">, tasks: Pick<TaskInfo, "id" | "state">[]): string | null {
+export function queuedText(task: Pick<TaskInfo, "queued" | "state" | "seat" | "dependsOn">, tasks: Pick<TaskInfo, "id" | "state">[], held: { text: string } | null = null): string | null {
   if (!task.queued || task.state !== "todo" || !task.seat) return null;
   const open = task.dependsOn.filter((d) => tasks.find((t) => t.id === d)?.state !== "done");
-  if (open.length > 0) return `Starts by itself once ${open.map((d) => `#${d}`).join(" and ")} ${open.length === 1 ? "is" : "are"} done.`;
+  if (open.length > 0) return `Starts by itself once ${open.map((d) => `#${d}`).join(" and ")} ${open.length === 1 ? "is" : "are"} done.${held ? ` ${held.text}` : ""}`;
+  if (held) return held.text;
   return `Starts as soon as ${SEAT_INFO[task.seat].name} is free.`;
 }
 

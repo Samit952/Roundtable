@@ -5,8 +5,9 @@ import { useState, type RefObject } from "react";
 import { ChevronDown, LayoutGrid, PanelRightOpen, Square, X } from "lucide-react";
 import { type PlanInfo, type TableInfo, type TaskInfo } from "../../../shared/types.ts";
 import { useApprovePlan, useCancelPlan } from "../chairMutations.ts";
-import { useReducedMotion } from "../lib/hooks.ts";
+import { useReducedMotion, useUsage } from "../lib/hooks.ts";
 import { cx, errorText } from "../lib/meta.ts";
+import { heldBack } from "../lib/seats.ts";
 import { navigate, planUrl, type DrawerTab } from "../router.ts";
 import { useStopTask } from "../taskMutations.ts";
 import { ActionCard, CheckingNote } from "./ActionCard.tsx";
@@ -74,7 +75,8 @@ function TaskView({
   const reduced = useReducedMotion();
   const checks = useTaskChecks(t.id, t.runId !== null);
   const runs = useTaskRuns(t.id, t.runId !== null);
-  const flow = buildTaskFlow({ task: t, all: tasks, maxRounds: table.maxRounds, checks: checks.data ?? [], lastRun: runs.data?.[0], checkCommand: table.checkCommand, vertical });
+  const usage = useUsage();
+  const flow = buildTaskFlow({ task: t, all: tasks, maxRounds: table.maxRounds, checks: checks.data ?? [], lastRun: runs.data?.[0], checkCommand: table.checkCommand, vertical, held: heldBack(t, table, usage) });
   const openStep = (data: StepData) => {
     if (data.kind === "dep" && data.taskId !== undefined) return onSelect(data.taskId);
     onOpenDrawer(data.kind === "run" ? "log" : data.kind === "check" || data.kind === "you" ? "checks" : data.kind === "pr" || data.kind === "merge" ? "changes" : "overview");

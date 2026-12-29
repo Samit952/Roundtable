@@ -11,7 +11,7 @@ import { useChat, useFill } from "../chairMutations.ts";
 import { finishedText } from "../lib/finished.ts";
 import { useUsage } from "../lib/hooks.ts";
 import { cx, errorText, prNumber } from "../lib/meta.ts";
-import { seatChoices, suggestedSeat } from "../lib/seats.ts";
+import { heldBack, seatChoices, suggestedSeat } from "../lib/seats.ts";
 import { navigate, planUrl } from "../router.ts";
 import { useStartTask, useUpdateTask } from "../taskMutations.ts";
 import { keys } from "../useTableEvents.ts";
@@ -385,6 +385,7 @@ export function queuedText(openDeps: number[], tasks: Pick<TaskInfo, "id" | "sta
 function TodoCard({ table, task: t, tasks }: { table: TableInfo; task: TaskInfo; tasks: TaskInfo[] }) {
   const chat = useChat(table.id);
   const fill = useFill(table.id);
+  const held = heldBack(t, table, useUsage());
   const openDeps = t.dependsOn.filter((d) => tasks.find((x) => x.id === d)?.state !== "done");
   const seatName = t.seat ? SEAT_INFO[t.seat].name : "its seat";
 
@@ -421,14 +422,14 @@ function TodoCard({ table, task: t, tasks }: { table: TableInfo; task: TaskInfo;
   if (openDeps.length)
     return (
       <Card tone="neutral" title={`Queued behind ${openDeps.map((d) => `#${d}`).join(", ")}`}>
-        <p className="mt-1 text-sm text-ink-2">{queuedText(openDeps, tasks, t.queued, seatName)}</p>
+        <p className="mt-1 text-sm text-ink-2">{[queuedText(openDeps, tasks, t.queued, seatName), held?.text].filter(Boolean).join(" ")}</p>
       </Card>
     );
   if (t.queued && t.seat)
     return (
       <Card tone="neutral" title={`Queued for ${seatName}`}>
-        <p className="mt-1 text-sm text-ink-2">It starts by itself as soon as the seat is free. Each seat takes one queued task at a time.</p>
-        <StartControls table={table} task={t} label="Start now" variant="secondary" />
+        <p className="mt-1 text-sm text-ink-2">{held?.text ?? "It starts by itself as soon as the seat is free. Each seat takes one queued task at a time."}</p>
+        {!held && <StartControls table={table} task={t} label="Start now" variant="secondary" />}
       </Card>
     );
   return (

@@ -44,9 +44,11 @@ export type TaskFlowInput = {
   lastRun: RunInfo | undefined;
   checkCommand: string | null;
   vertical: boolean;
+  /** Why it stays queued, when its AI can't start it (heldBack). */
+  held?: { short: string } | null;
 };
 
-export function buildTaskFlow({ task: t, all, maxRounds, checks, lastRun, checkCommand, vertical }: TaskFlowInput) {
+export function buildTaskFlow({ task: t, all, maxRounds, checks, lastRun, checkCommand, vertical, held }: TaskFlowInput) {
   const color = seatColor(t.seat);
   const nodes: StepNode[] = [];
   const edges: Edge[] = [];
@@ -120,7 +122,7 @@ export function buildTaskFlow({ task: t, all, maxRounds, checks, lastRun, checkC
     runSub = `${t.round} round${t.round === 1 ? "" : "s"} so far`;
     runBadge = "Done";
   } else if (t.queued) {
-    runSub = "Queued. Starts when the seat is free";
+    runSub = `Queued. ${held?.short ?? "Starts when the seat is free"}`;
     runBadge = "Queued";
   }
   add("run", { kind: "run", title: t.seat ? SEAT_INFO[t.seat].name : "Seat not picked", subtitle: runSub, status: runStatus, color, badge: runBadge, loop: "target" });
