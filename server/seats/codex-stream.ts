@@ -16,7 +16,7 @@
 // No process code here: this is pure and tested with a recorded-shape fixture.
 import type { RunEventData } from "../../shared/types.js";
 import { isSecretFile, mentionsSecretFile, redactSecrets } from "../secrets.js";
-import { LineSplitter, MAX_RESULT_CHARS, clip, clipReply, tokenUsage, type SeatResult } from "./claude-stream.js";
+import { LineSplitter, MAX_RESULT_CHARS, clip, clipReply, logged, tokenUsage, type SeatResult } from "./claude-stream.js";
 
 const MAX_SUMMARY_CHARS = 200;
 const MAX_TEXT_CHARS = 20_000;
@@ -58,7 +58,7 @@ export class CodexStreamParser {
     try {
       event = JSON.parse(line);
     } catch {
-      return [{ kind: "raw", text: clip(redactSecrets(line), MAX_RESULT_CHARS) }];
+      return [{ kind: "raw", text: logged(line, MAX_RESULT_CHARS) }];
     }
     return isObj(event) ? this.event(event) : [];
   }
@@ -129,7 +129,7 @@ export class CodexStreamParser {
         const isError = item.status === "failed" || item.status === "declined" || (exit !== null && exit !== 0);
         const text = this.secretItems.has(id)
           ? "(hidden: this command touched a file that can hold secrets)"
-          : clip(redactSecrets((str(item.aggregated_output) ?? "").trim()), MAX_RESULT_CHARS);
+          : logged((str(item.aggregated_output) ?? "").trim(), MAX_RESULT_CHARS);
         out.push({ kind: "tool_result", toolId: id, text, isError });
         return out;
       }

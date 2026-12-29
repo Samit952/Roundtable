@@ -20,22 +20,48 @@ export const MAX_RESULT_CHARS = 600;
 const MAX_SUMMARY_CHARS = 200;
 const MAX_TEXT_CHARS = 20_000;
 
+/** The longest line kept whole, far above any picture or file a program prints. Of a longer one only the start is kept. */
+const MAX_LINE_CHARS = 64_000_000;
+/** How much of a text is looked through for the log, which shows far less. */
+const MAX_READ_CHARS = 200_000;
+
 /** Splits a byte stream into lines. Copes with CRLF and lines cut across chunks. */
 export class LineSplitter {
-  private rest = "";
+  /** The unfinished line, in the pieces it came in: joining them once keeps a long line fast. */
+  private rest: string[] = [];
+  private length = 0;
+
+  constructor(private readonly max = MAX_LINE_CHARS) {}
 
   push(chunk: string): string[] {
-    const text = this.rest + chunk;
-    const parts = text.split(/\r?\n/);
-    this.rest = parts.pop() ?? "";
-    return parts;
+    const parts = chunk.split("\n");
+    const last = parts.pop() ?? "";
+    const lines = parts.map((part) => {
+      this.keep(part);
+      const line = this.take();
+      return line.endsWith("\r") ? line.slice(0, -1) : line;
+    });
+    this.keep(last);
+    return lines;
   }
 
   /** The last line, if the stream ended without a newline. */
   end(): string[] {
-    const last = this.rest;
-    this.rest = "";
+    const last = this.take();
     return last.trim() ? [last] : [];
+  }
+
+  private keep(piece: string): void {
+    this.length += piece.length;
+    if (this.length <= this.max) this.rest.push(piece);
+    else this.rest = [this.rest.join("").slice(0, MAX_READ_CHARS) || piece.slice(0, MAX_READ_CHARS)];
+  }
+
+  private take(): string {
+    const line = this.rest.join("");
+    this.rest = [];
+    this.length = 0;
+    return line;
   }
 }
 
@@ -87,6 +113,11 @@ export function clipReply(text: string, max = MAX_TEXT_CHARS): string {
   if (text.length <= max) return text;
   const end = Math.floor(max * 0.4);
   return `${text.slice(0, max - end - 20).trimEnd()}\n\n[... cut ...]\n\n${text.slice(-end)}`;
+}
+
+/** A program's own output for the log: without secrets, and cut. */
+export function logged(text: string, max: number): string {
+  return clip(redactSecrets(text.slice(0, MAX_READ_CHARS)), max);
 }
 
 /** A path relative to the worktree when it's inside it, with forward slashes. */
@@ -141,7 +172,7 @@ export class ClaudeStreamParser {
     try {
       event = JSON.parse(line);
     } catch {
-      return [{ kind: "raw", text: clip(redactSecrets(line), MAX_RESULT_CHARS) }];
+      return [{ kind: "raw", text: logged(line, MAX_RESULT_CHARS) }];
     }
     return isObj(event) ? this.event(event) : [];
   }
@@ -226,7 +257,7 @@ export class ClaudeStreamParser {
       const isError = block.is_error === true;
       const text = this.secretTools.has(toolId)
         ? "(hidden: this file can hold secrets)"
-        : clip(redactSecrets(resultText(block.content).trim()), MAX_RESULT_CHARS);
+        : logged(resultText(block.content).trim(), MAX_RESULT_CHARS);
       out.push({ kind: "tool_result", toolId, text, isError });
     }
     return out;

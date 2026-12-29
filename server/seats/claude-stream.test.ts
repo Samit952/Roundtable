@@ -31,6 +31,28 @@ describe("LineSplitter", () => {
     expect(s.end()).toEqual(["tail"]);
     expect(s.end()).toEqual([]);
   });
+
+  it("handles a CRLF that is cut in the middle", () => {
+    const s = new LineSplitter();
+    expect(s.push("one\r")).toEqual([]);
+    expect(s.push("\ntwo\r\n")).toEqual(["one", "two"]);
+  });
+
+  it("goes through a long line once, however many pieces it comes in", () => {
+    const s = new LineSplitter();
+    const piece = "x".repeat(10_000);
+    const from = performance.now();
+    for (let i = 0; i < 1_500; i++) s.push(piece);
+    expect(s.push("\n")[0]).toHaveLength(15_000_000);
+    expect(performance.now() - from).toBeLessThan(2_000);
+  });
+
+  it("keeps only the start of a line past the limit, and reads on after it", () => {
+    const s = new LineSplitter(10);
+    expect(s.push("0123456")).toEqual([]);
+    expect(s.push("789abc")).toEqual([]);
+    expect(s.push("def\nnext\n")).toEqual(["0123456", "next"]);
+  });
 });
 
 describe("ClaudeStreamParser on recorded output", () => {

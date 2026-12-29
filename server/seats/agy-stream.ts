@@ -16,7 +16,7 @@
 // No process code here: this is pure and tested with recorded output.
 import type { RunEventData } from "../../shared/types.js";
 import { isSecretFile, mentionsSecretFile, redactSecrets } from "../secrets.js";
-import { LineSplitter, MAX_RESULT_CHARS, clip, clipReply, tokenUsage, type SeatResult } from "./claude-stream.js";
+import { LineSplitter, MAX_RESULT_CHARS, clip, clipReply, logged, tokenUsage, type SeatResult } from "./claude-stream.js";
 
 const MAX_SUMMARY_CHARS = 200;
 const MAX_TEXT_CHARS = 20_000;
@@ -75,7 +75,7 @@ export class AgyStreamParser {
     try {
       event = JSON.parse(line);
     } catch {
-      return [{ kind: "raw", text: clip(redactSecrets(line), MAX_RESULT_CHARS) }];
+      return [{ kind: "raw", text: logged(line, MAX_RESULT_CHARS) }];
     }
     return isObj(event) ? this.event(event) : [];
   }
@@ -142,7 +142,7 @@ export class AgyStreamParser {
       const error = isObj(info.error) ? (str(info.error.message) ?? "The tool failed.") : null;
       const output = str(info.output) ?? "";
       if (!this.secretSteps.has(index) && !this.touchesSecret(params)) {
-        out.push({ kind: "tool_result", toolId, text: clip(redactSecrets((error ?? output).trim()), MAX_RESULT_CHARS), isError: error !== null });
+        out.push({ kind: "tool_result", toolId, text: logged((error ?? output).trim(), MAX_RESULT_CHARS), isError: error !== null });
       } else {
         out.push({ kind: "tool_result", toolId, text: "(hidden: this file can hold secrets)", isError: error !== null });
       }
