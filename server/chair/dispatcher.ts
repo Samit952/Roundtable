@@ -40,9 +40,10 @@ export class Dispatcher {
     bus: EventBus,
     private readonly delayMs = 50,
   ) {
-    // Every task change (an approval, a run ending, a hand move to Done) may free a seat or a task.
+    // Every task change (an approval, a run ending, a hand move to Done) may free a seat or a task,
+    // and a table change may turn a seat on.
     this.unsubscribe = bus.subscribe((e) => {
-      if (e.type === "tasks") this.schedule(e.tableId);
+      if (e.type === "tasks" || e.type === "table") this.schedule(e.tableId);
     });
   }
 
