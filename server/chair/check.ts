@@ -636,7 +636,7 @@ export class CheckLoop {
 
       // The last look: nothing between here and the merge waits for anything.
       const fresh = getTable(this.db, table.id);
-      if (signal.aborted || !fresh?.autoMerge || getTask(this.db, task.id)?.state !== "review" || listChecks(this.db, task.id)[0]?.id !== latest.id) return;
+      if (signal.aborted || !fresh?.autoMerge || fresh.baseBranch !== table.baseBranch || getTask(this.db, task.id)?.state !== "review" || listChecks(this.db, task.id)[0]?.id !== latest.id) return;
       const result = await mergePr(this.gh, task.prUrl ?? "", head, table.path);
       const tested = untested ? ` ${table.baseBranch} moved on since the check, and this table has no check command and GitHub runs no checks, so nothing has tested the two together.` : "";
       say(
