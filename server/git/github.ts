@@ -234,6 +234,8 @@ export type PublishOptions = {
   pushOnly?: boolean;
   /** Called when Stop comes too late from here on. */
   tooLate?: () => void;
+  /** Called with the link the moment GitHub has a new pull request, so it is saved even when Roundtable is closed right after. */
+  opened?: (url: string) => void;
 };
 
 type Json = Record<string, unknown>;
@@ -314,7 +316,7 @@ export async function publishBranch(o: PublishOptions): Promise<PublishResult> {
   return { ...opened, messages: [...messages, ...opened.messages] };
 }
 
-export type OpenPrOptions = Pick<PublishOptions, "worktree" | "branch" | "baseBranch" | "githubRepo" | "title" | "body" | "gh" | "signal" | "tooLate"> & {
+export type OpenPrOptions = Pick<PublishOptions, "worktree" | "branch" | "baseBranch" | "githubRepo" | "title" | "body" | "gh" | "signal" | "tooLate" | "opened"> & {
   /** The folder request bodies are written to. */
   requests: string;
   pushedNothing?: boolean;
@@ -352,6 +354,7 @@ export async function openPullRequest(o: OpenPrOptions): Promise<PublishResult> 
   // "Validation Failed": there is one already, or there is nothing to merge.
   const refused = /HTTP 422/.test(made.stderr);
   if (!url) return { ...noPr(`Couldn't open the pull request: ${ghSaid(made)}.${refused ? "" : ` ${later}`}`), ...(refused ? { refused } : {}) };
+  o.opened?.(url);
   messages.push(`Opened the pull request: ${url}`);
 
   // A11: request the user's review. GitHub refuses a review request from the PR's own author,

@@ -126,6 +126,31 @@ describe("a pull request that couldn't be opened", () => {
   });
 });
 
+describe("a pull request Roundtable was closed on", () => {
+  it("is saved with the task as soon as GitHub has it", async () => {
+    w = world();
+    const t = w.task("Footer");
+    let link: string | null = null;
+    w.github.ask = (args) => {
+      if (args[1] === "user") link = w!.get(t.id).prUrl;
+    };
+    await w.run(t.id, `put("footer.html", "1");`);
+    expect(link).toBe("https://github.com/me/demo/pull/1");
+  });
+
+  it("is found when it was merged and the task has no link to it: the task is Done, with no second one", async () => {
+    w = world();
+    const t = w.task("Footer");
+    await w.run(t.id, `put("footer.html", "1");`);
+    const pr = w.prs[0]!;
+    git(w.origin, "update-ref", "refs/heads/main", `refs/heads/${pr.head}`);
+    Object.assign(pr, { state: "closed", merged: true, sha: git(w.origin, "rev-parse", pr.head) });
+    w.db.prepare("UPDATE tasks SET pr_url = NULL, pr_state = NULL, result = NULL, state = 'needs_you' WHERE id = ?").run(t.id);
+    expect(await w.checks.approve(t.id)).toMatchObject({ state: "done", prUrl: pr.html_url, prState: "merged" });
+    expect(w.prs).toHaveLength(1);
+  });
+});
+
 describe("bringing the base branch into an open pull request", () => {
   /** A pull request that is behind main. */
   const behind = async () => {

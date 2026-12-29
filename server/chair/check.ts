@@ -725,6 +725,7 @@ export class CheckLoop {
         body: prBody(seen, check, seen.runId ? (getRun(this.db, seen.runId)?.note ?? null) : null, table.maxRounds),
         gh: this.gh,
         signal,
+        opened: (url) => setPr(this.db, seen.id, url, "open"),
       });
       if (made.prUrl) {
         setPr(this.db, seen.id, made.prUrl, "open");
@@ -896,6 +897,14 @@ export class CheckLoop {
   /** Merging on top of a merged pull request needs its last commit here. */
   private async fetchMerged(task: TaskInfo, table: TableInfo, pr: PrDetails): Promise<void> {
     if (pr.headSha) await fetchPrHead(table.path, parsePrUrl(task.prUrl ?? "")?.number ?? 0, pr.headSha);
+  }
+
+  /** The branch was pushed, but the task has no pull request: one that was merged meanwhile counts, and is saved with the task. */
+  private async withLostPr(task: TaskInfo, table: TableInfo, branch: string): Promise<TaskInfo> {
+    const found = table.githubRepo ? await findPullRequest(this.gh, table.githubRepo, branch, table.path) : null;
+    if (!found || found.open || (await prDetails(this.gh, found.url, table.path))?.state !== "merged") return task;
+    setPr(this.db, task.id, found.url, null);
+    return { ...task, prUrl: found.url };
   }
 
   /** The task's known pull request, when it was merged on GitHub already. */
@@ -1671,10 +1680,6 @@ export class CheckLoop {
     const first = await ask(checkPrompt(req));
     if (!first.ok) return first;
     const read = readCheckAnswer(first.text);
-    if (read.ok && !contradicts(read.value, req.command)) return read;
-    if (read.ok) {
-      // A fail with nothing to fix. Only the Chair can say which half it meant.
-      const second = await ask(checkPrompt(req, { answer: first.text, problem: "pass is false, but feedback_for_seat says that nothing needs to change. If the work meets the \"done when\" list, pass it. If it doesn't, say exactly what the seat must change." }));
     if (read.ok && passWithProblems(read.value, req.command)) {
       const second = await ask(checkPrompt(req, { answer: first.text, problem: "pass is true, but problems isn't empty. If something in problems means that a \"done when\" item isn't met or something is broken, fail the work and say what the seat must change. If it is only a small thing, put it in minor and pass with an empty problems list." }));
       if (!second.ok) return second;
@@ -1683,6 +1688,10 @@ export class CheckLoop {
       const { problems } = settled.ok ? settled.value : read.value;
       return { ok: false, error: `The Chair said twice that it passes, and also listed what is wrong with it: ${problems.map((p) => `- ${p}`).join(" ")}` };
     }
+    if (read.ok && !contradicts(read.value, req.command)) return read;
+    if (read.ok) {
+      // A fail with nothing to fix. Only the Chair can say which half it meant.
+      const second = await ask(checkPrompt(req, { answer: first.text, problem: "pass is false, but feedback_for_seat says that nothing needs to change. If the work meets the \"done when\" list, pass it. If it doesn't, say exactly what the seat must change." }));
       const settled = second.ok ? readCheckAnswer(second.text) : null;
       return settled?.ok ? settled : read;
     }
@@ -1725,6 +1734,7 @@ export class CheckLoop {
       say(`Nothing was pushed. ${gone}`);
       return `Nothing was pushed. ${gone}`;
     }
+    if (!task.prUrl && (await wasPushed(wt.path, wt.branch))) task = await this.withLostPr(task, table, wt.branch);
     const merged = await this.mergedPr(task, table);
     if (stopped()) return null;
     const after = merged ? await this.goOnAfterMerge(table, { ...task, state: from }, check, wt.path, merged, from) : true;
@@ -1741,6 +1751,7 @@ export class CheckLoop {
       gh: this.gh,
       pushAnyway: pushAnyway ?? null,
       prOpen: getTask(this.db, task.id)?.prUrl != null,
+      opened: (url) => setPr(this.db, task.id, url, "open"),
       ...(busy ? { signal: busy.abort.signal, tooLate: () => void (busy.tooLate = true) } : {}),
     });
     for (const m of result.messages) say(m);
