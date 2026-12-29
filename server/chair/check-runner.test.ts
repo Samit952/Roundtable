@@ -283,6 +283,20 @@ describe("a check that already fails without the task", () => {
     expect(w.log(t.id)).toMatch(/Committed what you changed in the task's folder \([0-9a-f]+\): check\.mjs\./);
   });
 
+  it("puts back what a check command took out of your stash", async () => {
+    const check = `${START}import { execFileSync } from "node:child_process"; execFileSync("git", ["stash", "pop"]);\n`;
+    w = world({ checkCommand: "node check.mjs", files: { "check.mjs": check } });
+    writeFileSync(path.join(w.repo, "README.md"), "half done\n");
+    writeFileSync(path.join(w.repo, "new.txt"), "yours\n");
+    git(w.repo, "stash", "push", "-q", "-u", "-m", "half done");
+    const t = w.task("Work");
+    expect((await w.run(t.id, `put("a.txt", "a");`)).state).toBe("review");
+    expect(git(w.folder(t.id), "status", "--porcelain")).toBe("");
+    expect(w.log(t.id)).toContain('The check command took "On main: half done" out of the project\'s git stash. Roundtable put it back.');
+    git(w.repo, "stash", "pop", "-q");
+    expect([readFileSync(path.join(w.repo, "README.md"), "utf8"), readFileSync(path.join(w.repo, "new.txt"), "utf8")]).toEqual(["half done\n", "yours\n"]);
+  });
+
   it("takes a secret file that the check command copied in out again", async () => {
     w = world({ files: { ".gitignore": ".env\n", "check.mjs": `${START}need(fs.readFileSync(".env", "utf8").includes("WORD"), "no .env");\n` } });
     writeFileSync(path.join(w.repo, ".env"), "WORD=opensesame");

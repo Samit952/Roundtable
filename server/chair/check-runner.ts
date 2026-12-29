@@ -11,6 +11,7 @@ import { inCleanFolder, newFiles, withoutNotes, type PutBack } from "../git/chec
 import { fileList } from "../git/left-out.js";
 import { git } from "../git/repo.js";
 import { watchSettings } from "../git/shared-settings.js";
+import { keepStash } from "../git/stash.js";
 import { fetchSubmodules } from "../git/submodules.js";
 import { deleteWorktree, forgetWorktree, headSha } from "../git/worktrees.js";
 import { runCheckCommand } from "./check-command.js";
@@ -135,7 +136,7 @@ export class CheckRunner {
       }
       say(`Running the check command: ${line}`);
       const run = () => runCheckCommand(line, folder, { timeoutMs: this.timeoutMs, signal, onAgain: () => say("The computer slept while the check command ran, so it runs once more.") });
-      const r = await withoutNotes(folder, () => watchSettings(folder, "The check command", say, run));
+      const r = await withoutNotes(folder, () => keepStash(folder, say, () => watchSettings(folder, "The check command", say, run)));
       if (signal.aborted) return null;
       say(r.passed ? "The check command passed." : `The check command failed${r.timedOut ? " (it ran out of time)" : ` (exit code ${r.code ?? "none"})`}.`);
       return { line, passed: r.passed, output: r.output, timedOut: r.timedOut, code: r.code, problem: null };

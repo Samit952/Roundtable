@@ -85,6 +85,37 @@ async function heldHere(worktree: string, sha: string, base: string | null, here
   return false;
 }
 
+/** The files that differ from `base` in this copy, new ones too. */
+async function changedHere(worktree: string, base: string | null): Promise<Set<string>> {
+  return new Set([
+    ...(base ? await lines(worktree, ["diff", "--name-only", "-z", "--no-renames", base]) : []),
+    ...(await lines(worktree, ["ls-files", "--others", "--exclude-standard", "-z"])),
+  ]);
+}
+
+/**
+ * Runs a check command, which may take an entry out of the stash into this copy (a script
+ * that ends with `git stash pop`). What it brought is taken out of the copy after the
+ * check, so the entry goes back into the list first.
+ */
+export async function keepStash<T>(worktree: string, say: (text: string) => void, work: () => Promise<T>): Promise<T> {
+  const before = await stashList(worktree);
+  const base = (await lines(worktree, ["rev-parse", "HEAD"], "\n"))[0] ?? null;
+  try {
+    return await work();
+  } finally {
+    const now = new Set(before.length > 0 ? (await stashList(worktree)).map((e) => e.sha) : []);
+    const gone = before.filter((e) => !now.has(e.sha)).reverse();
+    const changed = gone.length > 0 ? await changedHere(worktree, base) : new Set<string>();
+    for (const entry of gone) {
+      const held = await stashFiles(worktree, entry.sha);
+      if (!(await heldHere(worktree, entry.sha, base, [...held.keys()].filter((f) => changed.has(f)), held))) continue;
+      const back = await git(["stash", "store", "-m", entry.message || "Put back by Roundtable", entry.sha], { cwd: worktree });
+      say(`The check command took "${entry.message}" out of the project's git stash. ${back.code === 0 ? "Roundtable put it back." : `To get it back, run this in the project folder: git stash store -m "back from Roundtable" ${entry.sha}`}`);
+    }
+  }
+}
+
 /** Before a seat starts: remembers what is in the stash. A list left by a run that was cut off is kept. */
 export async function noteStash(worktree: string, write: (worktree: string, name: string, content: string) => unknown): Promise<void> {
   const note = read(worktree);
@@ -106,10 +137,7 @@ export async function stashProblem(worktree: string, write: (worktree: string, n
     const now = new Set((await stashList(worktree)).map((e) => e.sha));
     const gone = note.before.filter((e) => !now.has(e.sha));
     if (gone.length > 0) {
-      const changed = new Set([
-        ...(note.base ? await lines(worktree, ["diff", "--name-only", "-z", "--no-renames", note.base]) : []),
-        ...(await lines(worktree, ["ls-files", "--others", "--exclude-standard", "-z"])),
-      ]);
+      const changed = await changedHere(worktree, note.base);
       for (const entry of gone) {
         const held = await stashFiles(worktree, entry.sha);
         const here = [...held.keys()].filter((f) => changed.has(f));
