@@ -214,6 +214,9 @@ describe("Codex without a sign-in", () => {
     expect(free()).toEqual(["agy", "codex"]);
     db.prepare("UPDATE runs SET status = 'failed' WHERE id = ?").run(run);
     expect(free()).toEqual(["agy"]);
+    // It broke off in the middle of the work: that isn't the sign-in.
+    db.prepare("INSERT INTO run_events (run_id, kind, data) VALUES (?, 'tool', '{}')").run(run);
+    expect(free()).toEqual(["agy", "codex"]);
   });
 });
 

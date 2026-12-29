@@ -190,12 +190,12 @@ export class UsageService {
 
   /**
    * Codex can also run with a key or a provider of its own, which `codex login status` doesn't
-   * know. When its last run ended well, "not signed in" isn't in the way.
+   * know. When its last run got to work, "not signed in" isn't in the way.
    */
   private workingCodex(setup: Record<SeatId, SeatSetup> | undefined): Record<SeatId, SeatSetup> | undefined {
     if (setup?.codex.status !== "signed-out") return setup;
-    const last = this.db.prepare("SELECT status FROM runs WHERE seat = 'codex' AND status IN ('finished', 'failed') ORDER BY id DESC LIMIT 1").get() as { status: string } | undefined;
-    return last?.status === "finished" ? { ...setup, codex: { status: "unknown" } } : setup;
+    const last = this.db.prepare("SELECT status = 'finished' OR EXISTS (SELECT 1 FROM run_events WHERE run_id = runs.id AND kind = 'tool') AS worked FROM runs WHERE seat = 'codex' AND status IN ('finished', 'failed') ORDER BY id DESC LIMIT 1").get() as { worked: number } | undefined;
+    return last?.worked ? { ...setup, codex: { status: "unknown" } } : setup;
   }
 
   /** Looks again whether a seat is installed and signed in (you may have just fixed that). */
