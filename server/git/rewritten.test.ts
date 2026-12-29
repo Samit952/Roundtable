@@ -1,4 +1,4 @@
-import { existsSync, writeFileSync } from "node:fs";
+import { existsSync, rmSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { git, world } from "../world.kit.js";
@@ -28,6 +28,23 @@ describe("a seat that rewrites commits which are on GitHub already", () => {
     expect(r.done).toMatchObject({ state: "review" });
     expect(r.show("a.txt")).toBe("2");
     expect(r.kept).toBe(true);
+  });
+
+  it("does so too in a folder that was made again", async () => {
+    const r = await rewrite(`put("a.txt", "2\\n"); sh("commit", "-q", "-a", "--amend", "-m", "better");`, () => rmSync(w.folder(1), { recursive: true }));
+    expect(r.done).toMatchObject({ state: "review" });
+    expect(r.show("a.txt")).toBe("2");
+    expect(r.kept).toBe(true);
+  });
+
+  it("does so too with commits that Roundtable had made into one", async () => {
+    w = world();
+    const t = await w.run(w.task("Work").id, `put("a.txt", "1\\n"); put(".env", "A=1"); sh("add", "-A", "-f"); sh("commit", "-q", "-m", "one"); sh("rm", "-q", "--cached", ".env"); fs.rmSync(".env"); sh("commit", "-q", "-m", "two");`);
+    expect(w.log(t.id)).toMatch(/made the unpushed commits into one/);
+    w.seat(`put("a.txt", "2\\n"); sh("commit", "-q", "-a", "--amend", "-m", "better");`);
+    await w.checks.feedback(t.id, "Again.");
+    expect(await w.settle(t.id)).toMatchObject({ state: "review" });
+    expect(git(w.origin, "show", "rt/1-work:a.txt")).toBe("2");
   });
 
   it("keeps what was added on GitHub in the meantime", async () => {
