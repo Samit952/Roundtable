@@ -844,8 +844,9 @@ export class RunManager {
       endRun(this.db, runId, { status: "failed", exitCode, summary });
       moveTaskIf(this.db, taskId, "working", "failed");
       const hitLimit = this.checkLimit(entry, seat, limitEvidence(result, stderrTail));
-      recordOutcome(this.db, runId, hitLimit ? "limit" : "fail_run");
       this.afterWakeFailure(entry);
+      // A sleep that cut a run off says nothing about its model.
+      if (hitLimit || (!entry.wakeStalled && !entry.resumeAfter)) recordOutcome(this.db, runId, hitLimit ? "limit" : "fail_run");
     }
   }
 

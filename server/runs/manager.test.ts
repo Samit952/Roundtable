@@ -328,6 +328,8 @@ describe("RunManager picking up interrupted runs (A13)", () => {
     expect(texts(run.id)).toEqual(expect.arrayContaining([expect.stringContaining("No output since the computer woke up"), expect.stringContaining("picks it back up in a new run")]));
     expect(seen(task.id).args).toEqual(expect.arrayContaining(["--resume", getRun(db, run.id)?.sessionId as string]));
     expect(taskFile(task.id)).toContain("You were interrupted");
+    // Nothing is learned about the model from a run the sleep cut off.
+    expect(db.prepare("SELECT result FROM run_outcomes WHERE run_id = ?").all(run.id)).toEqual([]);
   });
 
   it("after a wake, gives a run with a tool call still going longer before calling it stuck", async () => {
