@@ -338,6 +338,15 @@ function FailedCard({ table, task: t }: { table: TableInfo; task: TaskInfo }) {
   );
 }
 
+/** What a task waits for before it can start, and what you have to do about it. */
+export function queuedText(openDeps: number[], tasks: Pick<TaskInfo, "id" | "state">[], queued: boolean, seatName: string): string {
+  const failed = openDeps.filter((d) => tasks.find((t) => t.id === d)?.state === "failed").map((d) => `#${d}`);
+  if (failed.length > 0) return `${failed.join(" and ")} stopped before it was finished. Start ${failed.length > 1 ? "those" : "that one"} again, or this task doesn't go on.`;
+  return queued
+    ? `It starts by itself once ${openDeps.length > 1 ? "those are" : "that one is"} done and ${seatName} is free.`
+    : `It can start once ${openDeps.length > 1 ? "those are" : "that one is"} done.`;
+}
+
 function TodoCard({ table, task: t, tasks }: { table: TableInfo; task: TaskInfo; tasks: TaskInfo[] }) {
   const chat = useChat(table.id);
   const fill = useFill(table.id);
@@ -377,9 +386,7 @@ function TodoCard({ table, task: t, tasks }: { table: TableInfo; task: TaskInfo;
   if (openDeps.length)
     return (
       <Card tone="neutral" title={`Queued behind ${openDeps.map((d) => `#${d}`).join(", ")}`}>
-        <p className="mt-1 text-sm text-ink-2">
-          {t.queued ? `It starts by itself once ${openDeps.length > 1 ? "those are" : "that one is"} done and ${seatName} is free.` : `It can start once ${openDeps.length > 1 ? "those are" : "that one is"} done.`}
-        </p>
+        <p className="mt-1 text-sm text-ink-2">{queuedText(openDeps, tasks, t.queued, seatName)}</p>
       </Card>
     );
   if (t.queued && t.seat)

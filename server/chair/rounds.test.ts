@@ -441,3 +441,30 @@ describe("what the Chair hears about your feedback", () => {
     expect(chairAsked[3]).not.toContain("The footer is missing");
   });
 });
+
+describe("files of a task that stopped halfway", () => {
+  it.each(["failed", "waiting_for_limit"] as const)("count as taken while it is in %s", async (state) => {
+    const waits: string[] = [];
+    const stop = bus.subscribe((e) => e.type === "waits" && waits.push(e.text));
+    seat({ write: { "shared.txt": "half\n" } }, { write: { "mine.txt": "x\n" }, reply: "Did my part.\n\n## Waiting on files\n- shared.txt: add my line" });
+    table({ checker: "me" });
+    const half = await run(newTask("Halfway"));
+    db.prepare("UPDATE tasks SET state = ? WHERE id = ?").run(state, half.id);
+    const t = await run(newTask("Needs the same file"));
+    stop();
+
+    expect(t).toMatchObject({ state: "todo", dependsOn: [half.id] });
+    const context = readFileSync(path.join(folder(t.id), ".roundtable", "CONTEXT.md"), "utf8");
+    expect(context).toMatch(/"Halfway" on `rt\/\S+` \(stopped halfway.*\n {2}Changing: `shared\.txt`/);
+    // Only a failed one has to be started by you.
+    expect(waits.join()).toBe(state === "failed" ? `It waits for task ${half.id}, which stopped halfway in the same files. Start that one again, or this task never goes on.` : "");
+  });
+
+  it("aren't listed when it changed nothing", async () => {
+    seat({ write: {} }, {});
+    const nothing = await run(newTask("Changed nothing"));
+    db.prepare("UPDATE tasks SET state = 'failed' WHERE id = ?").run(nothing.id);
+    const t = await run(newTask("Another"));
+    expect(readFileSync(path.join(folder(t.id), ".roundtable", "CONTEXT.md"), "utf8")).toContain("- Nobody else.");
+  });
+});

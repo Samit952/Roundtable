@@ -9,8 +9,8 @@ import { INTERRUPTED_TEXT } from "./resume.js";
 export const FIXED_PROMPT = "Read .roundtable/TASK.md and .roundtable/CONTEXT.md, then do the task.";
 
 export type NoteLine = { seat: AnySeatId | null; taskId: number | null; text: string; createdAt: string };
-/** Another task in Working. `files` is what its branch is changing. */
-export type BusyTask = Pick<TaskInfo, "id" | "title" | "seat" | "branch"> & { files?: string[]; moreFiles?: number; waitingToMerge?: boolean };
+/** Another task with unmerged work. `paused`: it stopped halfway. `files` is what its branch is changing. */
+export type BusyTask = Pick<TaskInfo, "id" | "title" | "seat" | "branch"> & { files?: string[]; moreFiles?: number; waitingToMerge?: boolean; paused?: "limit" | "failed" };
 
 /**
  * "round 2 of 3", or for a round past the table's limit (feedback you sent after
@@ -67,6 +67,11 @@ export function taskMarkdown(task: TaskInfo, opts: { seat: SeatId; branch: strin
   return lines.join("\n");
 }
 
+const PAUSED_TEXT = {
+  limit: " (stopped halfway until its usage is back; what it changed so far is on its branch)",
+  failed: " (stopped halfway; what it changed so far is on its branch)",
+};
+
 export function contextMarkdown(opts: { table: TableInfo; taskId: number; notes: NoteLine[]; busy: BusyTask[] }): string {
   const { table } = opts;
   const lines = [`# Context: ${table.name}`, "", "## Seats at this table"];
@@ -80,7 +85,7 @@ export function contextMarkdown(opts: { table: TableInfo; taskId: number; notes:
   if (others.length === 0) lines.push("- Nobody else.");
   for (const t of others) {
     const who = t.seat ? SEAT_INFO[t.seat].name : "Unassigned";
-    lines.push(`- ${who}: task ${t.id}, "${t.title}"${t.branch ? ` on \`${t.branch}\`` : ""}${t.waitingToMerge ? " (finished; its pull request isn't merged yet, so this lands on the base branch soon)" : ""}`);
+    lines.push(`- ${who}: task ${t.id}, "${t.title}"${t.branch ? ` on \`${t.branch}\`` : ""}${t.waitingToMerge ? " (finished; its pull request isn't merged yet, so this lands on the base branch soon)" : t.paused ? PAUSED_TEXT[t.paused] : ""}`);
     if (t.files) {
       const more = t.moreFiles ? `, and ${t.moreFiles} more` : "";
       lines.push(t.files.length === 0 ? "  Not changing any files yet." : `  Changing: ${t.files.map((f) => `\`${f}\``).join(", ")}${more}`);

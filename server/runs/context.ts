@@ -1,7 +1,7 @@
 // CONTEXT.md (A9), built in one place for every seat. It is a snapshot taken
 // when the run starts.
 import type { Database } from "better-sqlite3";
-import type { TableInfo } from "../../shared/types.js";
+import type { TableInfo, TaskInfo, TaskState } from "../../shared/types.js";
 import { latestNotes, taskWorktree } from "../db/runs.js";
 import { getTable } from "../db/tables.js";
 import { listTasks } from "../db/tasks.js";
@@ -54,12 +54,21 @@ async function comparedWith(db: Database, table: TableInfo, taskId: number, work
 /** States whose branch is finished but not merged yet: its changes reach the base branch soon. */
 const WAITING_TO_MERGE = new Set(["checking", "needs_you", "review"]);
 
-/** The other tasks in Working, and finished ones not merged yet, each with the files it is changing. */
+/** States of a task that stopped halfway: what it changed so far is still on its branch. */
+const PAUSED: Partial<Record<TaskState, "limit" | "failed">> = { waiting_for_limit: "limit", failed: "failed" };
+
+/** The other tasks with unmerged work: in Working, finished but not merged yet, or stopped halfway. */
+function othersWithWork(db: Database, table: TableInfo, taskId: number): TaskInfo[] {
+  return listTasks(db, table.id).filter((t) => t.id !== taskId && (t.state === "working" || t.state === "todo" || WAITING_TO_MERGE.has(t.state) || PAUSED[t.state]));
+}
+
+/** othersWithWork for CONTEXT.md, each with the files it is changing. One that hasn't started, or stopped before it changed anything, is left out. */
 async function busyTasks(db: Database, table: TableInfo, taskId: number): Promise<BusyTask[]> {
-  const working = listTasks(db, table.id).filter((t) => t.id !== taskId && t.branch && (t.state === "working" || t.state === "todo" || WAITING_TO_MERGE.has(t.state)) && (t.state !== "todo" || taskWorktree(db, t.id).path));
-  return Promise.all(
-    working.map(async (t): Promise<BusyTask> => {
-      const base: BusyTask = { id: t.id, title: t.title, seat: t.seat, branch: t.branch, ...(WAITING_TO_MERGE.has(t.state) ? { waitingToMerge: true } : {}) };
+  const others = othersWithWork(db, table, taskId).filter((t) => t.branch && ((t.state !== "todo" && !PAUSED[t.state]) || taskWorktree(db, t.id).path));
+  const busy = await Promise.all(
+    others.map(async (t): Promise<BusyTask> => {
+      const paused = PAUSED[t.state];
+      const base: BusyTask = { id: t.id, title: t.title, seat: t.seat, branch: t.branch, ...(WAITING_TO_MERGE.has(t.state) ? { waitingToMerge: true } : {}), ...(paused ? { paused } : {}) };
       const wt = taskWorktree(db, t.id).path;
       if (!wt) return base;
       const all = await touchedFiles(wt, await comparedWith(db, table, t.id, wt)).catch(() => null);
@@ -67,6 +76,7 @@ async function busyTasks(db: Database, table: TableInfo, taskId: number): Promis
       return { ...base, files: all.slice(0, MAX_FILES), moreFiles: Math.max(0, all.length - MAX_FILES) };
     }),
   );
+  return busy.filter((t) => !t.paused || (t.files?.length ?? 0) > 0);
 }
 
 /** CONTEXT.md for one task: seat roles, who else is working and on which files, and the latest notes. */
@@ -92,12 +102,11 @@ export function namesOneOf(said: string, files: Iterable<string>): boolean {
 
 /**
  * Which other unmerged tasks are changing each path (A waits for B, file by file).
- * Tasks in Working, To do with a worktree, or finished but not merged yet.
+ * Tasks in Working, To do with a worktree, finished but not merged yet, or stopped halfway.
  */
 export async function fileOwners(db: Database, table: TableInfo, taskId: number, paths: string[]): Promise<Map<string, number[]>> {
   const owners = new Map<string, number[]>(paths.map((p) => [p, []]));
-  const others = listTasks(db, table.id).filter((t) => t.id !== taskId && (t.state === "working" || t.state === "todo" || WAITING_TO_MERGE.has(t.state)));
-  for (const t of others) {
+  for (const t of othersWithWork(db, table, taskId)) {
     const wt = taskWorktree(db, t.id).path;
     if (!wt) continue;
     const files = await touchedFiles(wt, await comparedWith(db, table, t.id, wt)).catch(() => []);

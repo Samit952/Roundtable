@@ -878,6 +878,13 @@ export class CheckLoop {
     say(
       `Waiting for ${blockers.map((id) => `task ${id}`).join(" and ")} to be merged before changing ${kept.map((w) => w.path).join(", ")}. The rest of this task's work is saved on its branch; it picks up again by itself once that is merged.`,
     );
+    // Nothing starts a failed task again by itself, so waiting for one needs you.
+    const failed = blockers.filter((id) => getTask(this.db, id)?.state === "failed").map((id) => `task ${id}`);
+    if (failed.length > 0) {
+      const text = `It waits for ${failed.join(" and ")}, which stopped halfway in the same files. Start ${failed.length === 1 ? "that one" : "those"} again, or this task never goes on.`;
+      say(text);
+      this.bus.publish({ type: "waits", tableId: table.id, taskId: task.id, text });
+    }
     this.tasksChanged(table.id);
     return true;
   }
