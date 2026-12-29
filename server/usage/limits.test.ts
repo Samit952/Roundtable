@@ -76,6 +76,16 @@ describe("the limit gate before a start", () => {
     expect(getTask(db, t2.id)?.state).toBe("waiting_for_limit");
   });
 
+  it("Move it leaves the model you chose behind and keeps the effort", () => {
+    updateTable(db, tableId, { limitFallback: "move" });
+    limits.setOut("claude", later(1), "x", true, NOW);
+    const t = task();
+    updateTask(db, t.id, { model: "opus", effort: "high" });
+    limits.gate(t.id, undefined, NOW);
+    expect(getTask(db, t.id)).toMatchObject({ seat: "agy", model: null, effort: "high" });
+    expect(getTask(db, t.id)?.whyThisSeat).toBe("Moved from Claude Code while it's out of usage. You chose Opus for Claude Code, so Roundtable picks the model there.");
+  });
+
   it("is used by the starter, so neither Start nor the dispatcher runs an out seat", () => {
     const started: number[] = [];
     const runs = { isActive: () => false, start: (id: number) => (started.push(id), {}) } as unknown as RunManager;

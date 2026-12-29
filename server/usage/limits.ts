@@ -2,6 +2,7 @@
 // limit fallback (Move it / Wait / Ask me), starting waiting tasks once the
 // seat is back, and the usage alerts (each level once per window).
 import type { Database } from "better-sqlite3";
+import { modelLabel } from "../../shared/models.js";
 import { SEAT_INFO, type LimitRule, type SeatId, type SeatOut, type UsageAlert, type UsageSettings } from "../../shared/types.js";
 import { activeAlerts, addAlert, clearLimitStops, countLimitStop, dismissAlert, dismissOutAlerts, getUsageSettings, saveUsageSettings, setSavedOut, setSeatBack } from "../db/limits.js";
 import { addRunError, getRun } from "../db/runs.js";
@@ -172,9 +173,12 @@ export class LimitService {
   }
 
   private reassign(taskId: number, from: SeatId, to: SeatId): void {
-    const why = `Moved from ${SEAT_INFO[from].name} while it's out of usage.`;
+    const model = getTask(this.db, taskId)?.model ?? null;
+    // A model belongs to one seat. The effort stays: every seat has it, or one near it.
+    const dropped = model ? ` You chose ${modelLabel(from, model)} for ${SEAT_INFO[from].name}, so Roundtable picks the model there.` : "";
+    const why = `Moved from ${SEAT_INFO[from].name} while it's out of usage.${dropped}`;
     this.db
-      .prepare(`UPDATE tasks SET seat = ?, why_this_seat = ?, state = 'todo', queued = 1, updated_at = ${NOW} WHERE id = ? AND state IN ('todo', 'failed', 'waiting_for_limit')`)
+      .prepare(`UPDATE tasks SET seat = ?, model = NULL, why_this_seat = ?, state = 'todo', queued = 1, updated_at = ${NOW} WHERE id = ? AND state IN ('todo', 'failed', 'waiting_for_limit')`)
       .run(to, why, taskId);
     const task = getTask(this.db, taskId);
     if (task) this.bus.publish({ type: "tasks", tableId: task.tableId });
