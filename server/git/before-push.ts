@@ -7,6 +7,7 @@
 import { createHash } from "node:crypto";
 import { holdKind, type PushHold, type PushHoldItem } from "../../shared/types.js";
 import { isPublicEnvFile, isSecretFile, redactSecrets } from "../secrets.js";
+import { awakeTimeout } from "../system/awake.js";
 import { spawnProgram, killTree } from "../system/which.js";
 import { isKeyBody, knownKeys, startsPrivateKey } from "./known-keys.js";
 import { nestedFeedback, nestedRepos } from "./nested.js";
@@ -133,16 +134,16 @@ function eachLine(worktree: string, args: string[], line: (text: string) => void
       return resolve(false);
     }
     const { pid } = child;
-    const timer = setTimeout(() => pid !== undefined && killTree(pid), LOOK_TIMEOUT);
+    const timer = awakeTimeout(LOOK_TIMEOUT, () => pid !== undefined && killTree(pid));
     let rest = "";
     child.stdout?.setEncoding("utf8").on("data", (chunk: string) => {
       const lines = (rest + chunk).split("\n");
       rest = lines.pop() ?? "";
       for (const l of lines) line(l);
     });
-    child.on("error", () => (clearTimeout(timer), resolve(false)));
+    child.on("error", () => (timer.clear(), resolve(false)));
     child.on("close", (code) => {
-      clearTimeout(timer);
+      timer.clear();
       if (rest) line(rest);
       resolve(code === 0);
     });

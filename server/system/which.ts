@@ -11,6 +11,7 @@
 import { spawn, spawnSync, type ChildProcess, type SpawnOptions } from "node:child_process";
 import { existsSync } from "node:fs";
 import path from "node:path";
+import { awakeTimeout } from "./awake.js";
 import { OWN_GROUP, killTree, trackGroup, watchEnd } from "./ending.js";
 
 export { killTree };
@@ -183,11 +184,16 @@ export type RunResult = {
   timedOut: boolean;
   /** Set when the program couldn't be started at all. */
   error?: string;
+  /** The computer slept while it ran, so a failure may not be its own. */
+  slept?: boolean;
 };
 
 export type RunOptions = {
   cwd?: string;
+  /** Counts only while the computer is awake. */
   timeoutMs?: number;
+  /** Ends the program with everything it started. */
+  signal?: AbortSignal;
   env?: NodeJS.ProcessEnv;
   /** Cap on captured output per stream, so a chatty program can't eat memory. */
   maxOutput?: number;
@@ -197,7 +203,7 @@ export type RunOptions = {
 
 /** Runs a program to completion, capturing its output, with a timeout that kills the whole tree. */
 export function runProgram(file: string, args: readonly string[], opts: RunOptions = {}): Promise<RunResult> {
-  const { cwd, timeoutMs = 10_000, env, maxOutput = 1_000_000, endLeftovers = false } = opts;
+  const { cwd, timeoutMs = 10_000, env, maxOutput = 1_000_000, endLeftovers = false, signal } = opts;
   return new Promise((resolve) => {
     let child: ChildProcess;
     try {
@@ -216,17 +222,21 @@ export function runProgram(file: string, args: readonly string[], opts: RunOptio
     child.stderr?.setEncoding("utf8").on("data", (d: string) => {
       if (stderr.length < maxOutput) stderr += d;
     });
-    const timer = setTimeout(() => {
+    const stop = () => ending.stop();
+    const timer = awakeTimeout(timeoutMs, () => {
       timedOut = true;
-      ending.stop();
-    }, timeoutMs);
+      stop();
+    });
     const finish = (r: RunResult) => {
       if (settled) return;
       settled = true;
-      clearTimeout(timer);
-      resolve(r);
+      timer.clear();
+      signal?.removeEventListener("abort", stop);
+      resolve(timer.slept() ? { ...r, slept: true } : r);
     };
     child.on("error", (err) => finish({ code: null, stdout, stderr, timedOut, error: err.message }));
     const ending = watchEnd(child, (code) => finish({ code, stdout, stderr, timedOut }), { leftovers: endLeftovers ? "end" : "leave" });
+    if (signal?.aborted) stop();
+    else signal?.addEventListener("abort", stop);
   });
 }

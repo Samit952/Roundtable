@@ -6,6 +6,7 @@ import { spawn, type ChildProcess } from "node:child_process";
 import { existsSync } from "node:fs";
 import path from "node:path";
 import { redactSecrets } from "../secrets.js";
+import { awakeTimeout } from "../system/awake.js";
 import { OWN_GROUP, trackGroup, watchEnd } from "../system/ending.js";
 import { freshEnv, runProgram, which } from "../system/which.js";
 
@@ -14,7 +15,7 @@ const isWin = process.platform === "win32";
 /** The most output kept per command: the end, where the failures are. */
 export const MAX_CHECK_OUTPUT = 8000;
 
-export type CommandResult = { passed: boolean; code: number | null; output: string; timedOut: boolean };
+export type CommandResult = { passed: boolean; code: number | null; output: string; timedOut: boolean; /** The computer slept while it ran. */ slept?: boolean };
 
 /** Keeps the end of long output, with a line saying what was cut. */
 export function tailOf(text: string, max = MAX_CHECK_OUTPUT): string {
@@ -47,23 +48,31 @@ export function runShell(line: string, cwd: string, opts: { timeoutMs: number; s
     let timedOut = false;
     let settled = false;
     const kill = () => ending.stop();
-    const timer = setTimeout(() => {
+    const timer = awakeTimeout(opts.timeoutMs, () => {
       timedOut = true;
       kill();
-    }, opts.timeoutMs);
+    });
     const finish = (code: number | null, extra = "") => {
       if (settled) return;
       settled = true;
-      clearTimeout(timer);
+      timer.clear();
       opts.signal?.removeEventListener("abort", kill);
       const note = timedOut ? `\n[Stopped after ${Math.round(opts.timeoutMs / 60_000)} minutes.]` : "";
-      resolve({ passed: code === 0 && !timedOut, code, output: tailOf(redactSecrets(out + extra + note)), timedOut });
+      resolve({ passed: code === 0 && !timedOut, code, output: tailOf(redactSecrets(out + extra + note)), timedOut, ...(timer.slept() ? { slept: true } : {}) });
     };
     child.on("error", (err) => finish(null, `\n${err.message}`));
     const ending = watchEnd(child, (code, leftBehind) => finish(code, leftBehind && !timedOut && !opts.signal?.aborted ? "\n[A program it started was still running. Roundtable ended that program and went on.]" : ""));
     if (opts.signal?.aborted) kill();
     else opts.signal?.addEventListener("abort", kill);
   });
+}
+
+/** The check command. After a sleep a failure may come from cut connections and late timers, so then it runs once more. */
+export async function runCheckCommand(line: string, cwd: string, opts: { timeoutMs: number; signal?: AbortSignal; onAgain?: () => void }): Promise<CommandResult> {
+  const r = await runShell(line, cwd, opts);
+  if (r.passed || !r.slept || opts.signal?.aborted) return r;
+  opts.onAgain?.();
+  return runShell(line, cwd, opts);
 }
 
 /**

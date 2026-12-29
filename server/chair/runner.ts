@@ -10,6 +10,7 @@ import type { Effort } from "../../shared/models.js";
 import { chairArgs, spawnClaude, type SeatCommand } from "../seats/claude.js";
 import { CodexStreamParser } from "../seats/codex-stream.js";
 import { chairCodexArgs, spawnCodex } from "../seats/codex.js";
+import { awakeTimeout } from "../system/awake.js";
 import { watchEnd } from "../system/ending.js";
 import { modelRefused } from "../routing/router.js";
 import { CHAIR_PROMPT } from "./prompts.js";
@@ -81,15 +82,24 @@ type Program = {
   read: (stdout: string) => ChairAnswer;
 };
 
-/** Starts a Chair program, feeds it the request, and reads its answer. Never rejects. */
-function runChair(p: Program, cwd: string, timeoutMs: number, signal: AbortSignal | undefined): Promise<ChairAnswer> {
+/**
+ * Starts a Chair program, feeds it the request, and reads its answer. Never rejects.
+ * A sleep cuts the connection the answer was coming over, so after one it is asked once more.
+ */
+async function runChair(p: Program, cwd: string, timeoutMs: number, signal: AbortSignal | undefined): Promise<ChairAnswer> {
+  const first = await askOnce(p, cwd, timeoutMs, signal);
+  if (first.answer.ok || !first.slept || signal?.aborted) return first.answer;
+  return (await askOnce(p, cwd, timeoutMs, signal)).answer;
+}
+
+function askOnce(p: Program, cwd: string, timeoutMs: number, signal: AbortSignal | undefined): Promise<{ answer: ChairAnswer; slept: boolean }> {
   return new Promise((resolve) => {
     let child: ChildProcess;
     try {
       mkdirSync(cwd, { recursive: true });
       child = p.start();
     } catch (err) {
-      resolve({ ok: false, error: `Couldn't start ${p.name}: ${(err as Error).message}` });
+      resolve({ answer: { ok: false, error: `Couldn't start ${p.name}: ${(err as Error).message}` }, slept: false });
       return;
     }
 
@@ -100,15 +110,15 @@ function runChair(p: Program, cwd: string, timeoutMs: number, signal: AbortSigna
     const finish = (answer: ChairAnswer) => {
       if (settled) return;
       settled = true;
-      clearTimeout(timer);
+      timer.clear();
       signal?.removeEventListener("abort", onAbort);
-      resolve(answer);
+      resolve({ answer, slept: timer.slept() });
     };
     const kill = (reason: string) => {
       why = reason;
       ending.stop();
     };
-    const timer = setTimeout(() => kill(`The Chair took longer than ${Math.round(timeoutMs / 1000)} seconds, so Roundtable stopped it.`), timeoutMs);
+    const timer = awakeTimeout(timeoutMs, () => kill(`The Chair took longer than ${Math.round(timeoutMs / 1000)} seconds, so Roundtable stopped it.`));
     const onAbort = () => kill("Cancelled.");
 
     child.stdout?.setEncoding("utf8").on("data", (d: string) => {
