@@ -50,8 +50,9 @@ export function claudeUsage(info: unknown, readAt: string, now: Date = new Date(
     const w = windows && isObj(windows[key]) ? windows[key] : null;
     const u = w ? num(w.utilization) : null;
     if (w && u !== null) return windowFrom(u, toIso(w.resetsAt), now);
-    // Older lines carried one window at the top level.
-    const top = info.rateLimitType === key ? num(info.utilization) : null;
+    // Older lines carried one window at the top level. A line that says no to a run may
+    // name the window and its reset only: nothing is left of it.
+    const top = info.rateLimitType !== key ? null : info.status === "rejected" ? 1 : num(info.utilization);
     return top !== null ? windowFrom(top, toIso(info.resetsAt), now) : null;
   };
   const fiveHour = one("five_hour");
@@ -62,7 +63,21 @@ export function claudeUsage(info: unknown, readAt: string, now: Date = new Date(
   return { fiveHour, weekly, readAt, source: "Claude Code's last run", ...(extra ? { extra } : {}) };
 }
 
-type Bucket = { window: "fiveHour" | "weekly"; used: number; resetsAt: string | null; ours: boolean | null };
+/**
+ * Do these numbers come from before `known` although they were read later? Within one window
+ * usage only goes up, and an earlier window can't follow a later one.
+ */
+export function isOlderReading(u: SeatUsage, known: SeatUsage): boolean {
+  return (["fiveHour", "weekly"] as const).some((k) => {
+    const [a, b] = [u[k], known[k]];
+    if (!a?.resetsAt || !b?.resetsAt || b.reset) return false;
+    const apart = new Date(a.resetsAt).getTime() - new Date(b.resetsAt).getTime();
+    // One of them rounds to whole numbers.
+    return apart < -3_600_000 || (apart < 3_600_000 && a.pct <= b.pct - 1);
+  });
+}
+
+type Bucket = { window: "fiveHour" | "weekly"; used: number; resetsAt: string | null; ours: boolean | null; zeroLeftOut: boolean };
 
 const WEEK = /week|7d|seven|7_day|7-day/i;
 const FIVE_HOUR = /5h|5_hour|5-hour|five|hour/i;
@@ -82,6 +97,14 @@ function windowOf(obj: Json, path: string[]): Bucket["window"] | null {
   return null;
 }
 
+/**
+ * Some programs leave a 0 out of their JSON. A single window with a name of its own, a reset
+ * time and no number that says how much is left or used is an empty one.
+ */
+function zeroLeftOut(v: Json, path: string[]): boolean {
+  return windowOf(v, path.slice(-1)) !== null && !Object.entries(v).some(([k, x]) => isObj(x) || Array.isArray(x) || /remain|used|fraction|percent|unlimited/i.test(k) || (typeof x !== "string" && !/reset/i.test(k)));
+}
+
 /** `ours`: whether the group around it names a model Roundtable uses; null = it names none. */
 function collect(v: unknown, path: string[], out: Bucket[], ours: boolean | null = null): void {
   if (Array.isArray(v)) {
@@ -91,10 +114,12 @@ function collect(v: unknown, path: string[], out: Bucket[], ours: boolean | null
   if (!isObj(v)) return;
   const named = groupModels(v);
   if (named) ours = inCatalog(named, SEAT_MODELS.agy.models).length > 0;
-  const remaining = num(v.remaining_fraction) ?? num(v.remainingFraction);
+  const resetsAt = toIso(v.reset_time ?? v.resetTime ?? v.resets_at);
+  const said = num(v.remaining_fraction) ?? num(v.remainingFraction);
+  const remaining = said ?? (resetsAt && zeroLeftOut(v, path) ? 0 : null);
   if (remaining !== null) {
     const window = windowOf(v, path);
-    if (window) out.push({ window, used: 1 - remaining, resetsAt: toIso(v.reset_time ?? v.resetTime ?? v.resets_at), ours });
+    if (window) out.push({ window, used: 1 - remaining, resetsAt, ours, zeroLeftOut: said === null });
   }
   for (const [k, child] of Object.entries(v)) if (isObj(child) || Array.isArray(child)) collect(child, [...path, k], out, ours);
 }
@@ -149,8 +174,10 @@ export function agyUsage(stdout: string, readAt: string, now: Date = new Date())
   } catch {
     return null;
   }
-  const buckets: Bucket[] = [];
-  collect(json, [], buckets);
+  const found: Bucket[] = [];
+  collect(json, [], found);
+  // Only output that does say how much is left somewhere can leave a 0 out.
+  const buckets = found.some((b) => !b.zeroLeftOut) ? found : [];
   // Groups have limits of their own, and Roundtable uses only its own models: a used-up
   // group of others (Claude and GPT) says nothing about them.
   const counted = buckets.some((b) => b.ours) ? buckets.filter((b) => b.ours !== false) : buckets;

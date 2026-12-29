@@ -100,7 +100,11 @@ export function createRun(
   r: { taskId: number; seat: SeatId; round: number; resumedAfter?: "restart" | "wake" | null; model?: string | null; effort?: Effort | null; routeWhy?: string | null },
 ): RunInfo {
   const res = db
-    .prepare("INSERT INTO runs (task_id, seat, round, resumed_after, model, effort, route_why) VALUES (?, ?, ?, ?, ?, ?, ?)")
+    .prepare(
+      // Above every run there was, also a deleted one: its outcome is kept under its number.
+      `INSERT INTO runs (id, task_id, seat, round, resumed_after, model, effort, route_why)
+       SELECT MAX(IFNULL((SELECT MAX(id) FROM runs), 0), IFNULL((SELECT MAX(id) FROM deleted_runs), 0), IFNULL((SELECT MAX(run_id) FROM run_outcomes), 0)) + 1, ?, ?, ?, ?, ?, ?, ?`,
+    )
     .run(r.taskId, r.seat, r.round, r.resumedAfter ?? null, r.model ?? null, r.effort ?? null, r.routeWhy ?? null);
   const run = getRun(db, Number(res.lastInsertRowid));
   if (!run) throw new Error("Run vanished right after insert");

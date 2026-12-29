@@ -3,16 +3,16 @@
 // Codex CLI's from the session files of its runs (codex-sessions.ts).
 import { readFileSync, statSync } from "node:fs";
 import type { Database } from "better-sqlite3";
-import { SEAT_IDS, type SeatId, type SeatOut, type SeatSetup, type SeatUsage, type UsageResponse } from "../../shared/types.js";
+import { SEAT_IDS, type SeatId, type SeatOut, type SeatSetup, type SeatUsage, type UsageResponse, type UsageWindow } from "../../shared/types.js";
 import { findInstalled } from "../seats/usual.js";
 import type { SetupWatch } from "../seats/setup.js";
 import { DEFAULT_STOP_AT, getUsageSettings, savedOuts, seatsBack } from "../db/limits.js";
-import { chairCallsToday, chairRateLimit, runsToday } from "../db/usage.js";
+import { ALL_RUNS, chairCallsToday, claudeUsageLines, runsToday } from "../db/usage.js";
 import type { EventBus } from "../events.js";
 import { runProgram } from "../system/which.js";
 import { seatOut, sinceBack } from "./limit-rules.js";
 import { codexSessionsDir, findCodexRollout, readCodexTokenLines } from "./codex-sessions.js";
-import { agyUsage, claudeStatusUsage, claudeUsage, codexUsage, highestUse } from "./readings.js";
+import { agyUsage, claudeStatusUsage, claudeUsage, codexUsage, highestUse, isOlderReading } from "./readings.js";
 
 /** Assign nothing new to a seat at or above this % (A10 default; Settings can change it). */
 export const STOP_AT = DEFAULT_STOP_AT;
@@ -31,8 +31,11 @@ export type UsageOptions = {
   setup?: SetupWatch;
 };
 
-/** How many of Codex's newest runs to try when the newest has no numbers (an API-key login has none). */
+/** How many of Codex's newest sessions to read: the last one to start isn't always the last one that reported. */
 const CODEX_RUNS_TO_TRY = 5;
+
+/** How many of Claude Code's newest usage lines to look at when the newest doesn't have both windows. */
+const CLAUDE_LINES_TO_TRY = 10;
 
 function realReadAgy(): Promise<string | null> {
   const agy = findInstalled("agy");
@@ -64,20 +67,19 @@ export class UsageService {
     this.codexDir = opts.codexSessionsDir === undefined ? codexSessionsDir() : opts.codexSessionsDir;
   }
 
-  /** The Codex CLI's newest numbers, from the session file of its newest run that has them. */
+  /** The Codex CLI's newest numbers, from the session files of its newest runs. */
   codex(now: Date = new Date()): SeatUsage | null {
     if (!this.codexDir) return null;
     const rows = this.db
       .prepare(
-        `SELECT session_id FROM runs WHERE seat = 'codex' AND session_id IS NOT NULL
+        `SELECT session_id FROM ${ALL_RUNS} WHERE seat = 'codex' AND session_id IS NOT NULL
           GROUP BY session_id ORDER BY MAX(id) DESC LIMIT ${CODEX_RUNS_TO_TRY}`,
       )
       .all() as { session_id: string }[];
-    for (const { session_id: id } of rows) {
-      const usage = this.codexFromSession(id, now);
-      if (usage) return { ...usage, ...rereset(usage, now) };
-    }
-    return null;
+    const newest = rows
+      .flatMap(({ session_id: id }) => this.codexFromSession(id, now) ?? [])
+      .reduce<SeatUsage | null>((a, b) => (a && a.readAt >= b.readAt ? a : b), null);
+    return newest && { ...newest, ...rereset(newest, now) };
   }
 
   private codexFromSession(threadId: string, now: Date): SeatUsage | null {
@@ -106,48 +108,47 @@ export class UsageService {
 
   /** Claude Code's newest numbers: its last run's, or the status-line bridge's when that is newer. */
   claude(now: Date = new Date()): SeatUsage | null {
-    const fromRun = this.claudeFromRuns(now);
-    const fromStatus = this.claudeFromStatusLine(now);
-    if (!fromStatus) return fromRun;
+    const back = seatsBack(this.db).claude ?? "";
+    const fromRun = this.claudeFromLines(now, back);
+    const status = this.claudeFromStatusLine(now);
+    if (!status) return fromRun;
+    const fromStatus = status.usage;
     if (!fromRun) return fromStatus;
     if (fromStatus.readAt <= fromRun.readAt) return fromRun;
+    // A window that sat idle since before that run sends its old numbers as if they were new.
+    if (!status.fresh && fromRun.readAt > back && isOlderReading(fromStatus, fromRun)) return fromRun;
     // Only a run says that extra usage is on; it holds until the full window resets.
     return fromRun.extra && (highestUse(fromRun) ?? 0) >= 100 ? { ...fromStatus, extra: true } : fromStatus;
   }
 
-  /** What the status-line bridge saved last, if it is on. */
-  private claudeFromStatusLine(now: Date): SeatUsage | null {
+  /** What the status-line bridge saved last, if it is on. `fresh`: surely from a new reply. */
+  private claudeFromStatusLine(now: Date): { usage: SeatUsage; fresh: boolean } | null {
     if (!this.claudeStatusFile) return null;
     try {
-      return claudeStatusUsage(JSON.parse(readFileSync(this.claudeStatusFile, "utf8")) as unknown, now);
+      const file = JSON.parse(readFileSync(this.claudeStatusFile, "utf8")) as { fresh?: unknown };
+      const usage = claudeStatusUsage(file, now);
+      return usage && { usage, fresh: file.fresh === true };
     } catch {
       return null;
     }
   }
 
-  /** Claude Code's newest usage line: its last run's, from any table, or its last Chair call's. */
-  private claudeFromRuns(now: Date): SeatUsage | null {
-    const run = this.claudeFromEvents(now);
-    const call = chairRateLimit(this.db, "claude");
-    if (!call || (run && run.readAt >= call.ts)) return run;
-    const usage = claudeUsage(call.info, call.ts, now);
-    return usage ? { ...usage, source: "Claude Code's last Chair call" } : run;
-  }
-
-  private claudeFromEvents(now: Date): SeatUsage | null {
-    const row = this.db
-      .prepare(
-        `SELECT e.data, e.ts FROM run_events e JOIN runs r ON r.id = e.run_id
-          WHERE e.kind = 'rate_limit' AND r.seat = 'claude' ORDER BY e.id DESC LIMIT 1`,
-      )
-      .get() as { data: string; ts: string } | undefined;
-    if (!row) return null;
-    try {
-      const data = JSON.parse(row.data) as { info?: unknown };
-      return claudeUsage(data.info, row.ts, now);
-    } catch {
-      return null;
-    }
+  /**
+   * Claude Code's newest usage line: its last run's, from any table, or its last Chair call's.
+   * A window that line leaves out keeps what an earlier one said, until it resets.
+   */
+  private claudeFromLines(now: Date, back: string): SeatUsage | null {
+    const still = (w: UsageWindow | null, ts: string) => (w && !w.reset && w.resetsAt && !(w.pct >= 100 && ts <= back) ? w : null);
+    const read = (count: number) =>
+      claudeUsageLines(this.db, count).reduce<SeatUsage | null>((newest, line) => {
+        const u = claudeUsage(line.info, line.ts, now);
+        if (!u) return newest;
+        if (!newest) return line.from === "chair" ? { ...u, source: "Claude Code's last Chair call" } : u;
+        return { ...newest, fiveHour: newest.fiveHour ?? still(u.fiveHour, line.ts), weekly: newest.weekly ?? still(u.weekly, line.ts) };
+      }, null);
+    // Most often the newest line has both windows.
+    const last = read(1);
+    return last?.fiveHour && last.weekly ? last : read(CLAUDE_LINES_TO_TRY);
   }
 
   /** Reads agy's usage again when the last reading is old. Never throws; the page hears about new numbers. */
@@ -194,7 +195,14 @@ export class UsageService {
    */
   private workingCodex(setup: Record<SeatId, SeatSetup> | undefined): Record<SeatId, SeatSetup> | undefined {
     if (setup?.codex.status !== "signed-out") return setup;
-    const last = this.db.prepare("SELECT status = 'finished' OR EXISTS (SELECT 1 FROM run_events WHERE run_id = runs.id AND kind = 'tool') AS worked FROM runs WHERE seat = 'codex' AND status IN ('finished', 'failed') ORDER BY id DESC LIMIT 1").get() as { worked: number } | undefined;
+    const last = this.db
+      .prepare(
+        `SELECT worked FROM (
+           SELECT id, status = 'finished' OR EXISTS (SELECT 1 FROM run_events WHERE run_id = runs.id AND kind = 'tool') AS worked FROM runs WHERE seat = 'codex' AND status IN ('finished', 'failed')
+           UNION ALL SELECT id, status = 'finished' FROM deleted_runs WHERE seat = 'codex' AND status IN ('finished', 'failed')
+         ) ORDER BY id DESC LIMIT 1`,
+      )
+      .get() as { worked: number } | undefined;
     return last?.worked ? { ...setup, codex: { status: "unknown" } } : setup;
   }
 

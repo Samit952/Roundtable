@@ -183,4 +183,28 @@ describe("the Claude Code usage bridge", () => {
     new ClaudeBridge({ dataDir, settingsPath }).install();
     expect(execSync((settings().statusLine as { command: string }).command, { input: statusJson, encoding: "utf8" }).trim()).toBe("mine");
   });
+
+  it("doesn't take the old numbers of an idle window for new ones", () => {
+    const bridge = new ClaudeBridge({ dataDir, settingsPath });
+    bridge.install();
+    const script = path.join(dataDir, "claude-usage-bridge.mjs");
+    const resets_at = Math.floor(Date.now() / 1000) + 3 * 3600;
+    const says = (session_id: string, used_percentage: number, reset = resets_at) => {
+      const input = JSON.stringify({ session_id, rate_limits: { five_hour: { used_percentage, resets_at: reset } } });
+      expect(spawnSync(process.execPath, [script, bridge.usageFile], { input, encoding: "utf8" }).status).toBe(0);
+      const saved = JSON.parse(readFileSync(bridge.usageFile, "utf8")) as { rate_limits: { five_hour: { used_percentage: number } } };
+      return saved.rate_limits.five_hour.used_percentage;
+    };
+    expect(says("idle", 20)).toBe(20);
+    expect(says("busy", 95)).toBe(95);
+    expect(says("idle", 20)).toBe(95);
+    // A window that was open from before the bridge.
+    expect(says("older", 30)).toBe(95);
+    expect(says("older", 30)).toBe(95);
+    expect(says("last-week", 99, resets_at - 5 * 3600)).toBe(95);
+    // A bigger plan: the same window reports less after its next reply.
+    expect(says("busy", 19)).toBe(19);
+    // The next window starts low.
+    expect(says("new", 3, resets_at + 5 * 3600)).toBe(3);
+  });
 });

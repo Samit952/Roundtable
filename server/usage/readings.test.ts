@@ -35,6 +35,13 @@ describe("Claude Code's usage", () => {
     for (const no of [{ ...over, status: "rejected" }, { ...over, isUsingOverage: false }]) expect(seatOut(claudeUsage(no, "", now), undefined, now)).toMatchObject({ reason: "5-hour usage at 100%" });
   });
 
+  it("counts a window that says no to a run as full, also with no percentage in the line", () => {
+    const no = { status: "rejected", rateLimitType: "five_hour", resetsAt: 1796887200 };
+    expect(claudeUsage(no, "", now)).toMatchObject({ fiveHour: { pct: 100, resetsAt: toIso(1796887200) }, weekly: null });
+    // One model's own limit isn't the plan's.
+    expect(claudeUsage({ ...no, rateLimitType: "seven_day_opus" }, "", now)).toBeNull();
+  });
+
   it("gives nothing for a line without windows", () => {
     expect(claudeUsage({ status: "allowed" }, "", now)).toBeNull();
     expect(claudeUsage("nope", "", now)).toBeNull();
@@ -87,6 +94,15 @@ describe("the Antigravity CLI's usage", () => {
     expect(agyUsage(JSON.stringify({ groups: [{ models: ["gemini-4-neon"], quota: { weekly: { remaining_fraction: 0.7 } } }, { models: ["claude-sonnet"], quota: { weekly: { remaining_fraction: 0 } } }] }), "", now)?.weekly?.pct).toBe(30);
     expect(agyUsage(JSON.stringify({ groups: [gemini, { name: "Shared", buckets: [week(0)] }] }), "", now)?.weekly?.pct).toBe(100);
     expect(agyUsage(JSON.stringify({ groups: [{ ...gemini, description: "" }, { ...other, description: "" }] }), "", now)?.weekly?.pct).toBe(100);
+  });
+
+  it("counts a window with a reset time and no number as used up, when the others have one", () => {
+    const week = { window: "weekly", remaining_fraction: 0.4, reset_time: "2026-12-14T00:00:00Z" };
+    const five = { window: "5h", reset_time: "2026-12-10T06:00:00Z" };
+    const read = (...buckets: object[]) => agyUsage(JSON.stringify({ groups: [{ name: "Gemini", reset_time: "2026-12-10T06:00:00Z", buckets }] }), "", now);
+    expect(read(week, five)).toMatchObject({ weekly: { pct: 60 }, fiveHour: { pct: 100, resetsAt: "2026-12-10T06:00:00.000Z" } });
+    for (const other of [{ remaining_fraction: null }, { used_requests: 3 }, { unlimited: true }]) expect(read(week, { ...five, ...other })?.fiveHour).toBeNull();
+    expect(read(five)).toBeNull();
   });
 
   it("gives nothing for text it can't read", () => {

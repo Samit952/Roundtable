@@ -6,7 +6,7 @@ import { loadMigrations, migrate } from "./migrate.js";
 import { exportOutcomes, outcomeCounts, recordOutcome, recordTaskVerdict, routingStats, seatPassRates } from "./outcomes.js";
 import { createRun, endRun, setRunStats } from "./runs.js";
 import { createTable } from "./tables.js";
-import { createTask } from "./tasks.js";
+import { createTask, deleteTask } from "./tasks.js";
 import { parseNumstat } from "../git/worktrees.js";
 
 function setup() {
@@ -27,6 +27,17 @@ function setup() {
 }
 
 describe("run outcomes", () => {
+  it("gives a run a number of its own after a newer one was deleted", () => {
+    const { db, tableId, run, task } = setup();
+    recordOutcome(db, run.id, "pass");
+    deleteTask(db, task.id);
+    const other = createTask(db, { tableId, title: "Next", details: "", seat: "claude", acceptance: [], dependsOn: [] });
+    const next = createRun(db, { taskId: other.id, seat: "claude", round: 1 });
+    expect(next.id).toBeGreaterThan(run.id);
+    expect(recordOutcome(db, next.id, "fail_run")).toBe(true);
+    expect(seatPassRates(db)).toMatchObject({ codex: { runs: 1, passed: 1 }, claude: { runs: 1, passed: 0 } });
+  });
+
   it("records what a run ran on, what it used and how it went, with secrets hidden", () => {
     const { db, run } = setup();
     expect(recordOutcome(db, run.id, "fail_check", { commandPassed: true, problems: 2 })).toBe(true);

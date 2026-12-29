@@ -20,7 +20,7 @@ import { memberText, setMember, type NewValue } from "./json-member.js";
 export const BRIDGE_SCRIPT = `// Roundtable's Claude Code usage bridge. Saves rate_limits from the status-line
 // JSON to the file named in argv[2]; with --pass, writes the JSON on unchanged
 // for the status line command that comes after it.
-import { renameSync, writeFileSync } from "node:fs";
+import { readFileSync, renameSync, writeFileSync } from "node:fs";
 const out = process.argv[2];
 const pass = process.argv.includes("--pass");
 let input = "";
@@ -32,9 +32,12 @@ process.stdin.on("end", () => {
     const r = j && typeof j === "object" ? j.rate_limits : null;
     if (out && r && typeof r === "object") {
       const pick = (w) => (w && typeof w === "object" ? { used_percentage: w.used_percentage, resets_at: w.resets_at } : null);
-      const data = { readAt: new Date().toISOString(), rate_limits: { five_hour: pick(r.five_hour), seven_day: pick(r.seven_day) } };
-      writeFileSync(out + ".tmp", JSON.stringify(data));
-      renameSync(out + ".tmp", out);
+      const said = { five_hour: pick(r.five_hour), seven_day: pick(r.seven_day) };
+      const data = newer(said, typeof j.session_id === "string" ? j.session_id.slice(0, 64) : null);
+      if (data) {
+        writeFileSync(out + ".tmp", JSON.stringify(data));
+        renameSync(out + ".tmp", out);
+      }
     }
   } catch {
     // A status line must never fail because of Roundtable.
@@ -43,6 +46,37 @@ process.stdin.on("end", () => {
   process.stdout.on("error", () => undefined);
   if (pass) process.stdout.write(input);
 });
+
+// What to save, or null for nothing. A Claude Code window that sits idle sends the numbers of its
+// last reply again each time it redraws, so what a session sent before is no news. The first a
+// session sends counts too, but not when it is lower than what is known of the same limit.
+function newer(said, session) {
+  const readAt = new Date().toISOString();
+  if (!session) return { readAt, rate_limits: said };
+  let old = null;
+  try {
+    old = JSON.parse(readFileSync(out, "utf8"));
+  } catch {
+    // Nothing saved yet.
+  }
+  const seen = old && old.seen && typeof old.seen === "object" ? { ...old.seen } : {};
+  const text = JSON.stringify(said);
+  const before = seen[session];
+  if (before === text) return null;
+  delete seen[session];
+  seen[session] = text;
+  for (const s of Object.keys(seen).slice(0, -40)) delete seen[s];
+  if (before === undefined && old && old.rate_limits && isOlder(said, old.rate_limits)) return { ...old, seen };
+  return { readAt, rate_limits: said, fresh: before !== undefined, seen };
+}
+function isOlder(a, b) {
+  return ["five_hour", "seven_day"].some((k) => {
+    const [x, y] = [a[k], b[k]];
+    if (!x || !y || !(x.resets_at > 0) || !(y.resets_at > 0) || y.resets_at * 1000 <= Date.now()) return false;
+    const apart = x.resets_at - y.resets_at;
+    return apart < -3600 || (apart < 3600 && x.used_percentage < y.used_percentage);
+  });
+}
 `;
 
 const SCRIPT_NAME = "claude-usage-bridge.mjs";
