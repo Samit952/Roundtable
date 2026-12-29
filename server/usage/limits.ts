@@ -7,15 +7,16 @@ import { SEAT_INFO, type LimitRule, type SeatId, type SeatOut, type UsageAlert, 
 import { activeAlerts, addAlert, clearLimitStops, countLimitStop, dismissAlert, dismissOutAlerts, getUsageSettings, saveUsageSettings, setSavedOut, setSeatBack } from "../db/limits.js";
 import { addRunError, getRun } from "../db/runs.js";
 import { getTable } from "../db/tables.js";
-import { getTask } from "../db/tasks.js";
+import { getTask, listTasks } from "../db/tasks.js";
 import { needsSetup, problemText, seatProblem } from "../../shared/usable.js";
 import type { EventBus } from "../events.js";
+import { busySeats } from "../runs/busy.js";
 import { RunError } from "../runs/manager.js";
 import { MAX_LIMIT_STOPS, dueAlerts, isLimitText, limitResetFromText, madeProgress, pickMoveSeat } from "./limit-rules.js";
 import { highestUse } from "./readings.js";
 import type { UsageService } from "./service.js";
 
-/** A start that didn't happen because the seat is out of usage: the task now waits in Waiting for limit. */
+/** A start that didn't happen because the seat is out of usage: the task waits in Waiting for limit, or is queued for the seat it moved to. */
 export class LimitWait extends RunError {
   constructor(message: string) {
     super(message, 409);
@@ -131,7 +132,8 @@ export class LimitService {
   /**
    * Before a start: when the task's seat is out of usage, follow the limit rule.
    * Returns the seat to start with (the same one, or the one it moved to), or
-   * throws LimitWait after moving the task to Waiting for limit.
+   * throws LimitWait after moving the task to Waiting for limit, or when the seat it
+   * moved to is busy: then it stays queued and starts there once that seat is free.
    */
   gate(taskId: number, pickedSeat?: SeatId, now: Date = new Date()): SeatId | undefined {
     const task = getTask(this.db, taskId);
@@ -141,7 +143,10 @@ export class LimitService {
     const out = this.out(seat, now);
     if (!out) return pickedSeat;
     const moved = this.applyRule(taskId, seat, now);
-    if (moved) return moved;
+    if (moved) {
+      if (!busySeats(listTasks(this.db, task.tableId)).has(moved)) return moved;
+      throw new LimitWait(`${SEAT_INFO[seat].name} is out of usage, so the task moved to ${SEAT_INFO[moved].name}. It starts there by itself once that seat is free.`);
+    }
     throw new LimitWait(`${SEAT_INFO[seat].name} is out of usage until ${whenText(out.until, now)}. The task waits in Waiting for limit.`);
   }
 

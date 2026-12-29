@@ -48,6 +48,7 @@ function queued(seat: SeatId): number {
 }
 const on = (...seats: SeatId[]) => updateTable(db, tableId, { seats: (["claude", "agy", "codex"] as const).map((seat) => ({ seat, role: "", enabled: seats.includes(seat) })) });
 const settled = () => new Promise((r) => setTimeout(r, 60));
+const inHours = (h: number) => new Date(Date.now() + h * 3_600_000).toISOString();
 
 describe("the dispatcher", () => {
   it("starts waiting tasks when their AI is turned on", async () => {
@@ -58,5 +59,32 @@ describe("the dispatcher", () => {
     bus.publish({ type: "table", tableId });
     await settled();
     expect(started).toEqual([[id, "codex"]]);
+  });
+
+  it("starts tasks that move to another AI one at a time", async () => {
+    on("claude", "codex");
+    updateTable(db, tableId, { limitFallback: "move" });
+    limits.setOut("codex", inHours(3));
+    const own = queued("claude");
+    const moved = [queued("codex"), queued("codex")];
+    dispatcher.tick(tableId);
+    await settled();
+    expect(started).toEqual([[own, "claude"]]);
+    for (const id of moved) expect(getTask(db, id)).toMatchObject({ seat: "claude", state: "todo", queued: true });
+    updateTask(db, own, { state: "done" });
+    bus.publish({ type: "tasks", tableId });
+    await settled();
+    expect(started).toEqual([[own, "claude"], [moved[0], "claude"]]);
+  });
+
+  it("counts an AI as taken once a moved task started on it", async () => {
+    on("claude", "codex");
+    updateTable(db, tableId, { limitFallback: "move" });
+    limits.setOut("codex", inHours(3));
+    const moved = queued("codex");
+    queued("claude");
+    dispatcher.tick(tableId);
+    await settled();
+    expect(started).toEqual([[moved, "claude"]]);
   });
 });
