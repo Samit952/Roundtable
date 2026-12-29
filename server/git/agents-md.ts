@@ -35,14 +35,18 @@ export function agentsSection(table: Pick<TableInfo, "seats" | "chairSeat">): st
   return lines.join("\n");
 }
 
-/** The new AGENTS.md: the section swapped in, added to the end, or a new file. Keeps the file's line endings. */
+/** The new AGENTS.md: the section swapped in, added to the end, or a new file. Keeps the file's line endings. Throws when it can't tell where its own part ends. */
 export function mergeAgents(existing: string | null, section: string): string {
   if (existing === null || existing.trim() === "") return `# Agents\n\n${section}\n`;
   const eol = existing.includes("\r\n") ? "\r\n" : "\n";
   const lf = existing.replace(/\r\n/g, "\n");
   const start = lf.indexOf(START);
   const end = start === -1 ? -1 : lf.indexOf(END, start);
-  const merged = start !== -1 && end !== -1 ? lf.slice(0, start) + section + lf.slice(end + END.length) : `${lf.replace(/\n*$/, "")}\n\n${section}\n`;
+  const next = start === -1 ? -1 : lf.indexOf(START, start + START.length);
+  if (start !== -1 && (end === -1 || (next !== -1 && next < end))) {
+    throw new Error(`the line ${END} is gone, so Roundtable can't tell its part from your own rules and left the file alone. Put that line back below Roundtable's part, or delete the line ${START} above it, and try again`);
+  }
+  const merged = start !== -1 ? lf.slice(0, start) + section + lf.slice(end + END.length) : `${lf.replace(/\n*$/, "")}\n\n${section}\n`;
   return merged.replace(/\n/g, eol);
 }
 

@@ -130,6 +130,12 @@ describe("AGENTS.md", () => {
     expect(mergeAgents(swapped, section)).toBe(swapped);
   });
 
+  it("changes nothing when the end of its own part is gone, and says how to put that right", () => {
+    const section = agentsSection(table);
+    const open = "<!-- roundtable:start -->\nold roles\n\nMy rules.\n";
+    for (const text of [open, `${open}\n${section}\n`]) expect(() => mergeAgents(text, section)).toThrow(/Put that line back below Roundtable's part/);
+  });
+
   it("writes it into the table's folder on request, and says when nothing changed", async () => {
     const missing = await call<{ error: string }>("POST", `/tables/${tableId}/agents-md`);
     expect(missing.status).toBe(400);
