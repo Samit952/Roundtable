@@ -5,13 +5,13 @@ import { needsSetup, seatProblem } from "../../../shared/usable.ts";
 type Seats = Pick<TableInfo, "seats">;
 export type SeatChoice = { seat: SeatId; text: string };
 
-/** A seat as a dropdown choice. Off seats can still be picked: saving turns them on. */
-function optionText(s: SeatConfig, usage: UsageResponse | undefined, role: boolean): string {
+/** A seat as a dropdown choice. `turnsOn`: saving turns on one that is off. */
+function optionText(s: SeatConfig, usage: UsageResponse | undefined, role: boolean, turnsOn: boolean): string {
   const name = SEAT_INFO[s.seat].name;
   // Asked as if it were on: what is wrong with the AI itself counts first.
   const why = seatProblem(s.seat, { seats: [{ seat: s.seat, enabled: true }] }, usage)?.why;
   if (why === "missing") return `${name} (not installed)`;
-  if (!s.enabled) return `${name} (off, turn on)`;
+  if (!s.enabled) return turnsOn ? `${name} (off, turn on)` : `${name} (off)`;
   if (why === "signed-out") return `${name} (not signed in)`;
   if (why === "out") return `${name} (out of usage)`;
   return role && s.role ? `${name}: ${s.role}` : name;
@@ -21,7 +21,7 @@ function optionText(s: SeatConfig, usage: UsageResponse | undefined, role: boole
 export function seatChoices(table: Seats, usage: UsageResponse | undefined, o: { off?: boolean; current?: SeatId | null; role?: boolean } = {}): SeatChoice[] {
   return table.seats
     .filter((s) => s.seat === o.current || ((o.off || s.enabled) && seatProblem(s.seat, { seats: [{ seat: s.seat, enabled: true }] }, usage)?.why !== "missing"))
-    .map((s) => ({ seat: s.seat, text: optionText(s, usage, o.role ?? true) }));
+    .map((s) => ({ seat: s.seat, text: optionText(s, usage, o.role ?? true, o.off ?? false) }));
 }
 
 /** The AI to suggest for a start by hand: Claude Code when it can work, else the first one that can. Null when none can. */

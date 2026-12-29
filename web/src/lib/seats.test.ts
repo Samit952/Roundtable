@@ -25,6 +25,9 @@ describe("the AIs a list offers", () => {
     expect(seatChoices(table("codex"), usage()).map((c) => c.seat)).toEqual(["codex"]);
     expect(seatChoices(table("codex"), usage(), { off: true }).map((c) => c.text)).toEqual(["Claude Code (off, turn on)", "Antigravity CLI (off, turn on)", "Codex CLI"]);
   });
+  it("keeps the one that is picked when it is off, and says so", () => {
+    expect(seatChoices(table("claude"), usage(), { current: "codex", role: false }).map((c) => c.text)).toEqual(["Claude Code", "Codex CLI (off)"]);
+  });
   it("suggests Claude Code when it can work, else one that can", () => {
     expect(suggestedSeat(all, usage())).toBe("claude");
     expect(suggestedSeat(all, usage({ claude: "missing" }, ["agy"]))).toBe("codex");
