@@ -12,11 +12,6 @@ export function useChat(tableId: number) {
   return useQuery({ queryKey: keys.chat(tableId), queryFn: () => api.chat(tableId) });
 }
 
-/** The newest plan waiting for approval, if any: the one the graph previews. */
-export function readyPlan(plans: PlanInfo[] | undefined): PlanInfo | null {
-  return [...(plans ?? [])].reverse().find((p) => p.status === "ready" && p.draft !== null) ?? null;
-}
-
 function refresh(qc: ReturnType<typeof useQueryClient>, tableId: number) {
   void qc.invalidateQueries({ queryKey: keys.chat(tableId) });
   void qc.invalidateQueries({ queryKey: keys.tasks(tableId) });

@@ -1,20 +1,21 @@
 // The middle column (A6): the picked task's header,
 // the card that asks for your call, its workflow and its live log. With no task picked,
-// the whole table's graph and any plan waiting for you. The chat bar sits under it all.
-import { useState, type RefObject } from "react";
+// the whole table's graph and every plan waiting for you. The chat bar sits under it all.
+import { useMemo, useState, type RefObject } from "react";
 import { ChevronDown, LayoutGrid, PanelRightOpen, Square, X } from "lucide-react";
 import { type Plan, type PlanInfo, type TableInfo, type TaskInfo } from "../../../shared/types.ts";
 import { useApprovePlan, useCancelPlan } from "../chairMutations.ts";
-import { editKey, feedbackKey, planKey, setDraft, useDraft, useTextDraft } from "../lib/drafts.ts";
+import { editKey, feedbackKey, planKey, setDraft, useDraft, useDraftValues, useTextDraft } from "../lib/drafts.ts";
 import { youCheck } from "../lib/calls.ts";
 import { useReducedMotion, useUsage } from "../lib/hooks.ts";
 import { cx, errorText } from "../lib/meta.ts";
+import { graphPreview, openPlansText, previewPlanId } from "../lib/plans.ts";
 import { heldBack } from "../lib/seats.ts";
 import { taskPatch, type TaskEdits } from "../lib/taskEdits.ts";
 import { navigate, planUrl, type DrawerTab } from "../router.ts";
 import { useStopTask } from "../taskMutations.ts";
 import { ActionCard, CheckingNote } from "./ActionCard.tsx";
-import { roundText } from "./bits.tsx";
+import { formatTime, roundText } from "./bits.tsx";
 import { ChatBar } from "./ChatBar.tsx";
 import { useTaskChecks } from "./Checks.tsx";
 import { buildPlanFlow, buildTaskFlow, type StepData } from "./flow/buildFlow.ts";
@@ -30,8 +31,8 @@ type Props = {
   tasks: TaskInfo[] | undefined;
   error: string | null;
   task: TaskInfo | undefined;
-  /** The newest plan waiting for approval, or one being planned. */
-  plan: PlanInfo | null;
+  /** Every plan being made or waiting for approval, the oldest first. */
+  plans: PlanInfo[];
   vertical: boolean;
   chatRef: RefObject<HTMLTextAreaElement | null>;
   onSelect: (id: number) => void;
@@ -39,7 +40,7 @@ type Props = {
   onOpenDrawer: (tab: DrawerTab) => void;
 };
 
-export function Middle({ table, tasks, error, task, plan, vertical, chatRef, onSelect, onOverview, onOpenDrawer }: Props) {
+export function Middle({ table, tasks, error, task, plans, vertical, chatRef, onSelect, onOverview, onOpenDrawer }: Props) {
   return (
     <section aria-label="Workflow" className="flex h-full flex-col">
       <div key={task?.id ?? "all"} className="scroll-quiet flex flex-1 flex-col gap-3 overflow-y-auto p-3 sm:p-4" data-tour="workflow">
@@ -52,7 +53,7 @@ export function Middle({ table, tasks, error, task, plan, vertical, chatRef, onS
         {table && tasks && task && (
           <TaskView key={task.id} table={table} tasks={tasks} task={task} vertical={vertical} onSelect={onSelect} onOverview={onOverview} onOpenDrawer={onOpenDrawer} />
         )}
-        {table && tasks && !task && <Overview table={table} tasks={tasks} plan={plan} vertical={vertical} onSelect={onSelect} />}
+        {table && tasks && !task && <Overview table={table} tasks={tasks} plans={plans} vertical={vertical} onSelect={onSelect} />}
       </div>
       <ChatBar table={table} inputRef={chatRef} />
     </section>
@@ -207,20 +208,31 @@ function LiveLog({ task: t }: { task: TaskInfo }) {
   );
 }
 
-/** No task picked: every task on the table as boxes, arrows for what waits on what, and any plan waiting. */
-function Overview({ table, tasks, plan, vertical, onSelect }: { table: TableInfo; tasks: TaskInfo[]; plan: PlanInfo | null; vertical: boolean; onSelect: (id: number) => void }) {
+/** No task picked: every task on the table as boxes, arrows for what waits on what, and every plan waiting. */
+function Overview({ table, tasks, plans, vertical, onSelect }: { table: TableInfo; tasks: TaskInfo[]; plans: PlanInfo[]; vertical: boolean; onSelect: (id: number) => void }) {
   const reduced = useReducedMotion();
-  const edits = useDraft<EditTask[]>(planKey(plan?.id ?? 0)).value;
-  const preview = plan?.status === "ready" && plan.kind === "goal" ? (edits ? (editedPlan(plan, edits) as Plan) : plan.draft) : null;
-  const planning = plan?.status === "planning" && plan.kind === "goal";
+  const edits = useDraftValues<EditTask[]>(plans.map((p) => planKey(p.id)));
+  const preview = useMemo(() => {
+    const waiting = plans.flatMap((p, i) => {
+      const mine = edits[i];
+      const draft = p.status !== "ready" || p.kind !== "goal" ? null : mine ? (editedPlan(p, mine) as Plan) : p.draft;
+      return draft ? [{ id: p.id, draft }] : [];
+    });
+    return graphPreview(waiting);
+  }, [plans, edits]);
+  const planning = preview ? undefined : plans.find((p) => p.status === "planning" && p.kind === "goal");
+  const several = openPlansText(plans);
   const empty = tasks.length === 0 && !preview && !planning;
   return (
     <>
-      {plan && <PlanHeader table={table} plan={plan} />}
+      {several && <p className="px-1 text-sm text-ink-2">{several}</p>}
+      {plans.map((p) => (
+        <PlanHeader key={p.id} table={table} plan={p} />
+      ))}
       {!empty && (
         <div className="flex flex-wrap items-baseline justify-between gap-2 px-1">
           <h1 className="text-base font-semibold">All tasks</h1>
-          <p className="text-xs text-ink-3">{preview ? "The plan's tasks are dashed until you approve" : "Click a task to open it"}</p>
+          <p className="text-xs text-ink-3">{preview ? "Planned tasks are dashed until you approve" : "Click a task to open it"}</p>
         </div>
       )}
       <div className={cx("relative overflow-hidden rounded-lg border border-line bg-surface", vertical ? "h-[560px] shrink-0" : "min-h-[300px] flex-1")}>
@@ -233,11 +245,11 @@ function Overview({ table, tasks, plan, vertical, onSelect }: { table: TableInfo
           </div>
         ) : planning && tasks.length === 0 ? (
           (() => {
-            const f = buildPlanFlow(plan.goal, [], true, vertical);
-            return <StepFlow nodes={f.nodes} edges={f.edges} shapeKey={`p${plan.id}-planning`} vertical={vertical} reducedMotion={reduced} label="The Chair's plan" onOpenStep={() => {}} />;
+            const f = buildPlanFlow(planning.goal, [], true, vertical);
+            return <StepFlow nodes={f.nodes} edges={f.edges} shapeKey={`p${planning.id}-planning`} vertical={vertical} reducedMotion={reduced} label="The Chair's plan" onOpenStep={() => {}} />;
           })()
         ) : (
-          <Workflow tasks={tasks} maxRounds={table.maxRounds} selected={null} onSelect={onSelect} preview={preview} onPreview={() => plan && navigate(planUrl(table.id, plan.id))} />
+          <Workflow tasks={tasks} maxRounds={table.maxRounds} selected={null} onSelect={onSelect} preview={preview} onPreview={(key) => navigate(planUrl(table.id, previewPlanId(key)))} />
         )}
       </div>
     </>
@@ -262,6 +274,7 @@ function PlanHeader({ table, plan }: { table: TableInfo; plan: PlanInfo }) {
     <header className="anim-fade-up rounded-lg border border-line bg-surface p-4">
       <p className="text-xs text-ink-3">
         {plan.status === "planning" ? (goal ? "The Chair is planning" : "The Chair is filling in the details") : goal ? "Plan from the Chair, nothing runs until you approve" : `The Chair filled in ${taskList(plan.draft?.tasks.map((t) => t.id) ?? [])}`}
+        {`. You asked ${formatTime(plan.createdAt)}`}
       </p>
       <h1 className="mt-1 text-xl font-semibold tracking-[-0.015em]">{plan.goal}</h1>
       {plan.status === "planning" ? (

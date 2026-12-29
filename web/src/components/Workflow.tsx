@@ -106,9 +106,9 @@ type Props = {
   maxRounds: number;
   selected: number | null;
   onSelect: (id: number) => void;
-  /** A plan waiting for approval: its tasks show as dashed boxes below the table's own. */
+  /** What waits for approval: planned tasks show as dashed boxes below the table's own. */
   preview?: Plan | null;
-  onPreview?: () => void;
+  onPreview?: (key: string) => void;
 };
 
 export function Workflow({ tasks, maxRounds, selected, onSelect, preview, onPreview }: Props) {
@@ -184,7 +184,7 @@ export function Workflow({ tasks, maxRounds, selected, onSelect, preview, onPrev
         multiSelectionKeyCode={null}
         onNodeClick={(_, node) => {
           if (node.id.startsWith(PREVIEW_PREFIX)) {
-            onPreview?.();
+            onPreview?.(node.id.slice(PREVIEW_PREFIX.length));
             return;
           }
           const id = Number(node.id);

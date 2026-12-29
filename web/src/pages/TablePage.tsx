@@ -4,7 +4,7 @@
 // ?task=<id> picks a task, &tab= opens its details, ?task=new the new-task dialog,
 // ?plan=<id> the plan editor.
 import { useQuery } from "@tanstack/react-query";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Gauge, ListTodo, Workflow as WorkflowIcon } from "lucide-react";
 import { NO_SESSION, api } from "../api.ts";
 import { useChat } from "../chairMutations.ts";
@@ -20,6 +20,7 @@ import { TopBar } from "../components/TopBar.tsx";
 import { Tour, tourSeen } from "../components/Tour.tsx";
 import { isTyping, useMediaQuery } from "../lib/hooks.ts";
 import { cx } from "../lib/meta.ts";
+import { openPlans } from "../lib/plans.ts";
 import { navigate, tableUrl, type DrawerTab, type TaskRoute } from "../router.ts";
 import { keys, useTableEvents } from "../useTableEvents.ts";
 
@@ -35,10 +36,9 @@ export function TablePage({ id, task, tab, plan }: { id: number; task: TaskRoute
   const tables = useQuery({ queryKey: keys.tables, queryFn: api.tables });
   const tasks = useQuery({ queryKey: keys.tasks(id), queryFn: () => api.tasks(id) });
   const chat = useChat(id);
-  const plans = chat.data?.plans ?? [];
-  // The plan shown over the overview: the newest one waiting for you, else one being planned.
-  const shownPlan = [...plans].reverse().find((p) => p.status === "ready" && p.draft !== null) ?? [...plans].reverse().find((p) => p.status === "planning") ?? null;
-  const openPlan = plan !== null ? plans.find((p) => p.id === plan) : undefined;
+  const plans = chat.data?.plans;
+  const waitingPlans = useMemo(() => openPlans(plans), [plans]);
+  const openPlan = plan !== null ? plans?.find((p) => p.id === plan) : undefined;
 
   const wide = useMediaQuery("(min-width: 1024px)");
   const narrow = useMediaQuery("(max-width: 640px)");
@@ -110,7 +110,7 @@ export function TablePage({ id, task, tab, plan }: { id: number; task: TaskRoute
       tasks={tasks.data}
       error={errorText(tasks.error)}
       task={selectedTask}
-      plan={shownPlan}
+      plans={waitingPlans}
       vertical={narrow}
       chatRef={chatRef}
       onSelect={select}
