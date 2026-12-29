@@ -132,6 +132,28 @@ describe("the notifier", () => {
     expect(JSON.stringify(sent)).not.toContain("abcdefghijklmnop");
   });
 
+  it("sends Roundtable's own words only, never what a program or an AI said", async () => {
+    notifier.start();
+    const code = "const margin = cost * 0.42;";
+    const more = "The log in Roundtable says more.";
+    for (const [line, message] of [
+      [`Claude Code ended without finishing (exit code 1). Last output: ${code}`, `Claude Code ended without finishing (exit code 1). ${more}`],
+      [`Codex reported an error (failed). It said: ${code}`, `Codex reported an error (failed). ${more}`],
+      [`Git refused to commit the finished work. Fix the cause, then press "Commit and check". Git said: ${code}`, `Git refused to commit the finished work. Fix the cause, then press "Commit and check". ${more}`],
+      [`Git refused to commit what it left, so that is only in C:\\work\\task-1: ${code}`, `Git refused to commit what it left. ${more}`],
+      [`Couldn't push rt/1-fix: a hook said no\n${code}`, `Couldn't push rt/1-fix. ${more}`],
+      [`The Chair couldn't check it: Claude Code reported an error (error): ${code} Look it over yourself.`, `The Chair couldn't check it: Claude Code reported an error (error). ${more}`],
+      [`The check failed in round 1. - prices.ts has ${code}`, `The check failed in round 1. ${more}`],
+      ["The Chair couldn't check it: Claude Code is out of usage until 5:00 PM.", "The Chair couldn't check it: Claude Code is out of usage until 5:00 PM."],
+    ] as const) {
+      const t = task();
+      addRunEvent(db, createRun(db, { taskId: t.id, seat: "claude", round: 1 }).id, { kind: "error", text: line });
+      move(t.id, "failed");
+      await notifier.idle();
+      expect(sent.at(-1)?.body.message).toBe(`Site: ${message}`);
+    }
+  });
+
   it("names how the work passed, says 'updated' for a PR it announced before, and stays quiet after a conflict fix that left markers", async () => {
     notifier.start();
     const t = task();

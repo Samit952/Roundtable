@@ -38,10 +38,23 @@ export type PushFacts = {
   why?: string | null;
 };
 
-/** One line from the log, made short and plain for a phone screen. */
+/** Where a log line goes on with the words of a program or an AI, which can be a line of your code. */
+const THEIR_WORDS = [
+  /\n/,
+  /\s(?:It|Git|GitHub) said:/,
+  /\sLast (?:output|problem):/,
+  /(?<=reported an error[^:]{0,80}|stopped without an answer[^:]{0,80}|refuses to commit the work|Couldn't (?:push|commit) [^:]{0,120}|\bgit [\w-]+ failed): /,
+  /(?<=refused to commit what it left),/,
+  /(?<=\.) - /,
+];
+
+/** One line from the log in Roundtable's own words, made short and plain for a phone screen. */
 function reason(text: string | null | undefined): string | null {
-  const t = text ? redactSecrets(text).replace(/\s+/g, " ").trim() : "";
-  return t ? clip(t, 220) : null;
+  const all = text?.trim() ?? "";
+  const cuts = THEIR_WORDS.flatMap((re) => re.exec(all)?.index ?? []);
+  const own = redactSecrets(cuts.length > 0 ? all.slice(0, Math.min(...cuts)) : all).replace(/\s+/g, " ").trim();
+  if (!own) return null;
+  return cuts.length > 0 ? `${clip(own.replace(/[.:]$/, ""), 180)}. The log in Roundtable says more.` : clip(own, 220);
 }
 
 /** The push for a task that moved into `state`, or null when that move sends nothing. */
