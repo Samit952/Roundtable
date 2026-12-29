@@ -5,7 +5,7 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import type { Database } from "better-sqlite3";
 import { openDb } from "../db/index.js";
 import { createTable, getTable, setGithubRepo, updateTable } from "../db/tables.js";
-import { createTask, deleteTask, getTask, listTasks } from "../db/tasks.js";
+import { createTask, deleteTask, getTask, listTasks, updateTask } from "../db/tasks.js";
 import { EventBus } from "../events.js";
 import type { RunResult } from "../system/which.js";
 import { IssueSync, MADE_BY, issueBody, seatFromLabels } from "./issues.js";
@@ -20,6 +20,8 @@ let calls: Call[];
 let openIssues: Record<string, unknown>[];
 let failLabels: boolean;
 let nextNumber: number;
+/** What GitHub says no to: the first argument that matches gets this answer. */
+let refuse: [RegExp, string][];
 let sync: IssueSync;
 let tableId: number;
 
@@ -30,6 +32,8 @@ const fakeGh: GhRunner = async (args) => {
   const body = i >= 0 ? (JSON.parse(readFileSync(args[i + 1] as string, "utf8")) as Record<string, unknown>) : null;
   calls.push({ args, body });
   const endpoint = args.find((a) => a.startsWith("repos/")) ?? "";
+  const no = refuse.find(([at]) => at.test(`${args.includes("--input") ? args[2] : "GET"} ${endpoint} ${String(body?.title ?? "")}`));
+  if (no) return { code: 1, stdout: "", stderr: `gh: ${no[1]}`, timedOut: false };
   if (endpoint.startsWith("repos/o/r/labels?")) {
     if (failLabels) return { code: 1, stdout: "", stderr: "HTTP 401: Bad credentials", timedOut: false };
     return ok([{ name: "roundtable" }, { name: "bug" }]);
@@ -51,6 +55,7 @@ beforeEach(() => {
   openIssues = [];
   failLabels = false;
   nextNumber = 40;
+  refuse = [];
   tableId = createTable(db, { root: "C:/Code/Site", githubRepo: "o/r", baseBranch: "main" }, "Site").table.id;
   updateTable(db, tableId, { issuesSync: true });
   sync = new IssueSync(db, bus, { gh: fakeGh, dataDir: dir, intervalMs: 0, log: () => undefined });
@@ -120,7 +125,7 @@ describe("the sync", () => {
     const t = task();
     await sync.sync(tableId);
     const made = calls.filter((c) => c.args.includes("repos/o/r/labels")).map((c) => c.body?.name);
-    expect(made).toEqual(["seat:claude", "seat:agy", "seat:codex"]);
+    expect(made).toEqual(["roundtable:taken", "seat:claude", "seat:agy", "seat:codex"]);
     const open = calls.find((c) => c.args.includes("repos/o/r/issues") && c.args.includes("POST"));
     expect(open?.body).toMatchObject({ title: "Fix the header", labels: ["roundtable", "seat:claude"] });
     expect(open?.args.join(" ")).not.toContain("Fix the header"); // the text goes through a file
@@ -191,5 +196,121 @@ describe("the sync", () => {
     const local = createTable(db, { root: "C:/Code/Local", githubRepo: null, baseBranch: "main" }, "Local").table.id;
     await sync.sync(local);
     expect(calls).toHaveLength(0);
+  });
+});
+
+/** An issue as GitHub lists it, from the project's owner. */
+const issue = (number: number, title: string, labels: string[] = [], body = "") => ({ number, html_url: `https://github.com/o/r/issues/${number}`, title, body, labels: ["roundtable", ...labels].map((name) => ({ name })), author_association: "OWNER" });
+
+describe("one issue GitHub says no to", () => {
+  const done = (id: number) => db.prepare("UPDATE tasks SET state = 'done' WHERE id = ?").run(id);
+  const posts = (what: string) => calls.filter((c) => c.args.includes("POST") && c.args.some((a) => a.endsWith(what)));
+
+  it("counts as closed when it was deleted, and the import goes on", async () => {
+    const [a, b] = [task("One"), task("Two")];
+    await sync.sync(tableId);
+    done(a.id);
+    done(b.id);
+    refuse = [[/issues\/40\//, "This issue was deleted (HTTP 410)"], [/issues\/41\//, "Not Found (HTTP 404)"]];
+    openIssues = [issue(50, "New from the phone")];
+    await sync.sync(tableId);
+    expect(listTasks(db, tableId).map((t) => t.title)).toContain("New from the phone");
+    expect(getTable(db, tableId)?.issuesError).toBeNull();
+    calls = [];
+    await sync.sync(tableId, { importIssues: false });
+    expect(posts("/comments")).toHaveLength(0);
+  });
+
+  it("is named in the warning and tried again, while the others go on", async () => {
+    const [a, b] = [task("Refused"), task("Fine")];
+    refuse = [[/issues Refused/, "Validation Failed (HTTP 422)"], [/issues\/51\/labels/, "Must have admin rights (HTTP 403)"]];
+    openIssues = [issue(51, "Not markable"), issue(52, "Markable")];
+    await sync.sync(tableId);
+    expect(getTask(db, b.id)?.issueUrl).toBeTruthy();
+    expect(getTask(db, a.id)?.issueUrl).toBeNull();
+    expect(listTasks(db, tableId).map((t) => t.title)).toEqual(["Refused", "Fine", "Markable"]);
+    expect(getTable(db, tableId)?.issuesError).toBe(`No issue for task ${a.id}: gh: Validation Failed (HTTP 422)`);
+    refuse = [];
+    await sync.sync(tableId);
+    expect(getTask(db, a.id)?.issueUrl).toBeTruthy();
+    expect(getTable(db, tableId)?.issuesError).toBeNull();
+  });
+
+  it("ends the pass when it isn't about one issue", async () => {
+    task("One");
+    task("Two");
+    refuse = [[/POST repos\/o\/r\/issues /, "API rate limit exceeded (HTTP 403)"]];
+    await sync.sync(tableId);
+    expect(calls.filter((c) => c.body?.title)).toHaveLength(1);
+    // A project you can't see right now doesn't make its issues deleted ones.
+    refuse = [];
+    await sync.sync(tableId);
+    done(listTasks(db, tableId)[0]!.id);
+    refuse = [[/issues\/4\d\/|r $/, "Not Found (HTTP 404)"]];
+    await sync.sync(tableId);
+    expect(getTable(db, tableId)?.issuesError).toContain("couldn't be closed");
+  });
+});
+
+describe("an issue two Roundtables can see", () => {
+  it("is marked when it is taken, and one that is marked is left alone", async () => {
+    openIssues = [issue(5, "Mine", ["seat:claude"]), issue(6, "Theirs", ["seat:claude", "Roundtable:taken"])];
+    await sync.sync(tableId);
+    expect(listTasks(db, tableId).map((t) => t.title)).toEqual(["Mine"]);
+    expect(calls.filter((c) => c.args.some((a) => a.includes("/issues/"))).map((c) => [c.args[3], c.body])).toEqual([["repos/o/r/issues/5/labels", { labels: ["roundtable:taken"] }]]);
+  });
+
+  it("becomes a task at one table when two copies of the project are connected", async () => {
+    const copy = createTable(db, { root: "C:/Code/Copy", githubRepo: "o/r", baseBranch: "main" }, "Copy").table.id;
+    updateTable(db, copy, { issuesSync: true });
+    openIssues = [issue(5, "Dark mode", ["seat:claude"])];
+    await sync.syncAll();
+    expect([listTasks(db, tableId).length, listTasks(db, copy).length]).toEqual([1, 0]);
+  });
+});
+
+describe("an issue's text", () => {
+  it("comes in as long as a task can hold, and says when there is more", async () => {
+    const long = "word ".repeat(3000).trim();
+    openIssues = [issue(5, "Long", [], `${long} LAST`), issue(6, "Too long", [], "word ".repeat(9000))];
+    await sync.sync(tableId);
+    const [a, b] = listTasks(db, tableId);
+    expect(a?.details).toBe(`${long} LAST\n\nFrom GitHub issue #5.`);
+    expect(b?.details).toContain("[The issue goes on.");
+    expect(b?.details).toMatch(/From GitHub issue #6\.$/);
+    // Editing the task has to work: that takes 20,000 characters.
+    expect(b?.details.length).toBeLessThanOrEqual(20_000);
+  });
+
+  it("goes out whole", () => {
+    const t = createTask(db, { tableId, title: "Long", details: `${"word ".repeat(3900)}LAST`, seat: null, acceptance: [], dependsOn: [] });
+    expect(issueBody(t)).toContain("LAST");
+  });
+});
+
+describe("a seat label added later", () => {
+  it("starts a task that waits without an AI, once", async () => {
+    openIssues = [issue(5, "Dark mode")];
+    await sync.sync(tableId);
+    const id = listTasks(db, tableId)[0]!.id;
+    expect(getTask(db, id)).toMatchObject({ seat: null, queued: false });
+    openIssues = [issue(5, "Dark mode, now with other words", ["seat:codex"])];
+    await sync.sync(tableId);
+    expect(getTask(db, id)).toMatchObject({ seat: "codex", queued: true, title: "Dark mode" });
+    // You took the AI off again: the old label doesn't put it back.
+    updateTask(db, id, { seat: null, queued: false });
+    await sync.sync(tableId);
+    expect(getTask(db, id)).toMatchObject({ seat: null, queued: false });
+  });
+
+  it("changes nothing on a task that has an AI, was started, or whose seat is off", async () => {
+    updateTable(db, tableId, { seats: [{ seat: "agy", role: "Pages", enabled: false }] });
+    openIssues = [issue(5, "Has one", ["seat:claude"]), issue(6, "Started"), issue(7, "Off")];
+    await sync.sync(tableId);
+    const ids = listTasks(db, tableId).map((t) => t.id);
+    db.prepare("UPDATE tasks SET state = 'failed' WHERE id = ?").run(ids[1]);
+    openIssues = [issue(5, "Has one", ["seat:codex"]), issue(6, "Started", ["seat:codex"]), issue(7, "Off", ["seat:agy"])];
+    await sync.sync(tableId);
+    expect(ids.map((id) => getTask(db, id)).map((t) => [t?.seat, t?.queued])).toEqual([["claude", true], [null, false], [null, false]]);
   });
 });

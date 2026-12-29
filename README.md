@@ -358,7 +358,7 @@ Open them with the gear icon in the top bar.
 - **Base branch:** the branch tasks start from and pull requests go into. Roundtable takes your GitHub default, and you can pick another.
 - **Usage:** alert levels and what happens when an AI runs out.
 - **Phone notifications:** see [Get notifications on your phone](#get-notifications-on-your-phone).
-- **GitHub Issues:** off until you turn on sync. Then each new task gets an issue with its title and details, and issues you label `roundtable` become tasks. Add a `seat:claude`, `seat:codex` or `seat:agy` label to pick which AI takes the issue.
+- **GitHub Issues:** off until you turn on sync. Then each new task gets an issue with its title and details, and issues you label `roundtable` become tasks. Add a `seat:claude`, `seat:codex` or `seat:agy` label to pick which AI takes the issue; the task then starts by itself. A taken issue gets the `roundtable:taken` label, so a second computer leaves it alone.
 - **Keep awake while working:** stops the PC from sleeping while AIs are busy.
 
 Keyboard shortcuts: **N** new task, **/** chat, **?** help and the tour.
