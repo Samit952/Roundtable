@@ -202,6 +202,21 @@ describe("coming back", () => {
   });
 });
 
+describe("Codex without a sign-in", () => {
+  it("counts as working after a run that ended well, and may always be started by hand", () => {
+    usage = new UsageService(db, bus, { readAgy: async () => null, codexSessionsDir: null, setup: setupWith({ codex: "signed-out", claude: "signed-out" }) });
+    limits = new LimitService(db, bus, usage, { intervalMs: 0 });
+    const t = task("codex");
+    expect(free()).toEqual(["agy"]);
+    expect(limits.gate(t.id, undefined, NOW)).toBeUndefined();
+    expect(() => limits.gate(task("claude").id, undefined, NOW)).toThrow("Claude Code isn't signed in.");
+    const run = db.prepare("INSERT INTO runs (task_id, seat, status) VALUES (?, 'codex', 'finished')").run(t.id).lastInsertRowid;
+    expect(free()).toEqual(["agy", "codex"]);
+    db.prepare("UPDATE runs SET status = 'failed' WHERE id = ?").run(run);
+    expect(free()).toEqual(["agy"]);
+  });
+});
+
 describe("telling the page", () => {
   it("says when an AI comes back or a window resets, also with no task waiting", () => {
     limits.setOut("claude", later(1), "x", true, NOW);

@@ -183,8 +183,18 @@ export class UsageService {
     const settings = getUsageSettings(this.db);
     const saved = savedOuts(this.db);
     const out = Object.fromEntries(SEAT_IDS.map((s) => [s, seatOut(seats[s], saved[s], now)])) as Record<SeatId, SeatOut | null>;
-    const setup = this.setup?.read() ?? (Object.fromEntries(SEAT_IDS.map((s) => [s, { status: "unknown" }])) as Record<SeatId, SeatSetup>);
+    const setup = this.workingCodex(this.setup?.read()) ?? (Object.fromEntries(SEAT_IDS.map((s) => [s, { status: "unknown" }])) as Record<SeatId, SeatSetup>);
     return { runsToday: runsToday(this.db, now), chairToday: chairCallsToday(this.db, now), seats, out, setup, stopAt: settings.stopAt, alertLevels: settings.alertLevels };
+  }
+
+  /**
+   * Codex can also run with a key or a provider of its own, which `codex login status` doesn't
+   * know. When its last run ended well, "not signed in" isn't in the way.
+   */
+  private workingCodex(setup: Record<SeatId, SeatSetup> | undefined): Record<SeatId, SeatSetup> | undefined {
+    if (setup?.codex.status !== "signed-out") return setup;
+    const last = this.db.prepare("SELECT status FROM runs WHERE seat = 'codex' AND status IN ('finished', 'failed') ORDER BY id DESC LIMIT 1").get() as { status: string } | undefined;
+    return last?.status === "finished" ? { ...setup, codex: { status: "unknown" } } : setup;
   }
 
   /** Looks again whether a seat is installed and signed in (you may have just fixed that). */

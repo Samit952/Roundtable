@@ -259,7 +259,7 @@ Roundtable is free and open source. Each AI uses your existing plan (Claude Pro 
 <details>
 <summary><b>Do I need all three AIs?</b></summary>
 
-No. One is enough to start. Any AI that isn't installed just shows up as missing and gets skipped.
+No. One is enough to start. Any AI that isn't installed or signed in says so on its card and gets skipped.
 </details>
 
 <details>
