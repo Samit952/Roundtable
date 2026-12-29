@@ -14,7 +14,7 @@ import { createTable, updateTable } from "./db/tables.js";
 import { createTask, getTask } from "./db/tasks.js";
 import { EventBus } from "./events.js";
 import type { GhRunner } from "./git/github.js";
-import { RunManager } from "./runs/manager.js";
+import { RunManager, type RunManagerOptions } from "./runs/manager.js";
 import { makeStarter } from "./runs/starter.js";
 import { SetupWatch } from "./seats/setup.js";
 import { LimitService } from "./usage/limits.js";
@@ -57,7 +57,7 @@ const SEAT_END = `
 console.log(JSON.stringify({ type: "result", subtype: "success", is_error: false, result: "Done.\\n\\n## For the team\\nDone.", num_turns: 1, session_id: "s1" }));
 `;
 
-export function world(o: { checkCommand?: string; files?: Record<string, string>; maxRounds?: number; github?: string | null; installFirst?: boolean } = {}) {
+export function world(o: { checkCommand?: string; files?: Record<string, string>; maxRounds?: number; github?: string | null; installFirst?: boolean; runs?: Partial<RunManagerOptions> } = {}) {
   const root = mkdtempSync(path.join(tmpdir(), "rt world "));
   const { repo, origin } = makeRepo(root, o.files);
   const dataDir = path.join(root, "data dir");
@@ -66,7 +66,7 @@ export function world(o: { checkCommand?: string; files?: Record<string, string>
   const seatFile = path.join(root, "seat.mjs");
   const seat = (js: string) => writeFileSync(seatFile, SEAT_START + js + SEAT_END);
   seat("");
-  const runs = new RunManager(db, bus, { dataDir, findClaude: () => ({ file: process.execPath, prefixArgs: [seatFile] }), findAgy: () => null, findCodex: () => null, publishDelayMs: 5 });
+  const runs = new RunManager(db, bus, { dataDir, findClaude: () => ({ file: process.execPath, prefixArgs: [seatFile] }), findAgy: () => null, findCodex: () => null, publishDelayMs: 5, ...o.runs });
   /** What the Chair was asked, and its answers in order (the last one repeats). */
   const asked: string[] = [];
   const answers: object[] = [{ pass: true, problems: [], feedback_for_seat: "" }];

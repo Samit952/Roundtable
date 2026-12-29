@@ -38,6 +38,7 @@ import {
   setCommitError,
   setRunPid,
   setRunStopping,
+  earlierRuns,
   runBaseSha,
   setRunChanges,
   setRunModel,
@@ -76,7 +77,8 @@ import { heldRound, noteKind, notesForRun, notesText } from "./notes.js";
 import { taskMarkdown } from "./task-files.js";
 import { endOldPrograms, runMark } from "./old-programs.js";
 import { RUN_MARK, endLeftRunning, endLeftRunningNow, type Proc } from "../system/processes.js";
-import { resumeDecision, type ResumeDecision, type ResumeReason } from "./resume.js";
+import { goesOn, resumeDecision, sessionGone, type ResumeDecision, type ResumeReason } from "./resume.js";
+import { isLimitText } from "../usage/limit-rules.js";
 
 /**
  * What a failed run said that may read as "out of usage" (A10): the program's own
@@ -140,6 +142,8 @@ export type RunManagerOptions = {
   publishDelayMs?: number;
   /** After a wake, how long a run may stay silent before it counts as stuck (ms, A13). */
   stallMs?: number;
+  /** How long to wait before a pickup that failed soon after a wake is tried once more (ms). */
+  pickupWaitMs?: number;
   /** Lists the programs running on this computer. Tests pass a list of their own. */
   listProcesses?: () => Proc[] | null;
 };
@@ -164,6 +168,8 @@ const STOPPED_TEXT = "Stopped. The worktree keeps what was done so far; starting
 
 /** After a wake, a run silent this long is stuck: its program is restarted with resume. */
 const DEFAULT_STALL_MS = 3 * 60 * 1000;
+/** The internet may need a while after a wake. */
+const DEFAULT_PICKUP_WAIT_MS = 60 * 1000;
 /** With a tool call still going, a run may stay silent this many times longer (15 min by default). */
 const TOOL_STALL_FACTOR = 5;
 
@@ -182,15 +188,20 @@ type Active = {
   resume: boolean;
   /** This run picks up after an interruption (A13): resume the session, with "You were interrupted". */
   interrupted: Interruption | null;
+  /** A plain start of a task whose last run was cut off: how it goes on with that work. */
+  goesOn: ReturnType<typeof goesOn>;
   startedAt: number;
   /** When the seat last printed anything. */
   lastOutputAt: number;
+  /** The program going now named its session, and used a tool. */
+  opened: boolean;
+  worked: boolean;
   /** Tool calls started and not yet answered: a long build or test prints nothing until it ends. */
   toolsOpen: number;
   /** Killed because it went quiet after a wake. */
   wakeStalled: boolean;
-  /** Set when a failed run should be resumed once it has fully ended. */
-  resumeAfter: Interruption | null;
+  /** Set when a failed run should be resumed once it has fully ended, and after how long. */
+  resumeAfter: { why: Interruption; waitMs: number } | null;
   /** The model and effort this run passes to its CLI; null = the CLI's default. */
   model: string | null;
   effort: Effort | null;
@@ -297,7 +308,7 @@ export class RunManager {
   private usageReader: (() => Partial<Record<SeatId, SeatUsage | null>> | null) | null = null;
   /** When the computer last woke up (ms), or 0. */
   private lastWakeAt = 0;
-  private readonly stallTimers = new Set<NodeJS.Timeout>();
+  private readonly timers = new Set<NodeJS.Timeout>();
 
   isActive(taskId: number): boolean {
     return this.active.has(taskId);
@@ -350,8 +361,13 @@ export class RunManager {
     const { task, seat } = checkStart(this.db, taskId, pickedSeat);
     const opts = asked.resume === undefined && !asked.interrupted ? { ...asked, ...heldRound(noteRows(this.db, taskId), task.runId) } : asked;
 
+    const folder = taskWorktree(this.db, taskId).path;
+    const last = folder !== null && existsSync(folder) ? goesOn(earlierRuns(this.db, taskId), seat) : null;
+    // A pickup says itself how it goes on, unless the usage limits moved the task to another AI.
+    const on = opts.interrupted && last !== "taken-over" ? null : last;
+
     const round = opts.round ?? Math.max(1, task.round);
-    const pick = this.pickModel(task, seat, opts);
+    const pick = this.pickModel(task, seat, opts, on === "resume" || on === "fresh");
     const run = this.db.transaction(() => {
       // Start skips the Chair, so a one-line task stops waiting for it.
       this.db
@@ -372,8 +388,11 @@ export class RunManager {
       done: Promise.resolve(),
       resume: opts.resume === true,
       interrupted: opts.interrupted ?? null,
+      goesOn: on,
       startedAt: now,
       lastOutputAt: now,
+      opened: false,
+      worked: false,
       toolsOpen: 0,
       wakeStalled: false,
       resumeAfter: null,
@@ -381,7 +400,7 @@ export class RunManager {
       effort: pick.effort,
     };
     this.active.set(taskId, entry);
-    const why = opts.interrupted === "restart" ? " Roundtable stopped while the last run was going, so this one picks up where it left off." : opts.interrupted === "wake" ? " The computer slept while the last run was going, so this one picks up where it left off." : "";
+    const why = opts.interrupted === "restart" ? " Roundtable stopped while the last run was going, so this one picks up where it left off." : opts.interrupted === "wake" ? " The computer slept while the last run was going, so this one picks up where it left off." : on === "taken-over" ? " The last AI was cut off, so this one goes on with the work in the folder." : on ? " The last run was cut off, so this one goes on where it left off." : "";
     this.log(entry, { kind: "status", text: `Starting ${SEAT_INFO[seat].name}.${why}` });
     this.log(entry, { kind: "status", text: `Model: ${pick.why}` });
     entry.done = this.execute(entry, seat);
@@ -395,17 +414,22 @@ export class RunManager {
   /**
    * The model and effort for a run (A8 "routing"): the task's pin, the seat's
    * setting, or the router's pick. A pickup after an interruption, or a round you
-   * start with feedback, keeps what the last run used; a round after a failed check
-   * goes one step up. Never throws: on any problem the run uses the CLI's own defaults.
+   * start with feedback, keeps what the last run used, unless you set another one on the
+   * task since; a round after a failed check goes one step up. Never throws: on any problem the run uses the CLI's own defaults.
    */
-  private pickModel(task: TaskInfo, seat: SeatId, opts: StartOptions): RunPick {
+  private pickModel(task: TaskInfo, seat: SeatId, opts: StartOptions, cutOff = false): RunPick {
     try {
       const last = this.db
         .prepare("SELECT model, effort FROM runs WHERE task_id = ? AND seat = ? ORDER BY id DESC LIMIT 1")
         .get(task.id, seat) as { model: string | null; effort: string | null } | undefined;
       const previous = last ? { model: last.model, effort: isEffort(last.effort) ? last.effort : null } : null;
-      if (opts.interrupted && previous) return { ...previous, why: "The same model and effort as the run that was cut off." };
-      if (opts.keep && previous) return { ...previous, why: "The same model and effort as the last run, with your feedback." };
+      const newModel = task.model !== null && task.model !== previous?.model;
+      const newEffort = task.effort !== null && task.effort !== previous?.effort;
+      // Another model has efforts of its own, so then the usual pick below works out the rest.
+      const kept = previous && !newModel ? { ...previous, effort: task.effort ?? previous.effort } : null;
+      const since = newEffort ? " The effort is the one you set on the task." : "";
+      if ((opts.interrupted || cutOff) && kept) return { ...kept, why: `The same model ${newEffort ? "" : "and effort "}as the run that was cut off.${since}` };
+      if (opts.keep && kept) return { ...kept, why: `The same model ${newEffort ? "" : "and effort "}as the last run, with your feedback.${since}` };
       const table = getTable(this.db, task.tableId);
       if (!table) return { model: null, effort: null, why: "The CLI's own defaults." };
       const guess = classifyTask(task);
@@ -510,7 +534,7 @@ export class RunManager {
       const stallMs = this.opts.stallMs ?? DEFAULT_STALL_MS;
       const check = (waited: number) => {
         const timer = setTimeout(() => {
-          this.stallTimers.delete(timer);
+          this.timers.delete(timer);
           // Not started yet (still getting the worktree ready), or printed since the wake: it's fine.
           if (this.active.get(entry.taskId) !== entry || entry.stopped || !entry.child || entry.lastOutputAt > at) return;
           // A tool call is still going (a long build or test run prints nothing until it ends):
@@ -521,7 +545,7 @@ export class RunManager {
           entry.ending?.stop();
         }, stallMs);
         timer.unref?.();
-        this.stallTimers.add(timer);
+        this.timers.add(timer);
       };
       check(0);
     }
@@ -529,8 +553,8 @@ export class RunManager {
 
   /** On shutdown: kill every seat process. Their runs are picked up by recover() next start. */
   shutdown(): void {
-    for (const t of this.stallTimers) clearTimeout(t);
-    this.stallTimers.clear();
+    for (const t of this.timers) clearTimeout(t);
+    this.timers.clear();
     for (const entry of this.active.values()) {
       entry.stopped = true;
       entry.ending?.stop();
@@ -581,13 +605,14 @@ export class RunManager {
       // A check-loop round, a pickup after an interruption (A13) or after waiting for files resumes
       // the seat's last session (claude --resume, agy --conversation, codex resume).
       const waited = noteRows(this.db, taskId).some((n) => noteKind(n) === "wait" && !n.told);
-      const resumeId = entry.resume || entry.interrupted || waited ? this.lastSession(taskId, runId, seat) : null;
+      const cutOff = entry.goesOn === null ? entry.interrupted !== null : entry.goesOn !== "taken-over";
+      const resumeId = entry.goesOn !== "fresh" && (entry.resume || cutOff || waited) ? this.lastSession(taskId, runId, seat) : null;
       const round = getRun(this.db, runId)?.round ?? 1;
       /** Writes TASK.md with the notes this session hasn't had; a fresh session hasn't had any. Returns them. */
       const writeTask = (fresh: boolean): string | null => {
         const notes = notesForRun(noteRows(this.db, taskId, seat), fresh);
         const feedback = [notesText(notes), refused && refusedText(refused.error)].filter(Boolean).join("\n\n") || null;
-        writeRoundtableFile(wt.path, "TASK.md", taskMarkdown(task, { seat, branch: wt.branch, round, maxRounds: table.maxRounds, feedback, interrupted: entry.interrupted !== null, leftOut: leftOutFiles(wt.path), guides: seat === "claude" ? projectGuides(wt.path) : [] }));
+        writeRoundtableFile(wt.path, "TASK.md", taskMarkdown(task, { seat, branch: wt.branch, round, maxRounds: table.maxRounds, feedback, interrupted: cutOff, takenOver: entry.goesOn === "taken-over", leftOut: leftOutFiles(wt.path), guides: seat === "claude" ? projectGuides(wt.path) : [] }));
         tellRun(this.db, runId, notes);
         return feedback;
       };
@@ -601,9 +626,9 @@ export class RunManager {
       await noteStash(wt.path, writeRoundtableFile);
       driver.prepare(wt.path, { checkCommand: settings.checkCommand });
       if (resumeId) {
-        const what = entry.interrupted ? 'with "You were interrupted"' : waited ? "with the files it waited for" : "with the check's feedback";
+        const what = cutOff ? 'with "You were interrupted"' : waited ? "with the files it waited for" : "with the check's feedback";
         this.log(entry, { kind: "status", text: `Resuming the seat's last session ${what}.` });
-      } else if (entry.interrupted) {
+      } else if (cutOff) {
         this.log(entry, { kind: "status", text: "No session to resume, so the seat starts a fresh one in the same worktree. TASK.md says it was interrupted." });
       }
       const runSeat = (o: RunArgs) =>
@@ -628,9 +653,10 @@ export class RunManager {
           if (entry.stopped) return this.endStopped(entry);
         }
       }
-      if (resumeId && !(outcome.exitCode === 0 && outcome.parser.result?.ok)) {
-        // The session may be gone (cleaned up, another computer): start fresh, the feedback is in TASK.md.
-        const kept = entry.interrupted ? "TASK.md says it was interrupted" : "The feedback is in TASK.md";
+      const saidWhy = limitEvidence(outcome.parser.result, outcome.stderrTail);
+      if (resumeId && !(outcome.exitCode === 0 && outcome.parser.result?.ok) && sessionGone({ said: saidWhy, opened: entry.opened, worked: entry.worked, limit: isLimitText(saidWhy), ended: entry.wakeStalled })) {
+        // The session is gone (cleaned up, another computer): start fresh, the feedback is in TASK.md.
+        const kept = cutOff ? "TASK.md says it was interrupted" : "The feedback is in TASK.md";
         feedback = writeTask(true);
         this.log(entry, { kind: "status", text: `Couldn't resume the last session, so the seat starts a fresh one. ${kept}.` });
         outcome = await runSeat({ ...settings, resumeId: null, model: entry.model, effort: entry.effort });
@@ -738,18 +764,22 @@ export class RunManager {
       this.active.delete(taskId);
       this.flushPublish(entry);
       this.tasksChanged(tableId);
-      if (entry.resumeAfter) {
-        const why = entry.resumeAfter;
-        // Once this run has fully ended, so the new one can start.
-        setImmediate(() => {
-          try {
-            this.resumer(taskId, why);
-          } catch (err) {
-            console.error("Couldn't resume an interrupted run:", err instanceof Error ? err.message : err);
-          }
-        });
-      }
+      if (entry.resumeAfter) this.resumeLater(entry, entry.resumeAfter);
     }
+  }
+
+  /** Picks a run up again once it has fully ended, unless you did something with the task meanwhile. */
+  private resumeLater(entry: Active, o: { why: Interruption; waitMs: number }): void {
+    const timer = setTimeout(() => {
+      this.timers.delete(timer);
+      try {
+        if (o.waitMs > 0 && (getTask(this.db, entry.taskId)?.runId !== entry.runId || !this.resumable(entry.taskId, "restart").resume)) return;
+        this.resumer(entry.taskId, o.why);
+      } catch (err) {
+        console.error("Couldn't resume an interrupted run:", err instanceof Error ? err.message : err);
+      }
+    }, o.waitMs);
+    this.timers.add(timer);
   }
 
   /**
@@ -842,14 +872,18 @@ export class RunManager {
   private afterWakeFailure(entry: Active): void {
     try {
       const sleptThrough = this.lastWakeAt > 0 && entry.startedAt < this.lastWakeAt;
-      if (!entry.wakeStalled && !sleptThrough) return;
+      // A pickup that fails too: the internet may not be back yet, so the next one waits a little.
+      const pickup = entry.interrupted === "wake" && this.lastWakeAt > 0;
+      if (!entry.wakeStalled && !sleptThrough && !pickup) return;
       const reason: ResumeReason = entry.wakeStalled ? "wake-stalled" : "wake-failed";
       const decision = this.resumable(entry.taskId, reason, Date.now() - this.lastWakeAt, entry.stopped);
       if (decision.resume) {
-        entry.resumeAfter = "wake";
-        this.log(entry, { kind: "status", text: "The computer slept during this run, so Roundtable picks it back up in a new run." });
+        const waitMs = sleptThrough || entry.wakeStalled ? 0 : (this.opts.pickupWaitMs ?? DEFAULT_PICKUP_WAIT_MS);
+        entry.resumeAfter = { why: "wake", waitMs };
+        const text = waitMs === 0 ? "The computer slept during this run, so Roundtable picks it back up in a new run." : "This failed soon after the computer woke up, maybe because the internet isn't back yet. Roundtable waits a minute and tries once more.";
+        this.log(entry, { kind: "status", text });
       } else {
-        this.log(entry, { kind: "status", text: `The computer slept during this run. Not picking it back up: ${decision.why}.` });
+        this.log(entry, { kind: "status", text: `${pickup ? "This picked up a run the computer slept through" : "The computer slept during this run"}. Not picking it back up: ${decision.why}.` });
       }
     } catch (err) {
       console.error("Couldn't check whether to resume a run:", err instanceof Error ? err.message : err);
@@ -945,6 +979,11 @@ export class RunManager {
       }
       entry.child = child;
       entry.lastOutputAt = Date.now();
+      // These say how this program is doing, not one before it.
+      entry.opened = false;
+      entry.worked = false;
+      entry.toolsOpen = 0;
+      entry.wakeStalled = false;
       const { pid } = child;
       if (pid !== undefined) {
         if (entry.program) entry.program.pid = pid;
@@ -955,7 +994,11 @@ export class RunManager {
         entry.lastOutputAt = Date.now();
         for (const e of events) {
           if (e.kind === "session") this.saver.save(() => setRunSession(this.db, entry.runId, e.sessionId));
-          if (e.kind === "tool") entry.toolsOpen++;
+          if (e.kind === "session") entry.opened = true;
+          if (e.kind === "tool") {
+            entry.toolsOpen++;
+            entry.worked = true;
+          }
           else if (e.kind === "tool_result") entry.toolsOpen = Math.max(0, entry.toolsOpen - 1);
           this.log(entry, e);
           if (e.kind === "rate_limit") this.bus.publish({ type: "usage" });

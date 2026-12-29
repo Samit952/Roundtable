@@ -3,7 +3,7 @@
 // content lives here.
 import { SEAT_INFO, seatLabel, type AnySeatId, type SeatId, type TableInfo, type TaskInfo } from "../../shared/types.js";
 import { redactSecrets } from "../secrets.js";
-import { INTERRUPTED_TEXT } from "./resume.js";
+import { INTERRUPTED_TEXT, TAKEN_OVER_TEXT } from "./resume.js";
 
 /** The fixed prompt (A15). Never anything task-specific. */
 export const FIXED_PROMPT = "Read .roundtable/TASK.md and .roundtable/CONTEXT.md, then do the task.";
@@ -26,7 +26,7 @@ export function roundAtStart(round: number, maxRounds: number): string {
   return text.charAt(0).toUpperCase() + text.slice(1);
 }
 
-export function taskMarkdown(task: TaskInfo, opts: { seat: SeatId; branch: string; round: number; maxRounds: number; feedback?: string | null; interrupted?: boolean; leftOut?: string[]; guides?: string[]; platform?: NodeJS.Platform }): string {
+export function taskMarkdown(task: TaskInfo, opts: { seat: SeatId; branch: string; round: number; maxRounds: number; feedback?: string | null; interrupted?: boolean; takenOver?: boolean; leftOut?: string[]; guides?: string[]; platform?: NodeJS.Platform }): string {
   const lines = [`# Task ${task.id}: ${task.title}`, ""];
   lines.push(task.details.trim() || task.title, "");
   lines.push("## Done when");
@@ -35,6 +35,7 @@ export function taskMarkdown(task: TaskInfo, opts: { seat: SeatId; branch: strin
   lines.push("");
   lines.push(`${roundAtStart(opts.round, opts.maxRounds)}.`);
   if (opts.interrupted) lines.push("", "## You were interrupted", INTERRUPTED_TEXT);
+  else if (opts.takenOver) lines.push("", "## Work on this has begun", TAKEN_OVER_TEXT);
   if (opts.feedback?.trim()) lines.push("", "## Feedback from the last check", opts.feedback.trim());
   if (opts.leftOut?.length) {
     lines.push(

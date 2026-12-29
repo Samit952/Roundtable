@@ -7,7 +7,10 @@ import path from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { runShell } from "../chair/check-command.js";
 import { createRun, getRun, listRunEvents, listRuns, setRunPid, setTaskWorktree } from "../db/runs.js";
+import { updateTask } from "../db/tasks.js";
 import { exists } from "../system/processes.js";
+import { LimitService } from "../usage/limits.js";
+import { UsageService } from "../usage/service.js";
 import { git, world } from "../world.kit.js";
 import { RunManager } from "./manager.js";
 import { FIXED_PROMPT } from "./task-files.js";
@@ -152,5 +155,92 @@ describe("a server an AI started", () => {
     for (const f of files) await gone(Number(readFileSync(f, "utf8")));
     rmSync(root, { recursive: true, force: true });
     w = world();
+  });
+});
+
+describe("a run that was cut off goes on where it was", () => {
+  /** Notes how the seat was started, then does `js`. */
+  const noted = (js: string) => `fs.appendFileSync(${JSON.stringify(path.join(w.root, "calls.jsonl"))}, JSON.stringify({ args: process.argv.slice(2), task }) + "\\n");\n${js}`;
+  const calls = () =>
+    readFileSync(path.join(w.root, "calls.jsonl"), "utf8").trim().split("\n").map((l) => {
+      const c = JSON.parse(l) as { args: string[]; task: string };
+      const at = (flag: string) => (c.args.includes(flag) ? c.args[c.args.indexOf(flag) + 1] : null);
+      return { task: c.task, resumed: at("--resume"), model: at("--model"), effort: at("--effort") };
+    });
+  const fails = (text: string) => `console.log(JSON.stringify({ type: "result", subtype: "error_during_execution", is_error: true, result: ${JSON.stringify(text)}, num_turns: 1 })); process.exit(1);`;
+
+  it("a later round that fails isn't run again from the start, and Retry resumes its session", async () => {
+    w = world();
+    const id = w.task("Rounds").id;
+    await w.run(id, noted('put("a.txt", "a");'));
+    w.seat(noted(fails("API Error: 529 Overloaded")));
+    await w.checks.feedback(id, "Make it blue");
+    expect((await w.settle(id)).state).toBe("failed");
+    expect(calls()).toHaveLength(2);
+    expect(w.log(id)).not.toMatch(/Couldn't resume/);
+
+    expect((await w.run(id, noted('put("a.txt", "blue");'))).state).toBe("review");
+    const last = calls().at(-1);
+    expect(last?.resumed).toBe("s1");
+    expect(last?.task).toMatch(/## You were interrupted[\s\S]*Make it blue/);
+    expect(w.log(id)).toMatch(/The last run was cut off, so this one goes on where it left off/);
+  });
+
+  it("a session that breaks off twice is left, and another AI is told that work has begun", async () => {
+    const seat = path.join(tmpdir(), "unused");
+    w = world({ runs: { findCodex: () => ({ file: process.execPath, prefixArgs: [path.join(w.root, "seat.mjs"), seat] }) } });
+    const id = w.task("Stuck").id;
+    for (let i = 0; i < 3; i++) await w.run(id, noted(fails("Something odd")));
+    expect(calls().map((c) => c.resumed)).toEqual([null, "s1", null]);
+    expect(calls()[2]?.task).toMatch(/You were interrupted/);
+    w.db.prepare("UPDATE tasks SET seat = 'codex' WHERE id = ?").run(id);
+    await w.run(id, noted(""));
+    expect(calls()[3]?.task).toMatch(/## Work on this has begun\nAnother AI started on this task/);
+    expect(calls()[3]?.task).not.toMatch(/You were interrupted/);
+  });
+
+  it("goes on in its session after a usage limit", async () => {
+    w = world();
+    const usage = new UsageService(w.db, w.bus, { readAgy: () => Promise.resolve(null), codexSessionsDir: null });
+    const limits = new LimitService(w.db, w.bus, usage, { intervalMs: 0 });
+    w.runs.setLimitHook((taskId, s, text) => limits.runFailed(taskId, s, text));
+    const id = w.task("Limited").id;
+    expect((await w.run(id, noted(`put("half.txt", "half"); ${fails("You've hit your session limit")}`))).state).toBe("waiting_for_limit");
+    limits.setOut("claude", null);
+    expect((await w.run(id, noted(""))).state).toBe("review");
+    expect(calls()[1]).toMatchObject({ resumed: "s1", task: expect.stringContaining("You were interrupted") as string });
+  });
+
+  it("after a sleep, waits for the internet and tries once more", async () => {
+    w = world({ runs: { pickupWaitMs: 400 } });
+    const id = w.task("Sleepy").id;
+    w.seat(noted(`await new Promise((r) => setTimeout(r, 300)); if (!fs.existsSync(${JSON.stringify(path.join(w.root, "online"))})) { ${fails("API Error: Connection error.")} }`));
+    w.starter.start(id);
+    await until(() => existsSync(path.join(w.root, "calls.jsonl")));
+    w.runs.noteWake();
+    await until(() => listRuns(w.db, id).length === 2 && listRuns(w.db, id)[0]?.status === "failed");
+    writeFileSync(path.join(w.root, "online"), "");
+    await until(() => w.get(id).state === "review");
+    expect(calls()).toHaveLength(3);
+    expect(w.log(id)).toMatch(/maybe because the internet isn't back yet/);
+  });
+
+  it("uses the model you set before you sent feedback", async () => {
+    w = world();
+    const id = w.task("Better model").id;
+    await w.run(id, noted('put("a.txt", "a");'));
+    const first = calls()[0];
+    w.seat(noted(""));
+    await w.checks.feedback(id, "Again");
+    await w.settle(id);
+    expect(calls()[1]).toMatchObject({ model: first?.model, effort: first?.effort });
+    updateTask(w.db, id, { model: "claude-opus-4-6", effort: "high" });
+    await w.checks.feedback(id, "And again");
+    await w.settle(id);
+    expect(calls()[2]).toMatchObject({ resumed: "s1", model: "claude-opus-4-6", effort: "high" });
+    updateTask(w.db, id, { effort: "low" });
+    await w.checks.feedback(id, "Once more");
+    await w.settle(id);
+    expect(calls()[3]).toMatchObject({ model: "claude-opus-4-6", effort: "low" });
   });
 });

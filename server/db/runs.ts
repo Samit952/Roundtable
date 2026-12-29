@@ -2,6 +2,7 @@
 import type { Database } from "better-sqlite3";
 import { isEffort, type Effort } from "../../shared/models.js";
 import { RETIRED_SEAT_IDS, SEAT_IDS, STARTABLE_SEATS, type AnySeatId, type ChangedFile, type NoteInfo, type PushHold, type RunEvent, type RunEventData, type RunInfo, type RunStatus, type SeatId, type TaskResult, type TokenUsage } from "../../shared/types.js";
+import type { EarlierRun } from "../runs/resume.js";
 import type { NoteLine } from "../runs/task-files.js";
 import { redactSecrets } from "../secrets.js";
 
@@ -249,6 +250,14 @@ export function resumeStreak(db: Database, taskId: number): number {
     n++;
   }
   return n;
+}
+
+/** How the task's latest runs ended, newest first (runs/resume.ts decides from it how the next one goes on). */
+export function earlierRuns(db: Database, taskId: number): EarlierRun[] {
+  const rows = db
+    .prepare("SELECT r.seat, r.status, r.session_id, r.resumed_after, o.result FROM runs r LEFT JOIN run_outcomes o ON o.run_id = r.id WHERE r.task_id = ? ORDER BY r.id DESC LIMIT 20")
+    .all(taskId) as { seat: string; status: RunStatus; session_id: string | null; resumed_after: string | null; result: string | null }[];
+  return rows.map((r) => ({ seat: r.seat, status: r.status, sessionId: r.session_id, pickup: r.resumed_after !== null, limit: r.result === "limit" }));
 }
 
 // ---- Task fields set by runs ----
