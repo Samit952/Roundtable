@@ -5,7 +5,7 @@ import { afterAll, afterEach, describe, expect, it } from "vitest";
 import { runShell } from "../chair/check-command.js";
 import { git } from "../git/repo.js";
 import { packageRoot } from "../paths.js";
-import { buildCmdLine, expandWinVars, freshEnv, mergePathLists, outsideEnv, parseRegQuery, pickWhereResult, quoteCmdArg, runProgram, which } from "./which.js";
+import { buildCmdLine, expandWinVars, freshEnv, mergePathLists, outsideEnv, parseRegQuery, pickWhereResult, quoteCmdArg, runProgram, terminalPath, which } from "./which.js";
 
 const isWin = process.platform === "win32";
 
@@ -88,6 +88,12 @@ describe("PATH helpers", () => {
 
   it("expands %VARS% case-insensitively and leaves unknown ones", () => {
     expect(expandWinVars("%userprofile%\\bin;%NOPE%", { USERPROFILE: "C:\\Users\\me" })).toBe("C:\\Users\\me\\bin;%NOPE%");
+  });
+
+  it("keeps the order of the terminal Roundtable was started in, and adds what was installed since", () => {
+    // A version manager put its Node first for this window only.
+    const path_ = terminalPath(["fnm-node-24", "windows", "node-18"], ["windows", "node-18", "git"], ["npm", "new-tool"]);
+    expect(path_).toBe(["fnm-node-24", "windows", "node-18", "git", "npm", "new-tool"].join(path.delimiter));
   });
 
   it("merges PATH lists without duplicates", () => {

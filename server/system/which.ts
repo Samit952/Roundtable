@@ -5,7 +5,7 @@
 // - Spawn .exe directly with an args array (no shell).
 // - Spawn .cmd/.bat through `cmd.exe /d /s /c "<line>"` with every argument
 //   quoted and cmd's special characters escaped.
-// - PATH is re-read from the registry on every lookup, so "check again" sees
+// - Folders new in the registry's PATH are added on every lookup, so "check again" sees
 //   a program installed after Roundtable started.
 // - Kill whole process trees with `taskkill /T /F`.
 import { spawn, spawnSync, type ChildProcess, type SpawnOptions } from "node:child_process";
@@ -91,15 +91,21 @@ export function outsideEnv(env: NodeJS.ProcessEnv = process.env): NodeJS.Process
 }
 
 /**
- * The PATH a freshly opened terminal would get: machine PATH, then user PATH
- * (from the registry), then anything else this process had.
+ * The PATH of the terminal Roundtable was started in, in its own order (a tool like fnm or a
+ * Python venv puts its folder first for that one window), then the folders in the
+ * registry it lacks: a program installed since then is found too.
  */
+export function terminalPath(current: string[], machine: string[], user: string[]): string {
+  return mergePathLists(current, machine, user);
+}
+
+/** The PATH for everything Roundtable starts. */
 export function freshPath(): string {
   const current = outsidePath((process.env.PATH ?? process.env.Path ?? "").split(path.delimiter), process.env.npm_lifecycle_event !== undefined);
   if (!isWin) return current.join(path.delimiter);
   const machine = regPath("HKLM\\SYSTEM\\CurrentControlSet\\Control\\Session Manager\\Environment");
   const user = regPath("HKCU\\Environment");
-  return mergePathLists(machine, user, current);
+  return terminalPath(current, machine, user);
 }
 
 /** outsideEnv() with PATH replaced by freshPath(). On Windows the key is "Path" in any case. */
