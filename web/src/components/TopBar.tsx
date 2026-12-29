@@ -7,6 +7,7 @@ import { api } from "../api.ts";
 import type { TableInfo, TaskInfo } from "../../../shared/types.ts";
 import { prIsOpen } from "../lib/finished.ts";
 import { cx } from "../lib/meta.ts";
+import { tableLabel } from "../lib/tableNames.ts";
 import { navigate, tableUrl } from "../router.ts";
 import type { LiveStatus } from "../lib/live.ts";
 import { keys } from "../useTableEvents.ts";
@@ -67,7 +68,9 @@ export function TopBar({ table, tables, tasks, live, onSettings, onHelp }: Props
           className="inline-flex h-9 items-center gap-1.5 rounded-md px-2 text-sm hover:bg-raised"
         >
           <span className="text-ink-3">Table</span>
-          <span className="max-w-[14rem] truncate font-medium">{table?.name ?? "Loading"}</span>
+          <span className="max-w-[14rem] truncate font-medium" title={table?.path}>
+            {table ? tableLabel(table, tables ?? []) : "Loading"}
+          </span>
           <ChevronDown size={14} className="text-ink-3" aria-hidden="true" />
         </button>
         {open && table && (
@@ -84,7 +87,9 @@ export function TopBar({ table, tables, tasks, live, onSettings, onHelp }: Props
                   if (t.id !== table.id) navigate(tableUrl(t.id));
                 }}
               >
-                <span className="truncate">{t.name}</span>
+                <span className="truncate" title={t.path}>
+                  {tableLabel(t, tables ?? [])}
+                </span>
                 {t.id === table.id && <span className="text-xs text-ink-3">open</span>}
               </button>
             ))}
