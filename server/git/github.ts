@@ -9,7 +9,7 @@ import { isSecretFile, redactSecrets } from "../secrets.js";
 import { freshEnv, runProgram, which, type RunResult } from "../system/which.js";
 import { abortMerge, baseAfterMergedPr, baseRef, containsCommit, fetchBase, refName } from "./base.js";
 import { beforePush, unquotePath } from "./before-push.js";
-import { hasNoted, mergeHead, noteConflicts, unmergedFiles, unsettled, type Conflict, type Unsettled } from "./conflict-files.js";
+import { MERGE_SETTINGS, hasNoted, mergeHead, noteConflicts, unmergedFiles, unsettled, type Conflict, type Unsettled } from "./conflict-files.js";
 import { backOnBranch } from "./own-branch.js";
 import { markOwnText, newOwnText } from "./pr-text.js";
 import { mergeOwnBranch, mergesOwnBranch, notePushed, pushRefused } from "./remote-branch.js";
@@ -89,7 +89,7 @@ export async function mergeBaseIntoBranch(worktree: string, baseBranch: string, 
   const fetched = online ? await fetchBranch(worktree, baseBranch) : null;
   if (fetched && fetched.code !== 0) return { outcome: "failed", files: [], message: `couldn't fetch ${baseBranch}: ${gitSaid(fetched)}`, offline: true };
   const joined = online && mergedHead && !(await containsCommit(worktree, "HEAD", from)) ? await baseAfterMergedPr(worktree, baseBranch, mergedHead) : null;
-  const merge = await takeSubmodulesAlong(worktree, () => git(["-c", "merge.conflictStyle=merge", ...(joined ? ["merge", "-m", `Merge origin/${baseBranch}`, "--no-ff", joined] : ["merge", "--no-edit", "--no-ff", ...(online ? [] : ["-m", `Merge ${baseBranch}`]), from])], { cwd: worktree, timeoutMs: 2 * 60_000 }));
+  const merge = await takeSubmodulesAlong(worktree, () => git([...MERGE_SETTINGS, ...(joined ? ["merge", "-m", `Merge origin/${baseBranch}`, "--no-ff", joined] : ["merge", "--no-edit", "--no-ff", ...(online ? [] : ["-m", `Merge ${baseBranch}`]), from])], { cwd: worktree, timeoutMs: 2 * 60_000 }));
   if (merge.code === 0) return { outcome: "merged", files: [], message: `Merged origin/${baseBranch}.` };
   if ((await unmergedFiles(worktree)).length === 0) {
     await abortMerge(worktree);
@@ -209,6 +209,9 @@ export async function branchDiff(worktree: string, baseBranch: string): Promise<
 
 // ---- Push and pull request ----
 
+/** A push runs the project's pre-push hook, sometimes its tests, and may ask you to sign in. */
+const PUSH_TIMEOUT = 10 * 60_000;
+
 export type PublishResult = {
   /** "pr": a PR is open. "pushed": pushed, but no PR (no gh, or gh failed). "nothing": no commits to merge. "local": no remote. "failed": the push failed. "held": the look before the push found something you have to decide on. "stopped": you pressed Stop in time. */
   outcome: "pr" | "pushed" | "nothing" | "local" | "failed" | "held" | "stopped";
@@ -311,7 +314,7 @@ export async function publishBranch(o: PublishOptions): Promise<PublishResult> {
   // With a pull request open, the push itself changes it.
   if (o.pr) o.tooLate?.();
   // An explicit refspec: only ever refs/heads/rt/..., never the base branch.
-  const push = await git(["push", "--porcelain", "origin", `HEAD:refs/heads/${o.branch}`], { cwd: o.worktree, timeoutMs: 2 * 60_000 });
+  const push = await git(["push", "--porcelain", "origin", `HEAD:refs/heads/${o.branch}`], { cwd: o.worktree, timeoutMs: PUSH_TIMEOUT });
   if (push.code !== 0) return { outcome: "failed", prUrl: null, messages: [...messages, `Couldn't push ${o.branch}: ${pushRefused(push)}`] };
   const at = (await git(["rev-parse", "HEAD"], { cwd: o.worktree })).stdout.trim();
   if (at) await notePushed(o.worktree, o.branch, at);

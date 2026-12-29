@@ -3,10 +3,13 @@
 // can't: a picture, or a file that one side deleted. Git leaves one version of those
 // in the folder and says nothing in the file, so somebody has to decide about each.
 import { createHash } from "node:crypto";
-import { lstatSync, readFileSync, readlinkSync, rmSync } from "node:fs";
+import { existsSync, lstatSync, readFileSync, readlinkSync, rmSync } from "node:fs";
 import path from "node:path";
 import { git } from "./repo.js";
 import { writeRoundtableFile } from "./worktrees.js";
+
+/** Every merge into a task's branch runs with these, whatever your own git settings say: plain markers, and a conflict you solved before still counts as one that has to be looked at. */
+export const MERGE_SETTINGS = ["-c", "merge.conflictStyle=merge", "-c", "rerere.autoupdate=false"];
 
 const RECORD = "conflict.json";
 /** Where the seat writes what it decided about files without marker lines. */
@@ -22,13 +25,14 @@ type Kept = Conflict & { was: string | null };
 /** What isn't settled: marker lines that are still there, and files nobody decided about. */
 export type Unsettled = { markers: string[]; undecided: string[] };
 
-/** What a file holds right now, or null when there is no such file. */
-function fingerprint(worktree: string, file: string): string | null {
+/** What a file holds right now, or null when there is no such file. For a submodule: the commit it is at. */
+async function fingerprint(worktree: string, file: string): Promise<string | null> {
   const full = path.join(worktree, file);
+  const submodule = existsSync(path.join(full, ".git")) ? await headOf(full) : null;
   try {
     const at = lstatSync(full);
     if (at.isSymbolicLink()) return `link:${readlinkSync(full)}`;
-    return at.isFile() ? createHash("sha256").update(readFileSync(full)).digest("hex") : "folder";
+    return at.isFile() ? createHash("sha256").update(readFileSync(full)).digest("hex") : `folder:${submodule ?? ""}`;
   } catch {
     return null;
   }
@@ -80,13 +84,19 @@ export async function mergeHead(worktree: string): Promise<string | null> {
   return r.code === 0 ? r.stdout.trim() : null;
 }
 
-/** Unmerged paths and which versions git has of each: 1 = before both, 2 = this branch, 3 = the other side. */
-async function unmerged(worktree: string): Promise<Map<string, Set<string>>> {
+const headOf = async (folder: string) => (await git(["rev-parse", "HEAD"], { cwd: folder })).stdout.trim();
+
+/** Git's id for each version of an unmerged path: 1 = before both, 2 = this branch, 3 = the other side. */
+type Stages = Map<string, { id: string; /** Not a file with lines of its own: a link, or a submodule. */ kind: "file" | "link" | "submodule" }>;
+const KINDS: Record<string, "link" | "submodule"> = { "120000": "link", "160000": "submodule" };
+
+/** Unmerged paths and which versions git has of each. */
+async function unmerged(worktree: string): Promise<Map<string, Stages>> {
   const r = await git(["ls-files", "--unmerged", "-z"], { cwd: worktree, timeoutMs: 60_000, maxOutput: MAX });
-  const out = new Map<string, Set<string>>();
+  const out = new Map<string, Stages>();
   for (const line of r.stdout.split("\0")) {
-    const m = /^\d+ [0-9a-f]+ ([123])\t([\s\S]+)$/.exec(line);
-    if (m?.[1] && m[2]) out.set(m[2], (out.get(m[2]) ?? new Set()).add(m[1]));
+    const m = /^(\d+) ([0-9a-f]+) ([123])\t([\s\S]+)$/.exec(line);
+    if (m?.[1] && m[2] && m[3] && m[4]) out.set(m[4], (out.get(m[4]) ?? new Map()).set(m[3], { id: m[2], kind: KINDS[m[1]] ?? "file" }));
   }
   return out;
 }
@@ -96,13 +106,17 @@ export async function unmergedFiles(worktree: string): Promise<string[]> {
   return [...(await unmerged(worktree)).keys()];
 }
 
-function describe(stages: Set<string>, from: string, copy: string | null = null): string {
-  const has = [...stages].sort().join("");
+const isFiles = (stages: Stages) => ["2", "3"].every((s) => stages.get(s)?.kind === "file");
+
+function describe(stages: Stages, from: string, copy: string | null = null): string {
+  const has = [...stages.keys()].sort().join("");
   if (has === "12") return `deleted on ${from}, changed on this branch. The folder still has it. Delete it if it should be gone.`;
   if (has === "13") return `deleted on this branch, changed on ${from}. The folder has it again, as it is on ${from}. Delete it if it should be gone.`;
   if (has === "1") return `gone on both sides, probably renamed on each. Look for its new names in this list.`;
   if (has === "2") return `only this branch has a file with this name, because both sides moved or renamed something here.`;
   if (has === "3") return `only ${from} has a file with this name, because both sides moved or renamed something here.`;
+  const theirs = stages.get("3");
+  if (theirs?.kind === "submodule" && stages.get("2")?.kind === "submodule") return `a submodule that both sides moved to another commit. The folder has this branch's one. The one from ${from} is ${theirs.id}: run git checkout with it inside that folder to take it.`;
   return `changed on both sides, and git can't mix the two. The folder has this branch's version.${copy ? ` The one from ${from} is in ${copy}` : ""}`;
 }
 
@@ -116,8 +130,15 @@ function readRecord(worktree: string, head: string): Kept[] | null {
 }
 
 /** A text file whose markers are gone and that is neither side's version anymore. */
-async function resolved(worktree: string, file: string, stages: Set<string>): Promise<boolean> {
-  return !(await isBinary(worktree, file)) && (await touched(worktree, file, stages));
+async function resolved(worktree: string, file: string, stages: Stages): Promise<boolean> {
+  return isFiles(stages) && !(await isBinary(worktree, file)) && (await touched(worktree, file, stages));
+}
+
+/** Has the other side's commit of a submodule ready, since a seat can't fetch it. */
+async function fetchTheirs(folder: string, stages: Stages): Promise<void> {
+  const theirs = stages.get("3");
+  if (theirs?.kind !== "submodule" || !existsSync(path.join(folder, ".git"))) return;
+  if ((await git(["cat-file", "-e", `${theirs.id}^{commit}`], { cwd: folder })).code !== 0) await git(["fetch", "--quiet", "origin"], { cwd: folder, timeoutMs: 2 * 60_000 });
 }
 
 /** Right after a merge stopped: notes how every file conflicts, and what the folder holds of it now. */
@@ -131,8 +152,9 @@ export async function noteConflicts(worktree: string, from: string): Promise<Con
     if (!both || (!holdsMarkers(fileText(worktree, file), []) && !(await resolved(worktree, file, stages)))) {
       const copied = both && (await git(["checkout-index", "--stage=3", `--prefix=${THEIRS}/`, "--", file], { cwd: worktree })).code === 0;
       how = describe(stages, from, copied ? `${THEIRS}/${file}` : null);
+      await fetchTheirs(path.join(worktree, file), stages);
     }
-    files.push({ path: file, how, was: fingerprint(worktree, file) });
+    files.push({ path: file, how, was: await fingerprint(worktree, file) });
   }
   writeRoundtableFile(worktree, RECORD, JSON.stringify({ head, files }));
   return files.map(({ path: p, how }) => ({ path: p, how }));
@@ -177,11 +199,11 @@ export async function unsettled(worktree: string, head: string): Promise<Unsettl
   for (const [file, stages] of now) {
     const known = record?.find((f) => f.path === file);
     // Merged by somebody else (the seat itself): only what can't have held markers counts.
-    const plain = stages.has("2") && stages.has("3");
+    const plain = isFiles(stages);
     const how = known ? known.how : plain && !(await isBinary(worktree, file)) ? null : describe(stages, "the other side");
     open.push({ path: file, how });
     if (how === null || (stages.size === 1 && stages.has("1"))) continue;
-    if (decided(said, file) || (known && known.was !== fingerprint(worktree, file))) continue;
+    if (decided(said, file) || (known && known.was !== (await fingerprint(worktree, file)))) continue;
     if (!known && (await touched(worktree, file, stages))) continue;
     undecided.push(file);
   }
@@ -194,10 +216,15 @@ async function isBinary(worktree: string, file: string): Promise<boolean> {
 }
 
 /** Is a file neither side's version anymore? */
-async function touched(worktree: string, file: string, stages: Set<string>): Promise<boolean> {
-  const here = (await git(["hash-object", "--", file], { cwd: worktree })).stdout.trim();
-  const theirs = await Promise.all([...stages].filter((s) => s !== "1").map(async (s) => (await git(["rev-parse", `:${s}:${file}`], { cwd: worktree })).stdout.trim()));
-  return !theirs.includes(here);
+async function touched(worktree: string, file: string, stages: Stages): Promise<boolean> {
+  const at = await fingerprint(worktree, file);
+  const link = /^link:([\s\S]*)$/.exec(at ?? "")?.[1];
+  const here = at?.startsWith("folder:")
+    ? at.slice("folder:".length)
+    : link !== undefined
+      ? createHash("sha1").update(`blob ${Buffer.byteLength(link)}\0${link}`).digest("hex")
+      : (await git(["hash-object", "--", file], { cwd: worktree })).stdout.trim();
+  return ![...stages].some(([s, v]) => s !== "1" && v.id === here);
 }
 
 /** "conflict markers are still in a.ts, and nobody decided which version of logo.png to keep", or null when all is settled. */

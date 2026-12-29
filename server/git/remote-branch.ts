@@ -3,7 +3,7 @@
 // before the next round and before every push. Nothing is ever forced over them.
 import type { RunResult } from "../system/which.js";
 import { abortMerge } from "./base.js";
-import { mergeHead, noteConflicts, type Conflict } from "./conflict-files.js";
+import { MERGE_SETTINGS, mergeHead, noteConflicts, type Conflict } from "./conflict-files.js";
 import { fetchBranch, git, gitSaid, gitReason } from "./repo.js";
 import { takeSubmodulesAlong } from "./submodules.js";
 
@@ -62,12 +62,12 @@ async function onTopOfRewritten(worktree: string, branch: string, sha: string, b
   // Work from the base branch that only the old version holds comes in first, or this would take it back out.
   if ((await lines("rev-list", old, "^HEAD")).length !== (await lines("rev-list", old, "^HEAD", `^${base}`)).length) {
     const [shared] = await lines("merge-base", old, base);
-    if (!shared || (await takeSubmodulesAlong(worktree, () => git(["merge", "--no-edit", shared], { cwd: worktree, timeoutMs: 2 * 60_000 }))).code !== 0) {
+    if (!shared || (await takeSubmodulesAlong(worktree, () => git(["merge", "--no-edit", "--ff", shared], { cwd: worktree, timeoutMs: 2 * 60_000 }))).code !== 0) {
       if (await mergeHead(worktree)) await abortMerge(worktree);
       return null;
     }
   }
-  const merge = await git(["merge", "-s", "ours", "--no-edit", "-m", "Replace the earlier version of this work", old], { cwd: worktree, timeoutMs: 60_000 });
+  const merge = await git(["merge", "-s", "ours", "--no-ff", "--no-edit", "-m", "Replace the earlier version of this work", old], { cwd: worktree, timeoutMs: 60_000 });
   return merge.code === 0 ? "The seat rewrote commits that were on GitHub already, so its version goes on top of them." : null;
 }
 
@@ -96,7 +96,7 @@ export async function mergeOwnBranch(worktree: string, branch: string, base: str
   if (shared.code !== 0 || (own.stdout.trim() === "0" && !(await holdsCopies(worktree, sha)))) {
     return result("failed", `${branch} on GitHub holds other commits that don't build on this task's work. Rename or delete that branch on GitHub first`);
   }
-  const merge = await takeSubmodulesAlong(worktree, () => run(["-c", "merge.conflictStyle=merge", "merge", "--no-edit", "--ff", sha, "-m", `Merge ${branch} from GitHub`], 2 * 60_000));
+  const merge = await takeSubmodulesAlong(worktree, () => run([...MERGE_SETTINGS, "merge", "--no-edit", "--ff", sha, "-m", `Merge ${branch} from GitHub`], 2 * 60_000));
   if (merge.code === 0) return result("merged", `Merged the commits that were added to ${branch} on GitHub.`);
   const files = await noteConflicts(worktree, `origin/${branch}`);
   if (files.length > 0) return result("conflicts", `${files.length} file(s) conflict with the commits that were added to ${branch} on GitHub.`, files);

@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { TaskInfo } from "../../shared/types.js";
@@ -7,7 +7,7 @@ import { git, world } from "../world.kit.js";
 vi.setConfig({ testTimeout: 60_000 });
 
 let w: ReturnType<typeof world>;
-afterEach(() => w.close());
+afterEach(() => (vi.unstubAllEnvs(), w.close()));
 
 /** Files on main, a task that changed them (`js`) and has a pull request, and a commit on main that changed them too. */
 async function conflicting(files: Record<string, string>, js: string, onMain: (put: (file: string, text: string) => void, git: (...a: string[]) => void) => void): Promise<TaskInfo> {
@@ -159,5 +159,66 @@ describe("a conflict without marker lines", () => {
     await look(t, `if (/- a\\.txt: deleted on main/.test(task)) fs.rmSync("a.txt");`);
     expect(hasMain(t)).toBe(true);
     expect(() => onGitHub(t, "a.txt")).toThrow();
+  });
+
+  it.skipIf(process.platform === "win32")("waits until somebody decided: both changed where a link leads", async () => {
+    const link = (to: string) => `fs.rmSync("now", { force: true }); fs.symlinkSync(${JSON.stringify(to)}, "now");`;
+    const t = await conflicting({ "v1/a": "1\n", "v2/a": "2\n", "v3/a": "3\n", now: "x\n" }, link("v2"), () => (rmSync(path.join(w.repo, "now")), symlinkSync("v3", path.join(w.repo, "now"))));
+    await look(t, `put("other.txt", "x");`);
+    expect(w.log(t.id)).toMatch(/nobody decided which version of now to keep/);
+    expect(hasMain(t)).toBe(false);
+    await look(t, `${link("v3")} put("other.txt", "y");`);
+    expect(onGitHub(t, "now")).toBe("v3");
+    expect(hasMain(t)).toBe(true);
+  });
+
+  it("waits until somebody decided: both moved a submodule", async () => {
+    w = world();
+    const lib = path.join(w.root, "lib");
+    git(w.root, "init", "-q", "-b", "main", lib);
+    const version = (name: string) => {
+      git(lib, "checkout", "-q", "-B", name, ...(name === "main" ? [] : ["main"]));
+      git(lib, "-c", "user.name=Lib", "-c", "user.email=lib@example.com", "commit", "-q", "--allow-empty", "-m", name);
+      return git(lib, "rev-parse", "HEAD");
+    };
+    version("main");
+    const mine = version("two");
+    const theirs = version("three");
+    git(lib, "checkout", "-q", "main");
+    const sub = path.join(w.repo, "lib");
+    vi.stubEnv("GIT_ALLOW_PROTOCOL", "file");
+    const inside = `spawnSync("git", ["checkout", "-q", process.env.TO], { cwd: "lib" });`;
+    git(w.repo, "submodule", "--quiet", "add", lib, "lib");
+    git(w.repo, "commit", "-q", "-m", "a library");
+    git(w.repo, "push", "-q", "origin", "main");
+    const t = await w.run(w.task("Work").id, inside.replace("process.env.TO", JSON.stringify(mine)));
+    expect(t.state).toBe("review");
+    git(sub, "checkout", "-q", theirs);
+    git(w.repo, "commit", "-q", "-am", "newer library");
+    git(w.repo, "push", "-q", "origin", "main");
+    w.github.mergeable = "dirty";
+    const at = () => git(w.origin, "rev-parse", `${t.branch ?? ""}:lib`);
+
+    await look(t, `fs.writeFileSync(${JSON.stringify(path.join(w.root, "task.md"))}, task);`);
+    expect(readFileSync(path.join(w.root, "task.md"), "utf8")).toContain(`- lib: a submodule that both sides moved to another commit. The folder has this branch's one. The one from main is ${theirs}`);
+    expect(w.log(t.id)).toMatch(/nobody decided which version of lib to keep/);
+    expect([at(), hasMain(t)]).toEqual([mine, false]);
+    await look(t, inside.replace("process.env.TO", JSON.stringify(theirs)));
+    expect([at(), hasMain(t)]).toEqual([theirs, true]);
+  });
+});
+
+describe("a conflict your git remembers a fix for", () => {
+  it("still goes to the seat, with that fix in the file", async () => {
+    const t = await conflicting({ "a.txt": "one\n" }, `put("a.txt", "mine\\n");`, (put) => put("a.txt", "theirs\n"));
+    for (const k of ["rerere.enabled", "rerere.autoupdate"]) git(w.repo, "config", k, "true");
+    git(w.repo, "checkout", "-q", "-b", "try", t.branch ?? "");
+    expect(() => git(w.repo, "merge", "-q", "main")).toThrow();
+    writeFileSync(path.join(w.repo, "a.txt"), "both\n");
+    git(w.repo, "commit", "-q", "-am", "solved");
+    git(w.repo, "checkout", "-q", "main");
+    expect(await look(t, "")).toMatchObject({ state: "review", round: 2 });
+    expect(onGitHub(t, "a.txt")).toBe("both");
+    expect(hasMain(t)).toBe(true);
   });
 });
