@@ -861,7 +861,7 @@ export class RunManager {
     // The unfinished merge is uncommitted work too: Approve has to commit it first, and can't while markers are left.
     if (mergeOpen) setCommitError(this.db, runId, `${left.charAt(0).toUpperCase()}${left.slice(1)}, so the merge isn't done.`);
     const how = mergeOpen ? "the merge isn't done" : "they were committed with the markers in";
-    this.fail(entry, `${seatName} finished, but ${left}, so ${how}. Nothing was checked or pushed. Send feedback to try again, or fix it on GitHub.`);
+    this.fail(entry, `${seatName} finished, but ${left}, so ${how}. Nothing was checked or pushed. Send feedback to try again${task.prUrl ? ", or fix it on GitHub" : ""}.`);
     moveTaskIf(this.db, taskId, "working", "needs_you");
   }
 

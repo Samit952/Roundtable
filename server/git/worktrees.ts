@@ -353,7 +353,7 @@ async function commitHere(worktree: string, message: string): Promise<CommitResu
   if (merging) {
     const left = await unsettled(worktree, merging);
     const what = unsettledText(left);
-    if (what) return { committed: false, reason: "failed", error: `${what}, so the merge wasn't finished. Resolve them (send feedback), or fix it on GitHub.`, conflicts: [...left.markers, ...left.undecided], unsettled: what };
+    if (what) return { committed: false, reason: "failed", error: `${what}, so the merge wasn't finished. Send feedback to have it finished.`, conflicts: [...left.markers, ...left.undecided], unsettled: what };
   }
   // A folder with its own .git would go in as a bare link (or stop the whole add); the check deals with it.
   const nested = await untrackedRepos(worktree);

@@ -673,6 +673,30 @@ describe("what the page is told about a pull request on GitHub", () => {
   });
 });
 
+describe("a conflict in a task that has no pull request yet", () => {
+  it("isn't sent to GitHub, and your feedback names the files again", async () => {
+    // Task 2 changes a file of task 1 and waits for it; after the merge the two conflict, and it leaves the markers.
+    const seat = `fs.writeFileSync(path.join(process.cwd(), "..", "told-" + id + ".md"), task);
+      if (id === 1) { fs.writeFileSync("a.txt", "one\\n"); say(end); }
+      else if (round === 1) { fs.writeFileSync("a.txt", "two\\n"); say("Part.\\n\\n## Waiting on files\\n- a.txt: my line"); }
+      else say(end);`;
+    const w = await world({ files: { "a.txt": "zero\n" }, seat });
+    const [one, two] = [w.add("One"), w.add("Two")];
+    await w.work(one);
+    expect(await w.work(two)).toMatchObject({ state: "todo", dependsOn: [one] });
+    w.gh.merge(5);
+    await w.look([one]);
+    expect(await w.work(two)).toMatchObject({ state: "needs_you", prUrl: null });
+    expect(w.log(two)).toMatch(/Send feedback to try again\./);
+    expect(w.log(two)).not.toMatch(/on GitHub/);
+
+    await w.checks.feedback(two, "Try again.");
+    await w.settle(two);
+    const told = readFileSync(path.join(w.folder(two), "..", `told-${two}.md`), "utf8");
+    expect(told).toMatch(/Try again\.[\s\S]*merging origin\/main into this branch[\s\S]*- a\.txt/);
+  });
+});
+
 describe("a task you moved to Done yourself", () => {
   const WAITS = 'if (id === 2 && round === 1) say("Rest done.\\n\\n## Waiting on files\\n- file-1.txt: a line for me"); else { fs.writeFileSync(`file-${id}.txt`, "x\\n"); fs.writeFileSync(path.join(process.cwd(), "..", `told-${id}.md`), task); say(end); }';
 
