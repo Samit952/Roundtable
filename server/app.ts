@@ -32,7 +32,7 @@ import { UsageService } from "./usage/service.js";
 import { LimitService } from "./usage/limits.js";
 import type { ClaudeBridge } from "./usage/claude-bridge.js";
 import { pickFolder } from "./system/pick-folder.js";
-import { TOKEN_COOKIE, hostCheck, pageCheck, pageOrigins, tokenAuth, tokensMatch } from "./security.js";
+import { hostCheck, pageCheck, pageOrigins, tokenAuth, tokenCookie, tokensMatch } from "./security.js";
 
 export type AppOptions = {
   token: string;
@@ -83,6 +83,7 @@ export function createApp(opts: AppOptions): Hono {
   const starter = makeStarter(runs, opts.checks, limits);
   const chair = opts.chair ?? new Chair(opts.db, bus, { dataDir: dataDir(), usage });
 
+  const cookie = tokenCookie(opts.hosts);
   app.use("*", hostCheck(opts.hosts));
 
   // Opened once by Roundtable itself with ?token=. Sets the cookie and
@@ -91,7 +92,7 @@ export function createApp(opts: AppOptions): Hono {
     if (!tokensMatch(c.req.query("token"), opts.token)) {
       return c.json({ error: "Missing or wrong session token" }, 401);
     }
-    setCookie(c, TOKEN_COOKIE, opts.token, {
+    setCookie(c, cookie, opts.token, {
       httpOnly: true,
       sameSite: "Strict",
       path: "/",
@@ -101,7 +102,7 @@ export function createApp(opts: AppOptions): Hono {
 
   const api = new Hono();
   api.use("*", pageCheck(pageOrigins(opts.hosts, opts.webPort)));
-  api.use("*", tokenAuth(opts.token));
+  api.use("*", tokenAuth(opts.token, cookie));
   api.onError((err, c) => {
     if (err instanceof GitError) return c.json({ error: err.message }, 400);
     if (err instanceof ChairError) return c.json({ error: err.message }, err.status);

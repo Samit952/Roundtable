@@ -2,7 +2,13 @@ import { randomBytes, timingSafeEqual } from "node:crypto";
 import type { MiddlewareHandler } from "hono";
 import { getCookie } from "hono/cookie";
 
-export const TOKEN_COOKIE = "rt_token";
+/**
+ * The cookie with the session token. Browsers share cookies between all ports of an
+ * address, so its name holds the port: the demo and a real Roundtable each keep their own.
+ */
+export function tokenCookie(hosts: Set<string>): string {
+  return `rt_token_${/:(\d+)$/.exec([...hosts][0] ?? "")?.[1] ?? 80}`;
+}
 export const TOKEN_HEADER = "x-roundtable-token";
 
 /** A random session token. Hex, so it never needs quoting in a URL or command. */
@@ -68,10 +74,10 @@ export function pageCheck(origins: Set<string>): MiddlewareHandler {
 }
 
 /** A14 rule 1: every API call needs the session token (cookie, or header for scripts). */
-export function tokenAuth(token: string): MiddlewareHandler {
+export function tokenAuth(token: string, cookie: string): MiddlewareHandler {
   return async (c, next) => {
-    const given = getCookie(c, TOKEN_COOKIE) ?? c.req.header(TOKEN_HEADER);
-    if (!tokensMatch(given, token)) {
+    // Either will do: an old cookie doesn't stand in the way of the right header.
+    if (!tokensMatch(getCookie(c, cookie), token) && !tokensMatch(c.req.header(TOKEN_HEADER), token)) {
       return c.json({ error: "Missing or wrong session token" }, 401);
     }
     await next();

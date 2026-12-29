@@ -4,9 +4,10 @@ import path from "node:path";
 import { afterAll, describe, expect, it } from "vitest";
 import { AUTH_PATH, createApp } from "./app.js";
 import { openDb } from "./db/index.js";
-import { TOKEN_COOKIE, TOKEN_HEADER, allowedHosts, generateToken, pageOrigins, tokensMatch } from "./security.js";
+import { TOKEN_HEADER, allowedHosts, generateToken, pageOrigins, tokenCookie, tokensMatch } from "./security.js";
 
 const token = generateToken();
+const TOKEN_COOKIE = tokenCookie(allowedHosts(4545));
 const db = openDb(":memory:");
 const app = createApp({ token, hosts: allowedHosts(4545), version: "0.0.0-test", db });
 const host = { host: "127.0.0.1:4545" };
@@ -56,6 +57,26 @@ describe("Session token", () => {
     const res = await app.request("/api/health", { headers: { ...host, cookie: `${TOKEN_COOKIE}=${token}` } });
     expect(res.status).toBe(200);
     expect(await res.json()).toEqual({ ok: true, name: "roundtable", version: "0.0.0-test", demo: false });
+  });
+
+  it("keeps a Roundtable on another port signed in, in the same browser", async () => {
+    const jar = new Map<string, string>();
+    const other = generateToken();
+    const demo = createApp({ token: other, hosts: allowedHosts(4546), version: "0.0.0-test", db, demo: true });
+    // A browser keeps one cookie per name for 127.0.0.1, whatever the port.
+    for (const [at, key, port] of [[app, token, 4545], [demo, other, 4546]] as const) {
+      const set = (await at.request(`${AUTH_PATH}?token=${key}`, { headers: { host: `127.0.0.1:${port}` } })).headers.get("set-cookie") ?? "";
+      const [name, value] = (set.split(";")[0] ?? "").split("=");
+      jar.set(name ?? "", value ?? "");
+    }
+    const cookie = [...jar].map(([k, v]) => `${k}=${v}`).join("; ");
+    expect((await app.request("/api/health", { headers: { ...host, cookie } })).status).toBe(200);
+    expect((await demo.request("/api/health", { headers: { host: "127.0.0.1:4546", cookie } })).status).toBe(200);
+  });
+
+  it("takes the right header beside a wrong cookie", async () => {
+    const res = await app.request("/api/health", { headers: { ...host, cookie: `${TOKEN_COOKIE}=${generateToken()}`, [TOKEN_HEADER]: token } });
+    expect(res.status).toBe(200);
   });
 
   it("accepts the token as a header", async () => {
