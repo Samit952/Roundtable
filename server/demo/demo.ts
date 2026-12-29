@@ -41,16 +41,19 @@ function git(cwd: string, ...args: string[]): void {
  * Starts the demo from scratch: removes what the last demo made, then makes a
  * small website repo to work on and the fake seat. Returns their paths.
  */
-export function resetDemo(dir: string): { dbFile: string; repo: string; seatScript: string } {
+export function resetDemo(dir: string, remove: typeof rmSync = rmSync): { dbFile: string; repo: string; seatScript: string } {
   mkdirSync(dir, { recursive: true });
   for (const part of DEMO_PARTS) {
     try {
-      rmSync(path.join(dir, part), { recursive: true, force: true });
+      remove(path.join(dir, part), { recursive: true, force: true });
     } catch (err) {
-      // Windows locks the demo's database while another demo has it open.
+      // Windows doesn't delete what a program has open: the database of another demo, or a folder a terminal is in.
       const code = (err as NodeJS.ErrnoException).code;
       if (code === "EPERM" || code === "EBUSY") {
-        throw new Error("Demo mode is already running in another window. Close that one (Ctrl+C) first, or open its link again.", { cause: err });
+        const why = part.startsWith("roundtable.db")
+          ? "Demo mode is already running in another window. Close that one (Ctrl+C) first, or open its link again."
+          : `Another program (a terminal, an editor or a File Explorer window) has ${path.join(dir, part)} open. Close it, then start the demo again.`;
+        throw new Error(why, { cause: err });
       }
       throw err;
     }

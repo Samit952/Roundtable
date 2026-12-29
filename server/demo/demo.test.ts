@@ -67,6 +67,15 @@ describe("demo mode", () => {
     db.close();
   });
 
+  it("names the folder that is open somewhere, and speaks of another demo only for its database", () => {
+    const busy = (part: string) => () =>
+      resetDemo(path.join(root, "busy"), (file) => {
+        if (path.basename(String(file)) === part) throw Object.assign(new Error("EBUSY"), { code: "EBUSY" });
+      });
+    expect(busy("roundtable.db")).toThrow(/already running in another window/);
+    expect(busy("worktrees")).toThrow(`has ${path.join(root, "busy", "worktrees")} open. Close it, then start the demo again.`);
+  });
+
   it("gives usage readings and passing setup checks", () => {
     expect(demoChecks().every((c) => c.status === "ok")).toBe(true);
     expect(JSON.parse(demoAgyUsage())).toHaveProperty("groups.pro.five_hour.remaining_fraction", 0.18);
