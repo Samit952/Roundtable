@@ -60,6 +60,8 @@ import { CodexStreamParser } from "../seats/codex-stream.js";
 import { codexArgs, findCodex, spawnCodex } from "../seats/codex.js";
 import { ClaudeStreamParser, LineSplitter, clip, extractForTheTeam, type SeatResult } from "../seats/claude-stream.js";
 import { claudeArgs, findClaude, spawnClaude, type SeatCommand } from "../seats/claude.js";
+import { noteStash, stashProblem } from "../git/stash.js";
+import { seatGitEnv } from "../seats/git-env.js";
 import { redactSecrets } from "../secrets.js";
 import { killTree } from "../system/which.js";
 import { buildContext } from "./context.js";
@@ -202,7 +204,7 @@ interface SeatParser {
   readonly lastText: string | null;
 }
 
-type RunArgs = { checkCommand: string | null; skipPermissions: boolean; resumeId: string | null; model: string | null; effort: Effort | null };
+type RunArgs = { env: NodeJS.ProcessEnv; checkCommand: string | null; skipPermissions: boolean; resumeId: string | null; model: string | null; effort: Effort | null };
 
 /** Everything that differs between the automatic seats. */
 type SeatDriver = {
@@ -212,7 +214,7 @@ type SeatDriver = {
   /** Writes seat-specific files into the worktree's .roundtable folder before the run. */
   prepare: (worktree: string, o: { checkCommand: string | null }) => void;
   args: (o: RunArgs) => string[];
-  spawn: (cmd: SeatCommand, args: string[], cwd: string) => ChildProcess;
+  spawn: (cmd: SeatCommand, args: string[], cwd: string, opts: { env: NodeJS.ProcessEnv }) => ChildProcess;
 };
 
 /** stderr lines kept per run; a runaway program can't flood the log. */
@@ -550,7 +552,8 @@ export class RunManager {
 
       const cmd = driver.find();
       if (!cmd) throw new Error(`${driver.name} isn't installed, or Roundtable can't find it. Check the setup list on the welcome page.`);
-      const settings = this.tableSettings(tableId);
+      const settings = { ...this.tableSettings(tableId), env: await seatGitEnv(wt.path) };
+      await noteStash(wt.path, writeRoundtableFile);
       driver.prepare(wt.path, { checkCommand: settings.checkCommand });
       // A check-loop round, or a pickup after an interruption (A13), resumes the seat's
       // last session (claude --resume, agy --conversation, codex resume).
@@ -594,6 +597,15 @@ export class RunManager {
       if (result && result.denied.length > 0) {
         const names = [...new Set(result.denied)].join(", ");
         this.log(entry, { kind: "status", text: `Not allowed: ${names}. Seats may read and edit files and run git, npm and node.` });
+      }
+      const taken = await stashProblem(wt.path, writeRoundtableFile);
+      if (taken) {
+        const finished = exitCode === 0 && result?.ok === true;
+        setCommitError(this.db, runId, taken);
+        endRun(this.db, runId, { status: finished ? "finished" : "failed", exitCode, summary: result?.text ? clip(redactSecrets(result.text), 4000) : null });
+        this.fail(entry, `Nothing was committed, checked or pushed. ${taken}`);
+        moveTaskIf(this.db, taskId, "working", "needs_you");
+        return;
       }
       const commit = await commitLeftovers(wt.path, `rt(${seat}): ${task.title}`);
       // A conflict fix that left markers behind isn't finished, whatever the seat says:
@@ -855,7 +867,7 @@ export class RunManager {
       const resolve = (exitCode: number | null) => done({ exitCode, parser, stderrTail: clip(lastErr.join(" "), 400) });
       let child: ChildProcess;
       try {
-        child = driver.spawn(cmd, driver.args(settings), cwd);
+        child = driver.spawn(cmd, driver.args(settings), cwd, { env: settings.env });
       } catch (err) {
         this.fail(entry, `Couldn't start ${driver.name}: ${(err as Error).message}`);
         resolve(null);

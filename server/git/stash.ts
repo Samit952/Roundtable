@@ -1,0 +1,123 @@
+// The stash is one list for the whole project: your own folder and every task
+// share it. A seat's git doesn't run `git stash` (seats/git-env.ts), and this is
+// the second look: when an entry left the list during a run and its files changed
+// in the task's copy, that work is probably yours, so it is not committed.
+import { existsSync, readFileSync, rmSync } from "node:fs";
+import path from "node:path";
+import { git } from "./repo.js";
+
+const NOTE = path.join(".roundtable", "stash.json");
+
+type Entry = { sha: string; message: string };
+/** Work from the stash that is in this copy: each file with the content it had when Roundtable noticed. */
+type Taken = Entry & { files: Record<string, string | null>; back: boolean };
+/** `before`: the list when the run started, and the commit it started from. */
+type Note = { before: Entry[] | null; base: string | null; taken: Taken[] };
+
+function read(worktree: string): Note {
+  try {
+    const n = JSON.parse(readFileSync(path.join(worktree, NOTE), "utf8")) as Partial<Note>;
+    return { before: Array.isArray(n.before) ? n.before : null, base: n.base ?? null, taken: Array.isArray(n.taken) ? n.taken : [] };
+  } catch {
+    return { before: null, base: null, taken: [] };
+  }
+}
+
+function save(worktree: string, note: Note, write: (worktree: string, name: string, content: string) => unknown): void {
+  if (note.before || note.taken.length > 0) write(worktree, "stash.json", JSON.stringify(note));
+  else rmSync(path.join(worktree, NOTE), { force: true });
+}
+
+async function lines(worktree: string, args: string[], sep = "\0"): Promise<string[]> {
+  const r = await git(args, { cwd: worktree, timeoutMs: 60_000 });
+  return r.code === 0 ? r.stdout.split(sep).filter((l) => l !== "") : [];
+}
+
+/** The stash list, read from its log so it works without the stash command. */
+async function stashList(worktree: string): Promise<Entry[]> {
+  const list = await lines(worktree, ["reflog", "show", "--format=%H %gs", "refs/stash", "--"], "\n");
+  return list.map((l) => ({ sha: l.slice(0, 40), message: l.slice(41).trim() }));
+}
+
+/** What an entry holds: each path with its content's id, null for a deleted file. */
+async function stashFiles(worktree: string, sha: string): Promise<Map<string, string | null>> {
+  const files = new Map<string, string | null>();
+  const parts = await lines(worktree, ["diff-tree", "-r", "-z", "--no-renames", `${sha}^1`, sha]);
+  for (let i = 0; i + 1 < parts.length; i += 2) {
+    const id = parts[i]?.split(" ")[3] ?? "";
+    files.set(parts[i + 1] as string, /^0+$/.test(id) ? null : id);
+  }
+  // Files git didn't know yet (stash -u) are in a third parent.
+  for (const line of await lines(worktree, ["ls-tree", "-r", "-z", `${sha}^3`])) {
+    const m = /^\d+ blob ([0-9a-f]+)\t([\s\S]+)$/.exec(line);
+    if (m?.[1] && m[2]) files.set(m[2], m[1]);
+  }
+  return files;
+}
+
+async function contentId(worktree: string, file: string): Promise<string | null> {
+  if (!existsSync(path.join(worktree, file))) return null;
+  return (await lines(worktree, ["hash-object", "--", file], "\n"))[0] ?? null;
+}
+
+/** Before a seat starts: remembers what is in the stash. A list left by a run that was cut off is kept. */
+export async function noteStash(worktree: string, write: (worktree: string, name: string, content: string) => unknown): Promise<void> {
+  const note = read(worktree);
+  if (note.before) return;
+  const before = await stashList(worktree);
+  if (before.length === 0) return;
+  save(worktree, { ...note, before, base: (await lines(worktree, ["rev-parse", "HEAD"], "\n"))[0] ?? null }, write);
+}
+
+/**
+ * After a run, and before anything is committed: why this copy can't be committed
+ * because it holds work from the stash, or null. An entry whose files are all here
+ * unchanged goes back into the list; nothing else is touched.
+ */
+export async function stashProblem(worktree: string, write: (worktree: string, name: string, content: string) => unknown): Promise<string | null> {
+  if (!existsSync(path.join(worktree, NOTE))) return null;
+  const note = read(worktree);
+  if (note.before) {
+    const now = new Set((await stashList(worktree)).map((e) => e.sha));
+    const gone = note.before.filter((e) => !now.has(e.sha));
+    if (gone.length > 0) {
+      const changed = new Set([
+        ...(note.base ? await lines(worktree, ["diff", "--name-only", "-z", "--no-renames", note.base]) : []),
+        ...(await lines(worktree, ["ls-files", "--others", "--exclude-standard", "-z"])),
+      ]);
+      for (const entry of gone) {
+        const held = await stashFiles(worktree, entry.sha);
+        const here = [...held.keys()].filter((f) => changed.has(f));
+        if (here.length === 0) continue;
+        const files: Record<string, string | null> = {};
+        for (const f of here.slice(0, 50)) files[f] = await contentId(worktree, f);
+        const same = here.length === held.size && here.length <= 50 && here.every((f) => files[f] === held.get(f));
+        const back = same && (await git(["stash", "store", "-m", entry.message || "Put back by Roundtable", entry.sha], { cwd: worktree })).code === 0;
+        note.taken.push({ ...entry, files, back });
+      }
+    }
+    note.before = null;
+  }
+  const still: Taken[] = [];
+  for (const t of note.taken) {
+    for (const [file, id] of Object.entries(t.files)) {
+      if ((await contentId(worktree, file)) === id) {
+        still.push(t);
+        break;
+      }
+    }
+  }
+  note.taken = still;
+  save(worktree, note, write);
+  if (still.length === 0) return null;
+  return still.map(describe).join("\n");
+}
+
+function describe(t: Taken): string {
+  const names = Object.keys(t.files);
+  const list = names.slice(0, 10).join(", ") + (names.length > 10 ? `, and ${names.length - 10} more` : "");
+  const back = t.back
+    ? "Roundtable put the entry back in the stash list."
+    : `To get it back, run this in the project folder: git stash store -m "back from Roundtable" ${t.sha}`;
+  return `The entry "${t.message}" left the project's git stash while the seat worked, and its files changed in this copy: ${list}. That work belongs to someone else, so it isn't committed here. ${back} To go on, send feedback to undo those changes in this copy, or delete the task.`;
+}

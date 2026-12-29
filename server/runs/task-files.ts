@@ -49,6 +49,7 @@ export function taskMarkdown(task: TaskInfo, opts: { seat: SeatId; branch: strin
     "## How to work",
     `- You are the ${SEAT_INFO[opts.seat].name} seat at a Roundtable. This folder is your own copy of the project, on the branch \`${opts.branch}\`.`,
     "- Work only inside this folder. Don't switch branches, push, or merge; Roundtable and the user do that.",
+    "- Never use `git stash`: the stash is shared with the user's own folder and the other seats, so it doesn't work here. To look at the code without your change, commit first and use `git diff` or `git show`.",
     "- Commit your work on this branch if you like. Anything left uncommitted is committed for you when you finish, except files that `.gitignore` skips: those never reach the pull request, so don't give a file the project needs such a name or place.",
     "- Never read, print, copy or commit `.env` files or other secrets, and never write a real key into the code.",
     // Codex runs commands in Windows PowerShell, which often blocks npm.ps1 and npx.ps1 (A15).

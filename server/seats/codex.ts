@@ -83,7 +83,7 @@ export function sandboxNpmEnv(
  * Starts codex. stdin is closed unless `stdin` is set: with a prompt argument and
  * stdin open it would wait for piped input. The Chair sends its request on stdin.
  */
-export function spawnCodex(cmd: SeatCommand, args: string[], cwd: string, opts: { stdin?: boolean } = {}): ChildProcess {
-  const env = freshEnv(sandboxNpmEnv(args, process.platform === "win32" ? which("node") : null));
+export function spawnCodex(cmd: SeatCommand, args: string[], cwd: string, opts: { stdin?: boolean; env?: NodeJS.ProcessEnv } = {}): ChildProcess {
+  const env = freshEnv({ ...opts.env, ...sandboxNpmEnv(args, process.platform === "win32" ? which("node") : null) });
   return spawnProgram(cmd.file, [...cmd.prefixArgs, ...args], { cwd, env, stdio: [opts.stdin ? "pipe" : "ignore", "pipe", "pipe"] });
 }

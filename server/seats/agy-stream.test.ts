@@ -127,7 +127,6 @@ describe("agy command line and settings", () => {
   it("allows git, npm and node and the check command, and denies git push", () => {
     const { allow, deny } = agyPermissions("npm.cmd run check");
     expect(allow).toHaveLength(5);
-    expect(deny).toContain("command(regex:git( .*)? push( .*)?)");
     // A check command with odd characters is left out rather than turned into a rule.
     expect(agyPermissions("npm test && rm -rf /").allow).toHaveLength(4);
     // agy matches the whole command line against a rule, so a rule must not let a chain through.
@@ -139,8 +138,9 @@ describe("agy command line and settings", () => {
       expect(ok(bad), bad).toBe(false);
     }
     const pushed = deny.filter((r) => r.startsWith("command(regex:")).map(whole);
-    for (const push of ["git push", "git push origin main", "git -C . push", "git -c a=b push --force"]) expect(pushed.some((r) => r.test(push)), push).toBe(true);
-    expect(pushed.some((r) => r.test("git status"))).toBe(false);
+    const denied = (cmd: string) => pushed.some((r) => r.test(cmd));
+    for (const push of ["git push", "git push origin main", "git -C . push", "git -c a=b push --force", 'git -C "a b" push', "git --no-pager push", "git stash", "git stash pop", "git -C . stash"]) expect(denied(push), push).toBe(true);
+    for (const fine of ["git status", 'git commit -m "Add push notifications"', 'git commit -m "Show the stash"', "git log --grep push"]) expect(denied(fine), fine).toBe(false);
     expect(JSON.parse(agySettings(null))).toMatchObject({ agentMode: "accept-edits", permissions: { allow: expect.any(Array) } });
   });
 });

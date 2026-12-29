@@ -19,6 +19,9 @@ export function findClaude(): SeatCommand | null {
  */
 export const CLAUDE_ALLOWED_TOOLS = ["Read", "Edit", "Write", "Glob", "Grep", "Bash(git:*)", "Bash(npm:*)", "Bash(npm.cmd:*)", "Bash(node:*)"];
 
+/** Denied even though git is allowed: Roundtable and the user push, and the stash is shared with the user's own folder (see git-env.ts). */
+export const CLAUDE_DENIED_TOOLS = ["Bash(git push:*)", "Bash(git send-pack:*)", "Bash(git stash:*)"];
+
 /** A check command simple enough to allow as a Bash rule. */
 const SIMPLE_COMMAND = /^[\w .:/\\=-]{1,200}$/;
 
@@ -37,6 +40,8 @@ export function claudeArgs(opts: { checkCommand?: string | null; resumeSessionId
     "--verbose",
     "--permission-mode",
     "acceptEdits",
+    "--disallowedTools",
+    ...CLAUDE_DENIED_TOOLS,
     "--allowedTools",
     ...tools,
   ];
@@ -59,8 +64,8 @@ const PARENT_SESSION_VARS = ["CLAUDECODE", "CLAUDE_CODE_ENTRYPOINT", "CLAUDE_COD
  * nothing written, claude -p waits 3 s for input before starting). The Chair
  * sends its whole request on stdin and then closes it.
  */
-export function spawnClaude(cmd: SeatCommand, args: string[], cwd: string, opts: { stdin?: boolean } = {}): ChildProcess {
-  const env = freshEnv();
+export function spawnClaude(cmd: SeatCommand, args: string[], cwd: string, opts: { stdin?: boolean; env?: NodeJS.ProcessEnv } = {}): ChildProcess {
+  const env = freshEnv(opts.env);
   for (const key of Object.keys(env)) if (PARENT_SESSION_VARS.includes(key.toUpperCase())) delete env[key];
   // CLAUDE_CODE_EFFORT_LEVEL outranks --effort, so when Roundtable picks one it is dropped from the child's environment.
   if (args.includes("--effort")) for (const key of Object.keys(env)) if (key.toUpperCase() === "CLAUDE_CODE_EFFORT_LEVEL") delete env[key];

@@ -6,6 +6,7 @@ import path from "node:path";
 import { isLocalEnvFile, redactSecrets } from "../secrets.js";
 import { dropEmptyLinks, untrackedRepos } from "./nested.js";
 import { GitError, git } from "./repo.js";
+import { stashProblem } from "./stash.js";
 
 const FETCH_TIMEOUT = 2 * 60_000;
 const GIT_TIMEOUT = 60_000;
@@ -135,7 +136,7 @@ export async function prepareWorktree(o: PrepareOptions): Promise<PreparedWorktr
     await gitOk(["worktree", "add", dir, branch], repo);
     notes.push(`Checked out the existing branch ${branch}.`);
   } else {
-    await gitOk(["worktree", "add", "-b", branch, dir, startPoint], repo);
+    await gitOk(["worktree", "add", "--no-track", "-b", branch, dir, startPoint], repo);
     notes.push(`Made branch ${branch} from ${startPoint}.`);
   }
   await excludeRoundtableDir(dir);
@@ -201,6 +202,8 @@ function commitProblem(r: { stdout: string; stderr: string; error?: string; time
  * file, never the command line (A15).
  */
 export async function commitLeftovers(worktree: string, message: string): Promise<CommitResult> {
+  const taken = await stashProblem(worktree, writeRoundtableFile);
+  if (taken) return { committed: false, reason: "failed", error: taken };
   await dropEmptyLinks(worktree);
   const status = await git(["status", "--porcelain"], { cwd: worktree, timeoutMs: GIT_TIMEOUT });
   if (status.code !== 0) return { committed: false, reason: "failed", error: lastLine(status) };

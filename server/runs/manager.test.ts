@@ -398,7 +398,7 @@ describe("RunManager with the Antigravity CLI", () => {
     // The scoped permissions are in the worktree's settings file, which stays out of git.
     const settings = JSON.parse(readFileSync(path.join(wt, ".roundtable", "agy-settings.json"), "utf8")) as { permissions: { allow: string[]; deny: string[] } };
     expect(settings.permissions.allow).toContain(`command(regex:git( ${PLAIN_TAIL})?)`);
-    expect(settings.permissions.deny).toContain("command(regex:git( .*)? push( .*)?)");
+    expect(settings.permissions.deny.join(" ")).toMatch(/git.* push.*git.* stash/);
     expect(git(repo, "show", "--name-only", "--format=", getTask(db, task.id)?.branch ?? "")).toBe("README.md");
     expect(git(repo, "log", "-1", "--format=%s", getTask(db, task.id)?.branch ?? "")).toBe(`rt(agy): Add an agy line`);
     expect(git(repo, "status", "--porcelain")).toBe("");

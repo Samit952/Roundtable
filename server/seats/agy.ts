@@ -30,19 +30,23 @@ const SIMPLE_COMMAND = /^[\w .:/\\=-]{1,200}$/;
  */
 export const PLAIN_TAIL = "[^;&|<>`$(){}\\r\\n]*";
 
+/** Options before git's own command, like `-C folder` and `-c name=value`. A commit message with the word "push" is not a push. */
+const GIT_OPTIONS = '( -[^ ]+( ("[^"]*"|[^ "-][^ ]*))?)*';
+
 /**
  * A14 rule 5 for agy: file edits inside the worktree (agy allows those by
  * itself), and terminal commands limited to git, npm, node and the table's
  * check command, each as one plain command. Anything else needs a prompt that
  * headless mode can't show, so agy denies it softly and the run says so.
- * `git push` is denied on top (Roundtable and the user push, never a seat).
+ * `git push` is denied on top (Roundtable and the user push, never a seat), and
+ * so is `git stash` (one list for every task and the user's own folder).
  */
 export function agyPermissions(checkCommand?: string | null): { allow: string[]; deny: string[] } {
   const rule = (program: string) => `command(regex:${program}( ${PLAIN_TAIL})?)`;
   const allow = ["git", "npm", "npm\\.cmd", "node"].map(rule);
   const check = checkCommand?.trim();
   if (check && SIMPLE_COMMAND.test(check)) allow.push(rule(escapeRegex(check)));
-  return { allow, deny: ["command(regex:git( .*)? push( .*)?)", "command(sudo)"] };
+  return { allow, deny: ["push", "send-pack", "stash"].map((command) => `command(regex:git${GIT_OPTIONS} ${command}( .*)?)`).concat("command(sudo)") };
 }
 
 /** The settings JSON for one run, passed with `--settings <file>`. It is for this session only; agy never saves it. */
@@ -78,6 +82,6 @@ export function agyModelFlags(model: string | null | undefined, effort: Effort |
 }
 
 /** Starts agy in the worktree. stdin is closed: headless mode takes its prompt from -p. */
-export function spawnAgy(cmd: SeatCommand, args: string[], cwd: string): ChildProcess {
-  return spawnProgram(cmd.file, [...cmd.prefixArgs, ...args], { cwd, env: freshEnv(), stdio: ["ignore", "pipe", "pipe"] });
+export function spawnAgy(cmd: SeatCommand, args: string[], cwd: string, opts: { env?: NodeJS.ProcessEnv } = {}): ChildProcess {
+  return spawnProgram(cmd.file, [...cmd.prefixArgs, ...args], { cwd, env: freshEnv(opts.env), stdio: ["ignore", "pipe", "pipe"] });
 }
