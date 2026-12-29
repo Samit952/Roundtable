@@ -224,6 +224,14 @@ describe("at run time", () => {
     expect(pickForRun("agy", { ...task, effort: "xhigh" }, ctx(), { model: "gemini-4-hydrogen", effort: "xhigh" })).toMatchObject({ model: "gemini-4-carbon", effort: "high" });
   });
 
+  it("stays at the top once nothing is left to raise", () => {
+    expect(pickForRun("claude", { ...task, model: "opus" }, ctx(), { model: "opus", effort: "xhigh" })).toMatchObject({ model: "opus", effort: "xhigh", why: expect.stringMatching(/nothing stronger/) });
+    expect(pickForRun("claude", task, ctx(), { model: "fable", effort: "xhigh" })).toMatchObject({ model: "fable", effort: "xhigh" });
+    expect(pickForRun("claude", { ...task, effort: "high" }, ctx(), { model: "fable", effort: "high" })).toMatchObject({ model: "fable", effort: "high" });
+    const free = ctx({ models: { agy: ["gemini-4-hydrogen"] } });
+    expect(pickForRun("agy", task, free, { model: "gemini-4-hydrogen", effort: "xhigh" })).toMatchObject({ model: "gemini-4-hydrogen", effort: "xhigh" });
+  });
+
   it("picks only the models the account has, and never steps up to one it doesn't", () => {
     const free = ctx({ models: { agy: ["gemini-4-hydrogen"] } });
     const hard = { kind: "feature" as const, difficulty: "hard" as const, model: null, effort: null };

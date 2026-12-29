@@ -362,6 +362,8 @@ export function pickForRun(
     const from = autoEffort ? previous : { model: previous.model, effort: options[0]?.effort ?? null };
     const up = escalate(seat, from, { autoModel, autoEffort }, ctx.models?.[seat]);
     if (up) return up;
+    // At the top already: the same again, since a fresh pick would be a weaker one.
+    if (findModel(seat, from.model)) return { ...from, why: `The check failed last round. ${describe({ seat, ...from, pass: 0, cost: 0, perSuccess: 0 })} again: there is nothing stronger to step up to.` };
   }
 
   if (!autoModel && !autoEffort) {
