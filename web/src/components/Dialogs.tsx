@@ -1,7 +1,7 @@
 // New task, keyboard shortcuts and table settings, backed by the real API.
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { type ReactNode } from "react";
-import { CHAIR_SEATS, SEAT_INFO, type ChairSeat, type Checker, type LimitRule, type TableInfo, type TaskInfo, type UpdateTableRequest } from "../../../shared/types.ts";
+import { CHAIR_SEATS, SEAT_INFO, type ChairSeat, type Checker, type LimitRule, type SeatConfig, type TableInfo, type TaskInfo, type UpdateTableRequest } from "../../../shared/types.ts";
 import { api } from "../api.ts";
 import { skippedIssues } from "../lib/github-lines.ts";
 import { newTaskKey, sendDraft, useDraft } from "../lib/drafts.ts";
@@ -240,17 +240,34 @@ export function SettingsBody({ table }: { table: TableInfo }) {
         </Row>
       )}
       {save.error && <InlineError>{errorText(save.error)}</InlineError>}
+      <SeatRoles table={table} onSave={(s, role) => saveText.mutateAsync({ seats: [{ seat: s.seat, enabled: s.enabled, role }] })} />
       <RoutingSettingsSection table={table} seg={seg} />
       <UsageSettingsSection />
       <NotifySettingsSection />
       <PowerSettingsSection />
-      <p className="text-xs text-ink-3">Seats and their roles are set on the welcome page.</p>
     </div>
   );
 }
 
+/** What each seat is for. The Chair and the router go by it. */
+export function SeatRoles({ table, onSave }: { table: TableInfo; onSave: (seat: SeatConfig, role: string) => Promise<unknown> }) {
+  return (
+    <section aria-labelledby="seat-roles" className="space-y-3">
+      <div>
+        <h3 id="seat-roles" className="font-medium text-ink">
+          Roles
+        </h3>
+        <p className="text-xs text-ink-3">What each AI is for at this table. The Chair goes by it. Turn an AI on or off on its card.</p>
+      </div>
+      {table.seats.map((s) => (
+        <TextRow key={s.seat} id={`role-${s.seat}`} label={SEAT_INFO[s.seat].name} tableId={table.id} value={s.role} placeholder={SEAT_INFO[s.seat].defaultRole} mono={false} onSave={(v) => onSave(s, v)} />
+      ))}
+    </section>
+  );
+}
+
 /** A one-line setting that is typed and then saved. Until you type, it shows the saved value, also when that changes. */
-function TextRow({ id, label, hint, tableId, value, placeholder, onSave }: { id: string; label: string; hint: string; tableId: number; value: string; placeholder?: string; onSave: (v: string) => Promise<unknown> }) {
+function TextRow({ id, label, hint, tableId, value, placeholder, mono = true, onSave }: { id: string; label: string; hint?: string; tableId: number; value: string; placeholder?: string; mono?: boolean; onSave: (v: string) => Promise<unknown> }) {
   const key = `${id}:${tableId}`;
   const draft = useDraft<{ text: string }>(key);
   const text = draft.value?.text ?? value;
@@ -265,15 +282,15 @@ function TextRow({ id, label, hint, tableId, value, placeholder, onSave }: { id:
       <label htmlFor={id} className="font-medium text-ink">
         {label}
       </label>
-      <p className="text-xs text-ink-3">{hint}</p>
-      <div className="mt-2 flex gap-2">
+      {hint && <p className="text-xs text-ink-3">{hint}</p>}
+      <div className={cx("flex gap-2", hint ? "mt-2" : "mt-1")}>
         <input
           id={id}
           value={text}
           placeholder={placeholder}
-          spellCheck={false}
+          spellCheck={!mono}
           onChange={(e) => draft.set(e.target.value === value ? undefined : { text: e.target.value })}
-          className="h-10 min-w-0 flex-1 rounded-md border border-line bg-raised px-3 font-mono text-sm text-ink placeholder:text-ink-3"
+          className={cx("h-10 min-w-0 flex-1 rounded-md border border-line bg-raised px-3 text-sm text-ink placeholder:text-ink-3", mono && "font-mono")}
         />
         <Button type="submit" disabled={!dirty || draft.sending}>
           {draft.sending ? "Saving" : "Save"}

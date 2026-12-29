@@ -76,7 +76,7 @@ const updateBody = z.object({
     .array(
       z.object({
         seat: z.enum(SEAT_IDS),
-        role: z.string().trim().max(200),
+        role: z.string().trim().max(200, "Keep a role under 200 characters"),
         enabled: z.boolean(),
         model: z.union([z.literal("auto"), z.literal("default"), modelName]).optional(),
         effort: z.enum(["auto", "default", ...EFFORT_LEVELS]).optional(),
