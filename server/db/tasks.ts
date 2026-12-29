@@ -244,8 +244,11 @@ export function updateTask(db: Database, id: number, patch: TaskPatch): TaskInfo
       sets.push(`${column} = ?`);
       values.push(value);
     };
-    if (patch.title !== undefined) set("title", cleanTitle(patch.title));
-    if (patch.details !== undefined) set("details", patch.details);
+    const title = patch.title === undefined ? undefined : cleanTitle(patch.title);
+    if (title !== undefined) set("title", title);
+    // As in createTask: the details keep what you typed when the title can't.
+    if (title !== patch.title && !(patch.details ?? before.details).trim()) set("details", patch.title);
+    else if (patch.details !== undefined) set("details", patch.details);
     if (patch.seat !== undefined) set("seat", patch.seat);
     if (patch.acceptance !== undefined) set("acceptance", JSON.stringify(patch.acceptance));
     if (patch.state !== undefined) set("state", patch.state);

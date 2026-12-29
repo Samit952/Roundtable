@@ -23,6 +23,15 @@ function git(...args: string[]): string {
 }
 const inRepo = (...args: string[]) => git("-C", repo, ...args);
 
+describe("a title typed in the task's settings", () => {
+  it("is kept in the details on this computer when the title can't hold it", () => {
+    const task = createTask(db, { tableId, title: "Maps", details: "", seat: null, acceptance: [], dependsOn: [] });
+    const typed = `Use ${key} for the map`;
+    expect(updateTask(db, task.id, { title: typed })).toMatchObject({ title: "Use [hidden] for the map", details: typed });
+    expect(updateTask(db, task.id, { title: `Now ${key}`, details: "Only this" })).toMatchObject({ title: "Now [hidden]", details: "Only this" });
+  });
+});
+
 beforeAll(() => {
   git("init", "-q", "-b", "main", repo);
   inRepo("-c", "user.name=T", "-c", "user.email=t@example.com", "commit", "-q", "--allow-empty", "-m", "init");
