@@ -260,4 +260,23 @@ describe("at run time", () => {
     expect(modelRefused("TypeError: cannot read properties of undefined")).toBe(false);
     expect(modelRefused(null)).toBe(false);
   });
+
+  it.each([
+    "The 'gpt-6.1-terra' model requires a newer version of Codex. Please upgrade to the latest app or CLI and try again.",
+    '"gemini-4-carbon-medium" is not recognized as a known model',
+    "Model opus-typo is not a recognized model id",
+    "Claude Opus is not available with the Claude Pro plan. If you have updated your subscription plan recently, run /logout and /login",
+    "There's an issue with the selected model (opus-typo). It may not exist or you may not have access to it.",
+    "The model `gpt-6.3-astra` does not exist or you do not have access to it.",
+  ])("knows this refusal: %s", (said) => expect(modelRefused(said)).toBe(true));
+
+  it.each([
+    "'jest' is not recognized as an internal or external command, operable program or batch file.",
+    "error: this package requires a newer version of Node.js",
+    "The data model changed. Prisma requires a newer version of the client",
+    "Error: port 5173 is not available with this config",
+    "Opus codec is not available in this ffmpeg build",
+    "Not logged in · Please run /login",
+    "API Error: 529 overloaded",
+  ])("doesn't take this for one: %s", (said) => expect(modelRefused(said)).toBe(false));
 });

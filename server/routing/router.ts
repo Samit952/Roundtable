@@ -405,13 +405,21 @@ export function escalate(
   return null;
 }
 
-/** A CLI refusing a model or effort it doesn't know fails fast with words like these. */
-const MODEL_PROBLEM =
-  /\b(model|reasoning[_ ]effort|effort)\b[^\n]{0,80}\b(not (found|supported|exist|available)|unknown|invalid|unsupported|does not exist|isn't (available|supported))\b|\b(unknown|invalid|unsupported|unrecognized) (model|reasoning|effort)/i;
+/**
+ * A CLI refusing a model or effort it doesn't know fails fast with words like these. Kept
+ * close to the real messages: a match runs the seat a second time.
+ */
+const MODEL_PROBLEMS = [
+  /\b(model|reasoning[_ ]effort|effort)\b[^\n]{0,80}\b(not (found|supported|exist|available)|unknown|invalid|unsupported|does not exist|isn't (available|supported))\b|\b(unknown|invalid|unsupported|unrecognized) (model|reasoning|effort)/i,
+  /\bnot (?:recognized as a |a )(?:recognized |known |valid |supported )?model\b/i,
+  /\bmodel\b[^\n.]{0,40}\brequires a newer version of (?:codex|claude|antigravity|agy|the (?:codex |claude |antigravity )?cli)\b/i,
+  /\b(?:opus|sonnet|haiku|fable)(?: \d[\d.]*)? is not available (?:with|on|for|in)\b/i,
+  /\bissue with the selected model\b/i,
+];
 
 /** True when an error reads like the CLI refused the model or effort Roundtable passed. */
 export function modelRefused(text: string | null | undefined): boolean {
-  return !!text && MODEL_PROBLEM.test(text);
+  return !!text && MODEL_PROBLEMS.some((re) => re.test(text));
 }
 
 /** The check runs one effort step higher for hard tasks, when the table leaves check effort to Roundtable. */
