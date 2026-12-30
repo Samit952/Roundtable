@@ -48,6 +48,7 @@ describe("the map of a task", () => {
     const review = { state: "review", prUrl: "https://github.com/me/x/pull/5", prState: "open", result: "pr" } as const;
     expect(flow(review, { autoMerge: true, checks: [check({ pass: true })] }).step("merge")).toMatchObject({ status: "active", badge: "Auto-merge" });
     expect(flow(review, { autoMerge: true, checks: [check({ pass: false })] }).step("merge")).toMatchObject({ subtitle: "Auto-merge leaves this one to you", badge: "Your move" });
+    expect(flow({ ...review, prState: "closed" }).step("merge")).toMatchObject({ subtitle: "Ask for changes, or mark it done", badge: "Your move" });
     expect(flow({}, { github: false }).step("merge")).toMatchObject({ title: "Merged by you", subtitle: "Merge the branch, then mark it done" });
   });
 

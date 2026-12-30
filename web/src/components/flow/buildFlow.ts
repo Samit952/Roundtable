@@ -233,11 +233,13 @@ export function buildTaskFlow({ task: t, all, maxRounds, checks, lastRun, checkC
             ? "You mark it done"
             : byItself
               ? "Auto-merge is on, so Roundtable merges it"
-              : s === "review" && t.prState === "merged" && t.prBase
-                ? `Merged into ${t.prBase}`
-                : autoMerge && github
-                  ? "Auto-merge leaves this one to you"
-                  : "You merge it on GitHub",
+              : s === "review" && t.prState === "closed"
+                ? "Ask for changes, or mark it done"
+                : s === "review" && t.prState === "merged" && t.prBase
+                  ? `Merged into ${t.prBase}`
+                  : autoMerge && github
+                    ? "Auto-merge leaves this one to you"
+                    : "You merge it on GitHub",
     status: s === "done" ? "done" : s === "review" ? (byItself ? "active" : "needs") : "upcoming",
     badge: s === "done" ? "Done" : s === "review" ? (byItself ? "Auto-merge" : "Your move") : "Later",
     color: "var(--good)",
