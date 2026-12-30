@@ -1,5 +1,6 @@
 import { useState } from "react";
 import { CHECK_IDS, type CheckId, type CheckItem, type CheckStatus } from "../../../shared/types.ts";
+import { copyLabel, useCopy } from "../lib/copy.ts";
 import { canDoWithout } from "../lib/seats.ts";
 
 export type ChecksState = { kind: "loading" } | { kind: "error"; message: string } | { kind: "ready"; checks: CheckItem[] };
@@ -21,23 +22,10 @@ function StatusIcon({ status }: { status: CheckStatus }) {
 }
 
 function CopyButton({ text, label }: { text: string; label: string }) {
-  const [copied, setCopied] = useState(false);
+  const { state, copy } = useCopy();
   return (
-    <button
-      type="button"
-      className="btn btn--small"
-      aria-label={`Copy the fix for ${label}`}
-      onClick={() => {
-        void navigator.clipboard
-          .writeText(text)
-          .then(() => {
-            setCopied(true);
-            window.setTimeout(() => setCopied(false), 1600);
-          })
-          .catch(() => setCopied(false));
-      }}
-    >
-      {copied ? "Copied" : "Copy"}
+    <button type="button" className="btn btn--small" aria-label={state === "idle" ? `Copy the fix for ${label}` : undefined} onClick={() => copy(text)}>
+      {copyLabel(state, "Copy")}
     </button>
   );
 }

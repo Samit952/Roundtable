@@ -6,6 +6,7 @@ import { Check, Copy } from "lucide-react";
 import { useMemo, useState } from "react";
 import { NOTIFY_EVENTS, type NotifyEvent, type NotifySettings } from "../../../shared/types.ts";
 import { api } from "../api.ts";
+import { copyLabel, useCopy } from "../lib/copy.ts";
 import { sendDraft, useDraft } from "../lib/drafts.ts";
 import { cx, errorText } from "../lib/meta.ts";
 import { makeQr, qrPath } from "../lib/qr.ts";
@@ -39,7 +40,7 @@ function NotifyForm({ saved }: { saved: NotifySettings }) {
   const typed = server.value?.url ?? saved.server;
   const [confirmTopic, setConfirmTopic] = useState(false);
   const [tested, setTested] = useState(false);
-  const [copied, setCopied] = useState(false);
+  const { state: copied, copy } = useCopy();
   const save = useMutation({
     mutationFn: api.saveNotify,
     onSuccess: (s) => {
@@ -109,15 +110,10 @@ function NotifyForm({ saved }: { saved: NotifySettings }) {
             <Button
               size="sm"
               variant="ghost"
-              icon={copied ? <Check size={14} aria-hidden="true" /> : <Copy size={14} aria-hidden="true" />}
-              onClick={() => {
-                void navigator.clipboard?.writeText(saved.topic).then(() => {
-                  setCopied(true);
-                  setTimeout(() => setCopied(false), 1500);
-                });
-              }}
+              icon={copied === "copied" ? <Check size={14} aria-hidden="true" /> : <Copy size={14} aria-hidden="true" />}
+              onClick={() => copy(saved.topic)}
             >
-              {copied ? "Copied" : "Copy topic"}
+              {copyLabel(copied, "Copy topic")}
             </Button>
           </div>
           <p className="text-ink-3">Anyone who knows the topic can read your pushes, so keep it to yourself.</p>
