@@ -1,6 +1,6 @@
-// Titles are cleaned when a task is saved (A14 rule 6). Tasks saved by an older
-// version, or before a new pattern was added, are cleaned once at startup, with
-// a branch that was named after the old title and never left this computer.
+// Titles are cleaned when a task is saved (A14 rule 6), and once more at startup, so a
+// new pattern counts for saved tasks too. A branch named after the title is renamed with
+// it, as long as it never left this computer.
 import { existsSync } from "node:fs";
 import type { Database } from "better-sqlite3";
 import { cleanTitle } from "../db/tasks.js";

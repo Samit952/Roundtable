@@ -449,7 +449,7 @@ describe("auto-merge merges only the commit that was checked", () => {
     await w.work(id);
     w.gh.push(w.get(id).branch ?? "", { ".env": "A=1\n" });
     git(w.folder(id), "pull", "-q", "origin", w.get(id).branch ?? "");
-    // As an older version left it: pushed with no look for secrets, the check with no commit.
+    // A pull request with such a file in it, and a check with no commit.
     w.db.prepare("UPDATE checks SET commit_sha = NULL").run();
     const held = async () => {
       for (let i = 0; i < 3; i++) await w.look([id]);

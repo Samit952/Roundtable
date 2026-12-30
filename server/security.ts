@@ -50,8 +50,7 @@ export function pageOrigins(hosts: Set<string>, webPort?: number): Set<string> {
 
 /**
  * A14 rule 1: only Roundtable's own page, or a program that has the token, may call
- * the API. The browser sends the cookie along from every page on 127.0.0.1, whatever
- * its port, so the cookie alone doesn't say who is asking; Origin and Sec-Fetch-Site
+ * the API. The cookie doesn't say which page is asking; Origin and Sec-Fetch-Site
  * do, and a page can't change them. Programs like curl send neither.
  */
 export function pageCheck(origins: Set<string>): MiddlewareHandler {

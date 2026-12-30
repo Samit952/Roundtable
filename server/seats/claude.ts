@@ -21,8 +21,8 @@ export function findClaude(): SeatCommand | null {
 /**
  * A14 rule 5: editing, reading, and Bash limited to git, npm, node and the
  * table's check command. Everything else (web access, ...) is denied.
- * The file rules carry a path, so they stay inside the worktree the seat starts in:
- * a bare `Edit` or `Read` allows every folder (code.claude.com/docs/en/permissions).
+ * The file rules carry a path, so they stay inside the worktree the seat starts in
+ * (code.claude.com/docs/en/permissions).
  * `Edit` rules cover every tool that writes files. Glob and Grep need no rule in the worktree.
  */
 export const CLAUDE_ALLOWED_TOOLS = ["Read(./**)", "Edit(./**)", "Bash(git:*)", "Bash(npm:*)", "Bash(npm.cmd:*)", "Bash(node:*)"];

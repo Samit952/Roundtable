@@ -34,7 +34,7 @@ describe("claude arguments", () => {
   it("allows file tools only with a path inside the worktree, and denies push and stash", () => {
     const args = claudeArgs({ checkCommand: "npm test" });
     const allowed = args.slice(args.indexOf("--allowedTools") + 1);
-    // A bare name allows every folder, and rules like Write(path) or Grep(path) match nothing.
+    // Each file rule carries a path; rules like Write(path) or Grep(path) match nothing.
     expect(allowed.filter((t) => !t.startsWith("Bash("))).toEqual(["Read(./**)", "Edit(./**)"]);
     const denied = args.slice(args.indexOf("--disallowedTools") + 1, args.indexOf("--allowedTools"));
     expect(denied).toEqual(expect.arrayContaining(["Bash(git push:*)", "Bash(git stash:*)"]));

@@ -1112,7 +1112,7 @@ export class CheckLoop {
       const known = latest.commitSha !== null || (folder !== null && (await headSha(folder)) === head);
       if (!known) return void leave("Auto-merge is on, but Roundtable can't tell whether the commit on GitHub is the one that was checked. It waits for you to merge.");
 
-      // The look before a push is newer than some pull requests. What you chose to push may be merged too.
+      // Every auto-merge is looked through too. What you chose to push may be merged.
       if (!this.pushedAnyway(task.id)) {
         const secrets = await secretsInMerge(folder ?? table.path, head, base.sha);
         if (secrets === null) return say("Auto-merge: Roundtable couldn't look through this pull request for secrets. It tries again.");
