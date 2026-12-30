@@ -83,7 +83,7 @@ describe("the notifier", () => {
   it("sends no key from a title or a plan's goal", async () => {
     const key = `sk-ant-api03-${"FaKe0123456789".repeat(3)}`;
     const plan = createPlan(db, { tableId, kind: "goal", goal: `Use ${key} for the weather`, seat: "claude", model: "opus" });
-    // A plan saved by an older version.
+    // Straight into the database.
     db.prepare("UPDATE plans SET goal = ? WHERE id = ?").run(`Use ${key} for the weather`, plan.id);
     notifier.start();
     const t = task(`Use ${key}`);

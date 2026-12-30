@@ -57,7 +57,7 @@ describe("titles that are saved", () => {
 });
 
 describe("cleanOldTitles", () => {
-  /** A task as an older version saved it. */
+  /** A task written straight into the database. */
   function old(title: string, extra: { pushed?: boolean } = {}): { id: number; branch: string } {
     const { id } = createTask(db, { tableId, title: "x", details: "d", ...base });
     const branch = branchName(id, title);
