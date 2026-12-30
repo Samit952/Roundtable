@@ -9,10 +9,19 @@ export class GitError extends Error {}
 /** After "Git": what to do on a computer where git was never told who you are. Every commit needs it. */
 export const NO_IDENTITY = 'doesn\'t know your name and email yet, and every commit needs them. Run these with your own: git config --global user.name "Your Name" and git config --global user.email "you@example.com"';
 
+/**
+ * Where git is. One task needs a hundred git commands, and looking on the PATH stops everything
+ * for a moment on Windows, so the answer is kept as long as the program and the PATH are the same.
+ */
+let known: { file: string; path: string | undefined } | null = null;
+
 export function gitBinary(): string {
-  const git = which("git");
-  if (!git) throw new GitError("Git isn't installed. Install it with: winget install --id Git.Git -e");
-  return git;
+  const { PATH } = process.env;
+  if (known && known.path === PATH && existsSync(known.file)) return known.file;
+  const file = which("git");
+  if (!file) throw new GitError("Git isn't installed. Install it with: winget install --id Git.Git -e");
+  known = { file, path: PATH };
+  return file;
 }
 
 /**

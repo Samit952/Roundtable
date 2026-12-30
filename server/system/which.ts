@@ -40,11 +40,18 @@ export function parseRegQuery(output: string): string | null {
   return null;
 }
 
+/** Everything waits while reg.exe runs, so starts that come right after each other share one answer. */
+const REG_KEEP_MS = 2000;
+const regSaid = new Map<string, { at: number; list: string[] }>();
+
 function regPath(key: string): string[] {
+  const known = regSaid.get(key);
+  if (known && performance.now() - known.at < REG_KEEP_MS) return known.list;
   const res = spawnSync("reg.exe", ["query", key, "/v", "Path"], { encoding: "utf8", windowsHide: true, timeout: 5000 });
-  if (res.status !== 0 || typeof res.stdout !== "string") return [];
-  const value = parseRegQuery(res.stdout);
-  return value ? expandWinVars(value).split(";") : [];
+  const value = res.status === 0 && typeof res.stdout === "string" ? parseRegQuery(res.stdout) : null;
+  const list = value ? expandWinVars(value).split(";") : [];
+  regSaid.set(key, { at: performance.now(), list });
+  return list;
 }
 
 /** Joins PATH lists, keeping the first of any duplicates (case-insensitive on Windows). */
@@ -206,7 +213,7 @@ export function isCmdShim(file: string): boolean {
  * Never uses `shell: true`.
  */
 export function spawnProgram(file: string, args: readonly string[], opts: SpawnOptions = {}): ChildProcess {
-  const base: SpawnOptions = { windowsHide: true, env: freshEnv(), ...opts };
+  const base: SpawnOptions = { windowsHide: true, ...opts, env: opts.env ?? freshEnv() };
   if (isCmdShim(file)) {
     const comspec = process.env.ComSpec ?? "cmd.exe";
     return spawn(comspec, ["/d", "/s", "/c", buildCmdLine(file, args)], { ...base, windowsVerbatimArguments: true });
