@@ -122,15 +122,15 @@ describe("a task's folder after a check", () => {
   });
 
   // Git for Windows looks through a junction, so it names files behind one.
-  it("deletes a new link, and never what is behind it", () => {
+  it("deletes a new link, and never what is behind it", async () => {
     start();
     const outside = path.join(root, "outside");
     mkdirSync(outside);
     writeFileSync(path.join(outside, "yours.txt"), "yours");
     symlinkSync(outside, path.join(folder, "link"), "junction");
     symlinkSync(outside, path.join(folder, "old"), "junction");
-    removeNew(folder, "old/yours.txt", (f) => f === "old");
-    removeNew(folder, "link/yours.txt", () => false);
+    await removeNew(folder, "old/yours.txt", (f) => f === "old");
+    await removeNew(folder, "link/yours.txt", () => false);
     expect([has("link"), has("old"), existsSync(path.join(outside, "yours.txt"))]).toEqual([false, true, true]);
   });
 });

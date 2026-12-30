@@ -4,7 +4,9 @@
 // the seat's work: after them, the folder is as the seat left it. Ignored files stay
 // (node_modules, build output), so later rounds are quick. `.roundtable/` is set beside
 // the folder meanwhile, since tools that read every file (prettier) would check it too.
-import { cpSync, existsSync, lstatSync, readdirSync, renameSync, rmSync, rmdirSync } from "node:fs";
+import { existsSync, lstatSync, readdirSync, renameSync, rmdirSync } from "node:fs";
+// Not cpSync and rmSync: on Windows some versions of Node trip over an accent in a path there.
+import { cp, rm } from "node:fs/promises";
 import path from "node:path";
 import { isPublicEnvFile, isSecretFile } from "../secrets.js";
 import { resetTracked } from "./base.js";
@@ -57,8 +59,8 @@ export async function bringNotesBack(worktree: string): Promise<void> {
   const aside = notesAside(worktree);
   if (!existsSync(aside)) return;
   const notes = path.join(worktree, RT_DIR);
-  if (existsSync(worktree) && (existsSync(notes) || !(await move(aside, notes)))) cpSync(aside, notes, { recursive: true, force: false });
-  rmSync(aside, { recursive: true, force: true, maxRetries: 3 });
+  if (existsSync(worktree) && (existsSync(notes) || !(await move(aside, notes)))) await cp(aside, notes, { recursive: true, force: false });
+  await rm(aside, { recursive: true, force: true, maxRetries: 3 });
 }
 
 // ---- What was there before ----
@@ -152,7 +154,7 @@ async function restoreTracked(worktree: string, before: Before): Promise<string[
  * files that aren't in this folder at all: then only the link goes, or nothing when the
  * link was there before (`known`).
  */
-export function removeNew(worktree: string, f: string, known: (f: string) => boolean): void {
+export async function removeNew(worktree: string, f: string, known: (f: string) => boolean): Promise<void> {
   const parts = f.split("/");
   let target = f;
   for (let i = 1; i < parts.length; i++) {
@@ -163,7 +165,7 @@ export function removeNew(worktree: string, f: string, known: (f: string) => boo
     break;
   }
   const file = path.join(worktree, target);
-  rmSync(file, { recursive: true, force: true, maxRetries: 3 });
+  await rm(file, { recursive: true, force: true, maxRetries: 3 });
   removeEmpty(path.dirname(file), worktree);
 }
 
@@ -183,7 +185,7 @@ async function putBack(worktree: string, before: Before): Promise<PutBack> {
   for (const f of gone) if (known(f)) gone.delete(f);
   for (const f of [...gone, ...secrets]) {
     try {
-      removeNew(worktree, f, known);
+      await removeNew(worktree, f, known);
     } catch {
       // still open in a program: the next check, or the look before a push, meets it again
     }

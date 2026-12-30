@@ -3,7 +3,8 @@
 // can't: a picture, or a file that one side deleted. Git leaves one version of those
 // in the folder and says nothing in the file, so somebody has to decide about each.
 import { createHash } from "node:crypto";
-import { existsSync, lstatSync, readFileSync, readlinkSync, rmSync } from "node:fs";
+import { existsSync, lstatSync, readFileSync, readlinkSync } from "node:fs";
+import { rm } from "node:fs/promises";
 import path from "node:path";
 import { git } from "./repo.js";
 import { writeRoundtableFile } from "./worktrees.js";
@@ -146,7 +147,7 @@ async function fetchTheirs(folder: string, stages: Stages): Promise<void> {
 /** Right after a merge stopped: notes how every file conflicts, and what the folder holds of it now. */
 export async function noteConflicts(worktree: string, from: string): Promise<Conflict[]> {
   const head = (await mergeHead(worktree)) ?? "";
-  for (const f of [DECIDED, THEIRS]) rmSync(path.join(worktree, f), { recursive: true, force: true });
+  for (const f of [DECIDED, THEIRS]) await rm(path.join(worktree, f), { recursive: true, force: true });
   const files: Kept[] = [];
   for (const [file, stages] of await unmerged(worktree)) {
     const both = stages.has("2") && stages.has("3");

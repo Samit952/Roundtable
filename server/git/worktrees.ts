@@ -1,7 +1,7 @@
 // Worktrees (A12): every automatic task works in its own copy of the repo, on
 // its own rt/ branch, under %LOCALAPPDATA%\Roundtable\worktrees. The user's own
 // folder is never touched: `git worktree add` only adds refs and a folder elsewhere.
-import { appendFileSync, existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, statSync, unlinkSync, writeFileSync } from "node:fs";
+import { appendFileSync, existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, renameSync, statSync, unlinkSync, writeFileSync } from "node:fs";
 import { rm } from "node:fs/promises";
 import path from "node:path";
 import { isLocalEnvFile, redactSecrets } from "../secrets.js";
@@ -136,7 +136,7 @@ export async function clearLocks(worktree: string): Promise<string[]> {
     // A lock that is in use goes away within moments.
     for (let waited = 0; waited < LOCK_AGE && existsSync(file) && age(file) < LOCK_AGE; waited += 200) await new Promise((done) => setTimeout(done, 200));
     if (!existsSync(file)) continue;
-    rmSync(file, { force: true });
+    await rm(file, { force: true });
     out.push(name);
   }
   return out;
@@ -290,7 +290,7 @@ export async function prepareWorktree(o: PrepareOptions): Promise<PreparedWorktr
   else if (add.code !== 0) {
     // Half a copy must never be taken for a whole one.
     await git(["worktree", "remove", "--force", "--force", dir], { cwd: repo, timeoutMs: GIT_TIMEOUT });
-    rmSync(dir, { recursive: true, force: true });
+    await rm(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 }).catch(() => undefined);
     await forgetWorktree(repo, dir);
     if (!there) await git(["branch", "-D", branch], { cwd: repo });
     throw new GitError(`git worktree failed: ${gitSaid(add)}`);
