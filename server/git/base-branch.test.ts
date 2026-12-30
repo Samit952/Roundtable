@@ -1,7 +1,7 @@
 import { mkdtempSync, rmSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import type { ConnectResponse, TableInfo } from "../../shared/types.js";
 import { createApp } from "../app.js";
 import { openDb } from "../db/index.js";
@@ -9,8 +9,6 @@ import { TOKEN_HEADER, allowedHosts } from "../security.js";
 import { git, makeRepo } from "../world.kit.js";
 import { baseBranchProblem, inspectFolder } from "./repo.js";
 import { prepareWorktree } from "./worktrees.js";
-
-vi.setConfig({ testTimeout: 60_000 });
 
 let root = "";
 beforeEach(() => {

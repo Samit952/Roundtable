@@ -2,13 +2,11 @@
 // and start with their feedback, session and round number once the AI is back.
 import { readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it } from "vitest";
 import { listChecks } from "../db/checks.js";
 import { listRuns } from "../db/runs.js";
 import { updateTable } from "../db/tables.js";
 import { git, world } from "../world.kit.js";
-
-vi.setConfig({ testTimeout: 60_000 });
 
 let w: ReturnType<typeof world>;
 afterEach(() => w.close());

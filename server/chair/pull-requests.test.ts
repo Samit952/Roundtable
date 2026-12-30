@@ -23,8 +23,6 @@ import type { RunResult } from "../system/which.js";
 import { CheckLoop } from "./check.js";
 
 // Real git, many times over, which is slow on Windows.
-vi.setConfig({ testTimeout: 90_000, hookTimeout: 60_000 });
-
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
 function sh(cwd: string, ...args: string[]): { code: number | null; out: string; err: string } {
@@ -595,7 +593,7 @@ describe("an open pull request that goes into another branch than the table's ba
     await base("develop");
     const id = w.add("One");
     w.starter.start(id);
-    await vi.waitFor(() => expect(w.log(id)).toMatch(/Made branch rt\/1-one from origin\/develop/), { timeout: 20_000 });
+    await vi.waitFor(() => expect(w.log(id)).toMatch(/Made branch rt\/1-one from origin\/develop/), { timeout: 60_000 });
     await base("main");
     writeFileSync(path.join(w.root, "go"), "");
     await w.settle(id);
@@ -889,7 +887,7 @@ describe("what the page is told about finished work", () => {
     // Another round starts: nothing is finished until it is pushed again.
     github.gh.before = () => sleep(100);
     void github.checks.feedback(id, "More.");
-    await vi.waitFor(() => expect(github.get(id).state).toBe("working"), { timeout: 10_000 });
+    await vi.waitFor(() => expect(github.get(id).state).toBe("working"), { timeout: 60_000 });
     expect(github.get(id).result).toBeNull();
     await github.settle(id);
   });

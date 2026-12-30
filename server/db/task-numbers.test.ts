@@ -1,14 +1,12 @@
 import { mkdirSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import BetterSqlite3 from "better-sqlite3";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it } from "vitest";
 import { migrationsDir } from "../paths.js";
 import { prepareWorktree } from "../git/worktrees.js";
 import { git, world } from "../world.kit.js";
 import { loadMigrations, migrate } from "./migrate.js";
 import { countTaskFolders, createTask, deleteTask } from "./tasks.js";
-
-vi.setConfig({ testTimeout: 60_000 });
 
 let w: ReturnType<typeof world> | null = null;
 afterEach(() => (w?.close(), (w = null)));

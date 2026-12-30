@@ -2,15 +2,13 @@
 // turned off. Real git, a scripted seat, a scripted Chair and a made-up `gh`.
 import { writeFileSync } from "node:fs";
 import path from "node:path";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it } from "vitest";
 import { conflictTries } from "../runs/conflicts.js";
 import { updateTable } from "../db/tables.js";
 import { listChecks } from "../db/checks.js";
 import { LimitService } from "../usage/limits.js";
 import { UsageService } from "../usage/service.js";
 import { git, world } from "../world.kit.js";
-
-vi.setConfig({ testTimeout: 60_000 });
 
 let w: ReturnType<typeof world>;
 afterEach(() => w.close());

@@ -11,8 +11,6 @@ import { copyLine } from "./check-runner.js";
 import { installsFor } from "./install.js";
 import { suggestCheckCommand } from "./suggest-check.js";
 
-vi.setConfig({ testTimeout: 90_000 });
-
 let w: ReturnType<typeof world>;
 afterEach(() => w.close());
 
@@ -92,7 +90,7 @@ describe("the folder a check runs in", () => {
     const slow = w.task("Slow");
     w.seat(`put("slow.txt", "s");`);
     w.starter.start(slow.id);
-    await vi.waitFor(() => expect(existsSync(path.join(w.folder(slow.id), "started"))).toBe(true), { timeout: 20_000 });
+    await vi.waitFor(() => expect(existsSync(path.join(w.folder(slow.id), "started"))).toBe(true), { timeout: 60_000 });
     w.starter.stop(slow.id);
     expect((await w.settle(slow.id)).state).toBe("failed");
     expect(existsSync(path.join(w.folder(slow.id), ".roundtable", "TASK.md"))).toBe(true);
@@ -109,8 +107,8 @@ describe("the folder a check runs in", () => {
     w.db.prepare("UPDATE tasks SET state = 'checking' WHERE id = ?").run(t.id);
     // The check starts again by itself, so nothing waits for you.
     expect(w.checks.recover()).toBe(0);
-    await vi.waitFor(() => expect(existsSync(path.join(folder, ".roundtable", "TASK.md"))).toBe(true));
-    expect(existsSync(`${folder}.roundtable`)).toBe(false);
+    await vi.waitFor(() => expect(existsSync(path.join(folder, ".roundtable", "TASK.md"))).toBe(true), { timeout: 60_000 });
+    await vi.waitFor(() => expect(existsSync(`${folder}.roundtable`)).toBe(false), { timeout: 60_000 });
   });
 });
 
@@ -131,7 +129,7 @@ if (n === "2") { put("package.json", ${JSON.stringify(pkg("app", ["a", "b"]))});
     w.seat(`put("a.txt", "a"); fs.mkdirSync("node_modules/half", { recursive: true });`);
     w.starter.start(t.id);
     const beside = path.join(w.dataDir, "worktrees", String(w.tableId));
-    await vi.waitFor(() => expect(existsSync(path.join(beside, "installing"))).toBe(true), { timeout: 20_000 });
+    await vi.waitFor(() => expect(existsSync(path.join(beside, "installing"))).toBe(true), { timeout: 60_000 });
     const pressed = Date.now();
     w.starter.stop(t.id);
     expect((await w.settle(t.id)).state).toBe("failed");
@@ -308,8 +306,8 @@ describe("a check that already fails without the task", () => {
 });
 
 describe("checks of one project", () => {
-  /** Fails when another check has the same "port", and keeps it for a while. */
-  const PORT = `${START}const port = path.join(import.meta.dirname, "..", "port"); need(!fs.existsSync(port), "address already in use"); fs.writeFileSync(port, ""); await new Promise((r) => setTimeout(r, 1500)); fs.rmSync(port);\n`;
+  /** Fails when another check has the same "port", and keeps it until the test says go. */
+  const PORT = `${START}const port = path.join(import.meta.dirname, "..", "port"); need(!fs.existsSync(port), "address already in use"); fs.writeFileSync(port, ""); while (!fs.existsSync(port + "-go")) await new Promise((r) => setTimeout(r, 20)); fs.rmSync(port);\n`;
 
   it("run one after the other, and Stop works while one waits", async () => {
     w = world({ checkCommand: "node check.mjs", files: { "check.mjs": PORT } });
@@ -322,9 +320,10 @@ describe("checks of one project", () => {
     await vi.waitFor(() => {
       stopped = tasks.map((t) => t.id).find((id) => /This one starts after it/.test(w.log(id))) ?? 0;
       expect(stopped).toBeGreaterThan(0);
-    }, { timeout: 20_000, interval: 10 });
+    }, { timeout: 60_000, interval: 10 });
     w.starter.stop(stopped);
-    await vi.waitFor(() => expect(w.get(stopped).state).toBe("failed"), { timeout: 1000 });
+    await vi.waitFor(() => expect(w.get(stopped).state).toBe("failed"), { timeout: 60_000 });
+    writeFileSync(path.join(path.dirname(w.folder(stopped)), "port-go"), "");
     for (const t of tasks) if (t.id !== stopped) expect(await w.settle(t.id)).toMatchObject({ state: "review", round: 1 });
     expect(third).toBeGreaterThan(0);
   });

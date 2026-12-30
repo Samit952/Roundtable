@@ -4,8 +4,6 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import type { TaskInfo } from "../../shared/types.js";
 import { git, world } from "../world.kit.js";
 
-vi.setConfig({ testTimeout: 60_000 });
-
 let w: ReturnType<typeof world>;
 afterEach(() => (vi.unstubAllEnvs(), w.close()));
 

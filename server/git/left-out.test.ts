@@ -1,10 +1,8 @@
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it } from "vitest";
 import { world } from "../world.kit.js";
 import { ignoredFiles } from "./left-out.js";
-
-vi.setConfig({ testTimeout: 60_000 });
 
 let w: ReturnType<typeof world> | null = null;
 afterEach(() => (w?.close(), (w = null)));

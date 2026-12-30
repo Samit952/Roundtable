@@ -2,11 +2,9 @@
 import { mkdtempSync, mkdirSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { git, makeRepo } from "../world.kit.js";
 import { branchDiff, trimDiff } from "./github.js";
-
-vi.setConfig({ testTimeout: 60_000 });
 
 let root = "";
 let repo = "";

@@ -3,15 +3,13 @@ import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { createServer, type AddressInfo, type Server } from "node:net";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
+import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
 import { openDb } from "../db/index.js";
 import { createRun, getRun } from "../db/runs.js";
 import { createTable } from "../db/tables.js";
 import { createTask, getTask } from "../db/tasks.js";
 import { packageRoot } from "../paths.js";
 import { LOCK_FILE, lockDataDir } from "./data-lock.js";
-
-vi.setConfig({ testTimeout: 60_000, hookTimeout: 60_000 });
 
 const root = mkdtempSync(path.join(tmpdir(), "rt lock "));
 const started: ChildProcess[] = [];

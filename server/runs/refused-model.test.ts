@@ -1,12 +1,10 @@
 // A model you chose that the AI's program refuses.
 import { existsSync, readFileSync } from "node:fs";
 import path from "node:path";
-import { afterEach, expect, it, vi } from "vitest";
+import { afterEach, expect, it } from "vitest";
 import { updateTask } from "../db/tasks.js";
 import { clearRefusedModels } from "../routing/refused.js";
 import { world } from "../world.kit.js";
-
-vi.setConfig({ testTimeout: 60_000 });
 
 let w: ReturnType<typeof world>;
 afterEach(() => {

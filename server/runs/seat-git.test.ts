@@ -4,15 +4,13 @@ import { spawnSync } from "node:child_process";
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { openDb } from "../db/index.js";
 import { getRun, listRunEvents } from "../db/runs.js";
 import { createTable } from "../db/tables.js";
 import { createTask, getTask } from "../db/tasks.js";
 import { EventBus } from "../events.js";
 import { RunManager } from "./manager.js";
-
-vi.setConfig({ testTimeout: 30_000 });
 
 const root = mkdtempSync(path.join(tmpdir(), "rt seat work "));
 const repo = path.join(root, "Demo Site");

@@ -1,12 +1,10 @@
 // What the phone hears about real work: a push that fails, and an auto-merge.
 import { renameSync } from "node:fs";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it } from "vitest";
 import { saveNotifySettings } from "../db/notify.js";
 import { updateTable } from "../db/tables.js";
 import { world } from "../world.kit.js";
 import { Notifier } from "./notifier.js";
-
-vi.setConfig({ testTimeout: 60_000 });
 
 let w: ReturnType<typeof world>;
 let notifier: Notifier;

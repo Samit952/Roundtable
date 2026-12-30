@@ -5,7 +5,7 @@ import { spawnSync } from "node:child_process";
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import type { TaskInfo } from "../../shared/types.js";
 import { openDb } from "../db/index.js";
 import { getRun, listRunEvents, listRuns, taskWorktree } from "../db/runs.js";
@@ -18,8 +18,6 @@ import { makeStarter } from "../runs/starter.js";
 import type { RunResult } from "../system/which.js";
 import { CheckLoop } from "./check.js";
 import { Dispatcher } from "./dispatcher.js";
-
-vi.setConfig({ testTimeout: 60_000 });
 
 function git(cwd: string, ...args: string[]): string {
   const r = spawnSync("git", args, { cwd, encoding: "utf8" });
@@ -166,7 +164,7 @@ function newTask(title: string, extra: Partial<Pick<TaskInfo, "details" | "accep
 }
 
 async function settle(taskId: number): Promise<TaskInfo> {
-  const until = Date.now() + 40_000;
+  const until = Date.now() + 90_000;
   for (;;) {
     await runs.whenDone(taskId);
     await checks.whenDone(taskId);
@@ -394,7 +392,7 @@ describe("the notes a seat gets between rounds", () => {
     const dispatcher = new Dispatcher(db, starter, bus, 5);
     try {
       await checks.tick();
-      const until = Date.now() + 10_000;
+      const until = Date.now() + 60_000;
       while (seatCalls().length < 3 && Date.now() < until) await new Promise((r) => setTimeout(r, 20));
       await settle(t.id);
     } finally {

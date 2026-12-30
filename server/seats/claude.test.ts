@@ -7,8 +7,6 @@ import { world } from "../world.kit.js";
 import { updateTable } from "../db/tables.js";
 import { claudeArgs, spawnClaude } from "./claude.js";
 
-vi.setConfig({ testTimeout: 60_000 });
-
 let w: ReturnType<typeof world> | null = null;
 afterEach(() => (w?.close(), (w = null)));
 

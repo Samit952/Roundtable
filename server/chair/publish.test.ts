@@ -11,8 +11,6 @@ import { updateTask } from "../db/tasks.js";
 import { git, world } from "../world.kit.js";
 import { CheckLoop, MAX_CONFLICT_FIXES, conflictFeedback } from "./check.js";
 
-vi.setConfig({ testTimeout: 60_000 });
-
 let w: ReturnType<typeof world> | null = null;
 afterEach(() => (w?.close(), (w = null)));
 

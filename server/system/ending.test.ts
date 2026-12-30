@@ -16,8 +16,6 @@ import { RunManager } from "../runs/manager.js";
 import { leftoversScript } from "./ending.js";
 import { runProgram } from "./which.js";
 
-vi.setConfig({ testTimeout: 30_000 });
-
 const root = mkdtempSync(path.join(tmpdir(), "rt ending "));
 const repo = path.join(root, "Demo Site");
 const script = path.join(root, "starts.mjs");
@@ -112,9 +110,12 @@ describe.concurrent("a program that leaves something running", () => {
   it("stops at once when asked, also after the program itself has ended", async () => {
     const { args, pidFile } = leaves("bye", true);
     const abort = new AbortController();
-    const running = timed(runShell(quoted(args), root, { timeoutMs: 60_000, signal: abort.signal }));
-    setTimeout(() => abort.abort(), 1500);
-    expect((await running).ms).toBeLessThan(2900);
+    const running = runShell(quoted(args), root, { timeoutMs: 60_000, signal: abort.signal });
+    await vi.waitFor(() => expect(readFileSync(pidFile, "utf8")).not.toBe(""), { timeout: 60_000 });
+    // It ends right after it wrote that, and then its output gets three seconds.
+    await new Promise((r) => setTimeout(r, 400));
+    abort.abort();
+    expect((await timed(running)).ms).toBeLessThan(2000);
     process.kill(pidIn(pidFile), "SIGKILL");
   });
 

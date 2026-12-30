@@ -1,6 +1,6 @@
 // Checks that go on by themselves: after a restart, when the Chair is back from a usage
 // limit, and for a task whose blocker is gone. And what your Approve counts for.
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it } from "vitest";
 import { listChecks } from "../db/checks.js";
 import { getPlan, latestMessages } from "../db/plans.js";
 import { createTask, deleteTask, updateTask } from "../db/tasks.js";
@@ -10,8 +10,6 @@ import { UsageService } from "../usage/service.js";
 import { git, world } from "../world.kit.js";
 import { Chair } from "./chair.js";
 import { CheckLoop } from "./check.js";
-
-vi.setConfig({ testTimeout: 60_000 });
 
 let w: ReturnType<typeof world>;
 afterEach(() => w.close());

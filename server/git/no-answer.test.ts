@@ -15,8 +15,6 @@ vi.mock("../system/which.js", async (original) => {
     broken.when?.test(args.join(" ")) && broken.times-- > 0 ? Promise.resolve({ code: null, stdout: "", stderr: "", timedOut: true }) : real.runProgram(bin, args, opts);
   return { ...real, runProgram };
 });
-vi.setConfig({ testTimeout: 60_000 });
-
 let w: ReturnType<typeof world> | null = null;
 afterEach(() => ((broken.when = null), w?.close(), (w = null)));
 const slow = (when: RegExp, times = 1) => Object.assign(broken, { when, times });

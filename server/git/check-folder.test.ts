@@ -1,11 +1,9 @@
 import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { git, makeRepo } from "../world.kit.js";
 import { inCleanFolder, removeNew } from "./check-folder.js";
-
-vi.setConfig({ testTimeout: 60_000 });
 
 let root: string;
 let repo: string;

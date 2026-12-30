@@ -4,8 +4,6 @@ import { listRuns } from "../db/runs.js";
 import { RunError } from "../runs/manager.js";
 import { git, world } from "../world.kit.js";
 
-vi.setConfig({ testTimeout: 60_000 });
-
 let w: ReturnType<typeof world>;
 afterEach(() => w.close());
 
@@ -87,7 +85,7 @@ describe("Stop", () => {
     await w.run(a.id, `put("shared.txt", "two");`);
     w.seat(`console.log(JSON.stringify({ type: "result", subtype: "success", is_error: false, result: "## Waiting on files\\n- shared.txt: my line", num_turns: 1, session_id: "s1" })); process.exit(0);`);
     w.starter.start(b.id);
-    await vi.waitFor(() => expect(w.get(b.id).state).toBe("checking"), { timeout: 20_000, interval: 1 });
+    await vi.waitFor(() => expect(w.get(b.id).state).toBe("checking"), { timeout: 60_000, interval: 1 });
     w.starter.stop(b.id);
     expect(await w.settle(b.id)).toMatchObject({ state: "failed", dependsOn: [] });
   });

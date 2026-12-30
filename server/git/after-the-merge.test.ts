@@ -6,8 +6,6 @@ import { inspectFolder } from "./repo.js";
 import { findMoved } from "./moved.js";
 import { git, world } from "../world.kit.js";
 
-vi.setConfig({ testTimeout: 60_000 });
-
 let w: ReturnType<typeof world>;
 afterEach(() => (vi.restoreAllMocks(), w.close()));
 

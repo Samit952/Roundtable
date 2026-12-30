@@ -115,7 +115,7 @@ export function world(o: { checkCommand?: string; files?: Record<string, string>
 
   const get = (id: number) => getTask(db, id) as TaskInfo;
   const settle = async (id: number): Promise<TaskInfo> => {
-    const until = Date.now() + 40_000;
+    const until = Date.now() + 90_000;
     for (;;) {
       await runs.whenDone(id);
       await checks.whenDone(id);

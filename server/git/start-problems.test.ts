@@ -8,8 +8,6 @@ import { pushRefused } from "./remote-branch.js";
 import { GitError, cloneRepo, rtTaken } from "./repo.js";
 import { writeRoundtableFile } from "./worktrees.js";
 
-vi.setConfig({ testTimeout: 60_000 });
-
 let w: ReturnType<typeof world> | null = null;
 let root = "";
 afterEach(() => {

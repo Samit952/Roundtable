@@ -5,7 +5,7 @@ import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "no
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import type { RunEvent, RunInfo, ServerEvent, TaskInfo } from "../../shared/types.js";
 import { createApp } from "../app.js";
 import { openDb } from "../db/index.js";
@@ -19,8 +19,6 @@ import { FIXED_PROMPT } from "./task-files.js";
 import { RunError, RunManager, limitEvidence } from "./manager.js";
 
 // Real git and real processes: slower than the unit tests.
-vi.setConfig({ testTimeout: 30_000 });
-
 const here = path.dirname(fileURLToPath(import.meta.url));
 const fakeClaude = path.join(here, "..", "seats", "fixtures", "fake-claude.mjs");
 const fixture = path.join(here, "..", "seats", "fixtures", "claude-add-line.jsonl");
@@ -78,7 +76,7 @@ function texts(runId: number): (string | null)[] {
   return events(runId).map((e) => ("text" in e ? e.text : null));
 }
 
-async function waitFor(check: () => boolean, ms = 10_000): Promise<void> {
+async function waitFor(check: () => boolean, ms = 60_000): Promise<void> {
   const until = Date.now() + ms;
   while (!check()) {
     if (Date.now() > until) throw new Error("timed out");

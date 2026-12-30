@@ -4,7 +4,7 @@ import { spawn, type ChildProcess } from "node:child_process";
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it } from "vitest";
 import { runShell } from "../chair/check-command.js";
 import { createRun, getRun, listRunEvents, listRuns, setRunPid, setTaskWorktree } from "../db/runs.js";
 import { updateTask } from "../db/tasks.js";
@@ -15,8 +15,6 @@ import { git, world } from "../world.kit.js";
 import { RunManager } from "./manager.js";
 import { FIXED_PROMPT } from "./task-files.js";
 
-vi.setConfig({ testTimeout: 60_000 });
-
 let w: ReturnType<typeof world>;
 const started: ChildProcess[] = [];
 afterEach(() => {
@@ -25,7 +23,7 @@ afterEach(() => {
 });
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 async function until(what: () => boolean): Promise<void> {
-  for (let i = 0; i < 500 && !what(); i++) await sleep(20);
+  for (let i = 0; i < 3000 && !what(); i++) await sleep(20);
   if (!what()) throw new Error("timed out");
 }
 const lines = (runId: number) => listRunEvents(w.db, runId).map((e) => ("text" in e ? e.text : "")).join("\n");

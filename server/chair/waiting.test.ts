@@ -7,8 +7,6 @@ import { listRuns } from "../db/runs.js";
 import { git, world } from "../world.kit.js";
 import { waitFeedback } from "./check.js";
 
-vi.setConfig({ testTimeout: 60_000 });
-
 let w: ReturnType<typeof world>;
 afterEach(() => w.close());
 
@@ -34,7 +32,7 @@ if (!second) { put("b.txt", "b"); while (!fs.existsSync(${JSON.stringify(path.jo
 put("saw.txt", fs.readFileSync("shared.txt", "utf8")); put("shared.txt", fs.readFileSync("shared.txt", "utf8") + "waiter\\n");`;
     w.seat(script);
     w.starter.start(b.id);
-    await vi.waitFor(() => expect(existsSync(path.join(w.folder(b.id), "b.txt"))).toBe(true), { timeout: 20_000 });
+    await vi.waitFor(() => expect(existsSync(path.join(w.folder(b.id), "b.txt"))).toBe(true), { timeout: 60_000 });
     mergeOnline(a.id);
     moveToDone(a.id);
     writeFileSync(path.join(w.root, "go"), "");

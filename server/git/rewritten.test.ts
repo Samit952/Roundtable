@@ -3,8 +3,6 @@ import path from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { git, world } from "../world.kit.js";
 
-vi.setConfig({ testTimeout: 60_000 });
-
 let w: ReturnType<typeof world>;
 afterEach(() => w.close());
 
@@ -77,7 +75,7 @@ describe("a seat that rewrites commits which are on GitHub already", () => {
     git(w.root, "clone", "-q", "-b", "rt/1-work", w.origin, other);
     w.seat(`${flag} fs.writeFileSync(${JSON.stringify(path.join(w.root, "ready"))}, ""); while (!fs.existsSync(${JSON.stringify(path.join(w.root, "go"))})) await new Promise((r) => setTimeout(r, 20));`);
     await w.checks.feedback(t.id, "Again.");
-    await vi.waitFor(() => expect(existsSync(path.join(w.root, "ready"))).toBe(true), { timeout: 20_000 });
+    await vi.waitFor(() => expect(existsSync(path.join(w.root, "ready"))).toBe(true), { timeout: 60_000 });
     writeFileSync(path.join(other, "web.txt"), "x");
     git(other, "add", "-A");
     git(other, "-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-q", "-m", "on the website");

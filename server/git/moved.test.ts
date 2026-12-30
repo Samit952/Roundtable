@@ -1,14 +1,12 @@
 import { existsSync, mkdirSync, renameSync } from "node:fs";
 import path from "node:path";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it } from "vitest";
 import type { TableInfo } from "../../shared/types.js";
 import { createApp } from "../app.js";
 import { createTable, listTables } from "../db/tables.js";
 import { addNote } from "../db/runs.js";
 import { TOKEN_HEADER, allowedHosts } from "../security.js";
 import { git, makeRepo, world } from "../world.kit.js";
-
-vi.setConfig({ testTimeout: 60_000 });
 
 type World = ReturnType<typeof world>;
 let w: World | null = null;

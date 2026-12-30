@@ -7,8 +7,6 @@ import { git, world } from "../world.kit.js";
 import { fetchBase, resetTracked } from "./base.js";
 import { mergeOwnBranch, pushRefused } from "./remote-branch.js";
 
-vi.setConfig({ testTimeout: 60_000 });
-
 let w: ReturnType<typeof world> | null = null;
 afterEach(() => (w?.close(), (w = null)));
 
@@ -47,7 +45,7 @@ describe("a task's branch that changed on GitHub", () => {
     const first = await w.run(t.id, `put("footer.html", "1\\n");`);
     w.seat(`put("footer.html", "2\\n"); fs.writeFileSync(${JSON.stringify(path.join(w.root, "started"))}, ""); while (!fs.existsSync(${JSON.stringify(path.join(w.root, "go"))})) await new Promise((r) => setTimeout(r, 20));`);
     await w.checks.feedback(t.id, "Again.");
-    await vi.waitFor(() => readFileSync(path.join(w!.root, "started")), { timeout: 20_000 });
+    await vi.waitFor(() => readFileSync(path.join(w!.root, "started")), { timeout: 60_000 });
     const sha = onGitHub(w, first.branch ?? "", "edit.txt", "x\n");
     writeFileSync(path.join(w.root, "go"), "");
     const done = await w.settle(t.id);

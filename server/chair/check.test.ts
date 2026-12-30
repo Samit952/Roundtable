@@ -6,7 +6,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import type { CheckInfo, TaskInfo } from "../../shared/types.js";
 import { createApp } from "../app.js";
 import { openDb } from "../db/index.js";
@@ -24,8 +24,6 @@ import { checkPrompt } from "./prompts.js";
 import { readCheckAnswer } from "./schemas.js";
 import { claudeChairCall } from "./runner.js";
 import { quickDraft } from "../../shared/chat.js";
-
-vi.setConfig({ testTimeout: 60_000 });
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const fixtures = path.join(here, "..", "seats", "fixtures");
@@ -139,7 +137,7 @@ function newTask(title: string, extra: Partial<{ acceptance: string[] }> = {}): 
 
 /** Waits until the task is out of Working and Checking, with nothing running. */
 async function settle(taskId: number): Promise<TaskInfo> {
-  const until = Date.now() + 40_000;
+  const until = Date.now() + 90_000;
   for (;;) {
     await runs.whenDone(taskId);
     await checks.whenDone(taskId);

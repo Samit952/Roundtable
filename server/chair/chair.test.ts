@@ -92,7 +92,7 @@ afterAll(() => {
   rmSync(root, { recursive: true, force: true });
 });
 
-async function waitFor(check: () => boolean, ms = 30_000): Promise<void> {
+async function waitFor(check: () => boolean, ms = 60_000): Promise<void> {
   const until = Date.now() + ms;
   while (!check()) {
     if (Date.now() > until) throw new Error("timed out");

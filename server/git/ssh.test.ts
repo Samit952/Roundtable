@@ -5,8 +5,6 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { git as run, world } from "../world.kit.js";
 import { git, sayWhy } from "./repo.js";
 
-vi.setConfig({ testTimeout: 60_000 });
-
 let w: ReturnType<typeof world> | null = null;
 let bin = "";
 afterEach(() => {

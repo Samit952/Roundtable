@@ -11,8 +11,6 @@ import { git, world } from "../world.kit.js";
 import { openDb } from "./index.js";
 import { Saver, savingProblem } from "./saver.js";
 
-vi.setConfig({ testTimeout: 60_000 });
-
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
 afterEach(() => vi.restoreAllMocks());

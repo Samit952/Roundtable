@@ -2,12 +2,10 @@
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { git } from "../world.kit.js";
 import { MAX_CHECK_OUTPUT, runShell } from "./check-command.js";
 import { installPackages } from "./install.js";
-
-vi.setConfig({ testTimeout: 60_000 });
 
 let dir: string;
 beforeEach(() => {

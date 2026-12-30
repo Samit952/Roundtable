@@ -1,8 +1,6 @@
-import { afterEach, expect, it, vi } from "vitest";
+import { afterEach, expect, it } from "vitest";
 import { listRuns } from "../db/runs.js";
 import { world } from "../world.kit.js";
-
-vi.setConfig({ testTimeout: 60_000 });
 
 let w: ReturnType<typeof world> | null = null;
 afterEach(() => (w?.close(), (w = null)));

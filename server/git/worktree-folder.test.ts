@@ -1,13 +1,11 @@
 import { spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
 import path from "node:path";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it } from "vitest";
 import { git, world } from "../world.kit.js";
 import { seatGitEnv } from "../seats/git-env.js";
 import { git as run, gitSaid } from "./repo.js";
 import { prepareWorktree, reservedOnWindows } from "./worktrees.js";
-
-vi.setConfig({ testTimeout: 60_000 });
 
 let w: ReturnType<typeof world>;
 afterEach(() => {

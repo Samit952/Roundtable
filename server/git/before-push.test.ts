@@ -1,13 +1,11 @@
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it } from "vitest";
 import { git, makeRepo, world } from "../world.kit.js";
 import { KeyReader, beforePush } from "./before-push.js";
 import { excludeRoundtableDir } from "./worktrees.js";
 import { knownKeys } from "./known-keys.js";
-
-vi.setConfig({ testTimeout: 60_000 });
 
 // Made up, and put together here so no file holds one whole.
 const KEY = ["sk", "ant", "api03", "Q7dR2mZk9LpX4vTb8NcY1wJs"].join("-");

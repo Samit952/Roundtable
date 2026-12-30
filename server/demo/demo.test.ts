@@ -3,7 +3,7 @@
 import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { SEAT_IDS, type SeatId } from "../../shared/types.js";
 import { readCheckAnswer, readFillAnswer, readPlanAnswer } from "../chair/schemas.js";
 import { listChecks } from "../db/checks.js";
@@ -17,8 +17,6 @@ import { LimitService } from "../usage/limits.js";
 import { claudeUsage } from "../usage/readings.js";
 import { UsageService } from "../usage/service.js";
 import { DEMO_TABLE, demoAgyUsage, demoChairCall, demoChecks, demoSeat, isDemo, resetDemo, seedDemo } from "./demo.js";
-
-vi.setConfig({ testTimeout: 30_000 });
 
 const root = mkdtempSync(path.join(tmpdir(), "rt demo "));
 const dir = path.join(root, "demo");
