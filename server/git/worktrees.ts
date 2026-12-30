@@ -432,7 +432,8 @@ async function commitHere(worktree: string, message: string): Promise<CommitResu
   if (add.code !== 0) return { committed: false, reason: "failed", error: gitSaid(add) };
   const envFiles = await unstageNewEnvFiles(worktree, merging !== null);
   const leftOut = { ...(envFiles.length > 0 ? { leftOut: envFiles } : {}), ...(reserved.length > 0 ? { reserved } : {}), ...(packages.length > 0 ? { packages } : {}) };
-  if ((envFiles.length > 0 || out.length > 0) && !merging) {
+  // All that is left may be out of the commit: those files, or something inside a submodule (the look before the push names it).
+  if (!merging) {
     const staged = await git(["diff", "--cached", "--quiet"], { cwd: worktree });
     if (staged.code === 0) return { committed: false, reason: "clean", ...leftOut };
   }

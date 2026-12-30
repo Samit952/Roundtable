@@ -66,6 +66,9 @@ describe("a folder with its own .git", () => {
     const js = `sh("-c", "protocol.file.allow=always", "submodule", "update", "--init"); put("a.js", "1");`;
     const held = await w.run(t.id, `${js} put("vendor/lib/new.js", "1");`);
     expect(held).toMatchObject({ state: "needs_you", pushHold: { items: [{ kind: "missing", file: "vendor/lib" }] } });
+    // Also when nothing else changed: git has nothing to commit then.
+    const only = w.task("Change only the library");
+    expect(await w.run(only.id, `sh("-c", "protocol.file.allow=always", "submodule", "update", "--init"); put("vendor/lib/new.js", "1"); put("b.js", "1"); sh("add", "b.js"); sh("commit", "-q", "-m", "b");`)).toMatchObject({ state: "needs_you", pushHold: { items: [{ kind: "missing", file: "vendor/lib" }] } });
     const fine = w.task("Only use it");
     expect(await w.run(fine.id, js)).toMatchObject({ state: "review" });
   });
