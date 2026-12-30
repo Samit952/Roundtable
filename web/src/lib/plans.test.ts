@@ -24,6 +24,7 @@ describe("the plans on the overview", () => {
     const one = plan(1, "ready", "a");
     expect(openPlansText([one])).toBeNull();
     expect(openPlansText([one, plan(2, "planning", "b")])).toBe("1 plan waits for you, 1 is still being made. The newest is last.");
+    expect(openPlansText([plan(1, "planning", "a"), plan(2, "planning", "b")])).toBe("2 plans are being made. The newest is last.");
     expect(openPlansText([one, plan(2, "ready", "b")])).toBe("2 plans wait for you. The newest is last.");
   });
 

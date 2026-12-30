@@ -180,7 +180,7 @@ export function SettingsBody({ table }: { table: TableInfo }) {
         label="Claude's project settings"
         hint={
           table.claudeProject
-            ? "Claude loads this project's hooks, MCP servers and permissions. They can start programs without asking, so only for a project you trust"
+            ? "Claude loads this project's hooks, MCP servers and permissions. They can start programs without asking, so keep this on only for a project you trust"
             : "Hooks, MCP servers and permissions that come with this project stay off. Your own Claude settings always count"
         }
       >

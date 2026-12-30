@@ -99,7 +99,7 @@ function TaskView({
       {t.state !== "needs_you" && t.state !== "review" && <UnsentFeedback task={t} />}
       <div
         ref={frame}
-        className={cx("relative overflow-hidden rounded-lg border border-line bg-surface", vertical ? "h-[560px] shrink-0" : "min-h-[300px] flex-1")}
+        className={cx("relative overflow-hidden rounded-lg border border-line bg-surface", vertical ? "h-[620px] shrink-0" : "min-h-[300px] flex-1")}
         style={vertical || width === null ? undefined : { minHeight: mapHeight(flow.spots, width) }}
       >
         <StepFlow
@@ -238,7 +238,7 @@ function Overview({ table, tasks, plans, vertical, onSelect }: { table: TableInf
     <>
       {several && <p className="px-1 text-sm text-ink-2">{several}</p>}
       {plans.map((p) => (
-        <PlanHeader key={p.id} table={table} plan={p} />
+        <PlanHeader key={p.id} table={table} plan={p} dated={several !== null} />
       ))}
       {!empty && (
         <div className="flex flex-wrap items-baseline justify-between gap-2 px-1">
@@ -295,8 +295,8 @@ export function Goal({ text }: { text: string }) {
   );
 }
 
-/** A plan from the Chair: nothing runs until you approve (A8). */
-function PlanHeader({ table, plan }: { table: TableInfo; plan: PlanInfo }) {
+/** A plan from the Chair: nothing runs until you approve (A8). `dated` says when you asked, to tell several apart. */
+function PlanHeader({ table, plan, dated }: { table: TableInfo; plan: PlanInfo; dated: boolean }) {
   const approve = useApprovePlan(table.id);
   const cancel = useCancelPlan(table.id);
   const busy = approve.isPending || cancel.isPending;
@@ -308,7 +308,7 @@ function PlanHeader({ table, plan }: { table: TableInfo; plan: PlanInfo }) {
     <header className="anim-fade-up rounded-lg border border-line bg-surface p-4">
       <p className="text-xs text-ink-3">
         {plan.status === "planning" ? (goal ? "The Chair is planning" : "The Chair is filling in the details") : goal ? "Plan from the Chair, nothing runs until you approve" : `The Chair filled in ${taskList(plan.draft?.tasks.map((t) => t.id) ?? [])}`}
-        {`. You asked ${formatTime(plan.createdAt)}`}
+        {dated && `. You asked ${formatTime(plan.createdAt)}`}
       </p>
       <Goal text={plan.goal} />
       {plan.status === "planning" ? (

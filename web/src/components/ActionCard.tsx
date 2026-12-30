@@ -80,7 +80,7 @@ function FeedbackForm({ table, task: t, label, placeholder, send, sendIcon, busy
         <label htmlFor={`fb-${t.id}`} className="visually-hidden">
           {label}
         </label>
-        <textarea id={`fb-${t.id}`} autoFocus={focus} rows={2} value={draft.text} onChange={(e) => draft.set(e.target.value)} onKeyDown={submitOnEnter} placeholder={placeholder} title="Enter sends it, Shift+Enter starts a new line" className={cx(fieldClass, "min-w-0 sm:flex-1")} />
+        <textarea id={`fb-${t.id}`} autoFocus={focus} rows={1} value={draft.text} onChange={(e) => draft.set(e.target.value)} onKeyDown={submitOnEnter} placeholder={placeholder} title="Enter sends it, Shift+Enter starts a new line" className={cx(fieldClass, "max-h-56 min-w-0 [field-sizing:content] sm:flex-1")} />
         <Button type="submit" disabled={off} aria-busy={draft.sending ? "true" : undefined} icon={sendIcon}>
           {draft.sending ? "Sending" : send}
         </Button>

@@ -14,8 +14,9 @@ export function openPlansText(open: PlanInfo[]): string | null {
   if (open.length < 2) return null;
   const waiting = open.filter((p) => p.status === "ready").length;
   const making = open.length - waiting;
+  if (waiting === 0) return `${making} plans are being made. The newest is last.`;
   const parts = [
-    waiting > 0 ? (waiting === 1 ? "1 plan waits for you" : `${waiting} plans wait for you`) : "",
+    waiting === 1 ? "1 plan waits for you" : `${waiting} plans wait for you`,
     making > 0 ? (making === 1 ? "1 is still being made" : `${making} are still being made`) : "",
   ];
   return `${parts.filter(Boolean).join(", ")}. The newest is last.`;
