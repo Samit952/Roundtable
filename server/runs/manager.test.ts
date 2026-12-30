@@ -263,7 +263,7 @@ describe("RunManager picking up interrupted runs (A13)", () => {
     dataDir,
     findClaude: () => ({ file: process.execPath, prefixArgs: [fakeClaude, fixture, modes.shift() ?? "replay"] }),
     publishDelayMs: 5,
-    stallMs: 80,
+    stallMs: 300,
   });
   afterAll(() => resumer.shutdown());
 
@@ -337,8 +337,8 @@ describe("RunManager picking up interrupted runs (A13)", () => {
     await waitFor(() => listRunEvents(db, run.id).some((e) => e.kind === "tool"));
     await new Promise((r) => setTimeout(r, 20));
     resumer.noteWake();
-    // Past the 80 ms stall time, well short of 5 times it.
-    await new Promise((r) => setTimeout(r, 200));
+    // Past the 300 ms stall time, well short of 5 times it.
+    await new Promise((r) => setTimeout(r, 700));
     expect(resumer.isActive(task.id)).toBe(true);
     expect(texts(run.id).some((t) => t?.includes("No output since the computer woke up"))).toBe(false);
     resumer.stop(task.id);

@@ -785,7 +785,7 @@ describe("a pull request merged on GitHub while its task is somewhere else than 
   it("a round that ends after the merge opens a new pull request with only the new work, on the latest base", async () => {
     const w = await world({
       files: { "page.txt": "title\n", "check.mjs": 'import fs from "node:fs";\nfs.appendFileSync("../checked.log", "x");\n' },
-      seat: 'if (round === 2) await sleep(700); fs.writeFileSync("page.txt", round === 1 ? "title\\nfooter\\n" : "title\\nblue footer\\n"); say(end);',
+      seat: 'if (round === 2) while (!fs.existsSync("../../../../go")) await sleep(20); fs.writeFileSync("page.txt", round === 1 ? "title\\nfooter\\n" : "title\\nblue footer\\n"); say(end);',
       table: { checkCommand: "node check.mjs" },
     });
     const id = w.add("Add a footer");
@@ -796,6 +796,7 @@ describe("a pull request merged on GitHub while its task is somewhere else than 
     await w.look([]);
     // A working task isn't Done: its new round isn't in main.
     expect(w.get(id).state).toBe("working");
+    writeFileSync(path.join(w.root, "go"), "");
     const t = await w.settle(id);
     expect(t).toMatchObject({ state: "review", prUrl: "https://github.com/me/demo/pull/6" });
     expect(w.log(id)).toMatch(/Pull request #5 was merged on GitHub meanwhile/);
@@ -809,11 +810,12 @@ describe("a pull request merged on GitHub while its task is somewhere else than 
   });
 
   it("a round that added nothing after the merge ends in Done, with no second pull request", async () => {
-    const w = await world({ seat: 'if (round === 1) fs.writeFileSync("a.txt", "a\\n"); else await sleep(500); say(end);' });
+    const w = await world({ seat: 'if (round === 1) fs.writeFileSync("a.txt", "a\\n"); else while (!fs.existsSync("../../../../go")) await sleep(20); say(end);' });
     const id = w.add("Nothing more");
     await w.work(id);
     await w.checks.feedback(id, "Is that all?");
     w.gh.merge(5);
+    writeFileSync(path.join(w.root, "go"), "");
     expect((await w.settle(id)).state).toBe("done");
     expect(w.gh.prs).toHaveLength(1);
   });
@@ -821,13 +823,14 @@ describe("a pull request merged on GitHub while its task is somewhere else than 
   it("newer work that conflicts with main waits for you, and your feedback gives the seat the files", async () => {
     const w = await world({
       files: { "page.txt": "title\n" },
-      seat: 'if (round === 2) await sleep(500); fs.writeFileSync("page.txt", round === 1 ? "title\\nfooter\\n" : round === 2 ? "title\\nblue footer\\n" : "title\\nred and blue footer\\n"); fs.writeFileSync("seen.txt", task); say(end);',
+      seat: 'if (round === 2) while (!fs.existsSync("../../../../go")) await sleep(20); fs.writeFileSync("page.txt", round === 1 ? "title\\nfooter\\n" : round === 2 ? "title\\nblue footer\\n" : "title\\nred and blue footer\\n"); fs.writeFileSync("seen.txt", task); say(end);',
     });
     const id = w.add("Add a footer");
     await w.work(id);
     await w.checks.feedback(id, "Make it blue.");
     w.gh.merge(5);
     w.gh.push("main", { "page.txt": "title\nred footer\n" });
+    writeFileSync(path.join(w.root, "go"), "");
     const t = await w.settle(id);
     expect(t.state).toBe("needs_you");
     expect(w.gh.prs).toHaveLength(1);
@@ -839,11 +842,12 @@ describe("a pull request merged on GitHub while its task is somewhere else than 
   });
 
   it("work that ended after the merge and didn't pass stays with you: approve it, or mark it done", async () => {
-    const w = await world({ seat: 'if (round === 2) await sleep(500); fs.writeFileSync(`file-${id}.txt`, `round ${round}\\n`); say(end);', verdict: failsRound2, table: { maxRounds: 1 } });
+    const w = await world({ seat: 'if (round === 2) while (!fs.existsSync("../../../../go")) await sleep(20); fs.writeFileSync(`file-${id}.txt`, `round ${round}\\n`); say(end);', verdict: failsRound2, table: { maxRounds: 1 } });
     const [a, b] = [w.add("Approve it"), w.add("Drop it")];
     await w.work(a);
     await w.checks.feedback(a, "Make it blue.");
     w.gh.merge(5);
+    writeFileSync(path.join(w.root, "go"), "");
     expect((await w.settle(a)).state).toBe("needs_you");
     await w.look([a]);
     expect(w.get(a).state).toBe("needs_you");

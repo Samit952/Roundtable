@@ -7,8 +7,9 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { CheckLoop } from "../chair/check.js";
 import { EventBus } from "../events.js";
 import { catchStrayErrors } from "../system/stray-errors.js";
-import { git, world } from "../world.kit.js";
+import { world } from "../world.kit.js";
 import { openDb } from "./index.js";
+import { listRuns } from "./runs.js";
 import { Saver, savingProblem } from "./saver.js";
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
@@ -58,15 +59,16 @@ describe("a full disk while an AI works", () => {
     w.seat(`put("page.txt", "new"); while (!fs.existsSync(${JSON.stringify(go)})) await new Promise((r) => setTimeout(r, 20));
       for (let i = 0; i < 40; i++) console.log(JSON.stringify({ type: "assistant", message: { content: [{ type: "text", text: "part " + i + " " + "x".repeat(3000) }] } }));`);
     w.starter.start(id);
-    while (!w.folder(id) || !git(w.repo, "worktree", "list").includes("task-")) await sleep(20);
-    await sleep(300);
+    await vi.waitFor(() => expect(listRuns(w.db, id)[0]?.sessionId).toBe("s1"), { timeout: 60_000 });
     // From here on every write that needs room fails, as on a full disk.
     const pages = w.db.pragma("page_count", { simple: true }) as number;
     w.db.pragma(`max_page_count = ${pages}`);
     writeFileSync(go, "");
-    await sleep(1500);
+    const full = () => said.mock.calls.flat().filter((l) => /disk is full/.test(String(l)));
+    await vi.waitFor(() => expect(full()).toHaveLength(1), { timeout: 60_000 });
+    await sleep(1000);
     expect(w.runs.isActive(id)).toBe(true);
-    expect(said.mock.calls.flat().filter((l) => /disk is full/.test(String(l)))).toHaveLength(1);
+    expect(full()).toHaveLength(1);
     w.db.pragma("max_page_count = 1000000");
     const done = await w.settle(id);
     expect(done.state).toBe("review");
@@ -107,10 +109,9 @@ describe("one background failure", () => {
     });
     checks.watch();
     // An error nobody catches fails the whole test run.
-    await sleep(80);
+    await vi.waitFor(() => expect(said.mock.calls.length).toBeGreaterThan(1), { timeout: 60_000 });
     broken.mockRestore();
     checks.shutdown();
-    expect(said.mock.calls.length).toBeGreaterThan(1);
     expect(said.mock.calls[0]).toEqual(["Couldn't look at the pull requests:", "not now"]);
     w.close();
   });
