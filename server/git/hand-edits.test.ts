@@ -57,4 +57,12 @@ describe("what you change in a task's folder before you press Approve", () => {
     expect(w.get(id).state).toBe("needs_you");
     expect(git(w.origin, "branch", "--list", "rt/*")).toBe("");
   });
+
+  it("names no issue of the project by accident in the commit message", async () => {
+    const { w, id, folder } = await start();
+    w.db.prepare("UPDATE tasks SET title = 'fix #2' WHERE id = ?").run(id);
+    writeFileSync(path.join(folder, "menu.md"), "soup and bread\n");
+    const done = await w.checks.approve(id);
+    expect(git(w.origin, "log", "-1", "--format=%s", done.branch ?? "")).toBe("rt: fix # 2");
+  });
 });

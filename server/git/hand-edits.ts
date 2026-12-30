@@ -4,6 +4,7 @@
 import { lstatSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { isLocalEnvFile } from "../secrets.js";
+import { commitText } from "./github-text.js";
 import { newPackages, packageFolder } from "./nested.js";
 import { git, gitReason, gitSaid } from "./repo.js";
 import { commitLeftovers, parsePorcelainZ, writeRoundtableFile, type CommitResult } from "./worktrees.js";
@@ -48,7 +49,7 @@ export async function commitHandEdits(worktree: string, files: string[], message
   writeFileSync(list, files.join("\0"), "utf8");
   const add = await git(["--literal-pathspecs", "add", "-A", `--pathspec-from-file=${list}`, "--pathspec-file-nul"], { cwd: worktree, timeoutMs: 60_000 });
   if (add.code !== 0) return { committed: false, reason: "failed", error: gitSaid(add) };
-  const commit = await git(["commit", "-F", writeRoundtableFile(worktree, "COMMIT_MSG", `${message}\n`)], { cwd: worktree, timeoutMs: 10 * 60_000 });
+  const commit = await git(["commit", "-F", writeRoundtableFile(worktree, "COMMIT_MSG", `${commitText(message)}\n`)], { cwd: worktree, timeoutMs: 10 * 60_000 });
   if (commit.code !== 0) return { committed: false, reason: "failed", error: gitReason(commit) };
   const sha = await git(["rev-parse", "--short", "HEAD"], { cwd: worktree });
   return { committed: true, sha: sha.stdout.trim() };
