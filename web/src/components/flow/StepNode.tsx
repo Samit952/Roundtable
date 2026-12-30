@@ -28,7 +28,8 @@ export const StepNode = memo(function StepNode({ data }: NodeProps<StepNodeType>
         type="button"
         onClick={() => open(data)}
         className={cx(
-          "nodrag nopan group w-[200px] rounded-md border bg-raised px-3 py-2.5 text-left transition-[border-color,box-shadow,opacity,transform] duration-200 hover:-translate-y-px",
+          // The map turns the pointer off for boxes that can't be dragged or selected.
+          "nodrag nopan pointer-events-auto group w-[200px] cursor-pointer rounded-md border bg-raised px-3 py-2.5 text-left transition-[border-color,box-shadow,opacity,transform] duration-200 hover:-translate-y-px",
           (st === "upcoming" || st === "draft") && "border-dashed bg-surface",
           st === "upcoming" && "opacity-70",
           st === "done" && "border-line",
