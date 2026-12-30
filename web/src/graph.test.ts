@@ -57,10 +57,26 @@ describe("workflow graph layout", () => {
     expect(high).toBeLessThan(wide);
     expect(new Set(alone.map((p) => `${p.x},${p.y}`)).size).toBe(40);
 
-    const mixed = layout([t(1), t(2, [1]), t(3), t(4)]);
+    const mixed = layout([t(1), t(2, [1]), t(3), t(4)], { width: 640, height: 480 });
     const y = (id: number) => mixed.find((p) => p.id === id)!.y;
     expect(y(2)).toBe(y(1));
     expect(Math.min(y(3), y(4))).toBeGreaterThanOrEqual(y(1) + NODE_H);
+  });
+});
+
+describe("tasks without arrows, in the frame there is", () => {
+  const tasks = Array.from({ length: 7 }, (_, i) => t(i + 1));
+  const columns = (width: number, height: number, under = 0) => new Set(layout(tasks, { width, height }, under).map((p) => p.x)).size;
+
+  it("puts no more side by side than it takes to show them at full size", () => {
+    expect(columns(1180, 765)).toBe(2);
+    expect(columns(1180, 440)).toBe(3);
+  });
+
+  it("puts more side by side when a plan comes under them, and fewer in a narrow frame", () => {
+    expect(columns(1180, 510)).toBe(3);
+    expect(columns(1180, 510, 340)).toBe(4);
+    expect(columns(420, 480)).toBe(2);
   });
 });
 

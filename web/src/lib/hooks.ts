@@ -17,6 +17,24 @@ export function useMediaQuery(query: string): boolean {
 
 export const useReducedMotion = () => useMediaQuery("(prefers-reduced-motion: reduce)");
 
+/** How big an element is now. A hidden one keeps the size it had. Null until it's on the page. */
+export function useSize(ref: RefObject<HTMLElement | null>): { width: number; height: number } | null {
+  const [size, setSize] = useState<{ width: number; height: number } | null>(null);
+  useLayoutEffect(() => {
+    const el = ref.current;
+    if (!el) return;
+    const look = () => {
+      const [width, height] = [el.clientWidth, el.clientHeight];
+      if (width > 0) setSize((was) => (was?.width === width && was.height === height ? was : { width, height }));
+    };
+    look();
+    const watch = new ResizeObserver(look);
+    watch.observe(el);
+    return () => watch.disconnect();
+  }, [ref]);
+  return size;
+}
+
 /** How wide an element is now. A hidden one keeps the width it had. Null until it's on the page. */
 export function useWidth(ref: RefObject<HTMLElement | null>): number | null {
   const [width, setWidth] = useState<number | null>(null);

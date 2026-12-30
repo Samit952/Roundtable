@@ -14,11 +14,12 @@ import {
 } from "@xyflow/react";
 import { createContext, useContext, useMemo, useRef } from "react";
 import type { Plan, PlanTask, TaskInfo } from "../../../shared/types.ts";
-import { NODE_H, NODE_W, layoutPreview, layout } from "../graph.ts";
-import { useWidth } from "../lib/hooks.ts";
+import { NODE_H, NODE_W, PLAN_GAP, layoutPreview, layout } from "../graph.ts";
+import { useSize } from "../lib/hooks.ts";
 import { cx, seatColor } from "../lib/meta.ts";
 import { roundText } from "./bits.tsx";
 import { KeepFitted } from "./flow/KeepFitted.tsx";
+import { useMeasured } from "./flow/useMeasured.ts";
 import { SeatBadge, StateBadge } from "./ui.tsx";
 
 type TaskNodeData = { task: TaskInfo; maxRounds: number };
@@ -34,7 +35,8 @@ const PREVIEW_PREFIX = "plan:";
 const OpenContext = createContext<(id: string) => void>(() => {});
 
 /** The free edge around the boxes. The zoom buttons sit in the bottom one. */
-const FIT: FitViewOptions = { padding: { x: 24, top: 24, bottom: 56 }, maxZoom: 1 };
+const EDGE = { x: 24, top: 24, bottom: 56 };
+const FIT: FitViewOptions = { padding: EDGE, maxZoom: 1 };
 
 export function PreviewNodeView({ id, data }: NodeProps<PreviewNode>) {
   const open = useContext(OpenContext);
@@ -120,11 +122,12 @@ type Props = {
 
 export function Workflow({ tasks, maxRounds, selected, onSelect, preview, onPreview }: Props) {
   const frame = useRef<HTMLDivElement>(null);
-  const width = useWidth(frame);
-  // A narrow frame gets fewer boxes side by side.
-  const shape = Math.min(1.5, Math.round((width ?? 720) / 48) / 10);
+  const size = useSize(frame);
   const { nodes, edges } = useMemo(() => {
-    const placed = new Map(layout(tasks, shape).map((p) => [p.id, p]));
+    const free = size ? { width: Math.max(1, size.width - 2 * EDGE.x), height: Math.max(1, size.height - EDGE.top - EDGE.bottom) } : undefined;
+    const planned = preview?.tasks ?? [];
+    const planHeight = planned.length > 0 ? PLAN_GAP + NODE_H + Math.max(...[...layoutPreview(planned, null, free).values()].map((p) => p.y)) : 0;
+    const placed = new Map(layout(tasks, free, planHeight).map((p) => [p.id, p]));
     const ids = new Set(tasks.map((t) => t.id));
     const nodes: TaskNode[] = tasks.map((task) => {
       const p = placed.get(task.id);
@@ -153,8 +156,7 @@ export function Workflow({ tasks, maxRounds, selected, onSelect, preview, onPrev
           ariaLabel: `Task ${task.id} waits for task ${d}`,
         })),
     );
-    const planned = preview?.tasks ?? [];
-    const spots = layoutPreview(planned, tasks.length > 0 ? Math.max(...[...placed.values()].map((p) => p.y)) + NODE_H : null, shape);
+    const spots = layoutPreview(planned, tasks.length > 0 ? Math.max(...[...placed.values()].map((p) => p.y)) + NODE_H : null, free);
     const previewNodes: PreviewNode[] = planned.map((task) => ({
       id: PREVIEW_PREFIX + task.key,
       type: "preview",
@@ -177,7 +179,11 @@ export function Workflow({ tasks, maxRounds, selected, onSelect, preview, onPrev
       })),
     );
     return { nodes: [...nodes, ...previewNodes] as AnyNode[], edges: [...edges, ...previewEdges] };
-  }, [tasks, maxRounds, selected, preview, shape]);
+  }, [tasks, maxRounds, selected, preview, size]);
+  // How the boxes lie: when that changes, the map is fitted again.
+  const lie = `${nodes.length}-${Math.max(0, ...nodes.map((n) => n.position.x))}-${Math.max(0, ...nodes.map((n) => n.position.y))}`;
+
+  const measured = useMeasured(nodes);
 
   const open = (node: string) => {
     if (node.startsWith(PREVIEW_PREFIX)) {
@@ -192,7 +198,7 @@ export function Workflow({ tasks, maxRounds, selected, onSelect, preview, onPrev
     <OpenContext.Provider value={open}>
       <div ref={frame} className="absolute inset-0">
         <ReactFlow<AnyNode, Edge>
-          nodes={nodes}
+          {...measured}
           edges={edges}
           nodeTypes={nodeTypes}
           // View-only: links and tasks change in the drawer, never from the keyboard here.
@@ -216,7 +222,7 @@ export function Workflow({ tasks, maxRounds, selected, onSelect, preview, onPrev
         >
           <Background variant={BackgroundVariant.Dots} gap={18} size={1.4} color="var(--dot)" />
           <Controls showInteractive={false} position="bottom-right" orientation="horizontal" fitViewOptions={FIT} />
-          <KeepFitted shape={`${nodes.length}-${shape}`} options={FIT} />
+          <KeepFitted shape={lie} options={FIT} />
         </ReactFlow>
       </div>
     </OpenContext.Provider>

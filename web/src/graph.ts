@@ -6,6 +6,11 @@ export const NODE_W = 248;
 export const NODE_H = 120;
 export const COL_GAP = 72;
 export const ROW_GAP = 24;
+/** Between the table's own boxes and a plan's. */
+export const PLAN_GAP = ROW_GAP * 3;
+
+/** The free pixels of the map's frame. */
+export type Frame = { width: number; height: number };
 
 export type Placed = { id: number; rank: number; row: number; x: number; y: number };
 
@@ -52,9 +57,10 @@ export function mapTasks(tasks: TaskInfo[]): TaskInfo[] {
  * stacks in id order. Each later task sits at the average height of the tasks it waits for (pushed down if
  * that spot is taken), so edges that skip a column run through empty space
  * instead of behind another box. Tasks without any arrow fill rows below them,
- * together about `shape` times as wide as they are high.
+ * as many side by side as shows the boxes largest in `frame`. `under` is the
+ * height of what comes below all of them.
  */
-export function layout(all: Pick<TaskInfo, "id" | "dependsOn">[], shape = 1.5): Placed[] {
+export function layout(all: Pick<TaskInfo, "id" | "dependsOn">[], frame: Frame = { width: 720, height: 480 }, under = 0): Placed[] {
   const known = new Set(all.map((t) => t.id));
   const linked = new Set(all.flatMap((t) => t.dependsOn.filter((d) => known.has(d)).flatMap((d) => [d, t.id])));
   const tasks = all.filter((t) => linked.has(t.id));
@@ -87,7 +93,9 @@ export function layout(all: Pick<TaskInfo, "id" | "dependsOn">[], shape = 1.5): 
 
   const below = out.length > 0 ? Math.max(...out.map((p) => p.y)) + step : 0;
   const first = columns.get(0)?.length ?? 0;
-  const across = Math.max(columns.size, Math.round(Math.sqrt((alone.length * shape * step) / (NODE_W + COL_GAP))));
+  const zoom = (n: number) => Math.min(1, frame.width / (n * (NODE_W + COL_GAP) - COL_GAP), frame.height / (below + Math.ceil(alone.length / n) * step - ROW_GAP + under));
+  let across = Math.max(1, columns.size);
+  for (let n = across + 1; n <= alone.length; n++) if (zoom(n) > zoom(across)) across = n;
   alone.forEach((t, i) => {
     out.push({ id: t.id, rank: 0, row: first + i, x: (i % across) * (NODE_W + COL_GAP), y: below + Math.floor(i / across) * step });
   });
@@ -99,10 +107,10 @@ export function layout(all: Pick<TaskInfo, "id" | "dependsOn">[], shape = 1.5): 
  * placed under the table's own boxes. `belowY` is the bottom of those boxes,
  * or null when the table has none.
  */
-export function layoutPreview(tasks: { key: string; depends_on: string[] }[], belowY: number | null, shape?: number): Map<string, { x: number; y: number }> {
+export function layoutPreview(tasks: { key: string; depends_on: string[] }[], belowY: number | null, frame?: Frame): Map<string, { x: number; y: number }> {
   const idOf = new Map(tasks.map((t, i) => [t.key, i + 1]));
-  const placed = layout(tasks.map((t, i) => ({ id: i + 1, dependsOn: t.depends_on.map((d) => idOf.get(d)).filter((d): d is number => d !== undefined) })), shape);
-  const top = belowY === null ? 0 : belowY + ROW_GAP * 3;
+  const placed = layout(tasks.map((t, i) => ({ id: i + 1, dependsOn: t.depends_on.map((d) => idOf.get(d)).filter((d): d is number => d !== undefined) })), frame);
+  const top = belowY === null ? 0 : belowY + PLAN_GAP;
   const out = new Map<string, { x: number; y: number }>();
   tasks.forEach((t, i) => {
     const p = placed.find((q) => q.id === i + 1);
