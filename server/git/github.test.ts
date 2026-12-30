@@ -3,6 +3,7 @@ import { mkdtempSync, rmSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
+import { git, makeRepo } from "../world.kit.js";
 import { ciState, publishBranch, summarizeCi, type GhRunner } from "./github.js";
 
 describe("GitHub's checks on a commit", () => {
@@ -73,6 +74,27 @@ describe("pushing a branch whose pull request is open already", { timeout: 30_00
         "rt/7-demo on GitHub already had these commits, so nothing new was pushed.",
         "The pull request was open already, and is unchanged: https://github.com/me/demo/pull/7",
       ]);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  it("pushes the commit that was looked through and nothing else, whatever your git settings add", async () => {
+    const root = mkdtempSync(path.join(os.tmpdir(), "rt-push-"));
+    try {
+      const { repo, origin } = makeRepo(root);
+      git(repo, "checkout", "-q", "-b", "rt/7-demo");
+      git(repo, "commit", "-q", "--allow-empty", "-m", "work");
+      git(repo, "tag", "-a", "v1", "-m", "mine");
+      git(repo, "config", "push.followTags", "true");
+      const looked = git(repo, "rev-parse", "HEAD");
+      const gh: GhRunner = () => Promise.resolve({ code: 0, stdout: "[]", stderr: "", timedOut: false });
+      // Something still writes in the folder between the look and the push.
+      const tooLate = () => void git(repo, "commit", "-q", "--allow-empty", "-m", "later");
+      const r = await publishBranch({ worktree: repo, branch: "rt/7-demo", baseBranch: "main", githubRepo: "me/demo", title: "Demo", body: "", gh, pushOnly: true, pr: "https://github.com/me/demo/pull/7", tooLate });
+      expect(r.outcome).toBe("pushed");
+      expect(git(origin, "for-each-ref", "--format=%(refname) %(objectname)").split("\n")).toEqual([expect.stringContaining("refs/heads/main "), `refs/heads/rt/7-demo ${looked}`]);
+      expect(git(repo, "rev-parse", "refs/remotes/origin/rt/7-demo")).toBe(looked);
     } finally {
       rmSync(root, { recursive: true, force: true });
     }

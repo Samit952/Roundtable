@@ -319,11 +319,10 @@ export async function publishBranch(o: PublishOptions): Promise<PublishResult> {
   if (o.signal?.aborted) return { outcome: "stopped", prUrl: null, messages };
   // With a pull request open, the push itself changes it.
   if (o.pr) o.tooLate?.();
-  // An explicit refspec: only ever refs/heads/rt/..., never the base branch.
-  const push = await git(["push", "--porcelain", "origin", `HEAD:refs/heads/${o.branch}`], { cwd: o.worktree, timeoutMs: PUSH_TIMEOUT });
+  // Exactly the commit that was looked through, and only ever to refs/heads/rt/..., never the base branch. Your own git settings can't add tags or submodules.
+  const push = await git(["push", "--porcelain", "--no-follow-tags", "--recurse-submodules=no", "origin", `${look.tip}:refs/heads/${o.branch}`], { cwd: o.worktree, timeoutMs: PUSH_TIMEOUT });
   if (push.code !== 0) return { outcome: "failed", prUrl: null, messages: [...messages, `Couldn't push ${o.branch}: ${pushRefused(push)}`] };
-  const at = (await git(["rev-parse", "HEAD"], { cwd: o.worktree })).stdout.trim();
-  if (at) await notePushed(o.worktree, o.branch, at);
+  await notePushed(o.worktree, o.branch, look.tip);
   // --porcelain marks a ref that was already up to date with "=" (the same in every language): nothing was pushed.
   const pushedNothing = /^=\t/m.test(push.stdout);
   messages.push(pushedNothing ? `${o.branch} on GitHub already had these commits, so nothing new was pushed.` : `Pushed ${o.branch}.`);

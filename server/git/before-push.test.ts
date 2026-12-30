@@ -70,9 +70,9 @@ describe("the look before a push", () => {
       };
       commit("a.txt", "a\n");
       const look = (anyway?: string) => beforePush({ worktree: repo, branch: "rt/1-x", base: "origin/main", anyway: anyway ?? null });
-      expect(await look()).toEqual({ ok: true, messages: [] });
+      expect(await look()).toEqual({ ok: true, messages: [], tip: git(repo, "rev-parse", "HEAD") });
       commit(".env.example", "API_KEY=\n");
-      expect(await look()).toEqual({ ok: true, messages: [] });
+      expect(await look()).toEqual({ ok: true, messages: [], tip: git(repo, "rev-parse", "HEAD") });
 
       commit("server.pem", "x\n");
       const held = await look();
@@ -86,7 +86,8 @@ describe("the look before a push", () => {
 
       commit("server.pem", null);
       const tree = git(repo, "rev-parse", "HEAD^{tree}");
-      expect(await look()).toMatchObject({ ok: true, messages: [expect.stringContaining("server.pem")] });
+      const joined = await look();
+      expect(joined).toMatchObject({ ok: true, messages: [expect.stringContaining("server.pem")], tip: git(repo, "rev-parse", "HEAD") });
       expect(git(repo, "rev-parse", "HEAD^{tree}")).toBe(tree);
       expect(git(repo, "log", "--format=", "--name-only", "origin/main..rt/1-x").split("\n").sort()).toEqual([".env.example", "a.txt"]);
       expect(git(repo, "status", "--porcelain")).toBe("");

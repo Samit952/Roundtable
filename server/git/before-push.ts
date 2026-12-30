@@ -251,7 +251,8 @@ async function asOneCommit(worktree: string, tip: string, base: string): Promise
   return run(["commit-tree", `${tip}^{tree}`, ...parents.flatMap((p) => ["-p", p]), "-F", file]);
 }
 
-export type BeforePush = { ok: true; messages: string[] } | { ok: false; hold: PushHold | null; reason: string };
+/** `tip`: the commit that was looked through, the only one to push. */
+export type BeforePush = { ok: true; messages: string[]; tip: string } | { ok: false; hold: PushHold | null; reason: string };
 
 const HOLD_REASON: Record<PushHoldItem["kind"], string> = {
   secret: "The branch holds what looks like a secret",
@@ -312,7 +313,7 @@ export async function beforePush(o: { worktree: string; branch: string; base: st
   if (head.code !== 0 || !tip) return couldnt;
   const all = await lookThrough(outgoing(worktree, tip, o.base));
   if (all === null) return couldnt;
-  if (all.length === 0) return { ok: true, messages: [] };
+  if (all.length === 0) return { ok: true, messages: [], tip };
 
   const on = await git(["symbolic-ref", "--quiet", "HEAD"], { cwd: worktree });
   const one = on.stdout.trim() === `refs/heads/${o.branch}` ? await asOneCommit(worktree, tip, o.base) : null;
@@ -331,12 +332,14 @@ export async function beforePush(o: { worktree: string; branch: string; base: st
   }
   const messages = now.length > 0 ? [`${PUSHED_ANYWAY} ${now.slice(0, 10).map(holdLine).join("; ")}.`] : [];
   const left = new Set(now.map((f) => f.id));
+  let push = tip;
   if (one && all.some((f) => !left.has(f.id))) {
     // Same files, so the worktree and its index stay as they are.
     const moved = await git(["update-ref", "-m", "roundtable: one commit", "HEAD", one, tip], { cwd: worktree });
     if (moved.code !== 0) return couldnt;
     const gone = [...new Set(all.filter((f) => !left.has(f.id)).map((f) => f.file))];
     messages.push(`An earlier commit held something that isn't in the files anymore (${gone.slice(0, 5).join(", ")}). Roundtable made the unpushed commits into one, without it.`);
+    push = one;
   }
-  return { ok: true, messages };
+  return { ok: true, messages, tip: push };
 }
