@@ -294,9 +294,10 @@ export function LimitRow({ seat, out }: { seat: SeatId; out: SeatOut | null }) {
   const [picking, setPicking] = useState(false);
   const set = useMutation({
     mutationFn: (until: string | null) => api.seatLimit(seat, until),
-    onSuccess: () => {
+    onSuccess: async () => {
+      await qc.invalidateQueries({ queryKey: keys.usage });
       setPicking(false);
-      void qc.invalidateQueries({ queryKey: keys.usage });
+      focusNext(`#limit-${seat}, #back-${seat}`);
     },
   });
   let body;
@@ -306,7 +307,7 @@ export function LimitRow({ seat, out }: { seat: SeatId; out: SeatOut | null }) {
         <span className="font-medium text-danger" title={out.reason}>
           Out until {whenText(out.until)}
         </span>
-        <Button size="sm" variant="ghost" disabled={set.isPending} onClick={() => set.mutate(null)}>
+        <Button id={`back-${seat}`} size="sm" variant="ghost" disabled={set.isPending} onClick={() => set.mutate(null)}>
           It's back
         </Button>
       </div>
@@ -321,7 +322,15 @@ export function LimitRow({ seat, out }: { seat: SeatId; out: SeatOut | null }) {
               {r.label}
             </Button>
           ))}
-          <Button size="sm" variant="ghost" onClick={() => setPicking(false)}>
+          <Button
+            id={`limit-cancel-${seat}`}
+            size="sm"
+            variant="ghost"
+            onClick={() => {
+              setPicking(false);
+              focusNext(`#limit-${seat}`);
+            }}
+          >
             Cancel
           </Button>
         </div>
@@ -334,7 +343,15 @@ export function LimitRow({ seat, out }: { seat: SeatId; out: SeatOut | null }) {
           <span className="mr-1.5 inline-block size-1.5 rounded-full bg-good align-middle" aria-hidden="true" />
           OK
         </span>
-        <Button size="sm" variant="ghost" onClick={() => setPicking(true)}>
+        <Button
+          id={`limit-${seat}`}
+          size="sm"
+          variant="ghost"
+          onClick={() => {
+            setPicking(true);
+            focusNext(`#limit-cancel-${seat}`);
+          }}
+        >
           I hit the limit
         </Button>
       </div>

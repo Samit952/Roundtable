@@ -10,6 +10,7 @@ import { whenText } from "../../../shared/when.ts";
 import { api } from "../api.ts";
 import { useChat, useFill } from "../chairMutations.ts";
 import { feedbackKey, getDraft, sendDraft, useTextDraft } from "../lib/drafts.ts";
+import { focusNext } from "../lib/focus.ts";
 import { finishedText, onBranch, reviewText, doneText } from "../lib/finished.ts";
 import { callText, callTitle, stoppedText, youCheck } from "../lib/calls.ts";
 import { useUsage } from "../lib/hooks.ts";
@@ -365,7 +366,13 @@ function StartControls({ table, task, label, variant = "primary", quick = false 
         <Button type="submit" variant="primary" icon={<Play size={16} />} disabled={!seat || start.isPending} aria-busy={start.isPending ? "true" : undefined}>
           {start.isPending ? "Starting" : "Start"}
         </Button>
-        <Button variant="ghost" onClick={() => setPicking(false)}>
+        <Button
+          variant="ghost"
+          onClick={() => {
+            setPicking(false);
+            focusNext(`#start-${task.id}`);
+          }}
+        >
           Cancel
         </Button>
         {start.error && <InlineError>{errorText(start.error)}</InlineError>}
@@ -375,6 +382,7 @@ function StartControls({ table, task, label, variant = "primary", quick = false 
   return (
     <div className="mt-3 flex flex-wrap items-center gap-2">
       <Button
+        id={`start-${task.id}`}
         variant={variant}
         icon={<Play size={16} />}
         disabled={start.isPending}
@@ -495,6 +503,10 @@ function LimitCard({ table, task: t }: { table: TableInfo; task: TaskInfo }) {
   const qc = useQueryClient();
   const usage = useQuery({ queryKey: keys.usage, queryFn: api.usage });
   const [picking, setPicking] = useState(false);
+  const pick = (on: boolean) => {
+    setPicking(on);
+    focusNext(on ? "#move-back" : "#move-seat");
+  };
   const refresh = () => void qc.invalidateQueries({ queryKey: keys.tasks(table.id) });
   const move = useMutation({ mutationFn: (seat: SeatId) => api.moveSeat(t.id, seat), onSuccess: refresh });
   const wait = useMutation({ mutationFn: () => api.waitForLimit(t.id), onSuccess: refresh });
@@ -542,7 +554,7 @@ function LimitCard({ table, task: t }: { table: TableInfo; task: TaskInfo }) {
           </ul>
         </>
       )}
-      <button type="button" className="mt-2 rounded px-1 text-sm text-ink-2 underline-offset-2 hover:underline" onClick={() => setPicking(false)}>
+      <button type="button" id="move-back" className="mt-2 rounded px-1 text-sm text-ink-2 underline-offset-2 hover:underline" onClick={() => pick(false)}>
         Back
       </button>
     </div>
@@ -562,7 +574,7 @@ function LimitCard({ table, task: t }: { table: TableInfo; task: TaskInfo }) {
           {rule === "move" && " No other seat has room right now. It moves as soon as one has."}
         </p>
         <div className="mt-3 flex flex-wrap gap-2">
-          <Button size="sm" onClick={() => setPicking(true)}>
+          <Button id="move-seat" size="sm" onClick={() => pick(true)}>
             Move to another seat instead
           </Button>
           <Button size="sm" variant="ghost" disabled={back.isPending} onClick={() => back.mutate({ state: "todo" })}>
@@ -583,7 +595,7 @@ function LimitCard({ table, task: t }: { table: TableInfo; task: TaskInfo }) {
       </p>
       {!picking ? (
         <div className="mt-3 flex flex-wrap gap-2">
-          <Button variant="primary" icon={<ArrowRight size={16} />} onClick={() => setPicking(true)}>
+          <Button id="move-seat" variant="primary" icon={<ArrowRight size={16} />} onClick={() => pick(true)}>
             Move to another seat
           </Button>
           {rule === "ask" && (

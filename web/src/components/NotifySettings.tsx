@@ -8,6 +8,7 @@ import { NOTIFY_EVENTS, type NotifyEvent, type NotifySettings } from "../../../s
 import { api } from "../api.ts";
 import { copyLabel, useCopy } from "../lib/copy.ts";
 import { sendDraft, useDraft } from "../lib/drafts.ts";
+import { focusNext } from "../lib/focus.ts";
 import { cx, errorText } from "../lib/meta.ts";
 import { makeQr, qrPath } from "../lib/qr.ts";
 import { keys } from "../useTableEvents.ts";
@@ -49,12 +50,12 @@ function NotifyForm({ saved }: { saved: NotifySettings }) {
       setTested(false);
     },
   });
-  const test = useMutation({
   const saveServer = useMutation({ mutationFn: api.saveNotify, onSuccess: (s) => (qc.setQueryData(keys.notify, s), setTested(false)) }); // its error shows under the box itself
   const askTopic = (on: boolean) => {
     setConfirmTopic(on);
     focusNext(on ? "#new-topic-cancel" : "#new-topic");
   };
+  const test = useMutation({
     mutationFn: api.testNotify,
     onSuccess: (s) => {
       qc.setQueryData(keys.notify, s);
@@ -125,15 +126,15 @@ function NotifyForm({ saved }: { saved: NotifySettings }) {
           {confirmTopic ? (
             <div className="flex flex-wrap items-center gap-2">
               <span>Your phone stops getting pushes until you subscribe to the new one.</span>
-              <Button size="sm" variant="primary" disabled={save.isPending} onClick={() => save.mutate({ newTopic: true })}>
+              <Button size="sm" variant="primary" disabled={save.isPending} onClick={() => save.mutate({ newTopic: true }, { onSuccess: () => focusNext("#new-topic") })}>
                 Make a new topic
               </Button>
-              <Button size="sm" variant="ghost" onClick={() => setConfirmTopic(false)}>
+              <Button id="new-topic-cancel" size="sm" variant="ghost" onClick={() => askTopic(false)}>
                 Cancel
               </Button>
             </div>
           ) : (
-            <button type="button" className="text-ink-2 hover:text-ink hover:underline" onClick={() => setConfirmTopic(true)}>
+            <button type="button" id="new-topic" className="text-ink-2 hover:text-ink hover:underline" onClick={() => askTopic(true)}>
               New topic
             </button>
           )}
@@ -176,8 +177,8 @@ function NotifyForm({ saved }: { saved: NotifySettings }) {
           </Button>
         </div>
         {typed.trim() !== saved.server && !server.sending && <Unsaved onUndo={() => server.set(undefined)} />}
-      </form>
         {server.error && <InlineError>{server.error}</InlineError>}
+      </form>
       {save.error && <InlineError>{errorText(save.error)}</InlineError>}
     </div>
   );

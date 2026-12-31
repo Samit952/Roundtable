@@ -5,6 +5,7 @@ import { useState } from "react";
 import { SEAT_IDS, SEAT_INFO, type SeatId, type UsageSettings } from "../../../shared/types.ts";
 import { api } from "../api.ts";
 import { sendDraft, useDraft } from "../lib/drafts.ts";
+import { focusNext } from "../lib/focus.ts";
 import { errorText } from "../lib/meta.ts";
 import { keys } from "../useTableEvents.ts";
 import { Button, InlineError, Unsaved } from "./ui.tsx";
@@ -109,8 +110,13 @@ function BridgeRow() {
     onSuccess: (info) => {
       setAsking(false);
       qc.setQueryData(keys.usageBridge, info);
+      focusNext("#usage-bridge");
     },
   });
+  const ask = (on: boolean) => {
+    setAsking(on);
+    focusNext(on ? "#usage-bridge-cancel" : "#usage-bridge");
+  };
   if (bridge.error) return null;
   const info = bridge.data;
   return (
@@ -125,7 +131,7 @@ function BridgeRow() {
           </p>
         </div>
         {info && !asking && (
-          <Button size="sm" variant={info.installed ? "ghost" : "secondary"} disabled={set.isPending} onClick={() => (info.installed ? set.mutate(false) : setAsking(true))}>
+          <Button id="usage-bridge" size="sm" variant={info.installed ? "ghost" : "secondary"} disabled={set.isPending} onClick={() => (info.installed ? set.mutate(false) : ask(true))}>
             {info.installed ? "Turn off" : "Turn on"}
           </Button>
         )}
@@ -141,7 +147,7 @@ function BridgeRow() {
             <Button size="sm" variant="primary" disabled={set.isPending} onClick={() => set.mutate(true)}>
               {set.isPending ? "Turning on" : "Change the file"}
             </Button>
-            <Button size="sm" variant="ghost" onClick={() => setAsking(false)}>
+            <Button id="usage-bridge-cancel" size="sm" variant="ghost" onClick={() => ask(false)}>
               Cancel
             </Button>
           </div>
