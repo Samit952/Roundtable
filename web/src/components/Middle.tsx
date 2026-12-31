@@ -150,7 +150,7 @@ function TaskHeader({ table, task: t, onOverview, onDetails }: { table: TableInf
           All tasks
         </Button>
       </div>
-      {stop.error && (
+      {canStop && stop.error && (
         <div className="basis-full">
           <InlineError>{errorText(stop.error)}</InlineError>
         </div>
