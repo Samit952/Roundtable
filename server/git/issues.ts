@@ -15,7 +15,7 @@ import { createTask, getTask, listTasks, updateTask } from "../db/tasks.js";
 import type { EventBus } from "../events.js";
 import { redactSecrets } from "../secrets.js";
 import type { RunResult } from "../system/which.js";
-import { githubText } from "./github-text.js";
+import { githubText, withoutOwnFolders } from "./github-text.js";
 import { ghSaid, rateLimited, usualTrouble, type GhRunner } from "./github.js";
 
 export const ROUNDTABLE_LABEL = "roundtable";
@@ -109,11 +109,11 @@ export function seatFromLabels(labels: unknown): SeatId | null {
 }
 
 /** The issue Roundtable opens for a task. */
-export function issueBody(task: TaskInfo): string {
+export function issueBody(task: TaskInfo, folders: string[] = []): string {
   const parts = [githubText(redactSecrets(task.details.trim())) || "_No details._"];
   if (task.acceptance.length > 0) parts.push("**Done when**\n" + task.acceptance.map((a) => `- [ ] ${githubText(redactSecrets(a))}`).join("\n"));
   parts.push(`---\n${FOOTER}\n${markOf(task)}`);
-  return parts.join("\n\n");
+  return withoutOwnFolders(parts.join("\n\n"), folders);
 }
 
 export class IssueSync {
@@ -311,7 +311,7 @@ export class IssueSync {
       }
       const labels = [ROUNDTABLE_LABEL, ...(task.seat ? [`seat:${task.seat}`] : [])];
       try {
-        const got = (await this.ghBody(table, "POST", `repos/${table.githubRepo}/issues`, { title: githubText(cutTo(task.title, 250)), body: issueBody(task), labels })) as Json | null;
+        const got = (await this.ghBody(table, "POST", `repos/${table.githubRepo}/issues`, { title: githubText(cutTo(withoutOwnFolders(task.title, [table.path]), 250)), body: issueBody(task, [table.path]), labels })) as Json | null;
         const number = typeof got?.number === "number" ? got.number : null;
         const url = typeof got?.html_url === "string" ? got.html_url : null;
         if (number === null || !url) throw new Error("GitHub didn't say which issue it opened");

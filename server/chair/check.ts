@@ -20,7 +20,7 @@ import type { EventBus } from "../events.js";
 import { abortMerge, baseRef, commitsNotIn, containsCommit, fetchBase, fetchPrHead, filesOnBase, onlyBaseMerges, resetTracked, sameFiles } from "../git/base.js";
 import { PUSHED_ANYWAY, holdFeedback, holdLine, secretsInMerge } from "../git/before-push.js";
 import { branchDiff, changesAskedBy, ciState, mergeBaseIntoBranch, mergePr, openMerge, parsePrUrl, prDetails, publishBranch, realGh, removeWorktree, findPullRequest, openPullRequest, mergeMethod, type GhRunner, type PrDetails, type CiState } from "../git/github.js";
-import { githubText } from "../git/github-text.js";
+import { githubText, withoutOwnFolders } from "../git/github-text.js";
 import { commitHandEdits, folderLeft, handEdits } from "../git/hand-edits.js";
 import { fileList, keepLeftOut, leftOutFiles } from "../git/left-out.js";
 import { clearMerged, noteMerged } from "../git/done-branches.js";
@@ -251,7 +251,7 @@ function mergedInto(pr: PrDetails, base: string): string | null {
 
 /** The pull request's title: the task's, on one line. */
 function prTitle(task: TaskInfo): string {
-  return githubText(task.title.replace(/[\r\n]+/g, " ").trim());
+  return githubText(withoutOwnFolders(task.title.replace(/[\r\n]+/g, " ").trim()));
 }
 
 /** What the check loop needs to know about the Chair's own usage (A10). */
@@ -1986,7 +1986,8 @@ export class CheckLoop {
   private prText(task: TaskInfo, table: TableInfo, check: CheckInfo | null, runId: number | null): string {
     const note = runId ? (getRun(this.db, runId)?.note ?? null) : null;
     const failed = listChecks(this.db, task.id).find((c) => c.runId === runId && c.checker === "chair" && c.pass !== null && noteKind(c) === "chair");
-    return prBody(task, check, note, table.maxRounds, { checkCommand: table.checkCommand, found: failed?.pass === false ? failed.problems : [] });
+    const body = prBody(task, check, note, table.maxRounds, { checkCommand: table.checkCommand, found: failed?.pass === false ? failed.problems : [] });
+    return withoutOwnFolders(body, [taskWorktree(this.db, task.id).path, table.path]);
   }
 
   /** Forgets the task's pull request, and what was said about it. */
