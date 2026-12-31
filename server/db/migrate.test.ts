@@ -115,6 +115,8 @@ describe("migrations", () => {
       step("002_b.sql", "CREATE TABLE b (id INTEGER);");
       step("003_c.sql", "not sql");
       expect(() => openDb(file, steps)).toThrow();
+      // It isn't left open: the last one to close the database takes this file away.
+      expect(existsSync(`${file}-wal`)).toBe(false);
       step("003_c.sql", "CREATE TABLE c (id INTEGER);");
       openDb(file, steps).close();
       expect(inCopy()).toEqual(["a"]);
