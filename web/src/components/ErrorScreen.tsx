@@ -1,12 +1,15 @@
 // Shown in place of the page when a part of it can't be drawn. Without it React
 // removes everything, and the page is blank until you reload.
-import { Component, type ReactNode } from "react";
+import { Component, type ContextType, type ReactNode } from "react";
+import { QueryClientContext } from "@tanstack/react-query";
 import { navigate } from "../router.ts";
 import { Button } from "./ui.tsx";
 
 type State = { error: Error | null };
 
 export class ErrorScreen extends Component<{ children: ReactNode }, State> {
+  static override contextType = QueryClientContext;
+  declare context: ContextType<typeof QueryClientContext>;
   override state: State = { error: null };
 
   static getDerivedStateFromError(error: unknown): State {
@@ -14,7 +17,12 @@ export class ErrorScreen extends Component<{ children: ReactNode }, State> {
   }
 
   // Another address (Back, too) is another try. What you typed and didn't send is still there.
-  private readonly again = () => this.state.error && this.setState({ error: null });
+  // The answers it was drawn from go: the same ones would end here again.
+  private readonly again = () => {
+    if (!this.state.error) return;
+    this.context?.removeQueries();
+    this.setState({ error: null });
+  };
 
   override componentDidMount(): void {
     window.addEventListener("popstate", this.again);

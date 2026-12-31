@@ -1,5 +1,6 @@
+import { QueryClient } from "@tanstack/react-query";
 import { renderToStaticMarkup } from "react-dom/server";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { ErrorScreen } from "./ErrorScreen.tsx";
 
 describe("a page that can't be drawn", () => {
@@ -11,5 +12,16 @@ describe("a page that can't be drawn", () => {
     expect(html).toContain("no such AI");
     expect(html).toContain("Try again");
     expect(html).toContain("Back to the table");
+  });
+
+  it("asks the server for everything again on another try", () => {
+    const screen = new ErrorScreen({ children: "the page" });
+    screen.context = new QueryClient();
+    screen.context.setQueryData(["tasks", 1], [{ id: 1 }]);
+    screen.state = ErrorScreen.getDerivedStateFromError(new Error("no such AI"));
+    screen.setState = vi.fn();
+    screen["again"]();
+    expect(screen.context.getQueryData(["tasks", 1])).toBeUndefined();
+    expect(screen.setState).toHaveBeenCalledWith({ error: null });
   });
 });
