@@ -41,6 +41,12 @@ function fitHeight(el: HTMLTextAreaElement): void {
   el.style.height = `${Math.min(el.scrollHeight, 140)}px`;
 }
 
+/** A message on its way to the server, or null once the thread has it. */
+export function notInThread(sent: string, messages: Pick<ChatMessage, "role" | "text">[]): string | null {
+  const words = sent.trim();
+  return messages.filter((m) => m.role === "user").at(-1)?.text === words ? null : words;
+}
+
 export function ChatBar({ table, inputRef }: { table: TableInfo | undefined; inputRef: RefObject<HTMLTextAreaElement | null> }) {
   if (!table) {
     return (
@@ -105,11 +111,13 @@ function ChatBarReady({ table, inputRef }: { table: TableInfo; inputRef: RefObje
   const messages = chat.data?.messages ?? [];
   const plans = new Map((chat.data?.plans ?? []).map((p) => [p.id, p]));
   const planning = (chat.data?.plans ?? []).filter((p) => p.status === "planning");
-  const count = messages.length + planning.length;
+  // Not their sum: an answer takes the place of a plan that is being made.
+  const newest = `${messages.length}/${planning.length}`;
+  const onItsWay = send.isPending ? notInThread(send.variables, messages) : null;
 
   useEffect(() => {
     if (threadBox.current) threadBox.current.scrollTop = threadBox.current.scrollHeight;
-  }, [count, threadOpen]);
+  }, [newest, onItsWay, threadOpen]);
 
   // Grow the box with its text, up to a few lines. A new width wraps the lines
   // differently, and a box that comes back into view has no size of its own yet.
@@ -170,7 +178,7 @@ function ChatBarReady({ table, inputRef }: { table: TableInfo; inputRef: RefObje
             <p className="text-sm text-danger" role="alert">
               {errorText(chat.error)}
             </p>
-          ) : messages.length === 0 && planning.length === 0 ? (
+          ) : messages.length === 0 && planning.length === 0 && onItsWay === null ? (
             <p className="text-sm text-ink-3">Tell the Chair what you want done. It answers with a plan of tasks, and nothing starts until you approve it.</p>
           ) : (
             messages.map((m) => {
@@ -179,6 +187,13 @@ function ChatBarReady({ table, inputRef }: { table: TableInfo; inputRef: RefObje
               if (plan?.draft) shown.add(plan.id);
               return <Message key={m.id} message={m} plan={plan?.draft ? plan : undefined} table={table} />;
             })
+          )}
+          {onItsWay !== null && (
+            <div className="flex justify-end opacity-60" aria-busy="true">
+              <span dir="auto" className="block max-w-[85%] rounded-lg bg-raised px-3 py-2 text-sm whitespace-pre-wrap text-ink [overflow-wrap:anywhere]">
+                {onItsWay}
+              </span>
+            </div>
           )}
           {planning.map((p) => (
             <p key={p.id} className="flex items-center gap-2 text-xs text-ink-3">
