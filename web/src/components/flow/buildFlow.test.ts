@@ -40,6 +40,8 @@ describe("the map of a task", () => {
     const failed = check({ pass: false, feedback: "Fix it" });
     expect(flow({ state: "needs_you", round: 1 }, { checks: [failed] }).loop).toBeUndefined();
     expect(flow({ state: "working", round: 2 }, { checks: [check({ source: "user", pass: false }), failed] }).loop).toBe("feedback, 1 round");
+    // It set files aside in round 1 and goes on in round 2.
+    expect(flow({ state: "working", round: 2 }, { checks: [check({ kind: "wait", pass: false })] }).loop).toBeUndefined();
   });
 
   it("says who merges, and what Roundtable merges by itself", () => {

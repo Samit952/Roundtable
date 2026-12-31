@@ -176,8 +176,8 @@ export function buildTaskFlow({ task: t, all, maxRounds, checks, lastRun, checkC
   add("check", { kind: "check", title: "Check", subtitle: checkSub, status: checkStatus, color: "var(--seat-chair)", badge: checkBadge, loop: "source" });
   link("run", "check", s === "checking" ? "active" : at("checking") || checkStopped ? "done" : s === "working" ? "active" : "idle");
 
-  // The loop back: every round after the first one started with feedback.
-  const rounds = t.round - 1;
+  // The loop back: every round after the first one started with feedback, or after a wait for files.
+  const rounds = t.round - 1 - checks.filter((c) => c.kind === "wait").length;
   if (rounds > 0) {
     const turned = !vertical && spots.steps[1]!.y !== spots.steps[2]!.y;
     edges.push({
