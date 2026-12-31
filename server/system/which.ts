@@ -249,11 +249,13 @@ export type RunOptions = {
   onlyEnd?: boolean;
   /** A project's own scripts run in it (npm install): what it leaves running is ended with it. */
   endLeftovers?: boolean;
+  /** Hears its process number once it has started. */
+  onStart?: (pid: number) => void;
 };
 
 /** Runs a program to completion, capturing its output, with a timeout that kills the whole tree. */
 export function runProgram(file: string, args: readonly string[], opts: RunOptions = {}): Promise<RunResult> {
-  const { cwd, timeoutMs = 10_000, env, maxOutput = 1_000_000, onlyEnd = false, endLeftovers = false, signal } = opts;
+  const { cwd, timeoutMs = 10_000, env, maxOutput = 1_000_000, onlyEnd = false, endLeftovers = false, signal, onStart } = opts;
   return new Promise((resolve) => {
     let child: ChildProcess;
     try {
@@ -262,6 +264,7 @@ export function runProgram(file: string, args: readonly string[], opts: RunOptio
       resolve({ code: null, stdout: "", stderr: "", timedOut: false, error: (err as Error).message });
       return;
     }
+    if (child.pid !== undefined) onStart?.(child.pid);
     let stdout = "";
     let stderr = "";
     let timedOut = false;

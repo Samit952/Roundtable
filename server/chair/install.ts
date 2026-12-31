@@ -2,15 +2,17 @@
 // node_modules, so Roundtable installs what the project's lock files name: at the top
 // and in every subfolder with a lock file of its own, with the tool the lock file
 // belongs to. A good install leaves a mark, and the same packages aren't installed twice.
-import { createHash } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { existsSync, lstatSync, readFileSync, rmSync, unlinkSync } from "node:fs";
 import { rm } from "node:fs/promises";
 import path from "node:path";
 import { git } from "../git/repo.js";
 import { RT_DIR, writeRoundtableFile } from "../git/worktrees.js";
 import { redactSecrets } from "../secrets.js";
-import { runProgram, which } from "../system/which.js";
+import { RUN_MARK } from "../system/processes.js";
+import { freshEnv, runProgram, which } from "../system/which.js";
 import { MAX_CHECK_OUTPUT, tailOf } from "./check-command.js";
+import type { NoteGoing } from "./going.js";
 
 type Tool = "npm" | "pnpm" | "yarn" | "bun";
 const LOCKS: Record<string, Tool> = { "package-lock.json": "npm", "npm-shrinkwrap.json": "npm", "pnpm-lock.yaml": "pnpm", "yarn.lock": "yarn", "bun.lock": "bun", "bun.lockb": "bun" };
@@ -130,7 +132,7 @@ export function forgetInstalls(worktree: string, made: string[], gone: string[])
 }
 
 /** Installs what is missing or has changed since the last install in this folder. */
-export async function installPackages(worktree: string, o: { timeoutMs: number; signal?: AbortSignal }): Promise<InstallResult> {
+export async function installPackages(worktree: string, o: { timeoutMs: number; signal?: AbortSignal; going?: NoteGoing }): Promise<InstallResult> {
   const installs = await installsFor(worktree);
   const result: InstallResult = { ran: [], failed: null, skipped: [] };
   for (const i of installs) {
@@ -164,13 +166,22 @@ export async function installPackages(worktree: string, o: { timeoutMs: number; 
   return result;
 }
 
-async function run(worktree: string, i: Install, o: { timeoutMs: number; signal?: AbortSignal }): Promise<InstallProblem | null> {
+async function run(worktree: string, i: Install, o: { timeoutMs: number; signal?: AbortSignal; going?: NoteGoing }): Promise<InstallProblem | null> {
   const program = which(i.tool);
   if (!program) {
     const how = i.tool === "npm" ? "npm isn't installed, or Roundtable can't find it." : `This project uses ${i.tool}, and Roundtable can't find it on this computer. Install ${i.tool}, then check again.`;
     return { command: i.command, output: how, files: i.files, outside: true };
   }
-  const once = () => runProgram(program, i.args, { cwd: path.join(worktree, i.dir), timeoutMs: o.timeoutMs, maxOutput: MAX_CHECK_OUTPUT * 40, onlyEnd: true, endLeftovers: true, ...(o.signal ? { signal: o.signal } : {}) });
+  const mark = `install ${randomUUID()}`;
+  const once = async () => {
+    let gone: (() => void) | undefined;
+    const onStart = (pid: number) => (gone = o.going?.({ pid, from: Date.now(), folder: worktree, mark }));
+    try {
+      return await runProgram(program, i.args, { cwd: path.join(worktree, i.dir), env: freshEnv({ [RUN_MARK]: mark }), timeoutMs: o.timeoutMs, maxOutput: MAX_CHECK_OUTPUT * 40, onlyEnd: true, endLeftovers: true, onStart, ...(o.signal ? { signal: o.signal } : {}) });
+    } finally {
+      gone?.();
+    }
+  };
   let r = await once();
   // The downloads were cut off by a sleep.
   if ((r.code !== 0 || r.timedOut) && r.slept && !o.signal?.aborted) r = await once();

@@ -15,6 +15,7 @@ import { keepStash } from "../git/stash.js";
 import { fetchSubmodules } from "../git/submodules.js";
 import { deleteWorktree, forgetWorktree, headSha } from "../git/worktrees.js";
 import { runCheckCommand } from "./check-command.js";
+import { Going } from "./going.js";
 import { forgetInstalls, installPackages, type InstallProblem } from "./install.js";
 
 export type CommandOutcome =
@@ -54,7 +55,16 @@ export class CheckRunner {
   /** Does the check command pass on this commit without any task's work? By project, commit and command. */
   private readonly bases = new Map<string, boolean>();
 
-  constructor(private readonly opts: { dataDir: string; timeoutMs?: number }) {}
+  private readonly going: Going;
+
+  constructor(private readonly opts: { dataDir: string; timeoutMs?: number }) {
+    this.going = new Going(opts.dataDir);
+  }
+
+  /** On startup, before any check: ends what the checks of a Roundtable that was killed left going. */
+  endOld(): void {
+    this.going.endOld();
+  }
 
   private get timeoutMs(): number {
     return this.opts.timeoutMs ?? 15 * 60_000;
@@ -124,7 +134,7 @@ export class CheckRunner {
     let made: string[] = [];
     const { value, ...back } = await inCleanFolder(folder, async (): Promise<Ran | null> => {
       if (table.installFirst) {
-        const i = await watchSettings(folder, "Installing the packages", say, () => installPackages(folder, { timeoutMs: this.timeoutMs, signal }));
+        const i = await watchSettings(folder, "Installing the packages", say, () => installPackages(folder, { timeoutMs: this.timeoutMs, signal, going: this.going.note }));
         if (signal.aborted) return null;
         if (i.ran.length > 0) made = await newFiles(folder);
         if (i.ran.length > 0) say(`Installed the packages first: ${i.ran.join(", ")}.`);
@@ -135,7 +145,7 @@ export class CheckRunner {
         }
       }
       say(`Running the check command: ${line}`);
-      const run = () => runCheckCommand(line, folder, { timeoutMs: this.timeoutMs, signal, onAgain: () => say("The computer slept while the check command ran, so it runs once more.") });
+      const run = () => runCheckCommand(line, folder, { timeoutMs: this.timeoutMs, signal, going: this.going.note, onAgain: () => say("The computer slept while the check command ran, so it runs once more.") });
       const r = await withoutNotes(folder, () => keepStash(folder, say, () => watchSettings(folder, "The check command", say, run)));
       if (signal.aborted) return null;
       say(r.passed ? "The check command passed." : `The check command failed${r.timedOut ? " (it ran out of time)" : ` (exit code ${r.code ?? "none"})`}.`);

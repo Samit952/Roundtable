@@ -12,6 +12,7 @@ import { OWN_GROUP, trackGroup, watchEnd } from "../system/ending.js";
 import { RUN_MARK, endLeftRunning } from "../system/processes.js";
 import { LOOK_EVERY, watchFamily } from "../system/tree-watch.js";
 import { freshEnv } from "../system/which.js";
+import type { NoteGoing } from "./going.js";
 
 const isWin = process.platform === "win32";
 
@@ -29,7 +30,7 @@ export function tailOf(text: string, dropped = 0, max = MAX_CHECK_OUTPUT): strin
 }
 
 /** Runs one command line through the shell in `cwd`. The whole process tree is killed on timeout or abort. */
-export function runShell(line: string, cwd: string, opts: { timeoutMs: number; signal?: AbortSignal }): Promise<CommandResult> {
+export function runShell(line: string, cwd: string, opts: { timeoutMs: number; signal?: AbortSignal; going?: NoteGoing }): Promise<CommandResult> {
   return new Promise((resolve) => {
     let child: ChildProcess;
     const from = Date.now();
@@ -44,6 +45,7 @@ export function runShell(line: string, cwd: string, opts: { timeoutMs: number; s
       resolve({ passed: false, code: null, output: `Couldn't start it: ${(err as Error).message}`, timedOut: false });
       return;
     }
+    const gone = child.pid === undefined ? undefined : opts.going?.({ pid: child.pid, from, folder: cwd, mark });
     const family = watchFamily(child.pid, from, LOOK_EVERY.check);
     const out = new OutputEnd(MAX_CHECK_OUTPUT * 2);
     const take = (d: string) => out.add(d);
@@ -60,6 +62,7 @@ export function runShell(line: string, cwd: string, opts: { timeoutMs: number; s
       if (settled) return;
       settled = true;
       timer.clear();
+      gone?.();
       opts.signal?.removeEventListener("abort", kill);
       const note = timedOut ? `\n[Stopped after ${Math.round(opts.timeoutMs / 60_000)} minutes.]` : "";
       resolve({ passed: code === 0 && !timedOut, code, output: tailOf(redactSecrets(out.text + extra + note), out.dropped), timedOut, ...(timer.slept() ? { slept: true } : {}) });
@@ -80,7 +83,7 @@ export function runShell(line: string, cwd: string, opts: { timeoutMs: number; s
 }
 
 /** The check command. After a sleep a failure may come from cut connections and late timers, so then it runs once more. */
-export async function runCheckCommand(line: string, cwd: string, opts: { timeoutMs: number; signal?: AbortSignal; onAgain?: () => void }): Promise<CommandResult> {
+export async function runCheckCommand(line: string, cwd: string, opts: { timeoutMs: number; signal?: AbortSignal; going?: NoteGoing; onAgain?: () => void }): Promise<CommandResult> {
   const r = await runShell(line, cwd, opts);
   if (r.passed || !r.slept || opts.signal?.aborted) return r;
   opts.onAgain?.();

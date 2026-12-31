@@ -621,6 +621,7 @@ export class CheckLoop {
    * Returns how many wait.
    */
   recover(): number {
+    this.runner.endOld();
     const stuck = this.db.prepare("SELECT id FROM tasks WHERE state = 'checking'").all() as { id: number }[];
     let waiting = 0;
     const folders = this.db.prepare("SELECT worktree_path AS path FROM tasks WHERE worktree_path IS NOT NULL").all() as { path: string }[];
