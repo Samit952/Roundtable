@@ -25,9 +25,9 @@ function waitGone(pids: number[]): boolean {
   return true;
 }
 
-export function endOldPrograms(runs: CutOffRun[], list: () => Proc[] | null = listProcessesNow): Map<number, OldProgram> {
+export function endOldPrograms(runs: CutOffRun[], list: () => Proc[] | null = listProcessesNow, platform: NodeJS.Platform = process.platform): Map<number, OldProgram> {
   const found = new Map<number, OldProgram>(runs.map((r) => [r.id, "none"]));
-  const mayLive = runs.filter((r) => (r.pid !== null && exists(r.pid)) || (process.platform === "linux" && r.worktreePath));
+  const mayLive = runs.filter((r) => (r.pid !== null && (exists(r.pid) || platform === "win32")) || (platform === "linux" && r.worktreePath));
   if (mayLive.length === 0) return found;
   const procs = list();
   for (const run of mayLive) {
@@ -41,7 +41,10 @@ export function endOldPrograms(runs: CutOffRun[], list: () => Proc[] | null = li
     const savedAt = run.pidAt ? Date.parse(run.pidAt) : Math.max(p?.startedAt ?? 0, Date.parse(run.startedAt));
     const seat = there ? isSavedSeat(p, savedAt) : "no";
     const more = run.worktreePath ? marked(procs, runMark(run.id, run.worktreePath), Date.parse(run.startedAt)).map((x) => x.pid) : [];
-    const ours = [...new Set([...(seat === "yes" && run.pid !== null ? [run.pid] : []), ...more])];
+    // Windows ends the cmd.exe of a .cmd program (npm's codex.cmd) together with Roundtable, but not what
+    // that one started. Its child is the AI, and still names it as its parent.
+    const below = platform === "win32" ? procs.filter((x) => x.parent === run.pid && isSavedSeat(x, savedAt) === "yes").map((x) => x.pid) : [];
+    const ours = [...new Set([...(seat === "yes" && run.pid !== null ? [run.pid] : []), ...below, ...more])];
     for (const pid of ours) killTree(pid);
     if (ours.length > 0) found.set(run.id, waitGone(ours) ? "ended" : "unknown");
     else if (seat === "unknown") found.set(run.id, "unknown");

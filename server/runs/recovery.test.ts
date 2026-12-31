@@ -6,13 +6,14 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { runShell } from "../chair/check-command.js";
-import { createRun, getRun, listRunEvents, listRuns, setRunPid, setTaskWorktree } from "../db/runs.js";
+import { createRun, getRun, listRunEvents, listRuns, runningRuns, setRunPid, setTaskWorktree } from "../db/runs.js";
 import { updateTask } from "../db/tasks.js";
 import { exists } from "../system/processes.js";
 import { LimitService } from "../usage/limits.js";
 import { UsageService } from "../usage/service.js";
 import { git, world } from "../world.kit.js";
 import { RunManager } from "./manager.js";
+import { endOldPrograms } from "./old-programs.js";
 import { FIXED_PROMPT } from "./task-files.js";
 
 let w: ReturnType<typeof world>;
@@ -60,6 +61,18 @@ describe("an AI that still works after Roundtable was closed", () => {
     expect([ai, other, later].map(exists)).toEqual([false, true, true]);
     expect(lines(a.runId)).toMatch(/Claude Code was still working from before Roundtable stopped\. Roundtable ended it\./);
     expect(lines(b.runId)).not.toMatch(/still working/);
+  });
+
+  it("is found on Windows below the cmd.exe that started it, which ends with Roundtable", () => {
+    w = world();
+    const [ai, other, later] = [program("exec", FIXED_PROMPT), program("my own server"), program("exec", FIXED_PROMPT)];
+    const cmd = 3_999_999;
+    const { runId } = cutOff("npm's codex.cmd", cmd);
+    const at = Date.now();
+    const row = (pid: number, startedAt: number, command: string) => ({ pid, parent: cmd, startedAt, command });
+    const list = [row(ai, at, `"node.exe" "codex.js" exec "${FIXED_PROMPT}"`), row(other, at, '"node.exe" server.js'), row(later, at + 3_600_000, `"node.exe" "codex.js" exec "${FIXED_PROMPT}"`)];
+    expect(endOldPrograms(runningRuns(w.db), () => list, "win32").get(runId)).toBe("ended");
+    expect([ai, other, later].map(exists)).toEqual([false, true, true]);
   });
 
   it("isn't joined by a second one when Roundtable can't tell what still runs", () => {
@@ -279,6 +292,25 @@ describe("a run that was cut off goes on where it was", () => {
     await w.checks.feedback(id, "Once more");
     await w.settle(id);
     expect(calls()[3]).toMatchObject({ model: "claude-opus-4-6", effort: "low" });
+  });
+});
+
+describe("a run that ends the moment the computer wakes up", () => {
+  it("is picked up although nothing had noticed the sleep yet", async () => {
+    w = world();
+    const once = path.join(w.root, "once");
+    w.seat(`if (!fs.existsSync(${JSON.stringify(once)})) { fs.writeFileSync(${JSON.stringify(once)}, ""); process.exit(1); }`);
+    // Asked when a run ends without finishing: only now it sees the gap.
+    let slept = true;
+    w.runs.setWakeLook(() => {
+      if (slept) w.runs.noteWake();
+      slept = false;
+    });
+    const id = w.task("Slept through").id;
+    w.starter.start(id);
+    await until(() => listRuns(w.db, id).length === 2);
+    expect((await w.settle(id)).state).toBe("review");
+    expect(w.db.prepare("SELECT resumed_after FROM runs WHERE task_id = ? ORDER BY id").pluck().all(id)).toEqual([null, "wake"]);
   });
 });
 
