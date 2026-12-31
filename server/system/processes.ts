@@ -4,7 +4,7 @@
 import { spawnSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { POWERSHELL_ARGS, endOnly, powershell } from "./ending.js";
-import { isMember, startedByMember, type Known } from "./tree-watch.js";
+import { EARLY, isMember, startedByMember, type Known } from "./tree-watch.js";
 import { runProgram } from "./which.js";
 import { hasYourWindow, isShared, programName } from "./yours.js";
 
@@ -144,7 +144,7 @@ function namesFolder(command: string | null, folder: string): boolean {
 export function leftBehind(list: Proc[], o: { pid: number; from: number; to: number; folder: string; known?: Known[] }): Proc[] {
   const known = [...(o.known ?? []), { pid: o.pid, startedAt: null, from: o.from, to: o.to }];
   const byPid = new Map(list.map((p) => [p.pid, p]));
-  const early = (p: Proc) => p.startedAt === null || p.startedAt < o.from - 1000;
+  const early = (p: Proc) => p.startedAt === null || p.startedAt < o.from - Math.max(EARLY, 1000);
   return list.filter((p) => {
     // Without a command line nothing says what it is.
     if (p.pid === o.pid || early(p) || p.command === null) return false;

@@ -18,7 +18,7 @@ const isWin = process.platform === "win32";
 /** Windows gives a start to the ms, and the same each time. `ps` gives whole seconds, on Linux now and then one more or less. */
 const SAME = isWin ? 0 : 1000;
 /** How much earlier than Roundtable's own note the first program may seem to start. */
-const EARLY = isWin ? 50 : 1500;
+export const EARLY = isWin ? 50 : 1500;
 
 /** Is this very program one of them? Its number alone doesn't say so: another program may have it by now. */
 export function isMember(known: readonly Known[], p: Seen): boolean {
