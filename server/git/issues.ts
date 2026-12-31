@@ -16,7 +16,7 @@ import type { EventBus } from "../events.js";
 import { redactSecrets } from "../secrets.js";
 import type { RunResult } from "../system/which.js";
 import { githubText } from "./github-text.js";
-import type { GhRunner } from "./github.js";
+import { ghSaid, rateLimited, usualTrouble, type GhRunner } from "./github.js";
 
 export const ROUNDTABLE_LABEL = "roundtable";
 export const MADE_BY = "Made with Roundtable";
@@ -50,12 +50,14 @@ class GhError extends Error {
   constructor(
     message: string,
     readonly status: number | null,
+    /** GitHub asked for a break. */
+    private readonly limited: boolean,
   ) {
     super(message);
   }
   /** About this one issue (deleted, moved, locked, a text it won't take), not about the connection or the sign-in. */
   get onlyThisOne(): boolean {
-    return this.status !== null && [301, 400, 403, 404, 410, 422].includes(this.status) && !/rate limit/i.test(this.message);
+    return this.status !== null && [301, 400, 403, 404, 410, 422].includes(this.status) && !this.limited;
   }
 }
 
@@ -81,11 +83,12 @@ function parse(text: string): unknown {
   }
 }
 
+/** Without the full stop: the page puts one after it. */
 function why(r: RunResult): string {
   if (r.timedOut) return "GitHub didn't answer in time";
-  if (r.error) return r.error;
-  const text = redactSecrets((r.stderr || r.stdout).trim()).split(/\r?\n/).slice(-1)[0] ?? "";
-  return text.slice(0, 200) || `gh exited with code ${r.code}`;
+  const usual = usualTrouble(r);
+  if (usual) return usual.replace(/\.$/, "");
+  return ghSaid(r).slice(0, 300);
 }
 
 function labelNames(labels: unknown): string[] {
@@ -215,10 +218,16 @@ export class IssueSync {
     if (changed) this.bus.publish({ type: "tasks", tableId });
   }
 
+  /** Is the sync still on for this project? You can turn it off, or move the project, while GitHub answers. */
+  private wanted(table: TableInfo): boolean {
+    const now = getTable(this.db, table.id);
+    return now?.issuesSync === true && now.githubRepo === table.githubRepo;
+  }
+
   private async gh_(table: TableInfo, args: string[]): Promise<unknown> {
     if (!this.gh) throw new Error("The GitHub CLI isn't installed");
     const r = await this.gh(args, table.path);
-    if (r.code !== 0) throw new GhError(why(r), Number(/\bHTTP (\d{3})\b/.exec(`${r.stderr}\n${r.stdout}`)?.[1] ?? 0) || null);
+    if (r.code !== 0) throw new GhError(why(r), Number(/\bHTTP (\d{3})\b/.exec(`${r.stderr}\n${r.stdout}`)?.[1] ?? 0) || null, rateLimited(r));
     return parse(r.stdout);
   }
 
@@ -285,8 +294,11 @@ export class IssueSync {
     const there = await this.alreadyOpened(table, todo);
     let opened = 0;
     let refused = 0;
-    for (const task of todo) {
-      if (opened >= MAX_NEW_PER_PASS || refused >= MAX_NEW_PER_PASS) break;
+    for (const { id } of todo) {
+      if (opened >= MAX_NEW_PER_PASS || refused >= MAX_NEW_PER_PASS || !this.wanted(table)) break;
+      // As it is now: it can be changed, finished or deleted while GitHub makes the issues before it.
+      const task = getTask(this.db, id);
+      if (!task || task.issueUrl || task.chairFills || task.state === "done") continue;
       const known = there(task);
       if (known) {
         this.link(table.id, task.id, known.number, known.url, { imported: false, seat: task.seat });
@@ -314,6 +326,7 @@ export class IssueSync {
       .prepare("SELECT l.number, l.task_id, l.closed, l.url FROM issue_links l JOIN tasks t ON t.id = l.task_id WHERE l.table_id = ? AND l.closed = 0 AND t.state = 'done'")
       .all(table.id) as LinkRow[];
     for (const row of rows) {
+      if (!this.wanted(table)) return;
       // Opened when the project was at another address: this number is another issue here.
       if (!row.url.toLowerCase().startsWith(`https://github.com/${table.githubRepo}/`.toLowerCase())) continue;
       const task = listTasks(this.db, table.id).find((t) => t.id === row.task_id);
@@ -339,10 +352,10 @@ export class IssueSync {
     }
   }
 
-  /** The issue was deleted, so there is nothing left to close. GitHub also says "not found" about a whole project you can't see. */
+  /** The issue was deleted, so there is nothing left to close. GitHub also says "not found" about a whole project you can't see, and "gone" while Issues are off for the project. */
   private async issueGone(table: TableInfo, err: unknown): Promise<boolean> {
     if (!(err instanceof GhError)) return false;
-    if (err.status === 410) return true;
+    if (err.status === 410) return !/disabled/i.test(err.message);
     return err.status === 404 && (await this.gh_(table, ["api", `repos/${table.githubRepo}`]).then(() => true, () => false));
   }
 
@@ -352,6 +365,7 @@ export class IssueSync {
     let changed = false;
     let strangers = 0;
     for (const item of list) {
+      if (!this.wanted(table)) return changed;
       const number = typeof item.number === "number" ? item.number : null;
       const url = typeof item.html_url === "string" ? item.html_url : null;
       if (number === null || !url || item.pull_request) continue;

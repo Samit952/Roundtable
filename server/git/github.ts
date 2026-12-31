@@ -34,7 +34,7 @@ export function isRtBranch(branch: string, baseBranch: string): boolean {
 }
 
 /** Why `gh` failed. GitHub's own reason is in the answer: "Validation Failed" alone says nothing. */
-function ghSaid(r: RunResult): string {
+export function ghSaid(r: RunResult): string {
   if (r.timedOut) return "timed out";
   if (r.error) return r.error;
   const answer = parseJson(r.stdout) as Json | null;
@@ -44,13 +44,19 @@ function ghSaid(r: RunResult): string {
   return redactSecrets([words, ...more].filter(Boolean).join(": ")) || `gh ended with code ${r.code ?? "none"}`;
 }
 
+/** Did GitHub ask for a break? That is over by itself. */
+export const rateLimited = (r: RunResult) => r.code !== 0 && /rate limit|HTTP 429/i.test(`${r.stderr} ${r.stdout}`);
+
+/** The usual reasons why `gh` can't reach GitHub, and what to do about them. Null for any other one. */
+export function usualTrouble(r: RunResult): string | null {
+  if (r.code === null && r.error === "gh isn't installed") return "The GitHub CLI isn't installed.";
+  if (/gh auth login|HTTP 401|bad credentials/i.test(`${r.stderr} ${ghSaid(r)}`)) return "The GitHub CLI is signed out. Run gh auth login in a terminal.";
+  return rateLimited(r) ? "GitHub's limit of requests per hour is used up. It goes on by itself." : null;
+}
+
 /** Why GitHub couldn't be read, and what to do about it, for the page. */
 export function githubTrouble(r: RunResult): string {
-  if (r.code === null && r.error === "gh isn't installed") return "The GitHub CLI isn't installed.";
-  const said = ghSaid(r).replace(/\.$/, "");
-  if (/gh auth login|HTTP 401|bad credentials/i.test(`${r.stderr} ${said}`)) return "The GitHub CLI is signed out. Run gh auth login in a terminal.";
-  if (/rate limit/i.test(said)) return "GitHub's limit of requests per hour is used up. It goes on by itself.";
-  return `It said: ${said.slice(0, 300)}. If it stays like this, run gh auth login in a terminal.`;
+  return usualTrouble(r) ?? `It said: ${ghSaid(r).replace(/\.$/, "").slice(0, 300)}. If it stays like this, run gh auth login in a terminal.`;
 }
 
 /** How many commits the branch has beyond `ref`, or why git can't say. */

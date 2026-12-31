@@ -217,7 +217,7 @@ describe("the sync", () => {
     failLabels = true;
     task();
     await sync.sync(tableId);
-    expect(getTable(db, tableId)?.issuesError).toBe("HTTP 401: Bad credentials");
+    expect(getTable(db, tableId)?.issuesError).toBe("The GitHub CLI is signed out. Run gh auth login in a terminal");
     failLabels = false;
     await sync.sync(tableId);
     expect(getTable(db, tableId)?.issuesError).toBeNull();
@@ -294,6 +294,64 @@ describe("one issue GitHub says no to", () => {
     refuse = [[/issues\/4\d\b|r $/, "Not Found (HTTP 404)"]];
     await sync.sync(tableId);
     expect(getTable(db, tableId)?.issuesError).toContain("couldn't be closed");
+  });
+});
+
+describe("a problem that stops the sync", () => {
+  it("is said in plain words", async () => {
+    const said = async (stderr: string) => {
+      refuse = [[/labels\?/, stderr]];
+      await sync.sync(tableId);
+      return getTable(db, tableId)?.issuesError;
+    };
+    expect(await said("To get started with GitHub CLI, please run:  gh auth login\nAlternatively, populate the GH_TOKEN environment variable with a GitHub API authentication token.")).toBe("The GitHub CLI is signed out. Run gh auth login in a terminal");
+    expect(await said("Bad credentials (HTTP 401)")).toBe("The GitHub CLI is signed out. Run gh auth login in a terminal");
+    expect(await said("API rate limit exceeded for user ID 1. (HTTP 403)")).toBe("GitHub's limit of requests per hour is used up. It goes on by itself");
+    expect(await said("error connecting to api.github.com\ncheck your internet connection or https://githubstatus.com")).toContain("error connecting to api.github.com check your internet connection");
+    const missing = new IssueSync(db, bus, { gh: () => Promise.resolve({ code: null, stdout: "", stderr: "", timedOut: false, error: "gh isn't installed" }), dataDir: dir, intervalMs: 0, log: () => undefined });
+    await missing.sync(tableId);
+    expect(getTable(db, tableId)?.issuesError).toBe("The GitHub CLI isn't installed");
+  });
+
+  it("leaves an issue open to be closed later while Issues are off on GitHub", async () => {
+    const t = task();
+    await sync.sync(tableId);
+    db.prepare("UPDATE tasks SET state = 'done' WHERE id = ?").run(t.id);
+    refuse = [[/issues\/40\b/, "Issues has been disabled in this repository. (HTTP 410)"]];
+    await sync.sync(tableId);
+    expect(getTable(db, tableId)?.issuesError).toContain("Issue #40 couldn't be closed");
+    refuse = [];
+    calls = [];
+    await sync.sync(tableId);
+    expect(calls.filter((c) => c.args.includes("PATCH"))).toHaveLength(1);
+    expect(getTable(db, tableId)?.issuesError).toBeNull();
+  });
+});
+
+describe("what you do while a sync is going", () => {
+  /** Runs `act` when GitHub gets this task's issue. */
+  const when = (title: string, act: () => void) => new IssueSync(db, bus, { gh: async (args, cwd) => {
+    const r = await fakeGh!(args, cwd);
+    if (calls.at(-1)?.body?.title === title) act();
+    return r;
+  }, dataDir: dir, intervalMs: 0, log: () => undefined });
+  const sent = () => calls.filter((c) => c.args.includes("repos/o/r/issues") && c.args.includes("POST")).map((c) => c.body?.title);
+
+  it("counts for the tasks that are still to come", async () => {
+    const [, b, c] = [task("One"), task("Two"), task("Three"), task("Four")];
+    await when("One", () => {
+      deleteTask(db, b.id);
+      updateTask(db, c.id, { title: "Three, changed" });
+    }).sync(tableId);
+    expect(sent()).toEqual(["One", "Three, changed", "Four"]);
+  });
+
+  it("ends it when you turn it off", async () => {
+    for (const t of ["One", "Two", "Three"]) task(t);
+    openIssues = [{ number: 9, html_url: "https://github.com/o/r/issues/9", title: "From the phone", body: "", labels: [], author_association: "OWNER" }];
+    await when("One", () => void updateTable(db, tableId, { issuesSync: false })).sync(tableId);
+    expect(sent()).toEqual(["One"]);
+    expect(listTasks(db, tableId)).toHaveLength(3);
   });
 });
 
