@@ -148,6 +148,7 @@ wake.onWake((at, sleptMs) => {
   console.log(`The computer woke up after about ${Math.round(sleptMs / 60000)} min asleep. Checking the runs that were going.`);
   runs.noteWake(at);
 });
+runs.setWakeLook(() => wake.check());
 const keepAwake = new KeepAwake(db, bus, demo ? { helper: null } : {});
 // Phone notifications (A11): task moves and usage alerts, each event can be turned off.
 const notifier = new Notifier({ db, bus, picksUp: (taskId) => runs.picksUp(taskId) });

@@ -360,6 +360,7 @@ export class RunManager {
   };
   /** Each seat's live usage, for the router. Set by the server once usage is wired. */
   private usageReader: (() => Partial<Record<SeatId, SeatUsage | null>> | null) | null = null;
+  private wakeLook: () => void = () => undefined;
   /** When the computer last woke up (ms), or 0. */
   private lastWakeAt = 0;
   private readonly timers = new Set<NodeJS.Timeout>();
@@ -406,6 +407,14 @@ export class RunManager {
   /** How a task is started again after an interruption. The server passes the starter (limits, checks). */
   setResumer(fn: Resumer): void {
     this.resumer = fn;
+  }
+
+  /**
+   * Looks now whether the computer has just slept (noteWake follows when it did). A lost
+   * connection can end a run seconds before the timer that watches for a wake.
+   */
+  setWakeLook(fn: () => void): void {
+    this.wakeLook = fn;
   }
 
   /** Resolves when the task's current run has fully ended (tests). */
@@ -975,6 +984,7 @@ export class RunManager {
    */
   private afterWakeFailure(entry: Active): void {
     try {
+      this.wakeLook();
       const sleptThrough = entry.slept;
       // A pickup that fails too: the internet may not be back yet, so the next one waits a little.
       const pickup = entry.interrupted === "wake" && this.lastWakeAt > 0;
