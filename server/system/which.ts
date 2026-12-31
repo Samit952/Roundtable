@@ -153,21 +153,27 @@ export function pickWhereResult(output: string): string | null {
 /** Only plain program names go to where.exe (it treats * ? and : specially). */
 const NAME_PATTERN = /^[A-Za-z0-9._-]+$/;
 
+/** Where each program was last found. */
+const lastFound = new Map<string, string>();
+
 /**
  * Finds a program on a fresh PATH. Returns its full path, or null.
- * Never cached: every call looks again.
+ * Never cached: every call looks again. A look that gets no answer in time (a computer that
+ * has just woken up) doesn't say the program is gone: then it is where it was, or looked for once more.
  */
-export function which(name: string, env: NodeJS.ProcessEnv = freshEnv()): string | null {
+export function which(name: string, env: NodeJS.ProcessEnv = freshEnv(), timeoutMs = 5000): string | null {
   if (!NAME_PATTERN.test(name)) throw new Error(`Not a program name: ${name}`);
-  if (isWin) {
-    const res = spawnSync("where.exe", [name], { encoding: "utf8", windowsHide: true, timeout: 5000, env });
-    // Exit code 1 = not found (it prints an INFO line on stderr).
-    if (res.status !== 0 || typeof res.stdout !== "string") return null;
-    return pickWhereResult(res.stdout);
+  const look = (timeout: number) => spawnSync(isWin ? "where.exe" : "which", [name], { encoding: "utf8", windowsHide: true, timeout, env });
+  let res = look(timeoutMs);
+  if ((res.error as NodeJS.ErrnoException | undefined)?.code === "ETIMEDOUT") {
+    const before = lastFound.get(name);
+    if (before && existsSync(before)) return before;
+    res = look(timeoutMs * 3);
   }
-  const res = spawnSync("which", [name], { encoding: "utf8", timeout: 5000, env });
-  if (res.status !== 0 || typeof res.stdout !== "string") return null;
-  return res.stdout.trim().split("\n")[0] || null;
+  // Exit code 1 = not found (where.exe prints an INFO line on stderr).
+  const found = res.status !== 0 || typeof res.stdout !== "string" ? null : isWin ? pickWhereResult(res.stdout) : res.stdout.trim().split("\n")[0] || null;
+  if (found) lastFound.set(name, found);
+  return found;
 }
 
 /** First of the given absolute paths that exists. Used for apps that aren't on PATH. */

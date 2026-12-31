@@ -141,6 +141,26 @@ describe("cmd.exe quoting", () => {
   });
 });
 
+describe.skipIf(isWin)("a look that gets no answer in time", () => {
+  const dir = mkdtempSync(path.join(tmpdir(), "rt slow "));
+  const env = { PATH: `${dir}${path.delimiter}/usr/bin${path.delimiter}/bin` };
+  const [slow, there] = [path.join(dir, "slow"), path.join(dir, "seat")];
+  // Stands still once for each time the file "slow" is made.
+  writeFileSync(path.join(dir, "which"), `#!/bin/sh\nif [ -e "${slow}" ]; then rm "${slow}"; exec sleep 5; fi\n[ -e "${dir}/$1" ] && echo "${dir}/$1"\n`, { mode: 0o755 });
+  afterAll(() => rmSync(dir, { recursive: true, force: true }));
+
+  it("doesn't say that the program is gone", () => {
+    writeFileSync(there, "");
+    writeFileSync(slow, "");
+    expect(which("seat", env, 500)).toBe(there); // looked for once more
+    writeFileSync(slow, "");
+    expect(which("seat", env, 500)).toBe(there); // it is where it was
+    rmSync(there);
+    writeFileSync(slow, "");
+    expect(which("seat", env, 500)).toBeNull();
+  });
+});
+
 describe.skipIf(!isWin)("spawning a real .cmd (Windows)", () => {
   // A folder with spaces and cmd specials in its name, like OneDrive\Desktop\My Projects.
   const dir = mkdtempSync(path.join(tmpdir(), "rt which (a&b) "));
