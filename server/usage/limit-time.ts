@@ -1,7 +1,7 @@
 // When a limit message says the seat comes back (A10). Every CLI words it its own way:
 //   Claude Code   "resets 3:45pm", "resets Mon 12:00am", "limit reached|<unix seconds>"
 //   Codex CLI     "try again at 3:05 PM", "try again at Jan 2nd, 2027 9:12 AM", "try again in 1h30m"
-//   agy           "Your quota will reset after 21h17m41s", "Resets in 45m"
+//   agy           "Your quota will reset after 21h17m41s", "Resets in 45m", "resume using this model at 1/2/2027, 5:14:47 PM"
 import { toIso } from "./readings.js";
 
 const MINUTE = 60_000;
@@ -113,6 +113,14 @@ function wallTime(said: string, now: number): number | null {
     return thisYear < now - 180 * DAY ? at(today.year + 1, month, day) : thisYear;
   }
 
+  // 1/2/2027 is another day in another country: the first of the two still ahead, since trying too early only costs one try.
+  const slashed = /\b(\d{1,2})\/(\d{1,2})\/(20\d{2})\b/.exec(said);
+  if (slashed) {
+    const [a, b, year] = [Number(slashed[1]), Number(slashed[2]), Number(slashed[3])];
+    const days = [[a, b] as const, [b, a] as const].filter(([month, day]) => month >= 1 && month <= 12 && day >= 1 && day <= 31).map(([month, day]) => at(year, month - 1, day));
+    return days.filter((ms) => ms > now - JUST_PASSED_MS).sort((x, y) => x - y)[0] ?? null;
+  }
+
   const weekday = /\b(sun|mon|tue|wed|thu|fri|sat)(?:day|s|sday|nesday|rs|rsday|urday)?\b/i.exec(said);
   if (weekday?.[1]) {
     const ahead = (DAYS.indexOf(weekday[1].toLowerCase()) - today.weekday + 7) % 7;
@@ -137,11 +145,15 @@ export function limitResetFromText(text: string, now: Date): string | null {
   const stamp = /\|\s*(\d{13}|\d{10})\b/.exec(text);
   if (stamp?.[1]) return answer(Date.parse(toIso(Number(stamp[1])) ?? ""));
 
+  // As the server's own JSON has it.
+  const field = /["'](?:resets?_at|resets?_in_seconds)["']\s*:\s*["']?(\d{1,13})\b/i.exec(text);
+  if (field?.[1]) return answer(/in_seconds/i.test(field[0]) ? from + Number(field[1]) * 1000 : Date.parse(toIso(Number(field[1])) ?? ""));
+
   const header = /\bretry[ -]after["']?\s*[:=]\s*["']?(\d+)\b(?!\s*[a-z])/i.exec(text);
   if (header?.[1]) return answer(from + Number(header[1]) * 1000);
 
   // Only the words right after "resets", "try again" and the like say when.
-  for (const m of text.matchAll(/\b(?:resets?|try(?:ing)? again|retry(?:ing)?|available(?: again)?|be back|comes? back|back|wait|until)\b/gi)) {
+  for (const m of text.matchAll(/\b(?:resets?|refresh(?:es)?|resume|try(?:ing)? again|retry(?:ing)?|available(?: again)?|be back|comes? back|back|wait|until)\b/gi)) {
     const rest = text.slice(m.index);
     const said = (/^[\s\S]{0,90}?(?=\.\s|\n|$)/.exec(rest.slice(m[0].length))?.[0] ?? rest.slice(m[0].length, m[0].length + 90)).trimStart();
 

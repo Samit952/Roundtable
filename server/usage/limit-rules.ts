@@ -37,7 +37,7 @@ export function madeProgress(run: { files: readonly unknown[]; startedAt: string
 }
 
 /** What can stand before "limit" when a CLI means the plan's own limit ("context limit" and "turn limit" are something else). */
-const PLAN_LIMIT = "(?:usage|rate|session|daily|weekly|monthly|hourly|(?:5|five)[- ]hours?|(?:7|seven)[- ]days?|spend(?:ing)?|individual|organi[sz]ation(?:'s)?|workspace|team|account(?:'s)?|plan(?:'s)?|request|claude(?:'s)?|opus|sonnet|haiku|fable|codex|gemini|antigravity|pro|max|plus|free|extra|current|model|ai)";
+const PLAN_LIMIT = "(?:usage|rate|session|daily|weekly|monthly|hourly|(?:5|five)[- ]hours?|(?:7|seven)[- ]days?|spend(?:ing)?|individual|org(?:ani[sz]ation)?(?:'s)?|workspace|team|account(?:'s)?|plan(?:'s)?|request|message|quota|claude(?:'s)?|opus|sonnet|haiku|fable|codex|gemini|antigravity|pro|max|plus|free|extra|current|model|ai)";
 
 /**
  * A reading from before you said "It's back" (a new plan, an early reset): its full
@@ -58,16 +58,18 @@ export function sinceBack(usage: SeatUsage | null, backAt: string | undefined): 
  *   Codex CLI    "You've hit your usage limit", "exceeded retry limit, last status: 429 Too Many Requests",
  *                "Rate limit reached for gpt-...", "Quota exceeded", "insufficient_quota"
  *   agy          "RESOURCE_EXHAUSTED", "Individual quota reached", "You have exhausted your capacity on this
- *                model. Your quota will reset after ..."
+ *                model. Your quota will reset after ...", "You have reached the quota limit for <model>.
+ *                You can resume using this model at 1/2/2027, 5:14:47 PM."
  */
 const LIMIT_MESSAGES: RegExp[] = [
   new RegExp(`\\b(?:hit|reached|exceeded|exceeds?|used up|exhausted) your (?:${PLAN_LIMIT} (?:\\d(?:\\.\\d)? )?){0,4}(?:limits?|quota|spend cap|credits|capacity on this model)\\b`, "i"),
+  new RegExp(`\\byou(?:'ve| have)? (?:hit|reached|exceeded) the (?:${PLAN_LIMIT} ){1,4}(?:limits?|quota)\\b`, "i"),
   new RegExp(`\\b${PLAN_LIMIT}[ _]limits?[ _](?:has been |have been |was |is )?(?:reached|exceeded|hit)\\b`, "i"),
   new RegExp(`\\b${PLAN_LIMIT}[ _]limits?\\b[^.\\n]{0,40}\\b(?:try again|retry (?:in|at|after)|resets?)\\b`, "i"),
   /\blimit reached\s*(?:\|\s*\d{10}|[^\w\n]{1,3}\s*resets?\b)/i,
   /\brate_limit_error\b|\busage_not_included\b/i,
-  /\b(?:you(?:'|\u2019)re|you are|(?:workspace|organi[sz]ation|account|plan|seat) is|have run|ran) out of (?:extra |included )?(?:usage|credits?|quota)\b/i,
-  /(?<!\b(?:disk|storage|space) )\bquota (?:has been |was |is )?(?:exceeded|exhausted|reached)\b|\bquota will reset\b/i,
+  /\b(?:you(?:'|\u2019)re|you are|(?:workspace|organi[sz]ation|account|plan|seat) is|(?:have|you've) run|ran) out of (?:extra |included |ai )?(?:usage|credits?|quota)\b/i,
+  /(?<!\b(?:disk|storage|space) )\bquota (?:has been |was |is )?(?:exceeded|exhausted|reached)\b|\bquota will reset\b|\bspend(?:ing)? cap reached\b/i,
   /\bresource[ _]?exhausted\b|\binsufficient[ _]quota\b/i,
   /\bcredit balance is too low\b/i,
   /\brequest rejected \(429\)|(?:\bapi error|\bstatus(?: code)?|\bcode|\berror|\bhttp(?:\/[\d.]+)?)\W{0,3}429\b|\b429\W{1,3}(?:too many requests|rate limit)/i,
