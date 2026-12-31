@@ -176,11 +176,11 @@ export function Tour({ open, onClose }: { open: boolean; onClose: () => void }) 
           </Button>
           <div className="flex gap-1.5">
             {i > 0 && (
-              <Button size="sm" onClick={() => setI(i - 1)}>
+              <Button id="tour-back" size="sm" onClick={() => setI(i - 1)}>
                 Back
               </Button>
             )}
-            <Button variant="primary" size="sm" onClick={() => (last ? close() : setI(i + 1))}>
+            <Button id="tour-next" variant="primary" size="sm" onClick={() => (last ? close() : setI(i + 1))}>
               {last ? "Start working" : "Next"}
             </Button>
           </div>
