@@ -4,7 +4,7 @@ import os from "node:os";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
 import { git, makeRepo } from "../world.kit.js";
-import { ciState, publishBranch, summarizeCi, type GhRunner } from "./github.js";
+import { ciState, followRenamed, publishBranch, summarizeCi, type GhRunner } from "./github.js";
 
 describe("GitHub's checks on a commit", () => {
   const run = (name: string, status: string, conclusion: string | null = null) => ({ name, status, conclusion });
@@ -97,5 +97,22 @@ describe("pushing a branch whose pull request is open already", () => {
     } finally {
       rmSync(root, { recursive: true, force: true });
     }
+  });
+});
+
+describe("a project that got a new name on GitHub", () => {
+  it("gets what is sent to its old address, once", async () => {
+    const calls: string[] = [];
+    const gh = followRenamed((args) => {
+      const at = args.find((a) => a.startsWith("repos/")) ?? "";
+      calls.push(at);
+      const answer = (code: number, stdout: object, stderr = "") => Promise.resolve({ code, stdout: JSON.stringify(stdout), stderr, timedOut: false });
+      if (at === "repos/me/old") return answer(0, { full_name: "me/new" });
+      return at.startsWith("repos/me/old") && args.includes("--input") ? answer(1, { message: "Moved Permanently" }, "gh: Moved Permanently (HTTP 307)") : answer(0, { number: 7 });
+    });
+    expect(JSON.parse((await gh(["api", "-X", "POST", "repos/me/old/pulls", "--input", "PR.json"], ".")).stdout)).toEqual({ number: 7 });
+    expect(calls).toEqual(["repos/me/old/pulls", "repos/me/old", "repos/me/new/pulls"]);
+    await gh(["api", "repos/me/old/pulls/7"], ".");
+    expect(calls).toHaveLength(4);
   });
 });

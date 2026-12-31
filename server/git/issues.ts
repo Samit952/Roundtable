@@ -65,6 +65,8 @@ type Json = Record<string, unknown>;
 /** Notes a problem with one issue. Throws it on when it stops everything. */
 type Skipped = (what: string, err: unknown) => void;
 type LinkRow = { number: number; task_id: number | null; closed: number; url: string };
+/** How long GitHub's answer about a project's name counts. */
+const NAME_MS = 60 * 60_000;
 
 export type IssueSyncOptions = {
   gh: GhRunner;
@@ -125,6 +127,8 @@ export class IssueSync {
   private readonly next = new Map<number, { importIssues: boolean; done: Promise<void> }>();
   /** After a failed pass, task changes don't call GitHub again for a while; the timer still retries. */
   private readonly failedAt = new Map<number, number>();
+  /** What GitHub calls the project at an address, and when it said so. Null: there is none. */
+  private readonly names = new Map<string, { name: string | null; at: number }>();
   private timer: NodeJS.Timeout | null = null;
   private unsubscribe: (() => void) | null = null;
 
@@ -327,8 +331,8 @@ export class IssueSync {
       .all(table.id) as LinkRow[];
     for (const row of rows) {
       if (!this.wanted(table)) return;
-      // Opened when the project was at another address: this number is another issue here.
-      if (!row.url.toLowerCase().startsWith(`https://github.com/${table.githubRepo}/`.toLowerCase())) continue;
+      // Opened when this was another project: here, the number is another issue.
+      if (!(await this.isHere(table, row.url))) continue;
       const task = listTasks(this.db, table.id).find((t) => t.id === row.task_id);
       let gone = false;
       const text = !task?.prUrl ? "Done in Roundtable." : task.prState === "merged" ? `Done in ${task.prUrl}` : `Marked done in Roundtable. Its pull request: ${task.prUrl}`;
@@ -352,6 +356,26 @@ export class IssueSync {
     }
   }
 
+  /** Is this issue one of the table's project, maybe from before that got a new name on GitHub? */
+  private async isHere(table: TableInfo, url: string): Promise<boolean> {
+    const repo = /^https:\/\/github\.com\/([^/]+\/[^/]+)\//i.exec(url)?.[1] ?? "";
+    if (repo.toLowerCase() === table.githubRepo?.toLowerCase()) return true;
+    const was = await this.nameOf(table, repo);
+    return was !== null && was === (await this.nameOf(table, table.githubRepo ?? ""));
+  }
+
+  private async nameOf(table: TableInfo, repo: string): Promise<string | null> {
+    const known = this.names.get(repo);
+    if (known && Date.now() - known.at < NAME_MS) return known.name;
+    const got = await this.gh_(table, ["api", `repos/${repo}`]).catch((err: unknown) => {
+      if (err instanceof GhError && err.status === 404) return null;
+      throw err;
+    });
+    const name = got && typeof (got as Json).full_name === "string" ? ((got as Json).full_name as string) : null;
+    this.names.set(repo, { name, at: Date.now() });
+    return name;
+  }
+
   /** The issue was deleted, so there is nothing left to close. GitHub also says "not found" about a whole project you can't see, and "gone" while Issues are off for the project. */
   private async issueGone(table: TableInfo, err: unknown): Promise<boolean> {
     if (!(err instanceof GhError)) return false;
@@ -361,7 +385,7 @@ export class IssueSync {
 
   private async importIssues(table: TableInfo, skipped: Skipped): Promise<boolean> {
     const list = await this.labeled(table, "state=open");
-    const known = new Map((this.db.prepare("SELECT number, task_id, seat_label FROM issue_links WHERE table_id = ?").all(table.id) as { number: number; task_id: number | null; seat_label: string | null }[]).map((r) => [r.number, r]));
+    const known = new Map((this.db.prepare("SELECT number, task_id, url, seat_label FROM issue_links WHERE table_id = ?").all(table.id) as { number: number; task_id: number | null; url: string; seat_label: string | null }[]).map((r) => [r.number, r]));
     let changed = false;
     let strangers = 0;
     for (const item of list) {
@@ -372,7 +396,7 @@ export class IssueSync {
       const seat = seatFromLabels(item.labels);
       const enabled = seat ? table.seats.find((s) => s.seat === seat)?.enabled === true : false;
       const link = known.get(number);
-      if (link) {
+      if (link && (link.url.toLowerCase() === url.toLowerCase() || (await this.isHere(table, link.url)))) {
         if (link.seat_label === seat) continue;
         this.db.prepare("UPDATE issue_links SET seat_label = ? WHERE table_id = ? AND number = ?").run(seat, table.id, number);
         // Its text is the task's own business by now, but a new seat label still gives a waiting task its AI.

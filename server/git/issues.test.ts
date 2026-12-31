@@ -328,6 +328,43 @@ describe("a problem that stops the sync", () => {
   });
 });
 
+describe("a project whose address on GitHub changed", () => {
+  const theirs = (url: string, number: number) => ({ number, html_url: `https://github.com/${url}/issues/${number}`, title: `Theirs ${number}`, body: "", labels: [], author_association: "OWNER" });
+  /** GitHub knows it as o/new. `renamed`: o/r is its old name, else o/r is another project. */
+  const at = (renamed: boolean): IssueSync =>
+    new IssueSync(db, bus, { gh: (args, cwd) => {
+      const i = args.findIndex((a) => a.startsWith("repos/"));
+      if (args[i] === "repos/o/new" || args[i] === "repos/o/r") return Promise.resolve(ok({ full_name: renamed ? "o/new" : args[i]?.slice(6) }));
+      return fakeGh!(args.map((a) => a.replace("repos/o/new", "repos/o/r")), cwd);
+    }, dataDir: dir, intervalMs: 0, log: () => undefined });
+
+  it("still closes the issues from before a new name, and takes none in a second time", async () => {
+    const t = task();
+    openIssues = [theirs("o/r", 9)];
+    await sync.sync(tableId);
+    setGithubRepo(db, tableId, "o/new");
+    db.prepare("UPDATE tasks SET state = 'done' WHERE id = ?").run(t.id);
+    openIssues = [theirs("o/new", 9)];
+    calls = [];
+    await at(true).sync(tableId);
+    expect(calls.filter((c) => c.args.includes("PATCH")).map((c) => c.args[3])).toEqual(["repos/o/r/issues/40"]);
+    expect(listTasks(db, tableId)).toHaveLength(2);
+  });
+
+  it("takes in an issue of another project although its number is known, and closes none there", async () => {
+    const t = task();
+    await sync.sync(tableId);
+    setGithubRepo(db, tableId, "o/new");
+    db.prepare("UPDATE tasks SET state = 'done' WHERE id = ?").run(t.id);
+    openIssues = [theirs("o/new", 40)];
+    calls = [];
+    const moved = at(false);
+    for (let i = 0; i < 2; i++) await moved.sync(tableId);
+    expect(calls.filter((c) => c.args.includes("PATCH"))).toHaveLength(0);
+    expect(listTasks(db, tableId).map((x) => x.title)).toEqual(["Fix the header", "Theirs 40"]);
+  });
+});
+
 describe("what you do while a sync is going", () => {
   /** Runs `act` when GitHub gets this task's issue. */
   const when = (title: string, act: () => void) => new IssueSync(db, bus, { gh: async (args, cwd) => {

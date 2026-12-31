@@ -21,11 +21,33 @@ import { RT_DIR, commitLeftovers, deleteWorktree, forgetWorktree, uncommittedFil
 export type GhRunner = ((args: string[], cwd: string) => Promise<RunResult>) | null;
 
 export function realGh(): GhRunner {
-  return (args, cwd) => {
+  return followRenamed((args, cwd) => {
     const gh = which("gh");
     if (!gh) return Promise.resolve({ code: null, stdout: "", stderr: "", timedOut: false, error: "gh isn't installed" });
     return runProgram(gh, args, { cwd, timeoutMs: 60_000, maxOutput: 64_000_000, env: { ...freshEnv(), GH_PROMPT_DISABLED: "1", GH_NO_UPDATE_NOTIFIER: "1" } });
+  });
+}
+
+/**
+ * A project that got a new name on GitHub answers reads at its old address, but points a
+ * write at the new one, and `gh` can't send a request's file there. So it is asked for
+ * that name and the write is made once more: your folder can keep the old address.
+ */
+export function followRenamed(gh: NonNullable<GhRunner>): NonNullable<GhRunner> {
+  return async (args, cwd) => {
+    const r = await gh(args, cwd);
+    if (r.code === 0 || !/\bHTTP 30[78]\b/.test(r.stderr)) return r;
+    const at = args.findIndex((a) => a.startsWith("repos/"));
+    const [, old = "", rest = ""] = /^repos\/([^/]+\/[^/?]+)(.*)$/.exec(args[at] ?? "") ?? [];
+    const name = old ? repoName(await gh(["api", `repos/${old}`], cwd)) : null;
+    return name && name !== old ? gh(args.with(at, `repos/${name}${rest}`), cwd) : r;
   };
+}
+
+/** "owner/name" as GitHub has it now, from its answer about a project. */
+export function repoName(r: RunResult): string | null {
+  const name = r.code === 0 ? (parseJson(r.stdout) as Json | null)?.full_name : null;
+  return typeof name === "string" ? name : null;
 }
 
 /** Only Roundtable's own branches may be pushed: rt/<n>-<slug>. */
