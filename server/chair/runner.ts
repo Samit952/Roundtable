@@ -5,12 +5,13 @@
 import type { ChildProcess } from "node:child_process";
 import { mkdirSync } from "node:fs";
 import { redactSecrets } from "../secrets.js";
-import { clip } from "../seats/claude-stream.js";
+import { clip, failWord, resultSaid } from "../seats/claude-stream.js";
 import type { Effort } from "../../shared/models.js";
 import { chairArgs, spawnClaude, type SeatCommand } from "../seats/claude.js";
 import { CodexStreamParser } from "../seats/codex-stream.js";
 import { chairCodexArgs, spawnCodex } from "../seats/codex.js";
-import { killTree } from "../system/which.js";
+import { awakeTimeout } from "../system/awake.js";
+import { watchEnd } from "../system/ending.js";
 import { modelRefused } from "../routing/router.js";
 import { CHAIR_PROMPT } from "./prompts.js";
 
@@ -28,7 +29,8 @@ export type ChairCallInput = {
   signal?: AbortSignal;
 };
 
-export type ChairAnswer = { ok: true; text: string } | { ok: false; error: string };
+/** `rateLimit`: the usage line that came with the answer (Claude Code). `notStarted`: the program isn't there, so nothing was asked. */
+export type ChairAnswer = { ok: true; text: string; rateLimit?: unknown } | { ok: false; error: string; rateLimit?: unknown; notStarted?: true };
 
 /** Asks the Chair once. Tests swap in a fake. */
 export type ChairCall = (call: ChairCallInput) => Promise<ChairAnswer>;
@@ -39,21 +41,35 @@ const MAX_STDERR = 20_000;
 type Json = Record<string, unknown>;
 const isObj = (v: unknown): v is Json => typeof v === "object" && v !== null && !Array.isArray(v);
 
-/** Reads `claude -p --output-format json` output: one result object. */
+/** The JSON values in some output: one per line, or one for all of it (an object, or a list of events). */
+function jsonValues(stdout: string): unknown[] {
+  const parse = (text: string): unknown[] => {
+    try {
+      const v = JSON.parse(text) as unknown;
+      return Array.isArray(v) ? v : [v];
+    } catch {
+      return [];
+    }
+  };
+  const whole = parse(stdout.trim());
+  return whole.length > 0 ? whole : stdout.split(/\r?\n/).flatMap((l) => (l.trim() ? parse(l) : []));
+}
+
+/** Reads `claude -p --output-format stream-json` output: its last result, and its last usage line. The other lines are never kept. */
 export function readClaudeJson(stdout: string): ChairAnswer {
-  let out: unknown;
-  try {
-    out = JSON.parse(stdout.trim());
-  } catch {
-    return { ok: false, error: "Claude Code's answer wasn't the JSON Roundtable expected." };
-  }
-  // Older versions with --verbose print a list of events; the result is the last.
-  if (Array.isArray(out)) out = [...(out as unknown[])].reverse().find((e) => isObj(e) && e.type === "result");
-  if (!isObj(out)) return { ok: false, error: "Claude Code's answer had no result in it." };
-  const text = typeof out.result === "string" ? out.result : "";
+  const events = jsonValues(stdout).filter(isObj);
+  if (events.length === 0) return { ok: false, error: "Claude Code's answer wasn't the JSON Roundtable expected." };
+  const limit = events.findLast((e) => e.type === "rate_limit_event")?.rate_limit_info;
+  const answer = readResult(events.findLast((e) => e.type === "result"));
+  return limit === undefined ? answer : { ...answer, rateLimit: limit };
+}
+
+function readResult(out: Json | undefined): ChairAnswer {
+  if (!out) return { ok: false, error: "Claude Code's answer had no result in it." };
+  const text = resultSaid(out);
   const subtype = typeof out.subtype === "string" ? out.subtype : "unknown";
   if (out.is_error === true || subtype !== "success") {
-    return { ok: false, error: `Claude Code reported an error (${subtype})${text ? `: ${clip(redactSecrets(text), 300)}` : "."}` };
+    return { ok: false, error: `Claude Code reported an error${failWord(subtype)}${text ? `: ${clip(redactSecrets(text), 300)}` : "."}` };
   }
   return { ok: true, text };
 }
@@ -66,15 +82,24 @@ type Program = {
   read: (stdout: string) => ChairAnswer;
 };
 
-/** Starts a Chair program, feeds it the request, and reads its answer. Never rejects. */
-function runChair(p: Program, cwd: string, timeoutMs: number, signal: AbortSignal | undefined): Promise<ChairAnswer> {
+/**
+ * Starts a Chair program, feeds it the request, and reads its answer. Never rejects.
+ * A sleep cuts the connection the answer was coming over, so after one it is asked once more.
+ */
+async function runChair(p: Program, cwd: string, timeoutMs: number, signal: AbortSignal | undefined): Promise<ChairAnswer> {
+  const first = await askOnce(p, cwd, timeoutMs, signal);
+  if (first.answer.ok || !first.slept || signal?.aborted) return first.answer;
+  return (await askOnce(p, cwd, timeoutMs, signal)).answer;
+}
+
+function askOnce(p: Program, cwd: string, timeoutMs: number, signal: AbortSignal | undefined): Promise<{ answer: ChairAnswer; slept: boolean }> {
   return new Promise((resolve) => {
     let child: ChildProcess;
     try {
       mkdirSync(cwd, { recursive: true });
       child = p.start();
     } catch (err) {
-      resolve({ ok: false, error: `Couldn't start ${p.name}: ${(err as Error).message}` });
+      resolve({ answer: { ok: false, error: `Couldn't start ${p.name}: ${(err as Error).message}` }, slept: false });
       return;
     }
 
@@ -85,18 +110,16 @@ function runChair(p: Program, cwd: string, timeoutMs: number, signal: AbortSigna
     const finish = (answer: ChairAnswer) => {
       if (settled) return;
       settled = true;
-      clearTimeout(timer);
+      timer.clear();
       signal?.removeEventListener("abort", onAbort);
-      resolve(answer);
+      resolve({ answer, slept: timer.slept() });
     };
     const kill = (reason: string) => {
       why = reason;
-      if (child.pid !== undefined) killTree(child.pid);
+      ending.stop();
     };
-    const timer = setTimeout(() => kill(`The Chair took longer than ${Math.round(timeoutMs / 1000)} seconds, so Roundtable stopped it.`), timeoutMs);
+    const timer = awakeTimeout(timeoutMs, () => kill(`The Chair took longer than ${Math.round(timeoutMs / 1000)} seconds, so Roundtable stopped it.`));
     const onAbort = () => kill("Cancelled.");
-    if (signal?.aborted) onAbort();
-    signal?.addEventListener("abort", onAbort);
 
     child.stdout?.setEncoding("utf8").on("data", (d: string) => {
       if (stdout.length < MAX_STDOUT) stdout += d;
@@ -105,13 +128,13 @@ function runChair(p: Program, cwd: string, timeoutMs: number, signal: AbortSigna
       if (stderr.length < MAX_STDERR) stderr += d;
     });
     child.on("error", (err) => finish({ ok: false, error: `${p.name} failed to run: ${err.message}` }));
-    child.on("close", (code) => {
+    const ending = watchEnd(child, (code) => {
       if (why) return finish({ ok: false, error: why });
       if (stdout.trim()) {
         const answer = p.read(stdout);
         if (answer.ok || !stderr.trim()) return finish(answer);
         const line = stderr.split(/\r?\n/).find((l) => l.trim()) ?? "";
-        return finish({ ok: false, error: `${answer.error}${line ? ` ${clip(redactSecrets(line.trim()), 300)}` : ""}` });
+        return finish({ ...answer, error: `${answer.error}${line ? ` ${clip(redactSecrets(line.trim()), 300)}` : ""}` });
       }
       const firstLine = stderr.split(/\r?\n/).find((l) => l.trim()) ?? "";
       finish({
@@ -120,21 +143,41 @@ function runChair(p: Program, cwd: string, timeoutMs: number, signal: AbortSigna
       });
     });
 
+    if (signal?.aborted) onAbort();
+    else signal?.addEventListener("abort", onAbort);
+
     // A closed pipe (the program died early) must not crash the server.
     child.stdin?.on("error", () => undefined);
     child.stdin?.end(p.stdin, "utf8");
   });
 }
 
-/** The real call: the user's own, unmodified claude program (A14 rule 2). */
+/** Asks, and once more without a model and effort when the program refuses them. */
+async function askWithDefaults(ask: (model: string | null, effort: Effort | null) => Promise<ChairAnswer>, model: string, effort: Effort | null, signal: AbortSignal | undefined): Promise<ChairAnswer> {
+  const first = await ask(model, effort);
+  if (first.ok || signal?.aborted || !modelRefused(first.error)) return first;
+  const second = await ask(null, null);
+  return second.ok ? second : first;
+}
+
+/**
+ * The real call: the user's own, unmodified claude program (A14 rule 2).
+ * If the model or effort is refused, it asks once more with Claude Code's own defaults.
+ */
 export function claudeChairCall(findClaude: () => SeatCommand | null): ChairCall {
   return async ({ input, model, effort, cwd, timeoutMs, signal }) => {
     const cmd = findClaude();
-    if (!cmd) return { ok: false, error: "Claude Code isn't installed, or Roundtable can't find it. Check the setup list on the welcome page." };
-    return runChair(
-      { name: "Claude Code", start: () => spawnClaude(cmd, chairArgs(CHAIR_PROMPT, model, effort ?? null), cwd, { stdin: true }), stdin: input, read: readClaudeJson },
-      cwd,
-      timeoutMs,
+    if (!cmd) return { ok: false, notStarted: true, error: "Claude Code isn't installed, or Roundtable can't find it. Check the setup list on the welcome page." };
+    return askWithDefaults(
+      (m, e) =>
+        runChair(
+          { name: "Claude Code", start: () => spawnClaude(cmd, chairArgs(CHAIR_PROMPT, m, e), cwd, { stdin: true }), stdin: input, read: readClaudeJson },
+          cwd,
+          timeoutMs,
+          signal,
+        ),
+      model,
+      effort ?? null,
       signal,
     );
   };
@@ -160,7 +203,7 @@ export function readCodexJson(stdout: string): ChairAnswer {
 export function codexChairCall(findCodex: () => SeatCommand | null): ChairCall {
   return async ({ input, model, effort, cwd, timeoutMs, signal }) => {
     const cmd = findCodex();
-    if (!cmd) return { ok: false, error: "Codex CLI isn't installed, or Roundtable can't find it. Check the setup list on the welcome page." };
+    if (!cmd) return { ok: false, notStarted: true, error: "Codex CLI isn't installed, or Roundtable can't find it. Check the setup list on the welcome page." };
     const ask = (m: string | null, e: Effort | null) =>
       runChair(
         { name: "Codex CLI", start: () => spawnCodex(cmd, chairCodexArgs(m, e), cwd, { stdin: true }), stdin: `${CHAIR_PROMPT}\n\n${input}`, read: readCodexJson },
@@ -168,10 +211,7 @@ export function codexChairCall(findCodex: () => SeatCommand | null): ChairCall {
         timeoutMs,
         signal,
       );
-    const first = await ask(model, effort ?? null);
-    if (first.ok || signal?.aborted || !modelRefused(first.error)) return first;
-    const second = await ask(null, null);
-    return second.ok ? second : first;
+    return askWithDefaults(ask, model, effort ?? null, signal);
   };
 }
 

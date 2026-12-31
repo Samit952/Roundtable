@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { seatOut } from "./limit-rules.js";
 import { agyUsage, claudeUsage, highestUse, toIso } from "./readings.js";
 
 const now = new Date("2026-12-10T04:00:00Z");
@@ -22,6 +23,23 @@ describe("Claude Code's usage", () => {
     const later = new Date((1796887200 + 60) * 1000);
     expect(claudeUsage(info, "", later)?.fiveHour).toMatchObject({ pct: 34, reset: true });
     expect(highestUse(claudeUsage(info, "", later))).toBe(24);
+  });
+
+  it("says when runs go on with paid extra usage", () => {
+    const over = { ...info, status: "allowed", isUsingOverage: true, unifiedWindows: { five_hour: { utilization: 1.04, resetsAt: 1796887200, status: "rejected" } } };
+    const u = claudeUsage(over, "", now);
+    expect(u).toMatchObject({ fiveHour: { pct: 100 }, extra: true });
+    expect(seatOut(u, undefined, now)).toBeNull();
+    // A limit you or a run reported still counts, and so does a full window without extra usage.
+    expect(seatOut(u, { until: "2026-12-10T05:00:00.000Z", reason: "You said so", manual: true }, now)).not.toBeNull();
+    for (const no of [{ ...over, status: "rejected" }, { ...over, isUsingOverage: false }]) expect(seatOut(claudeUsage(no, "", now), undefined, now)).toMatchObject({ reason: "5-hour usage at 100%" });
+  });
+
+  it("counts a window that says no to a run as full, also with no percentage in the line", () => {
+    const no = { status: "rejected", rateLimitType: "five_hour", resetsAt: 1796887200 };
+    expect(claudeUsage(no, "", now)).toMatchObject({ fiveHour: { pct: 100, resetsAt: toIso(1796887200) }, weekly: null });
+    // One model's own limit isn't the plan's.
+    expect(claudeUsage({ ...no, rateLimitType: "seven_day_opus" }, "", now)).toBeNull();
   });
 
   it("gives nothing for a line without windows", () => {
@@ -64,6 +82,27 @@ describe("the Antigravity CLI's usage", () => {
     expect(agyUsage(pro, "", now)?.models).toEqual(["gemini-4-hydrogen", "gemini-4-carbon", "gemini-4-neon"]);
     // A group name isn't a model list: with no models named, nothing is known.
     expect(agyUsage(JSON.stringify({ groups: { pro: { name: "Gemini 4 Neon", weekly: { remaining_fraction: 0.5 } } } }), "", now)?.models).toBeUndefined();
+  });
+
+  it("counts only the groups with a model Roundtable uses, when the groups name theirs", () => {
+    const week = (remaining_fraction: number) => ({ window: "weekly", remaining_fraction, reset_time: "2027-01-02T00:00:00Z" });
+    const gemini = { name: "Gemini models", description: "Models within this group: Gemini 4 Hydrogen, Gemini 4 Carbon", buckets: [week(0.9)] };
+    const other = { name: "Claude and GPT models", description: "Models within this group: Claude Sonnet, GPT-OSS", buckets: [week(0)] };
+    expect(agyUsage(JSON.stringify({ groups: [gemini, other] }), "", now)?.weekly?.pct).toBe(10);
+    expect(agyUsage(JSON.stringify({ groups: [gemini, { ...gemini, buckets: [week(0.2)] }, other] }), "", now)?.weekly?.pct).toBe(80);
+    // Models in a list, and a group that names none, count as before.
+    expect(agyUsage(JSON.stringify({ groups: [{ models: ["gemini-4-neon"], quota: { weekly: { remaining_fraction: 0.7 } } }, { models: ["claude-sonnet"], quota: { weekly: { remaining_fraction: 0 } } }] }), "", now)?.weekly?.pct).toBe(30);
+    expect(agyUsage(JSON.stringify({ groups: [gemini, { name: "Shared", buckets: [week(0)] }] }), "", now)?.weekly?.pct).toBe(100);
+    expect(agyUsage(JSON.stringify({ groups: [{ ...gemini, description: "" }, { ...other, description: "" }] }), "", now)?.weekly?.pct).toBe(100);
+  });
+
+  it("counts a window with a reset time and no number as used up, when the others have one", () => {
+    const week = { window: "weekly", remaining_fraction: 0.4, reset_time: "2026-12-14T00:00:00Z" };
+    const five = { window: "5h", reset_time: "2026-12-10T06:00:00Z" };
+    const read = (...buckets: object[]) => agyUsage(JSON.stringify({ groups: [{ name: "Gemini", reset_time: "2026-12-10T06:00:00Z", buckets }] }), "", now);
+    expect(read(week, five)).toMatchObject({ weekly: { pct: 60 }, fiveHour: { pct: 100, resetsAt: "2026-12-10T06:00:00.000Z" } });
+    for (const other of [{ remaining_fraction: null }, { used_requests: 3 }, { unlimited: true }]) expect(read(week, { ...five, ...other })?.fiveHour).toBeNull();
+    expect(read(five)).toBeNull();
   });
 
   it("gives nothing for text it can't read", () => {

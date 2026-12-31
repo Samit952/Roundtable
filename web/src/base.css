@@ -1,12 +1,14 @@
 *, *::before, *::after { box-sizing: border-box; }
 html, body { overflow-x: clip; }
 html, body, #root { height: 100%; }
-body { margin: 0; background: var(--bg); color: var(--ink); font-family: var(--font-ui); font-size: 15px; line-height: 22px; -webkit-font-smoothing: antialiased; font-feature-settings: "cv11", "ss01"; caret-color: var(--ink); }
+body { margin: 0; background: var(--bg); color: var(--ink); font-family: var(--font-ui); font-size: 15px; line-height: 22px; -webkit-font-smoothing: antialiased; font-feature-settings: "cv11", "ss01"; caret-color: var(--ink); overflow-wrap: break-word; }
 ::selection { background: color-mix(in oklab, var(--ring) 35%, transparent); }
 :focus-visible { outline: 2px solid var(--ring); outline-offset: 2px; }
 a { color: inherit; text-decoration-thickness: 1px; text-underline-offset: 0.16em; }
 h1, h2, h3 { margin: 0; font-family: var(--font-ui); font-weight: var(--display-weight); font-synthesis: none; letter-spacing: var(--tracking-display); overflow-wrap: break-word; min-width: 0; text-wrap: balance; }
 p { margin: 0; text-wrap: pretty; }
+/* People write in any language: each paragraph runs the way its own first letter does. Spans and divs with their text say dir="auto". */
+h1, h2, h3, p, li, dd, input, textarea { unicode-bidi: plaintext; }
 img, video { max-width: 100%; height: auto; display: block; }
 svg { display: block; }
 [hidden] { display: none !important; }

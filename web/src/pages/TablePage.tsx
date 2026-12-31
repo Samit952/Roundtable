@@ -4,11 +4,12 @@
 // ?task=<id> picks a task, &tab= opens its details, ?task=new the new-task dialog,
 // ?plan=<id> the plan editor.
 import { useQuery } from "@tanstack/react-query";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Gauge, ListTodo, Workflow as WorkflowIcon } from "lucide-react";
-import { api } from "../api.ts";
+import { NO_SESSION, api } from "../api.ts";
 import { useChat } from "../chairMutations.ts";
 import { HelpDialog, NewTaskDialog, SettingsDialog } from "../components/Dialogs.tsx";
+import { FolderGone } from "../components/FolderGone.tsx";
 import { Middle } from "../components/Middle.tsx";
 import { PlanEditor } from "../components/PlanReview.tsx";
 import { RightPanel } from "../components/RightPanel.tsx";
@@ -19,6 +20,7 @@ import { TopBar } from "../components/TopBar.tsx";
 import { Tour, tourSeen } from "../components/Tour.tsx";
 import { isTyping, useMediaQuery } from "../lib/hooks.ts";
 import { cx } from "../lib/meta.ts";
+import { openPlans } from "../lib/plans.ts";
 import { navigate, tableUrl, type DrawerTab, type TaskRoute } from "../router.ts";
 import { keys, useTableEvents } from "../useTableEvents.ts";
 
@@ -34,10 +36,9 @@ export function TablePage({ id, task, tab, plan }: { id: number; task: TaskRoute
   const tables = useQuery({ queryKey: keys.tables, queryFn: api.tables });
   const tasks = useQuery({ queryKey: keys.tasks(id), queryFn: () => api.tasks(id) });
   const chat = useChat(id);
-  const plans = chat.data?.plans ?? [];
-  // The plan shown over the overview: the newest one waiting for you, else one being planned.
-  const shownPlan = [...plans].reverse().find((p) => p.status === "ready" && p.draft !== null) ?? [...plans].reverse().find((p) => p.status === "planning") ?? null;
-  const openPlan = plan !== null ? plans.find((p) => p.id === plan) : undefined;
+  const plans = chat.data?.plans;
+  const waitingPlans = useMemo(() => openPlans(plans), [plans]);
+  const openPlan = plan !== null ? plans?.find((p) => p.id === plan) : undefined;
 
   const wide = useMediaQuery("(min-width: 1024px)");
   const narrow = useMediaQuery("(max-width: 640px)");
@@ -58,12 +59,21 @@ export function TablePage({ id, task, tab, plan }: { id: number; task: TaskRoute
     },
     [id],
   );
-  const openNew = useCallback(() => navigate(tableUrl(id, "new")), [id]);
+  // Closing New task without adding one leads back to the task you were at.
+  const before = useRef<number | null>(null);
+  const openNew = useCallback(() => {
+    before.current = selected;
+    navigate(tableUrl(id, "new"));
+  }, [id, selected]);
+  const closeNew = useCallback(() => navigate(tableUrl(id, before.current ?? undefined)), [id]);
   const overview = useCallback(() => navigate(tableUrl(id)), [id]);
   const closeDrawer = useCallback(() => navigate(selected !== null ? tableUrl(id, selected) : tableUrl(id)), [id, selected]);
   const openDrawer = useCallback((t: DrawerTab) => selected !== null && navigate(tableUrl(id, selected, t)), [id, selected]);
 
   const tourOpen = tourWanted && table.data !== undefined && tasks.data !== undefined;
+  const drawerOpen = selected !== null && tab !== null && table.data !== undefined && tasks.data !== undefined;
+  const planOpen = plan !== null && table.data !== undefined && tasks.data !== undefined && chat.data !== undefined;
+  const panelOpen = drawerOpen || planOpen;
   const anyDialog = task === "new" || helpOpen || settingsOpen || tourOpen || tab !== null || plan !== null;
 
   useEffect(() => {
@@ -79,13 +89,19 @@ export function TablePage({ id, task, tab, plan }: { id: number; task: TaskRoute
       } else if (e.key === "?") {
         e.preventDefault();
         setHelpOpen(true);
+      } else if ((e.key === "ArrowDown" || e.key === "ArrowUp") && document.activeElement === document.body) {
+        // Nothing has the focus yet: start at the picked task, else the first. From there the list moves by itself.
+        const card = document.querySelector<HTMLElement>("[data-card][aria-current=true]") ?? document.querySelector<HTMLElement>("[data-card]:enabled");
+        card?.focus();
+        if (document.activeElement === card) e.preventDefault();
       }
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
   }, [anyDialog, openNew]);
 
-  if (table.error) {
+  // With the board on the screen a failed refresh is only a notice: the board stays, and what you typed with it.
+  if (table.error && !table.data) {
     return (
       <Shell>
         <div className="mx-auto max-w-xl p-6">
@@ -108,7 +124,7 @@ export function TablePage({ id, task, tab, plan }: { id: number; task: TaskRoute
       tasks={tasks.data}
       error={errorText(tasks.error)}
       task={selectedTask}
-      plan={shownPlan}
+      plans={waitingPlans}
       vertical={narrow}
       chatRef={chatRef}
       onSelect={select}
@@ -120,80 +136,91 @@ export function TablePage({ id, task, tab, plan }: { id: number; task: TaskRoute
 
   return (
     <div className="flex h-dvh flex-col overflow-hidden">
-      <a href="#main" className="visually-hidden focus:not-sr-only focus:fixed focus:top-2 focus:left-2 focus:z-[70] focus:rounded focus:bg-raised focus:px-3 focus:py-2">
-        Skip to the workflow
-      </a>
-      <TopBar table={table.data} tables={tables.data} tasks={tasks.data} live={live} onSettings={() => setSettingsOpen(true)} onHelp={() => setHelpOpen(true)} />
+      {/* While a panel or the tour lies over it, the page takes no focus and no keys. */}
+      <div className="contents" inert={panelOpen || tourOpen}>
+        <a href="#main" className="visually-hidden focus:not-sr-only focus:fixed focus:top-2 focus:left-2 focus:z-[70] focus:rounded focus:bg-raised focus:px-3 focus:py-2">
+          Skip to the workflow
+        </a>
+        <TopBar table={table.data} tables={tables.data} tasks={tasks.data} live={live} onSettings={() => setSettingsOpen(true)} onHelp={() => setHelpOpen(true)} />
+        <FolderGone table={table.data} />
+        {live === "signed-out" && (
+          <p className="shrink-0 border-b border-line bg-danger-soft px-4 py-2 text-sm text-ink" role="alert">
+            {NO_SESSION}
+          </p>
+        )}
 
-      {wide ? (
-        <div className="grid min-h-0 flex-1 grid-cols-[290px_minmax(0,1fr)_310px] xl:grid-cols-[320px_minmax(0,1fr)_340px]">
-          <div className="min-h-0 border-r border-line" data-tour="tasks">
-            {tasksCol}
-          </div>
-          <main id="main" className="min-h-0">
-            {middle}
-          </main>
-          <div className="min-h-0 border-l border-line" data-tour="seats">
-            {right}
-          </div>
-        </div>
-      ) : (
-        <>
-          <main id="main" className="min-h-0 flex-1">
-            <div className={cx("h-full", mobileTab !== "tasks" && "hidden")} data-tour="tasks">
+        {wide ? (
+          <div className="grid min-h-0 flex-1 grid-cols-[290px_minmax(0,1fr)_310px] xl:grid-cols-[320px_minmax(0,1fr)_340px]">
+            <div className="min-h-0 border-r border-line" data-tour="tasks">
               {tasksCol}
             </div>
-            <div className={cx("h-full", mobileTab !== "workflow" && "hidden")}>{middle}</div>
-            <div className={cx("h-full", mobileTab !== "usage" && "hidden")} data-tour="seats">
+            <main id="main" className="min-h-0">
+              {middle}
+            </main>
+            <div className="min-h-0 border-l border-line" data-tour="seats">
               {right}
             </div>
-          </main>
-          <nav aria-label="Sections" className="grid shrink-0 grid-cols-3 border-t border-line bg-surface pb-[env(safe-area-inset-bottom)]">
-            {(
-              [
-                ["tasks", "Tasks", ListTodo, needsYou],
-                ["workflow", "Workflow", WorkflowIcon, 0],
-                ["usage", "Seats", Gauge, 0],
-              ] as const
-            ).map(([key, label, Icon, count]) => (
-              <button
-                key={key}
-                type="button"
-                aria-current={mobileTab === key ? "page" : undefined}
-                onClick={() => setMobileTab(key)}
-                className={cx("relative flex h-14 flex-col items-center justify-center gap-0.5 text-xs font-medium transition-colors", mobileTab === key ? "text-ink" : "text-ink-3")}
-              >
-                <span className="relative">
-                  <Icon size={20} aria-hidden="true" />
-                  {count > 0 && (
-                    <span className="tabular absolute -top-1.5 -right-3 grid h-4 min-w-4 place-items-center rounded-full bg-attention px-1 text-xs leading-none font-semibold text-attention-ink">
-                      {count}
-                    </span>
-                  )}
-                </span>
-                {label}
-                {mobileTab === key && <span className="absolute top-0 h-0.5 w-10 rounded-full bg-ink" aria-hidden="true" />}
-              </button>
-            ))}
-          </nav>
-        </>
-      )}
-
-      {selected !== null && tab !== null && table.data && tasks.data && (
-        <TaskDrawer table={table.data} tasks={tasks.data} taskId={selected} tab={tab} onTab={openDrawer} onClose={closeDrawer} onSelect={select} />
-      )}
-      {plan !== null && table.data && tasks.data && chat.data && (
-        <DrawerShell
-          label="The Chair's plan"
-          onClose={overview}
-          head={<h2 className="text-lg font-semibold">{openPlan ? (openPlan.kind === "goal" ? "The Chair's plan" : "The Chair's details") : "Plan not found"}</h2>}
-        >
-          <div className="scroll-quiet flex-1 overflow-y-auto p-4">
-            {openPlan ? <PlanEditor key={openPlan.id} table={table.data} plan={openPlan} tasks={tasks.data} onDone={overview} /> : <p className="text-sm text-ink-3">This plan is no longer in the thread.</p>}
           </div>
-        </DrawerShell>
-      )}
-      <NewTaskDialog open={task === "new"} table={table.data} tasks={tasks.data} onClose={overview} onCreated={select} />
+        ) : (
+          <>
+            <main id="main" className="min-h-0 flex-1">
+              <div className={cx("h-full", mobileTab !== "tasks" && "hidden")} data-tour="tasks">
+                {tasksCol}
+              </div>
+              <div className={cx("h-full", mobileTab !== "workflow" && "hidden")}>{middle}</div>
+              <div className={cx("h-full", mobileTab !== "usage" && "hidden")} data-tour="seats">
+                {right}
+              </div>
+            </main>
+            <nav aria-label="Sections" className="grid shrink-0 grid-cols-3 border-t border-line bg-surface pb-[env(safe-area-inset-bottom)]">
+              {(
+                [
+                  ["tasks", "Tasks", ListTodo, needsYou],
+                  ["workflow", "Workflow", WorkflowIcon, 0],
+                  ["usage", "Seats", Gauge, 0],
+                ] as const
+              ).map(([key, label, Icon, count]) => (
+                <button
+                  key={key}
+                  type="button"
+                  aria-current={mobileTab === key ? "page" : undefined}
+                  onClick={() => setMobileTab(key)}
+                  className={cx("relative flex h-14 flex-col items-center justify-center gap-0.5 text-xs font-medium transition-colors", mobileTab === key ? "text-ink" : "text-ink-3")}
+                >
+                  <span className="relative">
+                    <Icon size={20} aria-hidden="true" />
+                    {count > 0 && (
+                      <span className="tabular absolute -top-1.5 -right-3 grid h-4 min-w-4 place-items-center rounded-full bg-attention px-1 text-xs leading-none font-semibold text-attention-ink">
+                        {count}
+                      </span>
+                    )}
+                  </span>
+                  {label}
+                  {mobileTab === key && <span className="absolute top-0 h-0.5 w-10 rounded-full bg-ink" aria-hidden="true" />}
+                </button>
+              ))}
+            </nav>
+          </>
+        )}
+      </div>
+
+      <div className="contents" inert={tourOpen}>
+        {drawerOpen && table.data && tasks.data && (
+          <TaskDrawer table={table.data} tasks={tasks.data} taskId={selected} tab={tab} onTab={openDrawer} onClose={closeDrawer} onSelect={select} />
+        )}
+        {planOpen && table.data && tasks.data && (
+          <DrawerShell
+            label="The Chair's plan"
+            onClose={overview}
+            head={<h2 className="text-lg font-semibold">{openPlan ? (openPlan.kind === "goal" ? "The Chair's plan" : "The Chair's details") : "Plan not found"}</h2>}
+          >
+            <div className="scroll-quiet flex-1 overflow-y-auto p-4">
+              {openPlan ? <PlanEditor key={openPlan.id} table={table.data} plan={openPlan} tasks={tasks.data} onDone={overview} /> : <p className="text-sm text-ink-3">This plan is no longer in the thread.</p>}
+            </div>
+          </DrawerShell>
+        )}
+      </div>
+      <NewTaskDialog open={task === "new"} table={table.data} tasks={tasks.data} onClose={closeNew} onCreated={select} />
       <HelpDialog
         open={helpOpen}
         onClose={() => setHelpOpen(false)}

@@ -27,6 +27,21 @@ export function loadMigrations(dir: string): Migration[] {
   return migrations;
 }
 
+/** The versions a database has, without writing to it. */
+export function appliedVersions(db: Database): Set<number> {
+  const made = db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'schema_migrations'").get();
+  return new Set(made ? (db.prepare("SELECT version FROM schema_migrations").all() as { version: number }[]).map((r) => r.version) : []);
+}
+
+/** The database was made by a newer Roundtable than this one. */
+export class NewerDatabase extends Error {
+  constructor() {
+    super(
+      "This database was made by a newer Roundtable, so this older version can't use it. Nothing in it was changed.\nGet the newest version (git pull in the Roundtable folder, or download it again), then start Roundtable again.",
+    );
+  }
+}
+
 /** Applies every migration not yet applied, each in its own transaction. Returns the versions applied. */
 export function migrate(db: Database, migrations: Migration[]): number[] {
   db.exec(`CREATE TABLE IF NOT EXISTS schema_migrations (
@@ -35,9 +50,7 @@ export function migrate(db: Database, migrations: Migration[]): number[] {
     applied_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
   )`);
 
-  const applied = new Set(
-    (db.prepare("SELECT version FROM schema_migrations").all() as { version: number }[]).map((r) => r.version),
-  );
+  const applied = appliedVersions(db);
   const record = db.prepare("INSERT INTO schema_migrations (version, name) VALUES (?, ?)");
 
   const done: number[] = [];

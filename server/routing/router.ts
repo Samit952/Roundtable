@@ -13,7 +13,7 @@
 // picks whose pass is at or above the table's quality floor. If none reach it,
 // it takes the one most likely to pass.
 import {
-  EFFORT_LEVELS,
+  effortSent,
   QUALITY_FLOOR,
   SEAT_MODELS,
   findModel,
@@ -53,6 +53,8 @@ export type RouteContext = {
   outcomes?: readonly OutcomeCount[];
   /** The models each seat's account can use, where known (usableModels). Auto picks stay inside these. */
   models?: Partial<Record<SeatId, readonly string[]>>;
+  /** The models each seat's CLI refused since Roundtable started. One you chose is left out too, until you change it. */
+  refused?: Partial<Record<SeatId, ReadonlySet<string>>>;
 };
 
 export type TaskShape = { kind: TaskKind; difficulty: Difficulty };
@@ -203,19 +205,11 @@ export function seatOptions(
     } else if (effortSetting === "default" || !isEffort(effortSetting)) {
       efforts = [null];
     } else {
-      efforts = [info && !info.efforts.includes(effortSetting) ? closestEffort(info, effortSetting) : effortSetting];
+      efforts = [effortSent(seat, model, effortSetting)];
     }
     for (const effort of efforts) out.push({ model, effort, autoModel, autoEffort });
   }
   return out;
-}
-
-/** The nearest level a model takes to the one asked for (agy carbon has no xhigh). */
-function closestEffort(m: ModelInfo, want: Effort): Effort {
-  const w = EFFORT_LEVELS.indexOf(want);
-  let best = m.defaultEffort;
-  for (const e of m.efforts) if (Math.abs(EFFORT_LEVELS.indexOf(e) - w) < Math.abs(EFFORT_LEVELS.indexOf(best) - w)) best = e;
-  return best;
 }
 
 function settingOf(ctx: RouteContext, seat: SeatId) {
@@ -272,9 +266,11 @@ export const HINT_MARGIN = 0.1;
  * Picks the seat, model and effort for a task (plan time).
  * `seat` limits it to one seat (you picked the seat, or it's a fill task that has one).
  * `hint` is the Chair's suggested seat: it wins only a near tie (within HINT_MARGIN).
+ * `not` are seats whose role rules the task out: left out while another seat is there.
  */
-export function route(task: TaskShape, ctx: RouteContext, opts: { seat?: SeatId; hint?: SeatId; model?: string | null; effort?: Effort | null } = {}): RouteInfo | null {
-  const seats = opts.seat ? [opts.seat] : ctx.seats;
+export function route(task: TaskShape, ctx: RouteContext, opts: { seat?: SeatId; hint?: SeatId; not?: readonly SeatId[]; model?: string | null; effort?: Effort | null } = {}): RouteInfo | null {
+  const fit = ctx.seats.filter((s) => !opts.not?.includes(s));
+  const seats = opts.seat ? [opts.seat] : fit.length > 0 ? fit : ctx.seats;
   const list = candidates(task, ctx, seats, { model: opts.model, effort: opts.effort });
   const chosen = choose(list, ctx.mode, ctx.usagePct);
   if (!chosen) return null;
@@ -304,7 +300,7 @@ export function route(task: TaskShape, ctx: RouteContext, opts: { seat?: SeatId;
  * instead of piling onto the cheapest one.
  */
 export function routePlan<
-  T extends { kind: TaskKind; difficulty: Difficulty; seat?: SeatId; keepSeat?: boolean; model?: string | null; effort?: Effort | null; key?: string; depends_on?: readonly string[] },
+  T extends { kind: TaskKind; difficulty: Difficulty; seat?: SeatId; keepSeat?: boolean; model?: string | null; effort?: Effort | null; key?: string; depends_on?: readonly string[]; not_for?: readonly SeatId[] },
 >(tasks: readonly T[], ctx: RouteContext): (RouteInfo | null)[] {
   // Each earlier pick adds queue load to its seat, except for tasks this one
   // waits for (directly or not): those are done before it starts, so they don't compete.
@@ -329,7 +325,7 @@ export function routePlan<
       const k = tasks[j]?.key;
       if (p && !(k && before.has(k))) load[p.seat] = (load[p.seat] ?? 0) + 1;
     }
-    picks.push(route(t, { ...ctx, load }, { seat: t.keepSeat ? t.seat : undefined, hint: t.seat, model: t.model, effort: t.effort }));
+    picks.push(route(t, { ...ctx, load }, { seat: t.keepSeat ? t.seat : undefined, hint: t.seat, not: t.not_for, model: t.model, effort: t.effort }));
   });
   return picks;
 }
@@ -342,7 +338,8 @@ export type RunPick = { model: string | null; effort: Effort | null; why: string
  * The model and effort a run starts with, for a seat that's already chosen.
  * Order: the task's own pin, then the seat's setting ("default" = no flag), and
  * "auto" asks the router. On a later round after the check failed, the
- * auto-picked parts go one step up: effort first, then a stronger model.
+ * auto-picked parts go one step up: effort first, then a stronger model. What you
+ * chose since that round counts as it is.
  */
 export function pickForRun(
   seat: SeatId,
@@ -355,9 +352,17 @@ export function pickForRun(
   const autoModel = options[0]?.autoModel ?? false;
   const autoEffort = options[0]?.autoEffort ?? false;
 
-  if (previous && (autoModel || autoEffort)) {
-    const up = escalate(seat, previous, { autoModel, autoEffort }, ctx.models?.[seat]);
+  const chosen = autoModel ? null : (options[0]?.model ?? null);
+  if (chosen && ctx.refused?.[seat]?.has(chosen)) return { model: null, effort: null, why: `${SEAT_INFO[seat].name} on its own default model, because it refused ${refusedAdvice(seat, chosen, task.model !== null)}` };
+
+  // A model you chose since the last round is a new start: raising the old one would ignore you.
+  const sameModel = autoModel || options[0]?.model === previous?.model;
+  if (previous && sameModel && (autoModel || autoEffort)) {
+    const from = autoEffort ? previous : { model: previous.model, effort: options[0]?.effort ?? null };
+    const up = escalate(seat, from, { autoModel, autoEffort }, ctx.models?.[seat]);
     if (up) return up;
+    // At the top already: the same again, since a fresh pick would be a weaker one.
+    if (findModel(seat, from.model)) return { ...from, why: `The check failed last round. ${describe({ seat, ...from, pass: 0, cost: 0, perSuccess: 0 })} again: there is nothing stronger to step up to.` };
   }
 
   if (!autoModel && !autoEffort) {
@@ -368,6 +373,12 @@ export function pickForRun(
   const r = route(task, ctx, { seat, model: task.model, effort: task.effort });
   if (!r) return { model: null, effort: null, why: "The CLI's own defaults." };
   return { model: r.model, effort: r.effort, why: r.why };
+}
+
+/** "Opus, the model set on this task. Pick another one there, ...": what to do about a model you chose and the CLI refused. */
+export function refusedAdvice(seat: SeatId, model: string, onTask: boolean): string {
+  const label = findModel(seat, model)?.label ?? model;
+  return `${label}, the model you set ${onTask ? "on this task. Pick another one there" : "for this AI. Pick another one in Models and usage"}, or restart Roundtable to try it again.`;
 }
 
 /**
@@ -391,20 +402,31 @@ export function escalate(
   if (auto.autoModel && info) {
     const stronger = strongerModel(seat, info.id, available?.length ? available : undefined);
     if (stronger) {
-      const effort = auto.autoEffort ? stronger.defaultEffort : previous.effort;
+      const own = previous.effort && !stronger.efforts.includes(previous.effort) ? effortSent(seat, stronger.id, previous.effort) : previous.effort;
+      const effort = auto.autoEffort ? stronger.defaultEffort : own;
       return { model: stronger.id, effort, why: `The check failed last round, so ${describe({ seat, model: stronger.id, effort, pass: 0, cost: 0, perSuccess: 0 })} (a stronger model).` };
     }
   }
   return null;
 }
 
-/** A CLI refusing a model or effort it doesn't know fails fast with words like these. */
-const MODEL_PROBLEM =
-  /\b(model|reasoning[_ ]effort|effort)\b[^\n]{0,80}\b(not (found|supported|exist|available)|unknown|invalid|unsupported|does not exist|isn't (available|supported))\b|\b(unknown|invalid|unsupported|unrecognized) (model|reasoning|effort)/i;
+/**
+ * A CLI refusing a model or effort it doesn't know fails fast with words like these. Kept
+ * close to the real messages: a match runs the seat a second time.
+ */
+const MODEL_PROBLEMS = [
+  /\b(model|reasoning[_ ]effort|effort)\b[^\n]{0,80}\b(not (found|supported|exist|available)|unknown|invalid|unsupported|does not exist|isn't (available|supported))\b|\b(unknown|invalid|unsupported|unrecognized) (model|reasoning|effort)/i,
+  /\bnot (?:recognized as a |a )(?:recognized |known |valid |supported )?model\b/i,
+  /\bmodel\b[^\n.]{0,40}\brequires a newer version of (?:codex|claude|antigravity|agy|the (?:codex |claude |antigravity )?cli)\b/i,
+  /\b(?:opus|sonnet|haiku|fable)(?: \d[\d.]*)? is not available (?:with|on|for|in)\b/i,
+  /\bissue with the selected model\b/i,
+  // An older CLI without the flag.
+  /\b(?:unknown|unrecognized|unexpected|invalid|undefined) (?:flag|option|argument)[^\n]{0,20}-effort\b|not defined: -+effort\b/i,
+];
 
 /** True when an error reads like the CLI refused the model or effort Roundtable passed. */
 export function modelRefused(text: string | null | undefined): boolean {
-  return !!text && MODEL_PROBLEM.test(text);
+  return !!text && MODEL_PROBLEMS.some((re) => re.test(text));
 }
 
 /** The check runs one effort step higher for hard tasks, when the table leaves check effort to Roundtable. */

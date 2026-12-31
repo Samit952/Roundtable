@@ -3,13 +3,23 @@ import { CHAIR_DEFAULTS, modelLabel } from "../../../shared/models.ts";
 import { CHAIR_SEATS, SEAT_INFO, type ChairSeat, type CheckId, type ConnectResponse, type SeatConfig, type TableInfo } from "../../../shared/types.ts";
 import { api, ApiError } from "../api.ts";
 import { Checklist, type ChecksState } from "../components/Checklist.tsx";
+import { focusNext, moveIn } from "../lib/focus.ts";
+import { startingChair } from "../lib/seats.ts";
 import { navigate } from "../router.ts";
 
-type Mode = "folder" | "github";
+const MODES = ["folder", "github"] as const;
+type Mode = (typeof MODES)[number];
 
 function message(err: unknown): string {
   return err instanceof ApiError || err instanceof Error ? err.message : "Something went wrong";
 }
+
+/** Does the server's answer to a clone speak of "Clone into"? Else it is about the link. */
+export function aboutFolder(problem: string): boolean {
+  return /^(?:Enter a folder path|Use a full path|No folder at )| already exists and isn't empty/.test(problem);
+}
+
+const FIRST_BOX = "#repo-url, input[name=folder]";
 
 /** A path field with a Browse button that opens the Windows folder dialog. */
 function FolderField({
@@ -76,14 +86,14 @@ function FolderField({
   );
 }
 
-function ConnectStep({ onConnected }: { onConnected: (t: TableInfo) => void }) {
+function ConnectStep({ onConnected }: { onConnected: (t: TableInfo, leftOut: string[]) => void }) {
   const [mode, setMode] = useState<Mode>("folder");
   const [folder, setFolder] = useState("");
   const [url, setUrl] = useState("");
   const [parent, setParent] = useState("");
   const [busy, setBusy] = useState<null | "connect" | "init" | "clone">(null);
   const [error, setError] = useState<string | null>(null);
-  const [needsInit, setNeedsInit] = useState<string | null>(null);
+  const [needsInit, setNeedsInit] = useState<{ path: string; isRepo?: boolean } | null>(null);
   const formRef = useRef<HTMLFormElement>(null);
 
   const handle = async (kind: "connect" | "init" | "clone", call: () => Promise<ConnectResponse>) => {
@@ -91,14 +101,25 @@ function ConnectStep({ onConnected }: { onConnected: (t: TableInfo) => void }) {
     setError(null);
     try {
       const res = await call();
-      if ("needsInit" in res) setNeedsInit(res.path);
-      else onConnected(res.table);
+      if ("needsInit" in res) {
+        setNeedsInit(res);
+        focusNext("#other-folder"); // the one that changes nothing, so a second Enter doesn't either
+      } else onConnected(res.table, res.leftOut ?? []);
     } catch (err) {
       setError(message(err));
-      window.setTimeout(() => formRef.current?.querySelector<HTMLInputElement>("input")?.focus(), 0);
     } finally {
       setBusy(null);
     }
+  };
+
+  // A box that is switched off can't take the focus, so this waits for the answer to be in.
+  useEffect(() => {
+    if (error !== null && busy === null) formRef.current?.querySelector<HTMLElement>(mode === "github" && aboutFolder(error) ? "[name=parent]" : "input")?.focus();
+  }, [error, busy, mode]);
+
+  const pick = (m: Mode) => {
+    setMode(m);
+    setError(null);
   };
 
   const submit = (e: FormEvent) => {
@@ -111,9 +132,9 @@ function ConnectStep({ onConnected }: { onConnected: (t: TableInfo) => void }) {
     return (
       <div className="notice notice--ask">
         <p>
-          This folder isn’t a git repo yet. Roundtable needs one, so each AI can work on its own branch.
+          {needsInit.isRepo ? "This project has no commits yet. Tasks need a first one to start from." : "This folder isn’t a git repo yet. Roundtable needs one, so each AI can work on its own branch."}
         </p>
-        <p className="path">{needsInit}</p>
+        <p className="path">{needsInit.path}</p>
         {error && (
           <p className="error-text" role="alert">
             {error}
@@ -125,15 +146,24 @@ function ConnectStep({ onConnected }: { onConnected: (t: TableInfo) => void }) {
             className="btn btn--primary"
             disabled={busy !== null}
             aria-busy={busy === "init"}
-            onClick={() => void handle("init", () => api.init(needsInit))}
+            onClick={() => void handle("init", () => api.init(needsInit.path))}
           >
-            {busy === "init" ? "Setting it up" : "Make this a git repo"}
+            {busy === "init" ? "Setting it up" : needsInit.isRepo ? "Make the first commit" : "Make this a git repo"}
           </button>
-          <button type="button" className="btn btn--text" onClick={() => setNeedsInit(null)} disabled={busy !== null}>
+          <button
+            type="button"
+            id="other-folder"
+            className="btn btn--text"
+            onClick={() => {
+              setNeedsInit(null);
+              focusNext(FIRST_BOX);
+            }}
+            disabled={busy !== null}
+          >
             Choose another folder
           </button>
         </div>
-        <p className="step__note">This runs git init in that folder. Your files stay as they are.</p>
+        <p className="step__note">This {needsInit.isRepo ? "saves" : "runs git init in that folder and saves"} your files as the first commit. Your files stay as they are, and secret ones like .env are left out of it.</p>
       </div>
     );
   }
@@ -152,10 +182,16 @@ function ConnectStep({ onConnected }: { onConnected: (t: TableInfo) => void }) {
             type="button"
             role="tab"
             className="tab"
+            id={`connect-${m}`}
             aria-selected={mode === m}
-            onClick={() => {
-              setMode(m);
-              setError(null);
+            tabIndex={mode === m ? 0 : -1}
+            onClick={() => pick(m)}
+            onKeyDown={(e) => {
+              const to = moveIn(e.key, MODES.indexOf(m), MODES.length, true);
+              if (to === null) return;
+              e.preventDefault();
+              pick(MODES[to]!);
+              document.getElementById(`connect-${MODES[to]!}`)?.focus();
             }}
           >
             {label}
@@ -191,7 +227,7 @@ function ConnectStep({ onConnected }: { onConnected: (t: TableInfo) => void }) {
               autoComplete="off"
               spellCheck={false}
               disabled={busy !== null}
-              aria-invalid={error !== null}
+              aria-invalid={error !== null && !aboutFolder(error)}
             />
             <p className="field__help">Private repos work too, through your own git sign-in.</p>
           </div>
@@ -202,7 +238,7 @@ function ConnectStep({ onConnected }: { onConnected: (t: TableInfo) => void }) {
             onChange={setParent}
             help="Roundtable makes a folder named after the repo inside this one."
             disabled={busy !== null}
-            invalid={false}
+            invalid={error !== null && aboutFolder(error)}
           />
         </>
       )}
@@ -222,38 +258,47 @@ function ConnectStep({ onConnected }: { onConnected: (t: TableInfo) => void }) {
   );
 }
 
-function ConnectedTable({ table, onChange }: { table: TableInfo; onChange: () => void }) {
+function ConnectedTable({ table, leftOut, onChange }: { table: TableInfo; leftOut: string[]; onChange: () => void }) {
   return (
     <div className="panel table-card">
       <div className="table-card__body">
         <span className="table-card__name">{table.name}</span>
         <span className="path">{table.path}</span>
         <div className="chips">
-          <span className="chip chip--cool">{table.baseBranch}</span>
+          <span className="chip chip--cool">Base branch {table.baseBranch}</span>
           <span className="chip">{table.githubRepo ? `GitHub ${table.githubRepo}` : "Local only"}</span>
         </div>
+        {leftOut.length > 0 && (
+          <span className="step__note">
+            Not in the first commit, so the AIs don’t see {leftOut.length === 1 ? "it" : "them"}: {leftOut.slice(0, 5).join(", ")}
+            {leftOut.length > 5 && `, and ${leftOut.length - 5} more`}
+          </span>
+        )}
       </div>
-      <button type="button" className="btn" onClick={onChange}>
+      <button type="button" id="other-table" className="btn" onClick={onChange}>
         Connect a different one
       </button>
     </div>
   );
 }
 
-function ChairStep({ chair, setChair, checks, seats }: { chair: ChairSeat; setChair: (c: ChairSeat) => void; checks: ChecksState; seats: SeatConfig[] }) {
+export function ChairStep({ chair, setChair, checks, seats, table }: { chair: ChairSeat; setChair: (c: ChairSeat) => void; checks: ChecksState; seats: SeatConfig[]; table: Pick<TableInfo, "chairSeat" | "planModel" | "checkModel"> }) {
   return (
     <fieldset className="choices">
       <legend className="visually-hidden">Pick your Chair</legend>
       {CHAIR_SEATS.map((id) => {
         const check = checks.kind === "ready" ? checks.checks.find((c) => c.id === id) : undefined;
         const missing = check?.status === "missing";
+        const signedOut = check?.status === "signed-out";
         const off = seats.find((s) => s.seat === id)?.enabled === false;
+        // Another Chair starts with its usual models.
+        const models = table.chairSeat === id ? { plan: table.planModel, check: table.checkModel } : CHAIR_DEFAULTS[id];
         return (
           <label className="choice" key={id}>
             <input type="radio" name="chair" value={id} checked={chair === id} disabled={missing || off} onChange={() => setChair(id)} />
             <span className="choice__name">{SEAT_INFO[id].name}</span>
             <span className="choice__note">
-              {missing ? "Not installed on this computer" : off ? "Turned off below" : `Recommended. Plans with ${modelLabel(id, CHAIR_DEFAULTS[id].plan)}, checks with ${modelLabel(id, CHAIR_DEFAULTS[id].check)}`}
+              {missing ? "Not installed on this computer" : off ? "Turned off below" : signedOut ? "Not signed in yet. It can't plan or check until you sign in" : `Recommended. Plans with ${modelLabel(id, models.plan)}, checks with ${modelLabel(id, models.check)}`}
             </span>
           </label>
         );
@@ -311,8 +356,10 @@ function RolesStep({ seats, setSeats }: { seats: SeatConfig[]; setSeats: (s: Sea
 export function Welcome() {
   const [existing, setExisting] = useState<TableInfo[]>([]);
   const [table, setTable] = useState<TableInfo | null>(null);
+  const [leftOut, setLeftOut] = useState<string[]>([]);
   const [checks, setChecks] = useState<ChecksState>({ kind: "loading" });
   const [chair, setChair] = useState<ChairSeat>("claude");
+  const [chairChosen, setChairChosen] = useState(false);
   const [seats, setSeats] = useState<SeatConfig[]>([]);
   const [saving, setSaving] = useState(false);
   const [saveError, setSaveError] = useState<string | null>(null);
@@ -350,17 +397,22 @@ export function Welcome() {
     }
   };
 
-  const connected = (t: TableInfo) => {
+  const connected = (t: TableInfo, notCommitted: string[]) => {
     setTable(t);
+    setLeftOut(notCommitted);
     setChair(t.chairSeat);
     setSeats(t.seats);
     setExisting((list) => (list.some((x) => x.id === t.id) ? list : [...list, t]));
+    focusNext("#other-table");
   };
 
-  // If the picked Chair's seat is missing or turned off, use one that works.
-  const usable = (id: ChairSeat) =>
-    (checks.kind !== "ready" || checks.checks.find((c) => c.id === id)?.status !== "missing") && seats.find((s) => s.seat === id)?.enabled !== false;
-  const chairSeat = usable(chair) ? chair : (CHAIR_SEATS.find(usable) ?? chair);
+  // If the Chair's seat is missing, signed out or turned off, use one that works.
+  const chairSeat = startingChair(
+    chair,
+    chairChosen,
+    (id) => (checks.kind === "ready" ? checks.checks.find((c) => c.id === id)?.status : undefined),
+    (id) => seats.find((s) => s.seat === id)?.enabled !== false,
+  );
 
   const ready = checks.kind === "ready" ? checks.checks.filter((c) => c.status === "ok").length : 0;
   const total = checks.kind === "ready" ? checks.checks.length : 0;
@@ -398,6 +450,7 @@ export function Welcome() {
                 <div className="table-card__body">
                   <span className="table-card__name">{t.name}</span>
                   <span className="path">{t.path}</span>
+                  {t.folderGone && <span className="error-text">This folder isn’t there anymore. Open the table to say where it is now.</span>}
                 </div>
                 <button type="button" className="btn" onClick={() => navigate(`/table/${t.id}`)}>
                   Open
@@ -413,7 +466,7 @@ export function Welcome() {
           <span className="step__num" aria-hidden="true">01</span>
           <h2 id="step-connect">Pick the project</h2>
         </div>
-        {table ? <ConnectedTable table={table} onChange={() => setTable(null)} /> : <ConnectStep onConnected={connected} />}
+        {table ? <ConnectedTable table={table} leftOut={leftOut} onChange={() => (setTable(null), focusNext(FIRST_BOX))} /> : <ConnectStep onConnected={connected} />}
       </section>
 
       <section className="step" aria-labelledby="step-checks">
@@ -432,7 +485,7 @@ export function Welcome() {
           </div>
         </div>
         <Checklist state={checks} onRecheckAll={runChecks} onRecheckOne={recheckOne} />
-        <p className="step__note">Roundtable only starts the official programs. It never reads your sign-ins.</p>
+        <p className="step__note">You need Git, and Claude Code or Codex CLI. Roundtable only starts the official programs. It never reads your sign-ins.</p>
       </section>
 
       {table && (
@@ -443,7 +496,7 @@ export function Welcome() {
               <h2 id="step-chair">Pick your Chair</h2>
             </div>
             <p className="step__note">The Chair splits goals into tasks and checks the work. Roundtable picks each task's seat by cost and past results, so the Chair doesn't favor itself. Claude and Codex are both recommended; you can change models in Settings.</p>
-            <ChairStep chair={chairSeat} setChair={setChair} checks={checks} seats={seats} />
+            <ChairStep chair={chairSeat} setChair={(c) => (setChair(c), setChairChosen(true))} checks={checks} seats={seats} table={table} />
           </section>
 
           <section className="step" aria-labelledby="step-roles">

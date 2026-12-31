@@ -5,14 +5,16 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import type { ReactNode } from "react";
 import { ChevronDown, Download } from "lucide-react";
 import {
-  EFFORT_LEVELS,
   EFFORT_NAMES,
   KIND_NAMES,
   QUALITY_FLOOR,
   ROUTING_MODES,
   ROUTING_MODE_NAMES,
   SEAT_MODELS,
+  effortSent,
+  isEffort,
   modelLabel,
+  seatEfforts,
   type Effort,
   type RoutingMode,
 } from "../../../shared/models.ts";
@@ -26,7 +28,7 @@ import {
 import { api } from "../api.ts";
 import { cx, errorText } from "../lib/meta.ts";
 import { keys } from "../useTableEvents.ts";
-import { InlineError, LinkButton } from "./ui.tsx";
+import { InlineError, LinkButton, Segmented } from "./ui.tsx";
 
 const MODE_HINTS: Record<RoutingMode, string> = {
   save: `Lightest models that pass about ${Math.round(QUALITY_FLOOR.save * 100)}% of the time; more rounds, less usage`,
@@ -93,7 +95,11 @@ function modelOptions(
   );
 }
 
-function effortOptions(extra: readonly (readonly [string, string])[]) {
+function effortOptions(
+  seat: SeatId,
+  model: string,
+  extra: readonly (readonly [string, string])[],
+) {
   return (
     <>
       {extra.map(([v, l]) => (
@@ -101,7 +107,7 @@ function effortOptions(extra: readonly (readonly [string, string])[]) {
           {l}
         </option>
       ))}
-      {EFFORT_LEVELS.map((e) => (
+      {seatEfforts(seat, model).map((e) => (
         <option key={e} value={e}>
           {EFFORT_NAMES[e]}
         </option>
@@ -154,7 +160,9 @@ export function RoutingSettingsSection({
     save.mutate({
       seats: [{ seat: s.seat, role: s.role, enabled: s.enabled, ...change }],
     });
-  const effortValue = (e: Effort | null) => e ?? "default";
+  // A level saved before that the CLI doesn't take shows as the one it gets.
+  const effortValue = (seat: SeatId, model: string, e: string | null) =>
+    isEffort(e) ? (effortSent(seat, model, e) ?? "default") : (e ?? "default");
   const toEffort = (v: string) => (v === "default" ? null : (v as Effort));
 
   return (
@@ -174,26 +182,14 @@ export function RoutingSettingsSection({
       </div>
 
       <Line label="Pick for" hint={MODE_HINTS[table.routingMode]}>
-        <div
-          className="flex flex-1 rounded-md bg-sunken p-1"
-          role="radiogroup"
-          aria-label="Pick for"
-        >
-          {ROUTING_MODES.map((m) => (
-            <button
-              key={m}
-              type="button"
-              role="radio"
-              aria-checked={table.routingMode === m}
-              className={seg(table.routingMode === m)}
-              onClick={() =>
-                table.routingMode !== m && save.mutate({ routingMode: m })
-              }
-            >
-              {ROUTING_MODE_NAMES[m]}
-            </button>
-          ))}
-        </div>
+        <Segmented
+          label="Pick for"
+          className="flex-1"
+          value={table.routingMode}
+          options={ROUTING_MODES.map((m) => [m, ROUTING_MODE_NAMES[m]] as const)}
+          seg={seg}
+          onChange={(v) => save.mutate({ routingMode: v as RoutingMode })}
+        />
       </Line>
 
       {canChair && (
@@ -211,10 +207,10 @@ export function RoutingSettingsSection({
             </Select>
             <Select
               label="Planning effort"
-              value={effortValue(table.planEffort)}
+              value={effortValue(chair, table.planModel, table.planEffort)}
               onChange={(v) => save.mutate({ planEffort: toEffort(v) })}
             >
-              {effortOptions([["default", "Default effort"]])}
+              {effortOptions(chair, table.planModel, [["default", "Default effort"]])}
             </Select>
           </Line>
           <Line
@@ -235,11 +231,11 @@ export function RoutingSettingsSection({
             </Select>
             <Select
               label="Checking effort"
-              value={effortValue(table.checkEffort)}
+              value={effortValue(chair, table.checkModel, table.checkEffort)}
               disabled={table.checker === "me"}
               onChange={(v) => save.mutate({ checkEffort: toEffort(v) })}
             >
-              {effortOptions([["default", "Default effort"]])}
+              {effortOptions(chair, table.checkModel, [["default", "Default effort"]])}
             </Select>
           </Line>
         </>
@@ -261,10 +257,10 @@ export function RoutingSettingsSection({
             </Select>
             <Select
               label={`${SEAT_INFO[s.seat].name} effort`}
-              value={s.effort}
+              value={effortValue(s.seat, s.model, s.effort)}
               onChange={(v) => seatPatch(s, { effort: v })}
             >
-              {effortOptions([
+              {effortOptions(s.seat, s.model, [
                 ["auto", "Auto effort"],
                 ["default", "CLI default"],
               ])}

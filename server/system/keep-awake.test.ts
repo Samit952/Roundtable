@@ -1,3 +1,4 @@
+import { spawn } from "node:child_process";
 import { afterEach, describe, expect, it } from "vitest";
 import { openDb } from "../db/index.js";
 import { createTable } from "../db/tables.js";
@@ -60,5 +61,22 @@ describe("KeepAwake", () => {
     keep = new KeepAwake(db, bus, { helper: null });
     keep.watch();
     expect(keep.status()).toMatchObject({ active: false, supported: false });
+  });
+
+  it("stops trying when the helper program can't stay, says so, and tries again when you ask", async () => {
+    let starts = 0;
+    const quits = { cmd: process.execPath, args: ["-e", ""] };
+    keep = new KeepAwake(db, bus, { helper: quits, spawnHelper: (h) => (starts++, spawn(h.cmd, h.args, { stdio: ["pipe", "ignore", "ignore"] })) });
+    updateTask(db, task.id, { state: "working" });
+    keep.watch();
+    for (let i = 0; i < 200 && !keep.status().failed; i++) {
+      await new Promise((r) => setTimeout(r, 25));
+      bus.publish({ type: "tasks", tableId: table.id });
+    }
+    for (let i = 0; i < 20; i++) bus.publish({ type: "tasks", tableId: table.id });
+    expect(keep.status()).toEqual({ keepAwake: true, active: false, supported: true, failed: true });
+    expect(starts).toBe(3);
+    expect(keep.setEnabled(true).failed).toBeUndefined();
+    expect(starts).toBe(4);
   });
 });

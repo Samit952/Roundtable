@@ -6,10 +6,13 @@ import { Check, Copy } from "lucide-react";
 import { useMemo, useState } from "react";
 import { NOTIFY_EVENTS, type NotifyEvent, type NotifySettings } from "../../../shared/types.ts";
 import { api } from "../api.ts";
+import { copyLabel, useCopy } from "../lib/copy.ts";
+import { sendDraft, useDraft } from "../lib/drafts.ts";
+import { focusNext } from "../lib/focus.ts";
 import { cx, errorText } from "../lib/meta.ts";
 import { makeQr, qrPath } from "../lib/qr.ts";
 import { keys } from "../useTableEvents.ts";
-import { Button, InlineError } from "./ui.tsx";
+import { Button, InlineError, Unsaved } from "./ui.tsx";
 
 export const NOTIFY_LABELS: Record<NotifyEvent, string> = {
   pr_ready: "A pull request is ready to merge, or got new work",
@@ -34,19 +37,24 @@ export function NotifySettingsSection() {
 
 function NotifyForm({ saved }: { saved: NotifySettings }) {
   const qc = useQueryClient();
-  const [server, setServer] = useState(saved.server);
+  const server = useDraft<{ url: string }>("ntfy-server");
+  const typed = server.value?.url ?? saved.server;
   const [confirmTopic, setConfirmTopic] = useState(false);
   const [tested, setTested] = useState(false);
-  const [copied, setCopied] = useState(false);
+  const { state: copied, copy } = useCopy();
   const save = useMutation({
     mutationFn: api.saveNotify,
     onSuccess: (s) => {
       qc.setQueryData(keys.notify, s);
-      setServer(s.server);
       setConfirmTopic(false);
       setTested(false);
     },
   });
+  const saveServer = useMutation({ mutationFn: api.saveNotify, onSuccess: (s) => (qc.setQueryData(keys.notify, s), setTested(false)) }); // its error shows under the box itself
+  const askTopic = (on: boolean) => {
+    setConfirmTopic(on);
+    focusNext(on ? "#new-topic-cancel" : "#new-topic");
+  };
   const test = useMutation({
     mutationFn: api.testNotify,
     onSuccess: (s) => {
@@ -74,8 +82,8 @@ function NotifyForm({ saved }: { saved: NotifySettings }) {
           role="switch"
           aria-checked={saved.on}
           aria-label="Phone notifications"
-          disabled={save.isPending}
-          onClick={() => save.mutate({ on: !saved.on })}
+          aria-disabled={save.isPending || undefined}
+          onClick={() => !save.isPending && save.mutate({ on: !saved.on })}
           className={cx("relative mt-0.5 h-5 w-9 shrink-0 rounded-full transition-colors", saved.on ? "bg-invert" : "bg-line-strong")}
         >
           <span className={cx("absolute top-0.5 left-0.5 size-4 rounded-full bg-surface transition-transform duration-200", saved.on && "translate-x-4")} />
@@ -108,30 +116,25 @@ function NotifyForm({ saved }: { saved: NotifySettings }) {
             <Button
               size="sm"
               variant="ghost"
-              icon={copied ? <Check size={14} aria-hidden="true" /> : <Copy size={14} aria-hidden="true" />}
-              onClick={() => {
-                void navigator.clipboard?.writeText(saved.topic).then(() => {
-                  setCopied(true);
-                  setTimeout(() => setCopied(false), 1500);
-                });
-              }}
+              icon={copied === "copied" ? <Check size={14} aria-hidden="true" /> : <Copy size={14} aria-hidden="true" />}
+              onClick={() => copy(saved.topic)}
             >
-              {copied ? "Copied" : "Copy topic"}
+              {copyLabel(copied, "Copy topic")}
             </Button>
           </div>
           <p className="text-ink-3">Anyone who knows the topic can read your pushes, so keep it to yourself.</p>
           {confirmTopic ? (
             <div className="flex flex-wrap items-center gap-2">
               <span>Your phone stops getting pushes until you subscribe to the new one.</span>
-              <Button size="sm" variant="primary" disabled={save.isPending} onClick={() => save.mutate({ newTopic: true })}>
+              <Button size="sm" variant="primary" disabled={save.isPending} onClick={() => save.mutate({ newTopic: true }, { onSuccess: () => focusNext("#new-topic") })}>
                 Make a new topic
               </Button>
-              <Button size="sm" variant="ghost" onClick={() => setConfirmTopic(false)}>
+              <Button id="new-topic-cancel" size="sm" variant="ghost" onClick={() => askTopic(false)}>
                 Cancel
               </Button>
             </div>
           ) : (
-            <button type="button" className="text-ink-2 hover:text-ink hover:underline" onClick={() => setConfirmTopic(true)}>
+            <button type="button" id="new-topic" className="text-ink-2 hover:text-ink hover:underline" onClick={() => askTopic(true)}>
               New topic
             </button>
           )}
@@ -151,7 +154,7 @@ function NotifyForm({ saved }: { saved: NotifySettings }) {
         <legend className="mb-1 text-ink-2">Push me when</legend>
         {NOTIFY_EVENTS.map((e) => (
           <label key={e} className="flex items-center gap-2 text-sm text-ink">
-            <input type="checkbox" checked={saved.events[e]} disabled={save.isPending} onChange={(ev) => save.mutate({ events: { [e]: ev.target.checked } })} />
+            <input type="checkbox" checked={saved.events[e]} aria-disabled={save.isPending || undefined} onChange={(ev) => !save.isPending && save.mutate({ events: { [e]: ev.target.checked } })} />
             {NOTIFY_LABELS[e]}
           </label>
         ))}
@@ -161,18 +164,20 @@ function NotifyForm({ saved }: { saved: NotifySettings }) {
         className="grid items-center gap-2 sm:grid-cols-[1fr_auto]"
         onSubmit={(e) => {
           e.preventDefault();
-          save.mutate({ server: server.trim() });
+          if (server.value && typed.trim() !== saved.server) void sendDraft("ntfy-server", server.value, (s) => saveServer.mutateAsync({ server: s.url.trim() }));
         }}
       >
         <label htmlFor="ntfy-server" className="text-ink-2">
           ntfy server <span className="text-xs text-ink-3">Change it only if you run your own</span>
         </label>
         <div className="flex gap-2">
-          <input id="ntfy-server" value={server} spellCheck={false} onChange={(e) => setServer(e.target.value)} className={`${inputClass} sm:w-56`} />
-          <Button type="submit" size="sm" disabled={server.trim() === saved.server || save.isPending}>
+          <input id="ntfy-server" value={typed} spellCheck={false} onChange={(e) => server.set(e.target.value === saved.server ? undefined : { url: e.target.value })} className={`${inputClass} sm:w-56`} />
+          <Button type="submit" size="sm" disabled={typed.trim() === saved.server || server.sending}>
             Save
           </Button>
         </div>
+        {typed.trim() !== saved.server && !server.sending && <Unsaved onUndo={() => server.set(undefined)} />}
+        {server.error && <InlineError>{server.error}</InlineError>}
       </form>
       {save.error && <InlineError>{errorText(save.error)}</InlineError>}
     </div>

@@ -4,7 +4,7 @@
 // worktree keeps the work so far, and the seat can resume its own session with
 // "You were interrupted". This file holds only the decision, so it can be tested
 // without a real seat.
-import type { TaskState } from "../../shared/types.js";
+import type { RunStatus, TaskState } from "../../shared/types.js";
 
 /** Why the run is being looked at. */
 export type ResumeReason = "restart" | "wake-failed" | "wake-stalled";
@@ -44,3 +44,52 @@ export function resumeDecision(i: ResumeInput): ResumeDecision {
 
 /** The section TASK.md gets when a run picks up after an interruption (A13). */
 export const INTERRUPTED_TEXT = "You were interrupted. Check the worktree and continue where you left off.";
+
+/** The same for an AI that takes over from another one: it has no conversation to go on with. */
+export const TAKEN_OVER_TEXT =
+  "Another AI started on this task in this folder and was cut off. Look at what is there first (`git log`, `git status`, `git diff`), keep what is right, and finish the task.";
+
+/** "No conversation found with session ID ...", "no rollout found for thread id ...", or a session too long to go on with. */
+const SESSION_GONE =
+  /\bno (?:such |saved )?(?:conversation|session|rollout|thread)s?\b.{0,40}\b(?:found|exists?)\b|\b(?:conversation|session|rollout|thread)\b.{0,120}\b(?:not found|(?:does|could|can)(?:n't| ?not) (?:exist|be found)|no longer exists|(?:has |was |is )?(?:expired|deleted))\b|\bprompt is too long\b|\bcontext (?:window|length)\b.{0,60}\b(?:exceed|full|too long|limit)/i;
+
+/** How a program that resumed a session ended without finishing. */
+export type ResumedEnd = {
+  /** Its error output and the error it reported. */
+  said: string;
+  /** It named its session, so it got as far as opening it. */
+  opened: boolean;
+  /** It used a tool: it was going on with the work. */
+  worked: boolean;
+  /** Out of usage. */
+  limit: boolean;
+  /** Roundtable ended it (it went quiet after a wake). */
+  ended: boolean;
+};
+
+/**
+ * Is the session gone, so that only a fresh one can go on? Any other trouble (a crash, a
+ * limit, no internet) leaves the session as it is, for the next run to resume.
+ */
+export function sessionGone(e: ResumedEnd): boolean {
+  if (e.worked || e.limit || e.ended) return false;
+  return !e.opened || SESSION_GONE.test(e.said);
+}
+
+/** One of a task's runs, newest first. */
+export type EarlierRun = { seat: string; status: RunStatus; sessionId: string | null; pickup: boolean; limit: boolean };
+
+/**
+ * What a plain start goes on with: the last run was cut off (a limit, an error, Stop, a
+ * restart) and work had begun. "resume": its AI goes on in its session. "fresh": the same
+ * AI, but the session broke off twice in a row by itself, so it may be what is broken.
+ * "taken-over": another AI takes the work over. null: nothing was cut off.
+ */
+export function goesOn(runs: readonly EarlierRun[], seat: string): "resume" | "fresh" | "taken-over" | null {
+  const last = runs[0];
+  if (!last || last.status === "finished" || last.status === "running") return null;
+  if (!runs.some((r) => r.sessionId !== null)) return null;
+  if (last.seat !== seat) return "taken-over";
+  const broke = (r: EarlierRun | undefined) => r !== undefined && r.seat === seat && r.status === "failed" && !r.pickup && !r.limit && r.sessionId !== null;
+  return broke(last) && broke(runs[1]) && last.sessionId === runs[1]?.sessionId ? "fresh" : "resume";
+}

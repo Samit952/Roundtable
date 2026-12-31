@@ -29,7 +29,7 @@ The file is [JSON Lines](https://jsonlines.org): one JSON object per line, oldes
 | `problems` | number | How many problems the Chair's check listed. |
 | `duration_ms`, `turns` | number \| null | How long the seat ran and how many turns it took. |
 | `input_tokens`, `output_tokens`, `cached_tokens`, `reasoning_tokens` | number \| null | As the seat's CLI reported them. Not every CLI reports every field. |
-| `cost_usd` | number \| null | Only when the CLI reports one (Claude Code does). On a subscription it is what the run would cost on the API, not what you paid. |
+| `cost_usd` | number \| null | Only when the CLI reports one (Claude Code does), for this run alone. On a subscription it is what the run would cost on the API, not what you paid. |
 | `files_changed`, `lines_added`, `lines_removed` | number \| null | The size of the change. |
 | `title`, `details` | string | The task, with secrets hidden and details cut to 4,000 characters. Empty with `?text=0`. |
 

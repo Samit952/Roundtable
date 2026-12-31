@@ -1,8 +1,10 @@
 // Seat colours and task-state icons for the table screen.
 import { CheckCircle2, CircleDashed, CircleDot, GitPullRequestArrow, Hand, Hourglass, ScanSearch, XCircle, type LucideIcon } from "lucide-react";
-import { STATE_LABELS, seatLabel, type AnySeatId, type SeatId, type TaskState } from "../../../shared/types.ts";
+import { STATE_LABELS, type AnySeatId, type SeatId, type TaskState } from "../../../shared/types.ts";
 
 export const seatColor = (seat: AnySeatId | null): string => (seat ? `var(--seat-${seat})` : "var(--ink-3)");
+/** For its name in small text: strong enough to read, also on a tint of its colour. */
+export const seatTextColor = (seat: AnySeatId): string => `var(--seat-${seat}-text)`;
 
 export const seatMention: Record<SeatId, string> = {
   claude: "@claude",
@@ -38,10 +40,6 @@ export function cx(...parts: (string | false | null | undefined)[]): string {
   return parts.filter(Boolean).join(" ");
 }
 
-export function seatName(seat: AnySeatId | null): string {
-  return seat ? seatLabel(seat) : "Chair picks";
-}
-
 /** "#48" from a GitHub pull request URL, or null. */
 export function prNumber(url: string | null): number | null {
   const m = url ? /\/pull\/(\d+)/.exec(url) : null;
@@ -68,4 +66,10 @@ export function ago(iso: string): string {
 
 export function errorText(err: unknown): string {
   return err instanceof Error ? err.message : "Something went wrong";
+}
+
+/** "3 characters too many. 200 is the most.", or null while the text fits. */
+export function tooLong(text: string, max: number): string | null {
+  const over = text.length - max;
+  return over > 0 ? `${over.toLocaleString("en")} ${over === 1 ? "character" : "characters"} too many. ${max.toLocaleString("en")} is the most.` : null;
 }

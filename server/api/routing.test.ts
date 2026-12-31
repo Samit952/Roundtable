@@ -1,6 +1,6 @@
 // Models, effort and routing over the API (A8 "routing"): the table and task
 // settings, the model catalog, the stats and the export.
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import type { ModelsResponse, RoutingStatsResponse, TableInfo, TaskInfo } from "../../shared/types.js";
 import { createApp } from "../app.js";
 import { openDb } from "../db/index.js";
@@ -89,6 +89,18 @@ describe("what the router learned", () => {
 
     const bare = await app.request("/api/outcomes/export?text=0", { headers });
     expect(await bare.text()).not.toContain("Secret plan");
+  });
+
+  it("names the export after the day on your own clock", async () => {
+    vi.stubEnv("TZ", "America/New_York");
+    vi.useFakeTimers({ now: new Date("2026-12-29T01:43:00Z"), toFake: ["Date"] });
+    try {
+      const res = await app.request("/api/outcomes/export", { headers });
+      expect(res.headers.get("content-disposition")).toContain("roundtable-outcomes-2026-12-28.jsonl");
+    } finally {
+      vi.useRealTimers();
+      vi.unstubAllEnvs();
+    }
   });
 
   it("needs the token like every other route", async () => {

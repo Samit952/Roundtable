@@ -1,27 +1,13 @@
 // New task: one box ("What do you want done?") and Add; the rest waits under
 // More options. Editing shows every field.
 import { useState, type FormEvent, type KeyboardEvent } from "react";
-import { SEAT_INFO, type SeatConfig, type SeatId, type TableInfo, type TaskInfo } from "../../../shared/types.ts";
+import type { SeatId, TableInfo, TaskInfo } from "../../../shared/types.ts";
 import { dependents } from "../graph.ts";
-import { titleFrom } from "../../../shared/chat.ts";
+import { useUsage } from "../lib/hooks.ts";
+import { tooLong } from "../lib/meta.ts";
+import { seatChoices } from "../lib/seats.ts";
+import { MAX_TITLE, formFields, newTask, type TaskEdits } from "../lib/taskEdits.ts";
 import { isPending } from "../taskMutations.ts";
-
-/** A seat as a dropdown choice. Off seats can still be picked: saving turns them on. */
-export function seatOptionText(s: SeatConfig): string {
-  const name = SEAT_INFO[s.seat].name;
-  if (!s.enabled) return `${name} (off, turn on)`;
-  return s.role ? `${name}: ${s.role}` : name;
-}
-
-export type TaskDraft = {
-  title: string;
-  details: string;
-  seat: SeatId | null;
-  acceptance: string[];
-  dependsOn: number[];
-  /** Left as one line: the Chair fills in the rest later. */
-  chairFills?: boolean;
-};
 
 /** Enter submits, Shift+Enter makes a new line. */
 export function submitOnEnter(e: KeyboardEvent<HTMLTextAreaElement>): void {
@@ -36,69 +22,47 @@ type Props = {
   tasks: TaskInfo[];
   /** The task being edited; undefined for a new task. */
   task?: TaskInfo;
-  /** What the user typed last time, when a save failed and the form came back. */
-  initial?: TaskDraft | undefined;
+  /** What you changed so far. It's kept outside the form, so closing it loses nothing. */
+  edits: TaskEdits;
+  onEdit: (edits: TaskEdits) => void;
   busy: boolean;
   error: string | null;
-  onSave: (draft: TaskDraft) => void;
+  onSave: () => void;
   onCancel: () => void;
 };
 
-export function TaskForm({ table, tasks, task, initial, busy, error, onSave, onCancel }: Props) {
+export function TaskForm({ table, tasks, task, edits, onEdit, busy, error, onSave, onCancel }: Props) {
   const isNew = !task;
-  const start = initial ?? task;
-  const [request, setRequest] = useState("");
-  const [more, setMore] = useState(false);
-  const [title, setTitle] = useState(start?.title ?? "");
-  const [details, setDetails] = useState(start?.details ?? "");
-  const [seat, setSeat] = useState<SeatId | null>(start?.seat ?? null);
-  const [acceptance, setAcceptance] = useState((start?.acceptance ?? []).join("\n"));
-  const [dependsOn, setDependsOn] = useState<number[]>(start?.dependsOn ?? []);
+  const usage = useUsage();
+  const { title, details, seat, acceptance, dependsOn } = formFields(task, edits);
+  const request = edits.request ?? "";
+  // Only a one-line task goes to the Chair, which writes the rest and picks the seat.
+  const forChair = task ? task.chairFills : newTask(edits, []).chairFills;
+  const [more, setMore] = useState(() => !!(edits.title || edits.details || edits.acceptance || edits.seat || edits.waits));
+  // The AI at work and the Chair's check go by these words, so the server keeps them until that is over.
+  const locked = task !== undefined && (task.running || task.state === "checking");
   const [missing, setMissing] = useState(false);
+  // While it's being saved, what you see is what is saved.
+  const edit = (patch: TaskEdits) => {
+    if (!busy) onEdit({ ...edits, ...patch });
+  };
 
   // A task can't wait for itself or for anything that already waits for it.
   const blocked = task ? new Set([task.id, ...dependents(tasks, task.id)]) : new Set<number>();
-  const choices = tasks.filter((t) => !blocked.has(t.id) && !isPending(t));
+  // Nothing has to wait for a finished one.
+  const choices = tasks.filter((t) => !blocked.has(t.id) && !isPending(t) && (t.state !== "done" || dependsOn.includes(t.id)));
   const seatOff = seat !== null && table.seats.find((s) => s.seat === seat)?.enabled === false;
+  const titleTooLong = tooLong(title.trim(), MAX_TITLE);
 
   function submit(e: FormEvent) {
     e.preventDefault();
-    const criteria = acceptance.split("\n").map((l) => l.trim()).filter(Boolean);
-    const said = request.trim();
-    if (isNew) {
-      if (said === "" && title.trim() === "") {
-        setMissing(true);
-        document.getElementById("task-request")?.focus();
-        return;
-      }
-      const ownTitle = title.trim();
-      const ownDetails = details.trim();
-      const finalTitle = ownTitle || titleFrom(said);
-      onSave({
-        title: finalTitle,
-        details: ownDetails || (said.toLowerCase() === finalTitle.toLowerCase() ? "" : said),
-        seat,
-        acceptance: criteria,
-        dependsOn,
-        // Nothing but the one box filled in: the Chair writes the rest.
-        chairFills: !ownTitle && !ownDetails && criteria.length === 0,
-      });
-      return;
-    }
-    if (title.trim() === "") {
+    if (busy || titleTooLong) return; // Enter submits a form even while its button is off
+    if (title.trim() === "" && (!isNew || request.trim() === "")) {
       setMissing(true);
-      document.getElementById("task-title")?.focus();
+      document.getElementById(isNew ? "task-request" : "task-title")?.focus();
       return;
     }
-    onSave({
-      title: title.trim(),
-      details,
-      seat,
-      acceptance: criteria,
-      dependsOn,
-      // Adding a done-when list means it's no longer a one-liner.
-      chairFills: (task?.chairFills ?? false) && criteria.length === 0,
-    });
+    onSave();
   }
 
   const fields = (
@@ -113,21 +77,23 @@ export function TaskForm({ table, tasks, task, initial, busy, error, onSave, onC
           className="input"
           type="text"
           autoComplete="off"
-          maxLength={200}
           value={title}
-          aria-invalid={!isNew && missing ? "true" : undefined}
+          disabled={locked}
+          aria-invalid={titleTooLong || (!isNew && missing) ? "true" : undefined}
           aria-describedby="task-title-help"
           onChange={(e) => {
-            setTitle(e.target.value);
+            edit({ title: e.target.value });
             setMissing(false);
           }}
         />
-        <span id="task-title-help" className={!isNew && missing ? "field__help error-text" : "field__help"}>
-          {!isNew && missing
-            ? "Give the task a title."
-            : isNew
-              ? "Leave empty to use the first few words above."
-              : "Short and specific, like “Add an Instagram link to the footer”."}
+        <span id="task-title-help" className={titleTooLong || (!isNew && missing) ? "field__help error-text" : "field__help"}>
+          {titleTooLong
+            ? titleTooLong
+            : !isNew && missing
+              ? "Give the task a title."
+              : isNew
+                ? "Leave empty to use the first few words above."
+                : "Short and specific, like “Add an Instagram link to the footer”."}
         </span>
       </div>
 
@@ -135,8 +101,8 @@ export function TaskForm({ table, tasks, task, initial, busy, error, onSave, onC
         <label className="field__label" htmlFor="task-details">
           Details
         </label>
-        <textarea id="task-details" name="details" className="input textarea" rows={isNew ? 3 : 5} value={details} onChange={(e) => setDetails(e.target.value)} />
-        <span className="field__help">{isNew ? "Leave empty and the Chair fills them in." : "What to do, in plain words."}</span>
+        <textarea id="task-details" name="details" className="input textarea" rows={isNew ? 3 : 5} value={details} disabled={locked} onChange={(e) => edit({ details: e.target.value })} />
+        <span className="field__help">{isNew ? `Goes under what you wrote above.${forChair ? " Leave empty and the Chair fills them in." : ""}` : "What to do, in plain words."}</span>
       </div>
 
       <div className="field">
@@ -148,12 +114,13 @@ export function TaskForm({ table, tasks, task, initial, busy, error, onSave, onC
           name="seat"
           className="input select"
           value={seat ?? ""}
-          onChange={(e) => setSeat(e.target.value === "" ? null : (e.target.value as SeatId))}
+          disabled={locked}
+          onChange={(e) => edit({ seat: e.target.value === "" ? null : (e.target.value as SeatId) })}
         >
-          <option value="">Let the Chair pick</option>
-          {table.seats.map((s) => (
+          <option value="">{forChair ? "Let the Chair pick" : "Pick when it starts"}</option>
+          {seatChoices(table, usage, { off: true, current: seat }).map((s) => (
             <option key={s.seat} value={s.seat}>
-              {seatOptionText(s)}
+              {s.text}
             </option>
           ))}
         </select>
@@ -170,7 +137,8 @@ export function TaskForm({ table, tasks, task, initial, busy, error, onSave, onC
           className="input textarea"
           rows={isNew ? 3 : 4}
           value={acceptance}
-          onChange={(e) => setAcceptance(e.target.value)}
+          disabled={locked}
+          onChange={(e) => edit({ acceptance: e.target.value })}
         />
         <span className="field__help">One checkable point per line.</span>
       </div>
@@ -185,10 +153,10 @@ export function TaskForm({ table, tasks, task, initial, busy, error, onSave, onC
                   <input
                     type="checkbox"
                     checked={dependsOn.includes(t.id)}
-                    onChange={(e) => setDependsOn(e.target.checked ? [...dependsOn, t.id] : dependsOn.filter((d) => d !== t.id))}
+                    onChange={(e) => edit({ waits: { ...edits.waits, [t.id]: e.target.checked } })}
                   />
                   <span>
-                    <span className="task-card__id">#{t.id}</span> {t.title}
+                    <span className="task-card__id">#{t.id}</span> <bdi>{t.title}</bdi>
                   </span>
                 </label>
               </li>
@@ -201,6 +169,7 @@ export function TaskForm({ table, tasks, task, initial, busy, error, onSave, onC
 
   return (
     <form className="task-form" onSubmit={submit} noValidate>
+      {locked && <p className="field__help">An AI is working on this, or it is being checked. Its AI and its text can change once that's done, or after you stop it.</p>}
       {isNew && (
         <div className="field">
           <label className="field__label field__label--big" htmlFor="task-request">
@@ -211,13 +180,13 @@ export function TaskForm({ table, tasks, task, initial, busy, error, onSave, onC
             name="request"
             className="input textarea textarea--big"
             rows={4}
-            autoFocus
+            data-autofocus
             value={request}
             aria-invalid={missing ? "true" : undefined}
             aria-describedby="task-request-help"
             onKeyDown={submitOnEnter}
             onChange={(e) => {
-              setRequest(e.target.value);
+              edit({ request: e.target.value });
               setMissing(false);
             }}
           />
@@ -233,7 +202,7 @@ export function TaskForm({ table, tasks, task, initial, busy, error, onSave, onC
         </button>
       )}
       {isNew ? (
-        <div id="task-more" className="task-form__more" hidden={!more}>
+        <div id="task-more" className="task-form__more" hidden={!more && !titleTooLong}>
           {fields}
         </div>
       ) : (
@@ -244,7 +213,7 @@ export function TaskForm({ table, tasks, task, initial, busy, error, onSave, onC
         <button
           type="submit"
           className="btn btn--primary"
-          disabled={busy}
+          disabled={busy || titleTooLong !== null}
           aria-busy={busy ? "true" : undefined}
           aria-describedby={error ? "task-form-error" : undefined}
         >

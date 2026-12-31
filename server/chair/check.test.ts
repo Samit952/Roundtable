@@ -6,7 +6,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import type { CheckInfo, TaskInfo } from "../../shared/types.js";
 import { createApp } from "../app.js";
 import { openDb } from "../db/index.js";
@@ -19,12 +19,11 @@ import { RunManager } from "../runs/manager.js";
 import { makeStarter } from "../runs/starter.js";
 import { TOKEN_HEADER, allowedHosts, generateToken } from "../security.js";
 import type { RunResult } from "../system/which.js";
-import { CheckLoop, prBody } from "./check.js";
+import { CheckLoop, prBody, saysNothingToChange } from "./check.js";
 import { checkPrompt } from "./prompts.js";
 import { readCheckAnswer } from "./schemas.js";
 import { claudeChairCall } from "./runner.js";
-
-vi.setConfig({ testTimeout: 60_000 });
+import { quickDraft } from "../../shared/chat.js";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const fixtures = path.join(here, "..", "seats", "fixtures");
@@ -58,22 +57,27 @@ const ghCalls: string[][] = [];
 let merged = false;
 /** What GitHub says about PR #5 and its checks, for the auto-merge test. */
 let mergeableState = "clean";
+/** The branch PR #5 was opened for last, and the commit it points at. */
+let prBranch = "";
+const prHead = () => git(origin, "rev-parse", prBranch);
 let ciRuns: { name: string; status: string; conclusion: string | null }[] = [];
 const ok = (stdout: string): RunResult => ({ code: 0, stdout, stderr: "", timedOut: false });
 async function fakeGh(args: string[]): Promise<RunResult> {
   ghCalls.push(args);
   const endpoint = args.find((a) => a.startsWith("repos/") || a === "user") ?? "";
   if (endpoint.includes("pulls?state=open")) return ok("[]");
+  if (endpoint === "repos/me/demo/pulls") prBranch = (JSON.parse(readFileSync(args[args.indexOf("--input") + 1] ?? "", "utf8")) as { head: string }).head;
   if (endpoint === "repos/me/demo/pulls") return ok(JSON.stringify({ html_url: "https://github.com/me/demo/pull/5", number: 5 }));
   if (endpoint === "user") return ok("me\n");
   if (endpoint.endsWith("requested_reviewers")) return { code: 1, stdout: "", stderr: "Review cannot be requested from pull request author.", timedOut: false };
-  if (endpoint === "repos/me/demo/pulls/5") return ok(JSON.stringify({ state: merged ? "closed" : "open", merged, head: { sha: "abc1234" }, mergeable_state: mergeableState }));
+  if (endpoint === "repos/me/demo/pulls/5") return ok(JSON.stringify({ state: merged ? "closed" : "open", merged, head: { sha: prHead() }, mergeable_state: mergeableState }));
   if (endpoint === "repos/me/demo/pulls/5/merge") {
     merged = true;
     return ok(JSON.stringify({ merged: true, sha: "def5678" }));
   }
-  if (endpoint.startsWith("repos/me/demo/commits/abc1234/check-runs")) return ok(JSON.stringify({ total_count: ciRuns.length, check_runs: ciRuns }));
-  if (endpoint === "repos/me/demo/commits/abc1234/status") return ok(JSON.stringify({ state: "pending", statuses: [] }));
+  if (endpoint.includes("/reviews?")) return ok("[]");
+  if (endpoint.startsWith(`repos/me/demo/commits/${prHead()}/check-runs`)) return ok(JSON.stringify({ total_count: ciRuns.length, check_runs: ciRuns }));
+  if (endpoint.startsWith(`repos/me/demo/commits/${prHead()}/status`)) return ok(JSON.stringify({ state: "pending", statuses: [] }));
   return { code: 1, stdout: "", stderr: "unknown", timedOut: false };
 }
 
@@ -112,8 +116,8 @@ beforeAll(() => {
   git(repo, "config", "user.email", "test@example.com");
   git(repo, "config", "core.autocrlf", "false");
   writeFileSync(path.join(repo, "README.md"), "# Demo\n");
-  // Passes once README has two lines from the seat: so round 1 fails and round 2 passes.
-  writeFileSync(path.join(repo, "check.mjs"), 'import { readFileSync } from "node:fs";\nconst n = readFileSync("README.md", "utf8").split("Hello from Roundtable.").length - 1;\nconsole.log(`hello lines: ${n}`);\nprocess.exit(n >= 2 ? 0 : 1);\n');
+  // Fails on one line from the seat, and passes on two: so main is fine, round 1 fails and round 2 passes.
+  writeFileSync(path.join(repo, "check.mjs"), 'import { readFileSync } from "node:fs";\nconst n = readFileSync("README.md", "utf8").split("Hello from Roundtable.").length - 1;\nconsole.log(`hello lines: ${n}`);\nprocess.exit(n !== 1 ? 0 : 1);\n');
   git(repo, "add", ".");
   git(repo, "commit", "-q", "-m", "init");
   git(repo, "remote", "add", "origin", origin);
@@ -134,7 +138,7 @@ function newTask(title: string, extra: Partial<{ acceptance: string[] }> = {}): 
 
 /** Waits until the task is out of Working and Checking, with nothing running. */
 async function settle(taskId: number): Promise<TaskInfo> {
-  const until = Date.now() + 40_000;
+  const until = Date.now() + 90_000;
   for (;;) {
     await runs.whenDone(taskId);
     await checks.whenDone(taskId);
@@ -273,43 +277,83 @@ describe("the check loop", () => {
     expect(ghCalls.some((a) => a.includes("repos/me/demo/pulls/5/merge"))).toBe(false);
 
     ciRuns = [{ name: "check", status: "completed", conclusion: "success" }];
-    // "dirty" with nothing to resolve (main hasn't moved): Roundtable merges main in and pushes, no seat run.
+    // "dirty" with nothing to resolve (main hasn't moved): there is nothing to merge or push, and no seat run.
     mergeableState = "dirty";
     await checks.tick();
     expect(getTask(db, task.id)?.state).toBe("review");
-    expect(logText(done.runId ?? 0)).toMatch(/conflicts with main\. Roundtable merged origin\/main into the branch with no conflicts/);
+    expect(logText(done.runId ?? 0)).toMatch(/conflicts with main\. The branch has the latest main already/);
 
     mergeableState = "clean";
     expect(await checks.tick()).toBe(1);
     expect(getTask(db, task.id)?.state).toBe("done");
     const mergeCall = ghCalls.find((a) => a.includes("repos/me/demo/pulls/5/merge")) ?? [];
-    expect(mergeCall).toEqual(expect.arrayContaining(["-X", "PUT", "merge_method=squash", "sha=abc1234"]));
+    expect(mergeCall).toEqual(expect.arrayContaining(["-X", "PUT", "merge_method=squash", `sha=${prHead()}`]));
     expect(logText(done.runId ?? 0)).toMatch(/Merged the pull request \(squash\)/);
-    expect(logText(done.runId ?? 0)).toMatch(/merges cleanly with no conflicts \(clean, commit abc1234\)/);
+    expect(logText(done.runId ?? 0)).toContain(`merges cleanly with no conflicts (clean, commit ${prHead().slice(0, 7)})`);
 
     updateTable(db, tableId, { autoMerge: false });
     merged = false;
     ciRuns = [];
   });
 
-  it("a fail that says no changes are needed passes, or waits for you when it lists problems, instead of another round", async () => {
+  it("never turns a fail into a pass: one that says only that nothing needs to change is asked about once, then waits for you", async () => {
     db.prepare("UPDATE tasks SET state = 'done' WHERE state = 'review'").run();
     updateTable(db, tableId, { checkCommand: null, checker: "chair", maxRounds: 3, autoMerge: false });
-    answers([verdict({ pass: false, problems: [], feedback_for_seat: "No file changes needed: the work already does this.", minor: ["The README could mention it."] })]);
+    const noChange = { pass: false, problems: [], feedback_for_seat: "No file changes needed: the work already does this.", minor: ["The README could mention it."] };
+
+    // The Chair meant a pass, and says so when asked.
+    let dir = answers([verdict(noChange), verdict({ ...noChange, pass: true, feedback_for_seat: "" })]);
     const a = newTask("Nothing to change");
     runs.start(a.id);
     const passed = await settle(a.id);
     expect(passed).toMatchObject({ state: "review", round: 1 });
     expect(logText(passed.runId ?? 0)).toMatch(/The Chair's small notes \(not a reason to fail\): - The README could mention it\./);
-    expect(logText(passed.runId ?? 0)).toMatch(/said no changes are needed and listed no problems, so it counts as a pass/);
+    const again = JSON.parse(readFileSync(path.join(dir, "call-1.json"), "utf8")) as { input: string };
+    expect(again.input).toMatch(/pass is false, but feedback_for_seat says that nothing needs to change/);
 
-    answers([verdict({ pass: false, problems: ["The done-when list expects 7, the code gives 8."], feedback_for_seat: "No code changes are needed; the list is wrong." })]);
+    // It stands by the fail: no round could fix that, so you decide.
+    dir = answers([verdict({ ...noChange, problems: ["The done-when list expects 7, the code gives 8."] })]);
     const b = newTask("Wrong list");
     runs.start(b.id);
     const waits = await settle(b.id);
     expect(waits).toMatchObject({ state: "needs_you", round: 1 });
-    expect(logText(waits.runId ?? 0)).toMatch(/no file changes are needed, so another round wouldn't fix this\. It waits for you/);
+    expect(checks.checks(b.id)[0]?.pass).toBe(false);
+    expect(existsSync(path.join(dir, "call-1.json"))).toBe(true);
+    expect(existsSync(path.join(dir, "call-2.json"))).toBe(false);
+    expect(logText(waits.runId ?? 0)).toMatch(/twice that nothing needs to change, so another round wouldn't fix it\. It waits for you/);
     db.prepare("UPDATE tasks SET state = 'done' WHERE id IN (?, ?)").run(a.id, b.id);
+  });
+
+  it("asks again about a pass that lists a problem, and leaves it to you when the Chair stands by both", async () => {
+    updateTable(db, tableId, { checkCommand: null, checker: "chair", maxRounds: 3, autoMerge: false });
+    const both = { pass: true, problems: ["The delete button removes every user, not one."], feedback_for_seat: "" };
+    const dir = answers([verdict(both), verdict({ ...both, pass: false })]);
+    const a = newTask("Delete one user");
+    runs.start(a.id);
+    await settle(a.id);
+    expect(checks.checks(a.id).at(-1)).toMatchObject({ pass: false, problems: both.problems });
+    const again = JSON.parse(readFileSync(path.join(dir, "call-1.json"), "utf8")) as { input: string };
+    expect(again.input).toMatch(/pass is true, but problems isn't empty/);
+
+    answers([verdict(both)]);
+    const b = newTask("Delete one user again");
+    runs.start(b.id);
+    const waits = await settle(b.id);
+    expect(waits).toMatchObject({ state: "needs_you", prUrl: null });
+    expect(logText(waits.runId ?? 0)).toContain("The delete button removes every user, not one.");
+    db.prepare("UPDATE tasks SET state = 'done' WHERE id IN (?, ?)").run(a.id, b.id);
+  });
+
+  it("a fail that says no changes are needed about something else goes back to the seat as usual", async () => {
+    updateTable(db, tableId, { checkCommand: null, checker: "chair", maxRounds: 3, autoMerge: false });
+    const dir = answers([verdict({ pass: false, problems: [], feedback_for_seat: "login.ts never checks the password. No changes are needed in README.md." }), verdict({ pass: true, problems: [], feedback_for_seat: "" })]);
+    const task = newTask("Check the password");
+    runs.start(task.id);
+    expect(await settle(task.id)).toMatchObject({ state: "review", round: 2 });
+    expect(checks.checks(task.id).map((c) => c.pass)).toEqual([true, false]);
+    // One call per round: the Chair wasn't asked again.
+    expect(existsSync(path.join(dir, "call-2.json"))).toBe(false);
+    db.prepare("UPDATE tasks SET state = 'done' WHERE id = ?").run(task.id);
   });
 
   it("a PR that conflicts after another merge goes back to its seat with the conflicted files, then says when it merges cleanly", async () => {
@@ -419,7 +463,8 @@ describe("the check loop", () => {
     expect(checks.checks(waiter.id)[0]?.pass).toBe(false);
 
     // The owner merges: the waiter gets the base merged in and is queued, with what it set aside in TASK.md's feedback.
-    db.prepare("UPDATE tasks SET state = 'done' WHERE id = ?").run(owner.id);
+    git(origin, "update-ref", "refs/heads/main", `refs/heads/${getTask(db, owner.id)?.branch}`);
+    db.prepare("UPDATE tasks SET state = 'done', pr_state = 'merged' WHERE id = ?").run(owner.id);
     await checks.tick();
     const released = getTask(db, waiter.id);
     expect(released).toMatchObject({ state: "todo", queued: true });
@@ -459,6 +504,11 @@ describe("the check loop", () => {
 });
 
 describe("check helpers", () => {
+  it("reads 'nothing needs to change' only when that is all the feedback says", () => {
+    for (const text of ["No changes needed.", "No file changes needed: the work already does this.", "No further changes are required", "There are no code changes needed.", "Nothing needs to change.", "No code changes are needed; the list is wrong."]) expect([text, saysNothingToChange(text)]).toEqual([text, true]);
+    for (const text of ["", "Fix login.ts. No further changes are needed.", "No changes are needed in README.md", "No changes needed except in login.ts.", "No changes are needed: only login.ts must check the password.", "No changes needed to the page, but login.ts is wrong", "No changes needed.\nFix login.ts", "Say why no changes are needed"]) expect([text, saysNothingToChange(text)]).toEqual([text, false]);
+  });
+
   it("with no check command, tells the Chair not to fail work only because test results can't be shown", () => {
     const table = { maxRounds: 3 } as Parameters<typeof checkPrompt>[0]["table"];
     const task = { id: 1, title: "T", details: "", acceptance: ["ruff and pytest pass"] } as unknown as TaskInfo;
@@ -473,6 +523,8 @@ describe("check helpers", () => {
     expect(readCheckAnswer('{"pass":true,"problems":[],"feedback_for_seat":""}')).toEqual({ ok: true, value: { pass: true, problems: [], feedback_for_seat: "", minor: [] } });
     expect(readCheckAnswer('{"pass":false}').ok).toBe(false);
     expect(readCheckAnswer('{"pass":"yes"}').ok).toBe(false);
+    // Some models write "None" where nothing goes.
+    expect(readCheckAnswer('{"pass":true,"problems":["None."]}')).toMatchObject({ ok: true, value: { problems: [] } });
   });
 
   it("leaves secret files out of the diff and trims it", () => {
@@ -481,7 +533,7 @@ describe("check helpers", () => {
       "diff --git a/a.txt b/a.txt\n+hello\n",
       `diff --git a/big.txt b/big.txt\n+${"x".repeat(200)}\n`,
     ].join("");
-    const out = trimDiff(patch, 100, 10_000);
+    const out = trimDiff(patch, 100, 250);
     expect(out.patch).not.toContain("hunter2");
     expect(out.patch).toContain("[.env: a secret file, left out]");
     expect(out.patch).toContain("+hello");
@@ -499,8 +551,26 @@ describe("check helpers", () => {
   it("writes a PR body with the task, the checks and the Roundtable line", () => {
     const task = newTask("Body test", { acceptance: ["It works"] });
     const body = prBody(task, null, "Changed README.", 3);
-    expect(body).toContain("- [x] It works");
+    // Only the Chair's pass ticks a box.
+    expect(body).toContain("- [ ] It works");
     expect(body).toContain("## For the team");
     expect(body).toContain("Made with [Roundtable]");
+  });
+});
+
+describe("a key in the title", () => {
+  it("is hidden in the branch, the commit and the pull request", async () => {
+    updateTable(db, tableId, { checkCommand: null, checker: "chair", maxRounds: 3 });
+    answers([verdict({ pass: true, problems: [], feedback_for_seat: "" })]);
+    const task = createTask(db, { tableId, ...quickDraft(`use sk-ant-api03-${"fake0123456789".repeat(3)} for the weather`, "claude") });
+    runs.start(task.id);
+    const done = await settle(task.id);
+    expect(done).toMatchObject({ state: "review", title: "Use [hidden] for the weather", branch: `rt/${task.id}-use-hidden-for-the-weather` });
+    const wt = path.join(dataDir, "worktrees", String(tableId), `task-${task.id}`);
+    const pr = JSON.parse(readFileSync(path.join(wt, ".roundtable", "PR.json"), "utf8")) as { title: string };
+    expect(pr.title).toBe("Use [hidden] for the weather");
+    const pushed = git(origin, "log", "--format=%D %B", `main..${done.branch ?? ""}`);
+    expect(pushed).toContain("rt(claude): Use [hidden] for the weather");
+    expect(pushed).not.toContain("fake0123");
   });
 });

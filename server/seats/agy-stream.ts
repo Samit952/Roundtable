@@ -15,8 +15,8 @@
 //
 // No process code here: this is pure and tested with recorded output.
 import type { RunEventData } from "../../shared/types.js";
-import { isSecretFile, mentionsSecretFile, redactSecrets } from "../secrets.js";
-import { LineSplitter, MAX_RESULT_CHARS, clip, tokenUsage, type SeatResult } from "./claude-stream.js";
+import { SecretLines, isSecretFile, mentionsSecretFile, redactSecrets } from "../secrets.js";
+import { LineSplitter, MAX_RESULT_CHARS, clip, clipReply, logged, tokenUsage, type SeatResult } from "./claude-stream.js";
 
 const MAX_SUMMARY_CHARS = 200;
 const MAX_TEXT_CHARS = 20_000;
@@ -45,6 +45,8 @@ function shortPath(file: string, cwd: string | null): string {
 
 export class AgyStreamParser {
   private readonly lines = new LineSplitter();
+  /** Lines that aren't JSON. */
+  private readonly plain = new SecretLines();
   /** Tool steps whose output must not be logged (they touched a secret file). */
   private readonly secretSteps = new Set<number>();
   private cwd: string | null = null;
@@ -75,7 +77,8 @@ export class AgyStreamParser {
     try {
       event = JSON.parse(line);
     } catch {
-      return [{ kind: "raw", text: clip(redactSecrets(line), MAX_RESULT_CHARS) }];
+      const text = this.plain.hide(line);
+      return text === null ? [] : [{ kind: "raw", text: clip(text, MAX_RESULT_CHARS) }];
     }
     return isObj(event) ? this.event(event) : [];
   }
@@ -142,7 +145,7 @@ export class AgyStreamParser {
       const error = isObj(info.error) ? (str(info.error.message) ?? "The tool failed.") : null;
       const output = str(info.output) ?? "";
       if (!this.secretSteps.has(index) && !this.touchesSecret(params)) {
-        out.push({ kind: "tool_result", toolId, text: clip(redactSecrets((error ?? output).trim()), MAX_RESULT_CHARS), isError: error !== null });
+        out.push({ kind: "tool_result", toolId, text: logged((error ?? output).trim(), MAX_RESULT_CHARS), isError: error !== null });
       } else {
         out.push({ kind: "tool_result", toolId, text: "(hidden: this file can hold secrets)", isError: error !== null });
       }
@@ -191,7 +194,7 @@ export class AgyStreamParser {
         kind: "result",
         ok,
         subtype: status.toLowerCase(),
-        text: clip(redactSecrets(shown), MAX_TEXT_CHARS),
+        text: clipReply(redactSecrets(shown)),
         turns: num(r.num_turns),
         durationMs,
         denied,

@@ -6,8 +6,10 @@ import { spawnSync } from "node:child_process";
 import { mkdirSync, rmSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import type { Database } from "better-sqlite3";
-import { CHECK_IDS, SEAT_INFO, type CheckId, type CheckItem, type SeatId } from "../../shared/types.js";
+import { CHECK_IDS, SEAT_INFO, type CheckId, type CheckInfo, type CheckItem, type SeatId } from "../../shared/types.js";
 import type { ChairCall } from "../chair/runner.js";
+import { createCheck, tellRun } from "../db/checks.js";
+import { setSavedOut } from "../db/limits.js";
 import { addMessage } from "../db/plans.js";
 import { addNote, addRunEvent, createRun, endRun, setRunSession } from "../db/runs.js";
 import { createTable, updateTable } from "../db/tables.js";
@@ -40,16 +42,19 @@ function git(cwd: string, ...args: string[]): void {
  * Starts the demo from scratch: removes what the last demo made, then makes a
  * small website repo to work on and the fake seat. Returns their paths.
  */
-export function resetDemo(dir: string): { dbFile: string; repo: string; seatScript: string } {
+export function resetDemo(dir: string, remove: typeof rmSync = rmSync): { dbFile: string; repo: string; seatScript: string } {
   mkdirSync(dir, { recursive: true });
   for (const part of DEMO_PARTS) {
     try {
-      rmSync(path.join(dir, part), { recursive: true, force: true });
+      remove(path.join(dir, part), { recursive: true, force: true });
     } catch (err) {
-      // Windows locks the demo's database while another demo has it open.
+      // Windows doesn't delete what a program has open: the database of another demo, or a folder a terminal is in.
       const code = (err as NodeJS.ErrnoException).code;
       if (code === "EPERM" || code === "EBUSY") {
-        throw new Error("Demo mode is already running in another window. Close that one (Ctrl+C) first, or open its link again.", { cause: err });
+        const why = part.startsWith("roundtable.db")
+          ? "Demo mode is already running in another window. Close that one (Ctrl+C) first, or open its link again."
+          : `Another program (a terminal, an editor or a File Explorer window) has ${path.join(dir, part)} open. Close it, then start the demo again.`;
+        throw new Error(why, { cause: err });
       }
       throw err;
     }
@@ -84,18 +89,21 @@ const ROLES: Record<SeatId, string> = {
   codex: "Tests, fixes and small features",
 };
 
-type SeedTask = { title: string; seat: SeatId; state: "done" | "review" | "needs_you" | "failed" | "todo"; note?: string; deps?: number[]; queued?: boolean; acceptance?: string[] };
+/** How long Codex CLI is out of usage in a fresh demo. */
+const CODEX_BACK_MS = 20 * 60_000;
+
+type SeedTask = { title: string; seat: SeatId; state: "done" | "review" | "needs_you" | "failed" | "waiting_for_limit" | "todo"; note?: string; /** What the Chair found in each round, when it didn't pass. */ found?: string[]; deps?: number[]; queued?: boolean; acceptance?: string[] };
 
 /** The demo's tasks, oldest first. Queued ones start by themselves when the server is up. */
 const TASKS: SeedTask[] = [
   { title: "Set up the newsletter signup form", seat: "claude", state: "done", note: "Signup form is in src/signup.html and posts to /api/subscribe. It shows a thank-you line after." },
   { title: "Add an RSS feed", seat: "codex", state: "done", note: "feed.xml is built from the article list. Linked in the page head." },
   { title: "Research which AI news sources allow quoting", seat: "agy", state: "review", note: "Five sources allow short quotes with a link back. The list is in notes/quoting.md." },
-  { title: "Fix the mobile nav overlapping the logo", seat: "claude", state: "needs_you", note: "The nav now wraps under the logo below 480px. Look at it on a phone before approving." },
+  { title: "Fix the mobile nav overlapping the logo", seat: "claude", state: "needs_you", found: ["The menu still covers the logo at 360px", "The logo is cut off at 320px", "The menu needs a second tap to close on a phone"], note: "The nav now wraps under the logo below 480px. Look at it on a phone before approving." },
   { title: "Move the site to the new color tokens", seat: "agy", state: "failed" },
   { title: "Speed up homepage image loading", seat: "claude", state: "todo", queued: true, acceptance: ["Images below the fold load lazily", "The hero image has a fixed size"] },
   { title: "Write the weekly AI news summary page", seat: "agy", state: "todo", queued: true, acceptance: ["A page at /weekly", "Five headlines with a line each"] },
-  { title: "Add an Instagram link to the footer", seat: "codex", state: "todo", queued: true, acceptance: ["The footer shows an Instagram link", "It opens in a new tab"] },
+  { title: "Add an Instagram link to the footer", seat: "codex", state: "waiting_for_limit", queued: true, acceptance: ["The footer shows an Instagram link", "It opens in a new tab"] },
   { title: "Add a dark mode toggle", seat: "claude", state: "todo", deps: [6], acceptance: ["A toggle in the header", "The choice is remembered"] },
 ];
 
@@ -121,27 +129,35 @@ export function seedDemo(db: Database, repo: string, now: Date = new Date()): nu
       dependsOn: deps,
     });
     ids.push(task.id);
-    db.prepare("UPDATE tasks SET state = ?, queued = ?, why_this_seat = ? WHERE id = ?").run(t.state, t.queued ? 1 : 0, `${SEAT_INFO[t.seat].name}: ${ROLES[t.seat].toLowerCase()}`, task.id);
-    if (t.state === "todo") continue;
+    const rounds = t.state === "todo" || t.state === "waiting_for_limit" ? 0 : (t.found?.length ?? 1);
+    db.prepare("UPDATE tasks SET state = ?, queued = ?, round = ?, why_this_seat = ? WHERE id = ?").run(t.state, t.queued ? 1 : 0, rounds, `${SEAT_INFO[t.seat].name}: ${ROLES[t.seat].toLowerCase()}`, task.id);
 
-    // A past run, so the drawer has a log and runs today has a count.
-    const run = createRun(db, { taskId: task.id, seat: t.seat, round: 1 });
-    setRunSession(db, run.id, `demo-${task.id}`);
-    addRunEvent(db, run.id, { kind: "status", text: `Starting ${SEAT_INFO[t.seat].name}.` });
-    if (t.seat === "claude") addRunEvent(db, run.id, { kind: "rate_limit", info: claudeLimits(now) });
-    if (t.state === "failed") {
-      const why = `${SEAT_INFO[t.seat].name} reported an error. It said: the build failed after the color change (a made-up failure, to show how one looks).`;
-      addRunEvent(db, run.id, { kind: "error", text: why });
-      endRun(db, run.id, { status: "failed", exitCode: 1, error: why });
-      continue;
+    // Past runs with their checks, so the drawer has a log and runs today has a count.
+    let last: CheckInfo | null = null;
+    for (let round = 1; round <= rounds; round++) {
+      const run = createRun(db, { taskId: task.id, seat: t.seat, round });
+      if (last) tellRun(db, run.id, [last]);
+      setRunSession(db, run.id, `demo-${task.id}`);
+      addRunEvent(db, run.id, { kind: "status", text: `Starting ${SEAT_INFO[t.seat].name}.` });
+      if (t.seat === "claude") addRunEvent(db, run.id, { kind: "rate_limit", info: claudeLimits(now) });
+      if (t.state === "failed") {
+        const why = `${SEAT_INFO[t.seat].name} reported an error. It said: the build failed after the color change (a made-up failure, to show how one looks).`;
+        addRunEvent(db, run.id, { kind: "error", text: why });
+        endRun(db, run.id, { status: "failed", exitCode: 1, error: why });
+        continue;
+      }
+      addRunEvent(db, run.id, { kind: "text", text: `Done: ${t.title}.` });
+      endRun(db, run.id, { status: "finished", exitCode: 0, summary: `Done: ${t.title}.` });
+      const problem = t.found?.[round - 1];
+      last = createCheck(db, { taskId: task.id, runId: run.id, round, checker: "chair", pass: problem === undefined, ...(problem ? { problems: [problem], feedback: "Fix this, then look at the page at 320, 360 and 480px." } : {}) });
+      if (t.note && round === rounds) addNote(db, { tableId, taskId: task.id, runId: run.id, seat: t.seat, text: t.note });
     }
-    addRunEvent(db, run.id, { kind: "text", text: `Done: ${t.title}.` });
-    endRun(db, run.id, { status: "finished", exitCode: 0, summary: `Done: ${t.title}.` });
-    if (t.note) addNote(db, { tableId, taskId: task.id, runId: run.id, seat: t.seat, text: t.note });
   }
+  // Codex CLI comes back after a while, and its waiting task then starts by itself.
+  setSavedOut(db, "codex", { until: new Date(now.getTime() + CODEX_BACK_MS).toISOString(), reason: "A run hit its limit", manual: false });
   addNote(db, { tableId, taskId: null, seat: null, text: "Keep pages light: no new fonts or big libraries without asking." });
   addMessage(db, { tableId, role: "user", text: "Make the homepage faster, add a weekly summary page and an Instagram link." });
-  addMessage(db, { tableId, role: "chair", text: "Three tasks, one per seat, so they run side by side. Claude Code takes the images, the Antigravity CLI writes the summary page and the Codex CLI adds the link." });
+  addMessage(db, { tableId, role: "chair", text: "Three tasks, one per seat, so they run side by side. Claude Code takes the images, the Antigravity CLI writes the summary page and the Codex CLI adds the link once it has usage again." });
   return tableId;
 }
 
@@ -164,7 +180,7 @@ export function demoAgyUsage(now: Date = new Date()): string {
 /** Every setup check passes in the demo. */
 export function demoCheck(id: CheckId): CheckItem {
   const labels: Record<CheckId, string> = { git: "Git", gh: "GitHub CLI", claude: "Claude Code", agy: "Antigravity CLI", codex: "Codex CLI" };
-  return { id, label: labels[id], optional: id === "gh", status: "ok", version: "demo", detail: "Demo mode: pretend it's installed and signed in." };
+  return { id, label: labels[id], optional: id === "gh" || id === "agy", status: "ok", version: "demo", detail: "Demo mode: pretend it's installed and signed in." };
 }
 
 export const demoChecks = (): CheckItem[] => CHECK_IDS.map(demoCheck);
@@ -203,14 +219,16 @@ export const demoChairCall: ChairCall = async ({ input, signal }) => {
   }
   const goal = /# The goal\n([\s\S]*?)\n\n#/.exec(input)?.[1]?.trim() || "the goal";
   const main = titleFrom(goal);
+  // An AI that is out of usage gets no work, as with a real Chair.
+  const free = (seat: SeatId): SeatId => (new RegExp(`^- "${seat}".*never assign it`, "m").test(input) ? "claude" : seat);
   return {
     ok: true,
     text: JSON.stringify({
       summary: `Three steps: the change itself, tests for it, and a short post about it. (The demo Chair plans every goal this way.)`,
       tasks: [
         { key: "t1", title: main, details: goal, seat: "claude", why_this_seat: "Website code", acceptance: ["It works on the page", "Nothing else breaks"], depends_on: [] },
-        { key: "t2", title: `Add tests for: ${main}`, details: `Tests that cover: ${goal}`, seat: "codex", why_this_seat: "Tests and small fixes", acceptance: ["The tests pass"], depends_on: ["t1"] },
-        { key: "t3", title: "Write a short post about the change", details: `A short post for the site's news page about: ${goal}`, seat: "agy", why_this_seat: "Writing", acceptance: ["Under 150 words"], depends_on: ["t1"] },
+        { key: "t2", title: `Add tests for: ${main}`, details: `Tests that cover: ${goal}`, seat: free("codex"), why_this_seat: "Tests and small fixes", acceptance: ["The tests pass"], depends_on: ["t1"] },
+        { key: "t3", title: "Write a short post about the change", details: `A short post for the site's news page about: ${goal}`, seat: free("agy"), why_this_seat: "Writing", acceptance: ["Under 150 words"], depends_on: ["t1"] },
       ],
     }),
   };

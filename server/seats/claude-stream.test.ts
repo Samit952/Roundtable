@@ -3,7 +3,8 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 import type { RunEventData } from "../../shared/types.js";
-import { ClaudeStreamParser, LineSplitter, MAX_RESULT_CHARS, extractForTheTeam } from "./claude-stream.js";
+import { readClaudeJson } from "../chair/runner.js";
+import { ClaudeStreamParser, LineSplitter, MAX_RESULT_CHARS, extractForTheTeam, failWord } from "./claude-stream.js";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 // Recorded from a real `claude -p ... --output-format stream-json --verbose` run
@@ -30,6 +31,28 @@ describe("LineSplitter", () => {
     expect(s.push("tail")).toEqual([]);
     expect(s.end()).toEqual(["tail"]);
     expect(s.end()).toEqual([]);
+  });
+
+  it("handles a CRLF that is cut in the middle", () => {
+    const s = new LineSplitter();
+    expect(s.push("one\r")).toEqual([]);
+    expect(s.push("\ntwo\r\n")).toEqual(["one", "two"]);
+  });
+
+  it("goes through a long line once, however many pieces it comes in", () => {
+    const s = new LineSplitter();
+    const piece = "x".repeat(10_000);
+    const from = performance.now();
+    for (let i = 0; i < 1_500; i++) s.push(piece);
+    expect(s.push("\n")[0]).toHaveLength(15_000_000);
+    expect(performance.now() - from).toBeLessThan(2_000);
+  });
+
+  it("keeps only the start of a line past the limit, and reads on after it", () => {
+    const s = new LineSplitter(10);
+    expect(s.push("0123456")).toEqual([]);
+    expect(s.push("789abc")).toEqual([]);
+    expect(s.push("def\nnext\n")).toEqual(["0123456", "next"]);
   });
 });
 
@@ -141,6 +164,46 @@ describe("ClaudeStreamParser edge cases", () => {
     expect(parser.result?.ok).toBe(false);
   });
 
+  it("gives the reasons of a failure that has no text", () => {
+    const { parser, events } = parseAll(line({ type: "result", subtype: "error_during_execution", is_error: true, errors: ["The connection was closed.", { message: "Gave up after 3 tries." }] }));
+    expect(parser.result?.text).toBe("The connection was closed. Gave up after 3 tries.");
+    expect(events[0]).toMatchObject({ kind: "result", ok: false, text: parser.result?.text });
+    expect(readClaudeJson(line({ type: "result", subtype: "error_during_execution", is_error: true, errors: ["The connection was closed."] }))).toEqual({
+      ok: false,
+      error: "Claude Code reported an error (error_during_execution): The connection was closed.",
+    });
+  });
+
+  it("doesn't call a failure a success", () => {
+    const said = line({ type: "result", subtype: "success", is_error: true, result: "Connection error." });
+    expect(parseAll(said).parser.result).toMatchObject({ ok: false, text: "Connection error." });
+    expect(readClaudeJson(said)).toEqual({ ok: false, error: "Claude Code reported an error: Connection error." });
+    expect(failWord("success")).toBe("");
+    expect(failWord("error_max_turns")).toBe(" (error_max_turns)");
+  });
+
+  it("keeps the answer when something it left running ends later and gets a line of its own", () => {
+    const result = (text: string, more: object = {}) => line({ type: "result", subtype: "success", is_error: false, result: text, num_turns: 3, ...more });
+    const answer = "Added the page.\n\n## For the team\nThe page is /about.";
+    const { parser } = parseAll(result(answer) + result("The dev server has stopped."));
+    expect(parser.result).toMatchObject({ ok: true, text: `${answer}\n\nThe dev server has stopped.` });
+    expect(extractForTheTeam(parser.lastText ?? "")).toContain("The page is /about.");
+    // The last one still says how the run ended, in its own words.
+    const failed = parseAll(result(answer) + result("Rate limited", { is_error: true, subtype: "error_during_execution" }));
+    expect(failed.parser.result).toMatchObject({ ok: false, text: "Rate limited" });
+  });
+
+  it("says what a refused tool was for, and which of its own files it couldn't write", () => {
+    const denials = [
+      { tool_name: "Write", tool_input: { file_path: "C:\\work\\Demo Site\\.husky\\pre-commit" } },
+      { tool_name: "Edit", tool_input: { file_path: "C:\\work\\other\\a.ts" } },
+      { tool_name: "Bash", tool_input: { command: "pytest -q" } },
+    ];
+    const { parser, events } = parseAll(line({ type: "system", subtype: "init", session_id: "s", cwd: "C:\\work\\Demo Site" }) + line({ type: "result", subtype: "success", is_error: false, result: "x", permission_denials: denials }));
+    expect(parser.result?.deniedWhat).toEqual(["Write .husky/pre-commit", "Edit C:/work/other/a.ts", "Bash: pytest -q"]);
+    expect(events.at(-1)).toMatchObject({ refusedFiles: [".husky/pre-commit"] });
+  });
+
   it("never logs what a secret file holds", () => {
     const { events } = parseAll(
       line({ type: "system", subtype: "init", session_id: "s", cwd: "C:\\work\\Demo Site" }) +
@@ -169,6 +232,29 @@ describe("ClaudeStreamParser edge cases", () => {
 });
 
 describe("extractForTheTeam", () => {
+  it.each([
+    "**For the team**\nX moved.",
+    "**For the team** X moved.",
+    "**For the team:** X moved.",
+    "For the team:\nX moved.",
+    "For the team: X moved.",
+    "## For the team (notes)\nX moved.",
+    "## For the team.\nX moved.",
+    "## 5. For the team\nX moved.",
+    "### \u{1F4E3} For the team\nX moved.",
+    "## For the team: X moved.",
+    "```npm test``` passed.\n\n## For the team\nX moved.",
+  ])("finds the note under a heading that is close: %j", (text) => {
+    expect(extractForTheTeam(`Did it.\n\n${text}\n\n## Next steps\nnot in`)).toBe("X moved.");
+  });
+
+  it("doesn't take other words for the heading", () => {
+    expect(extractForTheTeam("## For the team page\nAdded a photo.")).toBeNull();
+    expect(extractForTheTeam("I made it good for the team: fast.\nFor the team it is easier.")).toBeNull();
+    expect(extractForTheTeam("**For the team page** I added a photo.")).toBeNull();
+    expect(extractForTheTeam("## For the team\n- A\n**For the team:** B")).toBe("- A\n**For the team:** B");
+  });
+
   it("takes the block at the end", () => {
     expect(extractForTheTeam("Did it.\n\n## For the team\n- Added a footer\n- Uses the new icon\n")).toBe("- Added a footer\n- Uses the new icon");
   });

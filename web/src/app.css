@@ -38,6 +38,7 @@ dialog.rt-dialog[open] > * { animation: rt-fade-up 200ms var(--ease-out) both; }
 .react-flow__edge.animated .react-flow__edge-path { stroke-dasharray: 5 5; animation: dashdraw 0.9s linear infinite; }
 .react-flow__controls { box-shadow: none; border: 1px solid var(--line); border-radius: 10px; overflow: hidden; }
 .react-flow__controls-button { background: var(--raised); border-bottom: 1px solid var(--line); color: var(--ink-2); fill: var(--ink-2); width: 30px; height: 30px; }
+.react-flow__controls.horizontal .react-flow__controls-button { border-bottom: 0; border-right: 1px solid var(--line); }
 .react-flow__controls-button:hover { background: var(--sunken); }
 .react-flow__controls-button:focus-visible { outline: 2px solid var(--ring); outline-offset: -2px; }
 .react-flow__controls-button svg { fill: currentColor; }

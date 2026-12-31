@@ -2,7 +2,7 @@ import { createContext, memo, useContext } from "react";
 import { Handle, type NodeProps } from "@xyflow/react";
 import { Bot, Check, Crown, GitMerge, GitPullRequest, Hand, Hourglass, Link2, ScanSearch, Target, X } from "lucide-react";
 import { cx } from "../../lib/meta.ts";
-import { handlePositions, type StepData, type StepNode as StepNodeType } from "./buildFlow.ts";
+import { type StepData, type StepNode as StepNodeType } from "./buildFlow.ts";
 
 /** Clicking a step opens the drawer (or the task it waits for); the graph provides the handler. */
 export const StepOpenContext = createContext<(data: StepData) => void>(() => {});
@@ -11,7 +11,8 @@ const icons = { dep: Link2, chair: Crown, run: Bot, check: ScanSearch, you: Hand
 
 export const StepNode = memo(function StepNode({ data }: NodeProps<StepNodeType>) {
   const open = useContext(StepOpenContext);
-  const pos = handlePositions(data.vertical);
+  const pos = data.sides;
+  const along = pos.loopAt === undefined ? undefined : { left: `${pos.loopAt}%` };
   const Icon = data.status === "blocked" && data.kind === "run" ? Hourglass : icons[data.kind];
   const color = data.color ?? "var(--ink-3)";
   const st = data.status;
@@ -20,14 +21,15 @@ export const StepNode = memo(function StepNode({ data }: NodeProps<StepNodeType>
     <div className="relative">
       <Handle type="target" position={pos.in} isConnectable={false} />
       <Handle type="source" position={pos.out} isConnectable={false} />
-      {data.loop === "source" && <Handle id="loop-out" type="source" position={pos.loop} isConnectable={false} />}
-      {data.loop === "target" && <Handle id="loop-in" type="target" position={pos.loop} isConnectable={false} />}
+      {data.loop === "source" && <Handle id="loop-out" type="source" position={pos.loop} style={along} isConnectable={false} />}
+      {data.loop === "target" && <Handle id="loop-in" type="target" position={pos.loop} style={along} isConnectable={false} />}
 
       <button
         type="button"
         onClick={() => open(data)}
         className={cx(
-          "nodrag nopan group w-[200px] rounded-md border bg-raised px-3 py-2.5 text-left transition-[border-color,box-shadow,opacity,transform] duration-200 hover:-translate-y-px",
+          // The map turns the pointer off for boxes that can't be dragged or selected.
+          "nodrag nopan pointer-events-auto group w-[200px] cursor-pointer rounded-md border bg-raised px-3 py-2.5 text-left transition-[border-color,box-shadow,opacity,transform] duration-200 hover:-translate-y-px",
           (st === "upcoming" || st === "draft") && "border-dashed bg-surface",
           st === "upcoming" && "opacity-70",
           st === "done" && "border-line",
@@ -50,7 +52,7 @@ export const StepNode = memo(function StepNode({ data }: NodeProps<StepNodeType>
           <span className="grid size-6 shrink-0 place-items-center rounded-full" style={{ background: `color-mix(in oklab, ${color} 16%, transparent)`, color }} aria-hidden="true">
             <Icon size={13} strokeWidth={2.2} className={st === "active" && data.kind === "check" ? "anim-pulse" : undefined} />
           </span>
-          <span className="truncate text-sm font-semibold text-ink">{data.title}</span>
+          <span dir="auto" className="truncate text-sm font-semibold text-ink">{data.title}</span>
         </div>
         <p className="mt-1.5 line-clamp-2 text-xs text-ink-2">{data.subtitle}</p>
         {data.badge && (

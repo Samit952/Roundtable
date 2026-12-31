@@ -108,6 +108,15 @@ describe("Codex's session files", () => {
       expect(usage.snapshot(NOW).seats.codex).toMatchObject({ fiveHour: { pct: 12 }, weekly: { pct: 31 } });
     });
 
+    it("shows the newest reading when two sessions ran at once", () => {
+      rollout("2026-12-12", THREAD, [tokenCount(100, 31)]);
+      rollout("2026-12-12", "started-later", [tokenCount(40, 30).replace("20:41:07", "19:50:00")]);
+      codexRun(THREAD);
+      codexRun("started-later");
+      const usage = new UsageService(db, new EventBus(), { readAgy: async () => null, codexSessionsDir: sessions });
+      expect(usage.snapshot(NOW).seats.codex).toMatchObject({ fiveHour: { pct: 100 }, readAt: "2026-12-12T20:41:07.512Z" });
+    });
+
     it("shows nothing before a Codex run, or with the reader off", () => {
       codexRun(null);
       expect(new UsageService(db, new EventBus(), { readAgy: async () => null, codexSessionsDir: sessions }).snapshot(NOW).seats.codex).toBeNull();

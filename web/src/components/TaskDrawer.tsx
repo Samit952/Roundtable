@@ -2,12 +2,12 @@
 // Overview (details, done-when, order, moves, edit, delete), Log (every run),
 // Changes (files and the pull request) and Checks (the Checker and every round).
 // The same sheet holds the Chair's plan editor.
-import { useMutation } from "@tanstack/react-query";
+import { useMutation, useQuery } from "@tanstack/react-query";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { ArrowUpRight, Check, X } from "lucide-react";
 import {
   DIFFICULTIES,
-  EFFORT_LEVELS,
+  seatEfforts,
   EFFORT_NAMES,
   KIND_NAMES,
   SEAT_MODELS,
@@ -19,18 +19,26 @@ import {
 } from "../../../shared/models.ts";
 import {
   STATE_LABELS,
-  TASK_TRANSITIONS,
+  handMoves,
+  type TaskChanges,
   type TableInfo,
   type TaskInfo,
 } from "../../../shared/types.ts";
 import { api } from "../api.ts";
+import { editKey, getDraft, sendDraft, setDraft, useDraft } from "../lib/drafts.ts";
+import { focusNext } from "../lib/focus.ts";
+import { useUsage } from "../lib/hooks.ts";
+import { prIsOpen } from "../lib/finished.ts";
 import { cx, errorText, prNumber } from "../lib/meta.ts";
+import { heldBack } from "../lib/seats.ts";
+import { taskPatch, type TaskEdits } from "../lib/taskEdits.ts";
 import { DRAWER_TABS, type DrawerTab } from "../router.ts";
 import { useUpdateTask } from "../taskMutations.ts";
+import { keys } from "../useTableEvents.ts";
 import { formatTime, queuedText, roundText } from "./bits.tsx";
 import { CheckHistory } from "./Checks.tsx";
-import { RunHistory, useTaskRuns } from "./RunHistory.tsx";
-import { TaskForm, type TaskDraft } from "./TaskForm.tsx";
+import { RunHistory } from "./RunHistory.tsx";
+import { TaskForm } from "./TaskForm.tsx";
 import {
   Button,
   IconButton,
@@ -90,7 +98,7 @@ export function DrawerShell({
         className="anim-slide-in fixed inset-y-0 right-0 z-50 flex w-full max-w-[460px] flex-col border-l border-line bg-surface shadow-[var(--shadow)] outline-none"
       >
         <div className="flex items-start gap-3 border-b border-line p-4">
-          <div className="flex-1">{head}</div>
+          <div className="min-w-0 flex-1">{head}</div>
           <IconButton label="Close details" onClick={onClose}>
             <X size={18} />
           </IconButton>
@@ -121,6 +129,13 @@ export function TaskDrawer({
   onSelect,
 }: Props) {
   const t = tasks.find((x) => x.id === taskId);
+  // Words you typed stay for next time; a form you only opened doesn't.
+  const close = () => {
+    const { value, sending } = getDraft<TaskEdits>(editKey(taskId));
+    if (t && value && !sending && Object.keys(taskPatch(t, value, tasks)).length === 0)
+      setDraft(editKey(taskId), undefined);
+    onClose();
+  };
   if (!t) {
     return (
       <DrawerShell
@@ -137,7 +152,7 @@ export function TaskDrawer({
   return (
     <DrawerShell
       label={`Task ${t.id} details`}
-      onClose={onClose}
+      onClose={close}
       head={
         <>
           <div className="flex items-center gap-3 text-xs text-ink-3">
@@ -146,7 +161,7 @@ export function TaskDrawer({
           </div>
           <h2 className="mt-1 text-lg font-semibold">{t.title}</h2>
           <div className="mt-1.5">
-            <SeatBadge seat={t.seat} />
+            <SeatBadge seat={t.seat} chairPicks={t.chairFills} />
           </div>
         </>
       }
@@ -199,6 +214,7 @@ export function TaskDrawer({
         ))}
       </div>
       <div
+        key={tab}
         id="drawer-panel"
         className="scroll-quiet flex-1 overflow-y-auto p-4"
         role="tabpanel"
@@ -224,7 +240,7 @@ export function TaskDrawer({
   );
 }
 
-function Overview({
+export function Overview({
   table,
   tasks,
   task: t,
@@ -237,9 +253,10 @@ function Overview({
   onClose: () => void;
   onSelect: (id: number) => void;
 }) {
-  const [editing, setEditing] = useState(false);
-  // A failed save brings the form back with what was typed.
-  const [draft, setDraft] = useState<TaskDraft | undefined>(undefined);
+  const usage = useUsage();
+  // What you changed so far. It outlives this panel, so the form is still open after a look elsewhere.
+  const key = editKey(t.id);
+  const draft = useDraft<TaskEdits>(key);
   const [confirmDelete, setConfirmDelete] = useState(false);
   const save = useUpdateTask(table, t.id);
   const move = useUpdateTask(table, t.id);
@@ -248,27 +265,27 @@ function Overview({
     onSuccess: onClose,
   });
 
-  if (editing) {
+  const edits = draft.value;
+  if (edits) {
+    const patch = taskPatch(t, edits, tasks);
     return (
       <TaskForm
         table={table}
         tasks={tasks}
         task={t}
-        initial={draft}
-        busy={save.isPending}
-        error={save.error ? errorText(save.error) : null}
-        onSave={(d) => {
-          setDraft(d);
-          setEditing(false); // shown at once; the form comes back if the server says no
-          save.mutate(d, {
-            onSuccess: () => setDraft(undefined),
-            onError: () => setEditing(true),
-          });
+        edits={edits}
+        onEdit={draft.set}
+        busy={draft.sending}
+        error={draft.error}
+        onSave={() => {
+          if (Object.keys(patch).length === 0) {
+            draft.set(undefined);
+            focusNext("#task-edit");
+          } else void sendDraft(key, edits, () => save.mutateAsync(patch)).then((saved) => focusNext(saved ? "#task-edit" : "#drawer-panel [type=submit]"));
         }}
         onCancel={() => {
-          save.reset();
-          setDraft(undefined);
-          setEditing(false);
+          draft.set(undefined);
+          focusNext("#task-edit");
         }}
       />
     );
@@ -276,10 +293,12 @@ function Overview({
 
   const waitsFor = tasks.filter((x) => t.dependsOn.includes(x.id));
   const neededBy = tasks.filter((x) => x.dependsOn.includes(t.id));
-  // Only the runner moves a task into Working (A7): Start lives on the task's card.
-  const nextStates = TASK_TRANSITIONS[t.state].filter((s) => s !== "working");
+  // Start and Approve live on the task's card.
+  const nextStates = handMoves(t.state);
+  // The server moves or deletes nothing while a run or its check is going.
+  const busy = t.running ? "the run" : t.state === "checking" ? "the check" : null;
   const round = roundText(t.round, table.maxRounds);
-  const queued = queuedText(t, tasks);
+  const queued = queuedText(t, tasks, heldBack(t, table, usage));
   const checker = (t.checker ?? table.checker) === "me" ? "You" : "The Chair";
 
   return (
@@ -314,7 +333,7 @@ function Overview({
                   )}
                   aria-hidden="true"
                 />
-                {a}
+                <span dir="auto" className="min-w-0">{a}</span>
               </li>
             ))}
           </ul>
@@ -327,7 +346,7 @@ function Overview({
       {(waitsFor.length > 0 || neededBy.length > 0) && (
         <div>
           <h3 className="mb-1.5 font-semibold">Order</h3>
-          <dl className="grid grid-cols-[auto_1fr] gap-x-4 gap-y-1.5">
+          <dl className="grid grid-cols-[auto_minmax(0,1fr)] gap-x-4 gap-y-1.5">
             {waitsFor.length > 0 && (
               <>
                 <dt className="text-ink-3">Waits for</dt>
@@ -347,7 +366,7 @@ function Overview({
           </dl>
         </div>
       )}
-      <dl className="grid grid-cols-[auto_1fr] gap-x-4 gap-y-2 text-ink-2">
+      <dl className="grid grid-cols-[auto_minmax(0,1fr)] gap-x-4 gap-y-2 text-ink-2">
         {t.whyThisSeat && (
           <>
             <dt className="text-ink-3">Why this seat</dt>
@@ -358,7 +377,7 @@ function Overview({
         <dd>{checker}</dd>
       </dl>
       <Routing table={table} task={t} />
-      <dl className="grid grid-cols-[auto_1fr] gap-x-4 gap-y-2 text-ink-2">
+      <dl className="grid grid-cols-[auto_minmax(0,1fr)] gap-x-4 gap-y-2 text-ink-2">
         <dt className="text-ink-3">Rounds</dt>
         <dd className="tabular">{round ?? `0 of ${table.maxRounds}`}</dd>
         {t.branch && (
@@ -377,8 +396,8 @@ function Overview({
 
       <div>
         <h3 className="mb-1.5 font-semibold">Move</h3>
-        {t.running ? (
-          <p className="text-ink-3">Stop the run to move this task by hand.</p>
+        {busy ? (
+          <p className="text-ink-3">Stop {busy} to move this task by hand.</p>
         ) : nextStates.length > 0 ? (
           <div className="flex flex-wrap gap-2">
             {nextStates.map((s) => (
@@ -388,7 +407,7 @@ function Overview({
                 disabled={move.isPending}
                 onClick={() => move.mutate({ state: s })}
               >
-                To {STATE_LABELS[s].toLowerCase()}
+                {s === "todo" ? `Back to ${STATE_LABELS.todo}` : `To ${STATE_LABELS[s].toLowerCase()}`}
               </Button>
             ))}
           </div>
@@ -409,12 +428,7 @@ function Overview({
       <div className="border-t border-line pt-4">
         {confirmDelete ? (
           <div className="space-y-2" role="group" aria-label="Confirm delete">
-            <p className="text-ink">
-              Delete this task?
-              {neededBy.length > 0
-                ? ` ${neededBy.length === 1 ? "One task waits" : `${neededBy.length} tasks wait`} for it and will stop waiting.`
-                : ""}
-            </p>
+            <DeleteQuestion task={t} neededBy={neededBy.length} />
             <div className="flex flex-wrap gap-2">
               <Button
                 variant="danger"
@@ -423,7 +437,15 @@ function Overview({
               >
                 Delete
               </Button>
-              <Button onClick={() => setConfirmDelete(false)}>Keep it</Button>
+              <Button
+                id="task-keep"
+                onClick={() => {
+                  setConfirmDelete(false);
+                  focusNext("#task-delete");
+                }}
+              >
+                Keep it
+              </Button>
             </div>
             {remove.error && (
               <InlineError>{errorText(remove.error)}</InlineError>
@@ -431,12 +453,24 @@ function Overview({
           </div>
         ) : (
           <div className="flex flex-wrap gap-2">
-            <Button onClick={() => setEditing(true)}>Edit</Button>
             <Button
+              id="task-edit"
+              onClick={() => {
+                draft.set({});
+                focusNext("#drawer-panel [name=title]");
+              }}
+            >
+              Edit
+            </Button>
+            <Button
+              id="task-delete"
               variant="ghost"
-              disabled={t.running}
-              title={t.running ? "Stop the run first" : undefined}
-              onClick={() => setConfirmDelete(true)}
+              disabled={busy !== null}
+              title={busy ? `Stop ${busy} first` : undefined}
+              onClick={() => {
+                setConfirmDelete(true);
+                focusNext("#task-keep");
+              }}
             >
               Delete
             </Button>
@@ -457,12 +491,15 @@ function Pick({
   label,
   value,
   disabled,
+  saving,
   onChange,
   children,
 }: {
   label: string;
   value: string;
   disabled: boolean;
+  /** Keeps the focus while the last pick is saved. */
+  saving: boolean;
   onChange: (v: string) => void;
   children: ReactNode;
 }) {
@@ -471,8 +508,9 @@ function Pick({
       aria-label={label}
       value={value}
       disabled={disabled}
-      onChange={(e) => onChange(e.target.value)}
-      className="h-8 w-full min-w-0 rounded border border-line bg-raised px-1.5 text-sm text-ink-2 disabled:opacity-50"
+      aria-disabled={saving || undefined}
+      onChange={(e) => !saving && onChange(e.target.value)}
+      className="h-8 w-full min-w-0 rounded border border-line bg-raised px-1.5 text-sm text-ink-2 disabled:opacity-50 aria-disabled:opacity-50"
     >
       {children}
     </select>
@@ -485,13 +523,11 @@ function Pick({
  */
 function Routing({ table, task: t }: { table: TableInfo; task: TaskInfo }) {
   const save = useUpdateTask(table, t.id);
-  const busy = save.isPending || t.running;
   const seatId = t.seat;
   const seat = table.seats.find((s) => s.seat === seatId);
   const seatSays = (v: string | undefined, label: (x: string) => string) =>
     !v || v === "auto" ? "Auto" : v === "default" ? "CLI default" : label(v);
-  const efforts =
-    (seatId && findModel(seatId, t.model)?.efforts) || EFFORT_LEVELS;
+  const efforts = seatId ? seatEfforts(seatId, t.model ?? seat?.model) : [];
   return (
     <div>
       <h3 className="mb-1.5 font-semibold">Model</h3>
@@ -499,7 +535,8 @@ function Routing({ table, task: t }: { table: TableInfo; task: TaskInfo }) {
         <Pick
           label="Kind"
           value={t.kind ?? ""}
-          disabled={busy}
+          disabled={t.running}
+              saving={save.isPending}
           onChange={(v) => save.mutate({ kind: isTaskKind(v) ? v : null })}
         >
           <option value="">Kind: guess</option>
@@ -512,7 +549,8 @@ function Routing({ table, task: t }: { table: TableInfo; task: TaskInfo }) {
         <Pick
           label="Difficulty"
           value={t.difficulty ?? ""}
-          disabled={busy}
+          disabled={t.running}
+              saving={save.isPending}
           onChange={(v) =>
             save.mutate({ difficulty: isDifficulty(v) ? v : null })
           }
@@ -529,7 +567,8 @@ function Routing({ table, task: t }: { table: TableInfo; task: TaskInfo }) {
             <Pick
               label="Model"
               value={t.model ?? ""}
-              disabled={busy}
+              disabled={t.running}
+              saving={save.isPending}
               onChange={(v) => save.mutate({ model: v || null, effort: null })}
             >
               <option value="">
@@ -549,7 +588,8 @@ function Routing({ table, task: t }: { table: TableInfo; task: TaskInfo }) {
             <Pick
               label="Effort"
               value={t.effort ?? ""}
-              disabled={busy}
+              disabled={t.running}
+              saving={save.isPending}
               onChange={(v) => save.mutate({ effort: isEffort(v) ? v : null })}
             >
               <option value="">
@@ -589,18 +629,83 @@ const FILE_STATUS: Record<string, string> = {
   T: "type changed",
 };
 
-/** Files the latest finished run changed, its branch, and the pull request. */
-function Changes({ table, task: t }: { table: TableInfo; task: TaskInfo }) {
-  const runs = useTaskRuns(t.id, t.runId !== null);
-  const run = runs.data?.find((r) => r.files.length > 0) ?? runs.data?.[0];
+/** Every file the task's branch changes, over all its rounds. */
+export function ChangeList({ changes, baseBranch, running }: { changes: TaskChanges; baseBranch: string; running: boolean }) {
+  const total = changes.files.length + changes.more;
+  const later = running && (
+    <p className="text-ink-3">
+      What the run is changing now is counted when it ends.
+    </p>
+  );
+  if (total === 0)
+    return later || <p className="text-ink-3">No files changed.</p>;
+  return (
+    <>
+      <p className="text-ink-2">
+        {total} {total === 1 ? "file" : "files"}
+        {changes.branch && (
+          <>
+            {" "}
+            on <span className="font-mono text-xs">{changes.branch}</span>
+          </>
+        )}
+        {changes.compared ? (
+          <>
+            , against <span className="font-mono text-xs">{baseBranch}</span>
+          </>
+        ) : (
+          ", over all its runs"
+        )}
+      </p>
+      <ul className="divide-y divide-line rounded-md border border-line">
+        {changes.files.map((f) => (
+          <li key={f.path} className="flex items-center gap-3 px-3 py-2">
+            <span
+              className="flex-1 truncate font-mono text-xs"
+              title={f.path}
+            >
+              {f.path}
+            </span>
+            <span
+              className={cx(
+                "text-xs",
+                f.status === "A"
+                  ? "text-good"
+                  : f.status === "D"
+                    ? "text-danger"
+                    : "text-ink-3",
+              )}
+            >
+              {FILE_STATUS[f.status] ?? f.status}
+            </span>
+          </li>
+        ))}
+        {changes.more > 0 && (
+          <li className="px-3 py-2 text-xs text-ink-3">
+            and {changes.more} more
+          </li>
+        )}
+      </ul>
+      {later}
+    </>
+  );
+}
+
+/** What the task's branch changes, its issue and the pull request. */
+export function Changes({ table, task: t }: { table: TableInfo; task: TaskInfo }) {
+  const changes = useQuery({
+    queryKey: keys.changes(t.id),
+    queryFn: () => api.taskChanges(t.id),
+    enabled: t.runId !== null,
+  });
   const pr = prNumber(t.prUrl);
   return (
     <div className="space-y-4 text-sm">
       {t.prUrl && (
         <div className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-line bg-raised px-3 py-2.5">
           <span className="text-ink-2">
-            {pr !== null ? `Pull request #${pr}` : "Pull request"} is open on
-            GitHub.
+            {pr !== null ? `Pull request #${pr}` : "The pull request"}{" "}
+            {t.prState === "merged" ? "is merged." : t.prState === "closed" ? "was closed without merging." : prIsOpen(t) ? "is open on GitHub." : "is on GitHub."}
           </span>
           <LinkButton
             size="sm"
@@ -619,7 +724,7 @@ function Changes({ table, task: t }: { table: TableInfo; task: TaskInfo }) {
             {issueNumber(t.issueUrl) !== null
               ? `Issue #${issueNumber(t.issueUrl)}`
               : "The issue"}{" "}
-            on GitHub closes when this task is done.
+            {t.state === "done" ? "is on GitHub." : table.issuesSync ? "on GitHub closes when this task is done." : "is on GitHub. Issues sync is off, so it stays open until you close it there."}
           </span>
           <LinkButton
             size="sm"
@@ -634,56 +739,42 @@ function Changes({ table, task: t }: { table: TableInfo; task: TaskInfo }) {
       )}
       {t.runId === null ? (
         <p className="text-ink-3">No code changes yet.</p>
-      ) : runs.error ? (
-        <InlineError>{errorText(runs.error)}</InlineError>
-      ) : !runs.data ? (
-        <p className="text-ink-3">Loading the changes.</p>
-      ) : !run || run.files.length === 0 ? (
-        <p className="text-ink-3">
-          {run?.status === "running"
-            ? "Files are counted when the run ends."
-            : "No files changed."}
-        </p>
+      ) : changes.data ? (
+        <ChangeList
+          changes={changes.data}
+          baseBranch={table.baseBranch}
+          running={t.running}
+        />
+      ) : changes.error ? (
+        <InlineError>{errorText(changes.error)}</InlineError>
       ) : (
-        <>
-          <p className="text-ink-2">
-            {run.files.length} {run.files.length === 1 ? "file" : "files"}
-            {run.branch && (
-              <>
-                {" "}
-                on <span className="font-mono text-xs">{run.branch}</span>
-              </>
-            )}
-            , against{" "}
-            <span className="font-mono text-xs">{table.baseBranch}</span>
-          </p>
-          <ul className="divide-y divide-line rounded-md border border-line">
-            {run.files.map((f) => (
-              <li key={f.path} className="flex items-center gap-3 px-3 py-2">
-                <span
-                  className="flex-1 truncate font-mono text-xs"
-                  title={f.path}
-                >
-                  {f.path}
-                </span>
-                <span
-                  className={cx(
-                    "text-xs",
-                    f.status === "A"
-                      ? "text-good"
-                      : f.status === "D"
-                        ? "text-danger"
-                        : "text-ink-3",
-                  )}
-                >
-                  {FILE_STATUS[f.status] ?? f.status}
-                </span>
-              </li>
-            ))}
-          </ul>
-        </>
+        <p className="text-ink-3">Loading the changes.</p>
       )}
     </div>
+  );
+}
+
+/** Asks before a task goes, and names what of it stays on GitHub: Roundtable won't know those any more. */
+export function DeleteQuestion({ task: t, neededBy }: { task: TaskInfo; neededBy: number }) {
+  const open = [
+    t.prUrl && prIsOpen(t) ? { url: t.prUrl, name: `pull request #${prNumber(t.prUrl) ?? ""}` } : null,
+    t.issueUrl && t.state !== "done" ? { url: t.issueUrl, name: `issue #${issueNumber(t.issueUrl) ?? ""}` } : null,
+  ].filter((x) => x !== null);
+  return (
+    <p className="text-ink">
+      Delete this task?
+      {neededBy > 0 && ` ${neededBy === 1 ? "One task waits" : `${neededBy} tasks wait`} for it and will stop waiting.`}
+      {open.length > 0 && " Its "}
+      {open.map((x, i) => (
+        <span key={x.url}>
+          {i > 0 && " and "}
+          <a href={x.url} target="_blank" rel="noopener noreferrer" className="underline decoration-line-strong underline-offset-2 hover:decoration-ink">
+            {x.name}
+          </a>
+        </span>
+      ))}
+      {open.length > 0 && ` ${open.length === 1 ? "stays" : "stay"} open on GitHub.`}
+    </p>
   );
 }
 
@@ -703,7 +794,7 @@ function TaskLinks({
             className="min-w-0 truncate text-left text-ink underline decoration-line-strong underline-offset-2 hover:decoration-ink"
             onClick={() => onSelect(x.id)}
           >
-            <span className="tabular text-ink-3">#{x.id}</span> {x.title}
+            <span className="tabular text-ink-3">#{x.id}</span> <bdi>{x.title}</bdi>
           </button>
           <StateBadge state={x.state} />
         </li>

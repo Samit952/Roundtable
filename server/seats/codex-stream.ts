@@ -15,8 +15,8 @@
 //
 // No process code here: this is pure and tested with a recorded-shape fixture.
 import type { RunEventData } from "../../shared/types.js";
-import { isSecretFile, mentionsSecretFile, redactSecrets } from "../secrets.js";
-import { LineSplitter, MAX_RESULT_CHARS, clip, tokenUsage, type SeatResult } from "./claude-stream.js";
+import { SecretLines, isSecretFile, mentionsSecretFile, redactSecrets } from "../secrets.js";
+import { LineSplitter, MAX_RESULT_CHARS, clip, clipReply, logged, tokenUsage, type SeatResult } from "./claude-stream.js";
 
 const MAX_SUMMARY_CHARS = 200;
 const MAX_TEXT_CHARS = 20_000;
@@ -32,6 +32,8 @@ function str(v: unknown): string | null {
 
 export class CodexStreamParser {
   private readonly lines = new LineSplitter();
+  /** Lines that aren't JSON. */
+  private readonly plain = new SecretLines();
   /** Command items whose output must not be logged (they touched a secret file). */
   private readonly secretItems = new Set<string>();
   /** Command items already logged as started, so item.completed doesn't log them twice. */
@@ -48,7 +50,10 @@ export class CodexStreamParser {
   }
 
   end(): RunEventData[] {
-    return this.lines.end().flatMap((l) => this.line(l));
+    const out = this.lines.end().flatMap((l) => this.line(l));
+    // It ended after an error line, with no line that closes the turn.
+    if (!this.result && this.lastError !== null) this.result = { ok: false, subtype: "error", text: this.lastError, denied: [] };
+    return out;
   }
 
   line(raw: string): RunEventData[] {
@@ -58,7 +63,8 @@ export class CodexStreamParser {
     try {
       event = JSON.parse(line);
     } catch {
-      return [{ kind: "raw", text: clip(redactSecrets(line), MAX_RESULT_CHARS) }];
+      const text = this.plain.hide(line);
+      return text === null ? [] : [{ kind: "raw", text: clip(text, MAX_RESULT_CHARS) }];
     }
     return isObj(event) ? this.event(event) : [];
   }
@@ -84,7 +90,7 @@ export class CodexStreamParser {
         const cached = num(u.cached_input_tokens);
         const usage = tokenUsage({ input: input === null ? null : Math.max(0, input - (cached ?? 0)), output: u.output_tokens, cached, reasoning: u.reasoning_output_tokens });
         this.result = { ok: true, subtype: "success", text, denied: [], usage, turns: 1 };
-        return [{ kind: "result", ok: true, subtype: "success", text: clip(redactSecrets(text), MAX_TEXT_CHARS), turns: 1, durationMs: null, denied: [], usage }];
+        return [{ kind: "result", ok: true, subtype: "success", text: clipReply(redactSecrets(text)), turns: 1, durationMs: null, denied: [], usage }];
       }
       case "turn.failed": {
         const message = (isObj(e.error) ? str(e.error.message) : null) ?? this.lastError ?? "The turn failed";
@@ -93,7 +99,8 @@ export class CodexStreamParser {
       }
       case "error": {
         const message = str(e.message) ?? "Codex reported an error";
-        this.lastError = message;
+        // "Reconnecting... 2/5": it goes on by itself.
+        if (!/^\s*reconnecting\b/i.test(message)) this.lastError = message;
         return [{ kind: "error", text: clip(redactSecrets(message), MAX_RESULT_CHARS) }];
       }
       default:
@@ -129,7 +136,7 @@ export class CodexStreamParser {
         const isError = item.status === "failed" || item.status === "declined" || (exit !== null && exit !== 0);
         const text = this.secretItems.has(id)
           ? "(hidden: this command touched a file that can hold secrets)"
-          : clip(redactSecrets((str(item.aggregated_output) ?? "").trim()), MAX_RESULT_CHARS);
+          : logged((str(item.aggregated_output) ?? "").trim(), MAX_RESULT_CHARS);
         out.push({ kind: "tool_result", toolId: id, text, isError });
         return out;
       }
@@ -137,16 +144,22 @@ export class CodexStreamParser {
         const changes = Array.isArray(item.changes) ? item.changes : [];
         const paths = changes.map((c) => (isObj(c) ? (str(c.path) ?? "") : "")).filter(Boolean);
         const shown = paths.map((p) => (isSecretFile(p) ? "(a secret file)" : p.replace(/\\/g, "/")));
-        return [{ kind: "tool", toolId: id, name: "Edit", summary: clip(shown.join(", ") || "changed files", MAX_SUMMARY_CHARS) }];
+        return this.done(item, "Edit", clip(shown.join(", ") || "changed files", MAX_SUMMARY_CHARS));
       }
       case "mcp_tool_call": {
         const name = [str(item.server), str(item.tool)].filter(Boolean).join(".") || "tool";
-        return [{ kind: "tool", toolId: id, name, summary: "" }];
+        return this.done(item, name, "");
       }
       case "web_search":
-        return [{ kind: "tool", toolId: id, name: "WebSearch", summary: clip(redactSecrets(str(item.query) ?? ""), MAX_SUMMARY_CHARS) }];
+        return this.done(item, "WebSearch", clip(redactSecrets(str(item.query) ?? ""), MAX_SUMMARY_CHARS));
       default:
         return [];
     }
+  }
+
+  /** A step that is over when it is first heard of. Its empty result says so; the log doesn't show that one. */
+  private done(item: Json, name: string, summary: string): RunEventData[] {
+    const toolId = str(item.id) ?? "";
+    return [{ kind: "tool", toolId, name, summary }, { kind: "tool_result", toolId, text: "", isError: item.status === "failed" }];
   }
 }

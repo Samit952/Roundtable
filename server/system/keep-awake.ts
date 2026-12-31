@@ -14,10 +14,12 @@ const KEY = "power.keepAwake";
 
 /** The helper script. Fixed text: nothing from a task or the user goes in. */
 export const WINDOWS_SCRIPT = [
+  // Anything that is blocked ends the script, so Roundtable hears that nothing is held.
+  "$ErrorActionPreference = 'Stop'",
   "$sig = '[DllImport(\"kernel32.dll\")] public static extern uint SetThreadExecutionState(uint esFlags);'",
   "$k = Add-Type -MemberDefinition $sig -Name Power -Namespace Roundtable -PassThru",
   // ES_CONTINUOUS | ES_SYSTEM_REQUIRED
-  "[void]$k::SetThreadExecutionState([uint32]2147483649)",
+  "if ($k::SetThreadExecutionState([uint32]2147483649) -eq 0) { exit 1 }",
   // Holds until Roundtable closes stdin (or dies).
   "[void][Console]::In.ReadLine()",
   // ES_CONTINUOUS: back to normal
@@ -28,6 +30,11 @@ export const WINDOWS_SCRIPT = [
 export function encodeCommand(script: string): string {
   return Buffer.from(script, "utf16le").toString("base64");
 }
+
+/** A helper that ends by itself this soon couldn't hold anything. */
+const SOON_MS = 10_000;
+/** After this many in a row, Roundtable stops trying. */
+const MAX_TRIES = 3;
 
 export type HelperCommand = { cmd: string; args: string[] };
 
@@ -64,6 +71,9 @@ function defaultSpawn(h: HelperCommand): ChildProcess {
 
 export class KeepAwake {
   private child: ChildProcess | null = null;
+  /** Helpers in a row that ended at once. */
+  private failures = 0;
+  private heldFrom = 0;
   private unsubscribe: (() => void) | null = null;
   private readonly helper: HelperCommand | null;
   private readonly spawnHelper: (h: HelperCommand) => ChildProcess;
@@ -86,11 +96,12 @@ export class KeepAwake {
   }
 
   status(): PowerSettings {
-    return { keepAwake: getKeepAwake(this.db), active: this.child !== null, supported: this.helper !== null };
+    return { keepAwake: getKeepAwake(this.db), active: this.child !== null, supported: this.helper !== null, ...(this.failures >= MAX_TRIES ? { failed: true as const } : {}) };
   }
 
   setEnabled(on: boolean): PowerSettings {
     setKeepAwake(this.db, on);
+    this.failures = 0;
     this.update();
     return this.status();
   }
@@ -98,7 +109,7 @@ export class KeepAwake {
   /** Starts or lets go of the helper to match what's going on. */
   update(): void {
     const want = this.helper !== null && getKeepAwake(this.db) && this.busy();
-    if (want && !this.child) this.hold();
+    if (want && !this.child && this.failures < MAX_TRIES) this.hold();
     else if (!want && this.child) this.release();
   }
 
@@ -114,20 +125,30 @@ export class KeepAwake {
 
   private hold(): void {
     if (!this.helper) return;
+    this.heldFrom = performance.now();
+    const failed = (why: string) => {
+      this.failures++;
+      if (this.failures === MAX_TRIES) console.warn(`Couldn't keep the computer awake: ${why}. Roundtable stops trying until you turn the setting off and on, or restart it.`);
+    };
     try {
       const child = this.spawnHelper(this.helper);
       this.child = child;
       child.on("error", (err) => {
-        console.warn(`Couldn't keep the computer awake: ${err.message}`);
-        if (this.child === child) this.child = null;
+        if (this.child !== child) return;
+        this.child = null;
+        failed(err.message);
       });
-      child.on("exit", () => {
-        if (this.child === child) this.child = null;
+      child.on("exit", (code) => {
+        if (this.child !== child) return;
+        this.child = null;
+        if (performance.now() - this.heldFrom < SOON_MS) return failed(`its helper program ended at once (exit code ${code ?? "none"})`);
+        this.failures = 0;
+        this.update();
       });
       child.stdin?.on("error", () => undefined);
     } catch (err) {
-      console.warn(`Couldn't keep the computer awake: ${err instanceof Error ? err.message : String(err)}`);
       this.child = null;
+      failed(err instanceof Error ? err.message : String(err));
     }
   }
 
@@ -135,6 +156,7 @@ export class KeepAwake {
     const child = this.child;
     this.child = null;
     if (!child) return;
+    if (performance.now() - this.heldFrom >= SOON_MS) this.failures = 0;
     // Closing its input lets the Windows helper reset the state and exit; kill it if it doesn't.
     child.stdin?.end();
     if (process.platform !== "win32") child.kill();

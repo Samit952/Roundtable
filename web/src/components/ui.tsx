@@ -1,8 +1,8 @@
 // Buttons, badges, meters and the dialog.
-import { forwardRef, useEffect, useRef, type AnchorHTMLAttributes, type ButtonHTMLAttributes, type ReactNode } from "react";
+import { forwardRef, useEffect, useId, useRef, useState, type AnchorHTMLAttributes, type ButtonHTMLAttributes, type ReactNode } from "react";
 import { X } from "lucide-react";
-import type { SeatId, TaskState } from "../../../shared/types.ts";
-import { cx, seatColor, seatName, stateMeta, toneText } from "../lib/meta.ts";
+import { seatLabel, shownPct, type SeatId, type TaskState } from "../../../shared/types.ts";
+import { cx, seatColor, seatTextColor, stateMeta, tooLong, toneText } from "../lib/meta.ts";
 
 type Variant = "primary" | "secondary" | "ghost" | "danger" | "attention";
 type Size = "sm" | "md";
@@ -69,19 +69,20 @@ export function SeatDot({ seat, size = 8 }: { seat: SeatId | null; size?: number
   );
 }
 
-export function SeatBadge({ seat, className }: { seat: SeatId | null; className?: string }) {
+/** `chairPicks`: the Chair will pick the seat (a one-line task). Without it, Start asks you. */
+export function SeatBadge({ seat, chairPicks = false, className }: { seat: SeatId | null; chairPicks?: boolean; className?: string }) {
   if (!seat)
     return (
       <span className={cx("inline-flex items-center gap-1.5 text-xs text-ink-3", className)}>
         <SeatDot seat={null} />
-        Chair picks
+        {chairPicks ? "Chair picks" : "No seat yet"}
       </span>
     );
   const color = seatColor(seat);
   return (
-    <span className={cx("inline-flex items-center gap-1.5 rounded-full px-2 py-0.5 text-xs font-medium whitespace-nowrap", className)} style={{ color, background: `color-mix(in oklab, ${color} 13%, transparent)` }}>
+    <span className={cx("inline-flex items-center gap-1.5 rounded-full px-2 py-0.5 text-xs font-medium whitespace-nowrap", className)} style={{ color: seatTextColor(seat), background: `color-mix(in oklab, ${color} 13%, transparent)` }}>
       <SeatDot seat={seat} size={6} />
-      {seatName(seat)}
+      {seatLabel(seat)}
     </span>
   );
 }
@@ -97,17 +98,17 @@ export function StateBadge({ state, className }: { state: TaskState; className?:
   );
 }
 
-/** A usage bar. With no reading (null) it draws an empty track and says so: never a made-up number. */
-export function Meter({ pct, label, sub, alertAt = 75, stopAt = 90, emptyText = "No reading yet" }: { pct: number | null; label: string; sub?: string | undefined; alertAt?: number; stopAt?: number; emptyText?: string }) {
+/** A usage bar. With no reading (null) it draws an empty track and says so: never a made-up number. `alertAt` null: no alert level, so no mark and no amber. */
+export function Meter({ pct, label, sub, alertAt = 75, stopAt = 90, emptyText = "No reading yet" }: { pct: number | null; label: string; sub?: string | undefined; alertAt?: number | null; stopAt?: number; emptyText?: string }) {
   const known = pct !== null;
   const value = pct ?? 0;
-  const tone = value >= stopAt ? "var(--danger)" : value >= alertAt ? "var(--attention)" : "var(--ink-2)";
+  const tone = value >= stopAt ? "var(--danger)" : alertAt !== null && value >= alertAt ? "var(--attention)" : "var(--ink-2)";
   return (
     <div>
       <div className="flex items-baseline justify-between gap-2 text-xs">
         <span className="text-ink-2">{label}</span>
-        <span className={cx("tabular", known ? "font-medium" : "text-ink-3")} style={known ? { color: value >= alertAt ? tone : "var(--ink)" } : undefined}>
-          {known ? `${Math.round(value)}%` : emptyText}
+        <span className={cx("tabular", known ? "font-medium" : "text-ink-3")} style={known ? { color: tone === "var(--ink-2)" ? "var(--ink)" : tone } : undefined}>
+          {known ? `${shownPct(value)}%` : emptyText}
         </span>
       </div>
       <div
@@ -119,20 +120,47 @@ export function Meter({ pct, label, sub, alertAt = 75, stopAt = 90, emptyText = 
         {...(known ? { "aria-valuenow": value } : { "aria-valuetext": emptyText })}
       >
         {known && <div className="h-full origin-left rounded-full transition-transform duration-700 ease-out" style={{ transform: `scaleX(${Math.min(value, 100) / 100})`, background: tone }} />}
-        {known && <span aria-hidden="true" className="absolute top-0 h-full w-px bg-line-strong" style={{ left: `${alertAt}%` }} />}
+        {known && alertAt !== null && <span aria-hidden="true" className="absolute top-0 h-full w-px bg-line-strong" style={{ left: `${alertAt}%` }} />}
       </div>
       {sub && <div className="mt-1 text-xs text-ink-3">{sub}</div>}
     </div>
   );
 }
 
-/** Thin wrapper on the native <dialog>: focus trap and Esc for free. */
+type Press = { target: unknown; currentTarget: unknown };
+
+/**
+ * Tells a click beside a dialog from one that only ended there. The browser reports
+ * a press that began or ended inside (selecting text and letting go outside) as a
+ * click on the backdrop too, so both ends of the press have to be on it.
+ */
+export function backdropPress() {
+  let down = false;
+  let up = false;
+  return {
+    down: (e: Press) => {
+      down = e.target === e.currentTarget;
+      up = false;
+    },
+    up: (e: Press) => {
+      up = e.target === e.currentTarget;
+    },
+    /** Was this click a whole press on the backdrop? */
+    click: (e: Press) => e.target === e.currentTarget && down && up,
+  };
+}
+
+/** Thin wrapper on the native <dialog>: focus trap and Esc for free. Focus goes to the element marked `data-autofocus`, if any. */
 export function Dialog({ open, onClose, title, children, width = 560 }: { open: boolean; onClose: () => void; title: string; children: ReactNode; width?: number }) {
   const ref = useRef<HTMLDialogElement>(null);
+  const [backdrop] = useState(backdropPress);
   useEffect(() => {
     const d = ref.current;
     if (!d) return;
-    if (open && !d.open) d.showModal();
+    if (open && !d.open) {
+      d.showModal(); // it focuses the first button by itself
+      d.querySelector<HTMLElement>("[data-autofocus]")?.focus();
+    }
     if (!open && d.open) d.close();
   }, [open]);
   const id = `dlg-${title.replace(/\W+/g, "-")}`;
@@ -141,13 +169,18 @@ export function Dialog({ open, onClose, title, children, width = 560 }: { open: 
       ref={ref}
       className="rt-dialog m-auto"
       aria-labelledby={id}
-      onClose={onClose}
+      onClose={() => {
+        // Closed from code: whoever did that knows already.
+        if (open) onClose();
+      }}
       onCancel={(e) => {
         e.preventDefault();
         onClose();
       }}
+      onPointerDown={backdrop.down}
+      onPointerUp={backdrop.up}
       onClick={(e) => {
-        if (e.target === ref.current) onClose();
+        if (backdrop.click(e)) onClose();
       }}
     >
       {open && (
@@ -167,14 +200,65 @@ export function Dialog({ open, onClose, title, children, width = 560 }: { open: 
   );
 }
 
+/** One choice out of a few, side by side. Real radio buttons, so the arrow keys pick too. `seg` styles a choice. */
+export function Segmented({
+  label,
+  value,
+  options,
+  seg,
+  className,
+  onChange,
+}: {
+  label: string;
+  value: string;
+  options: readonly (readonly [string, string])[];
+  seg: (active: boolean) => string;
+  className?: string;
+  onChange: (v: string) => void;
+}) {
+  const name = useId();
+  return (
+    <div className={cx("flex rounded-md bg-sunken p-1", className)} role="radiogroup" aria-label={label}>
+      {options.map(([v, l]) => (
+        <label key={v} className={cx(seg(value === v), "relative flex cursor-pointer items-center justify-center text-center has-focus-visible:outline-2 has-focus-visible:outline-offset-2 has-focus-visible:outline-ring")}>
+          <input type="radio" name={name} value={v} checked={value === v} onChange={() => onChange(v)} className="visually-hidden" />
+          {l}
+        </label>
+      ))}
+    </div>
+  );
+}
+
 export function Kbd({ children }: { children: ReactNode }) {
   return <kbd className="inline-grid min-w-5 place-items-center rounded border border-line bg-raised px-1 font-mono text-xs text-ink-2">{children}</kbd>;
 }
 
 export function InlineError({ children, id }: { children: ReactNode; id?: string }) {
   return (
-    <p id={id} className="text-sm text-danger" role="alert">
+    <p id={id} className="text-sm whitespace-pre-line text-danger [overflow-wrap:anywhere]" role="alert">
       {children}
+    </p>
+  );
+}
+
+/** Why a text can't be sent yet: nothing is ever cut off without a word. Shows nothing while it fits. */
+export function TooLong({ text, max, id }: { text: string; max: number; id?: string }) {
+  const why = tooLong(text, max);
+  return why ? (
+    <p id={id} className="mt-1 text-xs text-danger" role="alert">
+      {why}
+    </p>
+  ) : null;
+}
+
+/** Under a box whose text isn't saved yet. It stays there when the settings close. */
+export function Unsaved({ onUndo }: { onUndo: () => void }) {
+  return (
+    <p className="mt-1 text-xs text-ink-3">
+      Not saved yet.{" "}
+      <button type="button" className="rounded underline underline-offset-2 hover:text-ink" onClick={onUndo}>
+        Undo
+      </button>
     </p>
   );
 }

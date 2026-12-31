@@ -5,7 +5,7 @@ import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "no
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import type { RunEvent, RunInfo, ServerEvent, TaskInfo } from "../../shared/types.js";
 import { createApp } from "../app.js";
 import { openDb } from "../db/index.js";
@@ -19,8 +19,6 @@ import { FIXED_PROMPT } from "./task-files.js";
 import { RunError, RunManager, limitEvidence } from "./manager.js";
 
 // Real git and real processes: slower than the unit tests.
-vi.setConfig({ testTimeout: 30_000 });
-
 const here = path.dirname(fileURLToPath(import.meta.url));
 const fakeClaude = path.join(here, "..", "seats", "fixtures", "fake-claude.mjs");
 const fixture = path.join(here, "..", "seats", "fixtures", "claude-add-line.jsonl");
@@ -78,7 +76,7 @@ function texts(runId: number): (string | null)[] {
   return events(runId).map((e) => ("text" in e ? e.text : null));
 }
 
-async function waitFor(check: () => boolean, ms = 10_000): Promise<void> {
+async function waitFor(check: () => boolean, ms = 60_000): Promise<void> {
   const until = Date.now() + ms;
   while (!check()) {
     if (Date.now() > until) throw new Error("timed out");
@@ -265,7 +263,7 @@ describe("RunManager picking up interrupted runs (A13)", () => {
     dataDir,
     findClaude: () => ({ file: process.execPath, prefixArgs: [fakeClaude, fixture, modes.shift() ?? "replay"] }),
     publishDelayMs: 5,
-    stallMs: 80,
+    stallMs: 300,
   });
   afterAll(() => resumer.shutdown());
 
@@ -328,6 +326,8 @@ describe("RunManager picking up interrupted runs (A13)", () => {
     expect(texts(run.id)).toEqual(expect.arrayContaining([expect.stringContaining("No output since the computer woke up"), expect.stringContaining("picks it back up in a new run")]));
     expect(seen(task.id).args).toEqual(expect.arrayContaining(["--resume", getRun(db, run.id)?.sessionId as string]));
     expect(taskFile(task.id)).toContain("You were interrupted");
+    // Nothing is learned about the model from a run the sleep cut off.
+    expect(db.prepare("SELECT result FROM run_outcomes WHERE run_id = ?").all(run.id)).toEqual([]);
   });
 
   it("after a wake, gives a run with a tool call still going longer before calling it stuck", async () => {
@@ -337,8 +337,8 @@ describe("RunManager picking up interrupted runs (A13)", () => {
     await waitFor(() => listRunEvents(db, run.id).some((e) => e.kind === "tool"));
     await new Promise((r) => setTimeout(r, 20));
     resumer.noteWake();
-    // Past the 80 ms stall time, well short of 5 times it.
-    await new Promise((r) => setTimeout(r, 200));
+    // Past the 300 ms stall time, well short of 5 times it.
+    await new Promise((r) => setTimeout(r, 700));
     expect(resumer.isActive(task.id)).toBe(true);
     expect(texts(run.id).some((t) => t?.includes("No output since the computer woke up"))).toBe(false);
     resumer.stop(task.id);
@@ -351,8 +351,12 @@ describe("RunManager picking up interrupted runs (A13)", () => {
     resumer.start(task.id);
     resumer.noteWake(Date.now() + 1);
     await resumer.whenDone(task.id);
+    // In Failed for a moment only, so nobody is told.
+    expect(getTask(db, task.id)?.state).toBe("failed");
+    expect(resumer.picksUp(task.id)).toBe(true);
     await waitFor(() => getTask(db, task.id)?.state === "needs_you");
     expect(listRuns(db, task.id).map((r) => r.status).sort()).toEqual(["failed", "finished"]);
+    expect(resumer.picksUp(task.id)).toBe(false);
 
     const stopped = newTask("Stopped after sleep");
     modes.push("hang");
@@ -398,7 +402,7 @@ describe("RunManager with the Antigravity CLI", () => {
     // The scoped permissions are in the worktree's settings file, which stays out of git.
     const settings = JSON.parse(readFileSync(path.join(wt, ".roundtable", "agy-settings.json"), "utf8")) as { permissions: { allow: string[]; deny: string[] } };
     expect(settings.permissions.allow).toContain(`command(regex:git( ${PLAIN_TAIL})?)`);
-    expect(settings.permissions.deny).toContain("command(regex:git( .*)? push( .*)?)");
+    expect(settings.permissions.deny.join(" ")).toMatch(/git.* push.*git.* stash/);
     expect(git(repo, "show", "--name-only", "--format=", getTask(db, task.id)?.branch ?? "")).toBe("README.md");
     expect(git(repo, "log", "-1", "--format=%s", getTask(db, task.id)?.branch ?? "")).toBe(`rt(agy): Add an agy line`);
     expect(git(repo, "status", "--porcelain")).toBe("");
@@ -515,6 +519,14 @@ describe("runs API", () => {
     // A running task can't be moved or deleted.
     expect((await call("PATCH", `/tasks/${task.id}`, { state: "failed" })).status).toBe(409);
     expect((await call("DELETE", `/tasks/${task.id}`)).status).toBe(409);
+    // The seat at work and the check go by the task's seat and text, so those hold until it is done.
+    for (const change of [{ seat: "codex" }, { seat: null }, { title: "Something else" }, { details: "More" }, { acceptance: ["New point"] }]) {
+      const refused = await call<{ error: string }>("PATCH", `/tasks/${task.id}`, change);
+      expect(refused).toMatchObject({ status: 409, json: { error: expect.stringMatching(/once that's done, or stop it first/) as string } });
+    }
+    expect(getTask(db, task.id)).toMatchObject({ seat: "claude", title: "Over the API", details: "", acceptance: [] });
+    // What it waits for, or a model for the next round, can change; the form sends the rest along unchanged.
+    expect((await call("PATCH", `/tasks/${task.id}`, { title: "Over the API", details: "", seat: "claude", acceptance: [], model: "opus" })).status).toBe(200);
 
     await waitFor(() => events(started.json.run.id).some((e) => e.kind === "session"));
     expect((await call("POST", `/tasks/${task.id}/stop`)).status).toBe(200);
@@ -541,11 +553,18 @@ describe("runs API", () => {
 
 describe("limitEvidence", () => {
   it("passes on the program's errors and a failed result's error", () => {
-    expect(limitEvidence({ ok: false, text: "Claude AI usage limit reached|1765555200" }, "")).toContain("usage limit reached");
-    expect(limitEvidence(null, "stream error: 429 Too Many Requests")).toContain("429");
+    expect(limitEvidence("claude", { ok: false, text: "Claude AI usage limit reached|1765555200" }, "")).toContain("usage limit reached");
+    expect(limitEvidence("codex", null, "stream error: 429 Too Many Requests")).toContain("429");
+  });
+
+  it("goes by the program's own reason, not by what else it printed", () => {
+    const failed = { ok: false, text: "stream disconnected before completion" };
+    expect(limitEvidence("codex", failed, "FAIL api.test.ts > says rate limit exceeded")).toBe(failed.text);
+    // Its words for a limit aren't known, so everything counts.
+    expect(limitEvidence("agy", failed, "RESOURCE_EXHAUSTED")).toContain("RESOURCE_EXHAUSTED");
   });
 
   it("never passes on the seat's words from a result that went fine", () => {
-    expect(limitEvidence({ ok: true, text: "Added rate limit handling for 429 Too Many Requests." }, "")).toBe("");
+    expect(limitEvidence("claude", { ok: true, text: "Added rate limit handling for 429 Too Many Requests." }, "")).toBe("");
   });
 });

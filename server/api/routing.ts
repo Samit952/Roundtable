@@ -18,7 +18,9 @@ export function routingApi(db: Database): Hono {
   api.get("/outcomes/export", (c) => {
     const withText = c.req.query("text") !== "0";
     const body = exportOutcomes(db, { withText });
-    const day = new Date().toISOString().slice(0, 10);
+    // The day on your own clock.
+    const now = new Date();
+    const day = [now.getFullYear(), now.getMonth() + 1, now.getDate()].map((n) => String(n).padStart(2, "0")).join("-");
     return c.body(body ? `${body}\n` : "", 200, {
       "Content-Type": "application/x-ndjson; charset=utf-8",
       "Content-Disposition": `attachment; filename="roundtable-outcomes-${day}.jsonl"`,

@@ -29,7 +29,7 @@ export const TOUR: TourStop[] = [
   {
     target: "seats",
     title: "Seats and usage",
-    body: "Each AI has a seat and a role. The bars show how much of each plan's usage is left, and the notes are what the seats tell each other.",
+    body: "Each AI has a seat and a role. The bars show how much of each plan's usage is used up, and the notes are what the seats tell each other.",
   },
   {
     target: "settings",
@@ -129,7 +129,8 @@ export function Tour({ open, onClose }: { open: boolean; onClose: () => void }) 
     // A tall target (a whole column) leaves no room above or below: sit inside it, at the bottom.
     if (!roomBelow && box.top < 220) cardStyle = { bottom: Math.max(12, vh - (box.top + box.height) + 16), left, width: w };
   } else {
-    cardStyle = { top: "50%", left: "50%", width: w, transform: "translate(-50%, -50%)" };
+    // Not `transform`: the fade-in moves the card with that one.
+    cardStyle = { top: "50%", left: "50%", width: w, translate: "-50% -50%" };
   }
 
   return (
@@ -175,11 +176,11 @@ export function Tour({ open, onClose }: { open: boolean; onClose: () => void }) 
           </Button>
           <div className="flex gap-1.5">
             {i > 0 && (
-              <Button size="sm" onClick={() => setI(i - 1)}>
+              <Button id="tour-back" size="sm" onClick={() => setI(i - 1)}>
                 Back
               </Button>
             )}
-            <Button variant="primary" size="sm" onClick={() => (last ? close() : setI(i + 1))}>
+            <Button id="tour-next" variant="primary" size="sm" onClick={() => (last ? close() : setI(i + 1))}>
               {last ? "Start working" : "Next"}
             </Button>
           </div>

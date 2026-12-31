@@ -124,10 +124,16 @@ describe("agy command line and settings", () => {
     expect(agyArgs({ resumeConversationId: "abc" }).join(" ")).toContain("--conversation abc");
   });
 
+  it("allows an && line as it is set, and each of its commands", () => {
+    const rules = agyPermissions("cd web && npm.cmd test && ruff check .").allow.map((r) => new RegExp(`^(?:${r.slice("command(regex:".length, -1)})$`));
+    const ok = (cmd: string) => rules.some((r) => r.test(cmd));
+    for (const good of ["cd web && npm.cmd test && ruff check .", "cd web&&npm.cmd test&&ruff check .", "ruff check .", "cd web"]) expect(ok(good), good).toBe(true);
+    for (const bad of ["ruff check . && del a", "cd web && npm.cmd test && ruff check . && del a", "cd ..", "ruff clean", "ruff check x"]) expect(ok(bad), bad).toBe(false);
+  });
+
   it("allows git, npm and node and the check command, and denies git push", () => {
     const { allow, deny } = agyPermissions("npm.cmd run check");
     expect(allow).toHaveLength(5);
-    expect(deny).toContain("command(regex:git( .*)? push( .*)?)");
     // A check command with odd characters is left out rather than turned into a rule.
     expect(agyPermissions("npm test && rm -rf /").allow).toHaveLength(4);
     // agy matches the whole command line against a rule, so a rule must not let a chain through.
@@ -139,8 +145,9 @@ describe("agy command line and settings", () => {
       expect(ok(bad), bad).toBe(false);
     }
     const pushed = deny.filter((r) => r.startsWith("command(regex:")).map(whole);
-    for (const push of ["git push", "git push origin main", "git -C . push", "git -c a=b push --force"]) expect(pushed.some((r) => r.test(push)), push).toBe(true);
-    expect(pushed.some((r) => r.test("git status"))).toBe(false);
+    const denied = (cmd: string) => pushed.some((r) => r.test(cmd));
+    for (const push of ["git push", "git push origin main", "git -C . push", "git -c a=b push --force", 'git -C "a b" push', "git --no-pager push", "git stash", "git stash pop", "git -C . stash"]) expect(denied(push), push).toBe(true);
+    for (const fine of ["git status", 'git commit -m "Add push notifications"', 'git commit -m "Show the stash"', "git log --grep push"]) expect(denied(fine), fine).toBe(false);
     expect(JSON.parse(agySettings(null))).toMatchObject({ agentMode: "accept-edits", permissions: { allow: expect.any(Array) } });
   });
 });

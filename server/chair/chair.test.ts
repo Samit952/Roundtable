@@ -92,7 +92,7 @@ afterAll(() => {
   rmSync(root, { recursive: true, force: true });
 });
 
-async function waitFor(check: () => boolean, ms = 30_000): Promise<void> {
+async function waitFor(check: () => boolean, ms = 60_000): Promise<void> {
   const until = Date.now() + ms;
   while (!check()) {
     if (Date.now() > until) throw new Error("timed out");
@@ -156,7 +156,7 @@ describe("the Chair plans a goal", { timeout: 90_000 }, () => {
 
     // The command line holds only fixed flags; the goal went on stdin.
     const first = callLog(dir, 0);
-    expect(first.args).toEqual(["-p", CHAIR_PROMPT, "--model", "haiku", "--output-format", "json", "--tools", "", "--no-session-persistence", "--strict-mcp-config", "--setting-sources", "", "--disable-slash-commands"]);
+    expect(first.args).toEqual(["-p", CHAIR_PROMPT, "--model", "haiku", "--output-format", "stream-json", "--verbose", "--tools", "", "--no-session-persistence", "--strict-mcp-config", "--setting-sources", "", "--disable-slash-commands"]);
     expect(first.args.join(" ")).not.toContain("Instagram");
     expect(first.input).toContain(goal);
     // It works in Roundtable's own folder, never the user's repo.

@@ -203,6 +203,18 @@ describe("at run time", () => {
     expect(pickForRun("claude", task, fixed, null)).toMatchObject({ model: "sonnet", effort: "medium", why: expect.stringMatching(/seat's setting/) });
   });
 
+  it("leaves out a model you chose once the CLI has refused it, and says what to do", () => {
+    const refused = { claude: new Set(["opus"]) };
+    expect(pickForRun("claude", { ...task, model: "opus" }, ctx({ refused }), null)).toEqual({
+      model: null,
+      effort: null,
+      why: "Claude Code on its own default model, because it refused Opus, the model you set on this task. Pick another one there, or restart Roundtable to try it again.",
+    });
+    const fixed = ctx({ refused, settings: [{ seat: "claude", model: "opus", effort: "high" }] });
+    expect(pickForRun("claude", task, fixed, null)).toMatchObject({ model: null, why: expect.stringContaining("Pick another one in Models and usage") as string });
+    expect(pickForRun("claude", { ...task, model: "sonnet" }, fixed, null).model).toBe("sonnet");
+  });
+
   it("steps up after a failed check: effort first, then a stronger model", () => {
     expect(pickForRun("claude", task, ctx(), { model: "haiku", effort: "low" })).toMatchObject({ model: "haiku", effort: "medium" });
     expect(escalate("claude", { model: "haiku", effort: "xhigh" }, { autoModel: true, autoEffort: true })).toMatchObject({ model: "sonnet", effort: "medium" });
@@ -210,6 +222,26 @@ describe("at run time", () => {
     expect(escalate("claude", { model: "haiku", effort: "xhigh" }, { autoModel: false, autoEffort: true })).toBeNull();
     expect(escalate("codex", { model: "gpt-6-luna", effort: "low" }, { autoModel: true, autoEffort: false })).toMatchObject({ model: "gpt-6.1-terra", effort: "low" });
     expect(escalate("claude", { model: "fable", effort: "xhigh" }, { autoModel: true, autoEffort: true })).toBeNull();
+  });
+
+  it("starts the next round with the model or effort you chose since, not the old one raised", () => {
+    const ran = { model: "sonnet", effort: "low" as const };
+    expect(pickForRun("claude", { ...task, model: "opus" }, ctx(), ran)).toMatchObject({ model: "opus", why: expect.not.stringContaining("Sonnet") });
+    const setting = ctx({ settings: [{ seat: "claude", model: "opus", effort: "auto" }] });
+    expect(pickForRun("claude", task, setting, ran).model).toBe("opus");
+    // The model you chose already ran: it is raised as usual.
+    expect(pickForRun("claude", { ...task, model: "sonnet" }, ctx(), ran)).toMatchObject({ model: "sonnet", effort: "medium" });
+    // An effort you chose holds for the stronger model.
+    expect(pickForRun("claude", { ...task, effort: "xhigh" }, ctx(), ran)).toMatchObject({ model: "opus", effort: "xhigh" });
+    expect(pickForRun("agy", { ...task, effort: "xhigh" }, ctx(), { model: "gemini-4-hydrogen", effort: "xhigh" })).toMatchObject({ model: "gemini-4-carbon", effort: "high" });
+  });
+
+  it("stays at the top once nothing is left to raise", () => {
+    expect(pickForRun("claude", { ...task, model: "opus" }, ctx(), { model: "opus", effort: "xhigh" })).toMatchObject({ model: "opus", effort: "xhigh", why: expect.stringMatching(/nothing stronger/) });
+    expect(pickForRun("claude", task, ctx(), { model: "fable", effort: "xhigh" })).toMatchObject({ model: "fable", effort: "xhigh" });
+    expect(pickForRun("claude", { ...task, effort: "high" }, ctx(), { model: "fable", effort: "high" })).toMatchObject({ model: "fable", effort: "high" });
+    const free = ctx({ models: { agy: ["gemini-4-hydrogen"] } });
+    expect(pickForRun("agy", task, free, { model: "gemini-4-hydrogen", effort: "xhigh" })).toMatchObject({ model: "gemini-4-hydrogen", effort: "xhigh" });
   });
 
   it("picks only the models the account has, and never steps up to one it doesn't", () => {
@@ -236,8 +268,29 @@ describe("at run time", () => {
     expect(modelRefused("Error: model 'gpt-9' not found")).toBe(true);
     expect(modelRefused("error: invalid reasoning effort 'max'")).toBe(true);
     expect(modelRefused("Unknown model: gemini-4-carbon-xhigh")).toBe(true);
+    // An older CLI without the flag.
+    for (const said of ["unknown flag: --effort", "error: unknown option '--effort'", "flag provided but not defined: -effort", "error: unexpected argument '--effort' found"]) expect(modelRefused(said), said).toBe(true);
     expect(modelRefused("You've hit your usage limit.")).toBe(false);
     expect(modelRefused("TypeError: cannot read properties of undefined")).toBe(false);
     expect(modelRefused(null)).toBe(false);
   });
+
+  it.each([
+    "The 'gpt-6.1-terra' model requires a newer version of Codex. Please upgrade to the latest app or CLI and try again.",
+    '"gemini-4-carbon-medium" is not recognized as a known model',
+    "Model opus-typo is not a recognized model id",
+    "Claude Opus is not available with the Claude Pro plan. If you have updated your subscription plan recently, run /logout and /login",
+    "There's an issue with the selected model (opus-typo). It may not exist or you may not have access to it.",
+    "The model `gpt-6.3-astra` does not exist or you do not have access to it.",
+  ])("knows this refusal: %s", (said) => expect(modelRefused(said)).toBe(true));
+
+  it.each([
+    "'jest' is not recognized as an internal or external command, operable program or batch file.",
+    "error: this package requires a newer version of Node.js",
+    "The data model changed. Prisma requires a newer version of the client",
+    "Error: port 5173 is not available with this config",
+    "Opus codec is not available in this ffmpeg build",
+    "Not logged in · Please run /login",
+    "API Error: 529 overloaded",
+  ])("doesn't take this for one: %s", (said) => expect(modelRefused(said)).toBe(false));
 });

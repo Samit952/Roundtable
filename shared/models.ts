@@ -119,6 +119,21 @@ export function agySlug(id: string, effort: Effort | null): string {
   return `${m.id}-${e}`;
 }
 
+/** The effort levels to offer for a seat: its model's, or for a model that isn't picked or isn't known, all that the seat's CLI takes. */
+export function seatEfforts(seat: SeatId, model: string | null | undefined): readonly Effort[] {
+  const own = findModel(seat, model)?.efforts;
+  return own ?? EFFORT_LEVELS.filter((e) => SEAT_MODELS[seat].models.some((m) => m.efforts.includes(e)));
+}
+
+/** The level that really goes to the CLI: the nearest one it takes, or null when none can be passed. */
+export function effortSent(seat: SeatId, model: string | null | undefined, want: Effort | null | undefined): Effort | null {
+  // agy: a typed-in model name has its effort in it already.
+  if (!want || (seat === "agy" && model && !findModel(seat, model))) return null;
+  const at = (e: Effort) => Math.abs(EFFORT_LEVELS.indexOf(e) - EFFORT_LEVELS.indexOf(want));
+  const start = findModel(seat, model)?.defaultEffort ?? "medium";
+  return seatEfforts(seat, model).reduce((best, e) => (at(e) < at(best) ? e : best), start);
+}
+
 /** One step up from an effort, within what the model takes; null at the top. */
 export function nextEffort(model: ModelInfo, effort: Effort | null): Effort | null {
   const current = effort && model.efforts.includes(effort) ? effort : model.defaultEffort;

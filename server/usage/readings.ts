@@ -11,6 +11,7 @@
 // words around it. The fullest bucket per window is shown: that is the one
 // that stops the seat first.
 import { SEAT_MODELS } from "../../shared/models.js";
+export { highestUse } from "../../shared/usable.js";
 import type { SeatUsage, UsageWindow } from "../../shared/types.js";
 
 type Json = Record<string, unknown>;
@@ -49,17 +50,34 @@ export function claudeUsage(info: unknown, readAt: string, now: Date = new Date(
     const w = windows && isObj(windows[key]) ? windows[key] : null;
     const u = w ? num(w.utilization) : null;
     if (w && u !== null) return windowFrom(u, toIso(w.resetsAt), now);
-    // Older lines carried one window at the top level.
-    const top = info.rateLimitType === key ? num(info.utilization) : null;
+    // Older lines carried one window at the top level. A line that says no to a run may
+    // name the window and its reset only: nothing is left of it.
+    const top = info.rateLimitType !== key ? null : info.status === "rejected" ? 1 : num(info.utilization);
     return top !== null ? windowFrom(top, toIso(info.resetsAt), now) : null;
   };
   const fiveHour = one("five_hour");
   const weekly = one("seven_day");
   if (!fiveHour && !weekly) return null;
-  return { fiveHour, weekly, readAt, source: "Claude Code's last run" };
+  // "allowed" and past the limit: Anthropic lets runs go on and bills them as extra usage.
+  const extra = info.isUsingOverage === true && typeof info.status === "string" && info.status.startsWith("allowed");
+  return { fiveHour, weekly, readAt, source: "Claude Code's last run", ...(extra ? { extra } : {}) };
 }
 
-type Bucket = { window: "fiveHour" | "weekly"; used: number; resetsAt: string | null };
+/**
+ * Do these numbers come from before `known` although they were read later? Within one window
+ * usage only goes up, and an earlier window can't follow a later one.
+ */
+export function isOlderReading(u: SeatUsage, known: SeatUsage): boolean {
+  return (["fiveHour", "weekly"] as const).some((k) => {
+    const [a, b] = [u[k], known[k]];
+    if (!a?.resetsAt || !b?.resetsAt || b.reset) return false;
+    const apart = new Date(a.resetsAt).getTime() - new Date(b.resetsAt).getTime();
+    // One of them rounds to whole numbers.
+    return apart < -3_600_000 || (apart < 3_600_000 && a.pct <= b.pct - 1);
+  });
+}
+
+type Bucket = { window: "fiveHour" | "weekly"; used: number; resetsAt: string | null; ours: boolean | null; zeroLeftOut: boolean };
 
 const WEEK = /week|7d|seven|7_day|7-day/i;
 const FIVE_HOUR = /5h|5_hour|5-hour|five|hour/i;
@@ -79,18 +97,38 @@ function windowOf(obj: Json, path: string[]): Bucket["window"] | null {
   return null;
 }
 
-function collect(v: unknown, path: string[], out: Bucket[]): void {
+/**
+ * Some programs leave a 0 out of their JSON. A single window with a name of its own, a reset
+ * time and no number that says how much is left or used is an empty one.
+ */
+function zeroLeftOut(v: Json, path: string[]): boolean {
+  return windowOf(v, path.slice(-1)) !== null && !Object.entries(v).some(([k, x]) => isObj(x) || Array.isArray(x) || /remain|used|fraction|percent|unlimited/i.test(k) || (typeof x !== "string" && !/reset/i.test(k)));
+}
+
+/** `ours`: whether the group around it names a model Roundtable uses; null = it names none. */
+function collect(v: unknown, path: string[], out: Bucket[], ours: boolean | null = null): void {
   if (Array.isArray(v)) {
-    v.forEach((x, i) => collect(x, [...path, String(i)], out));
+    v.forEach((x, i) => collect(x, [...path, String(i)], out, ours));
     return;
   }
   if (!isObj(v)) return;
-  const remaining = num(v.remaining_fraction) ?? num(v.remainingFraction);
+  const named = groupModels(v);
+  if (named) ours = inCatalog(named, SEAT_MODELS.agy.models).length > 0;
+  const resetsAt = toIso(v.reset_time ?? v.resetTime ?? v.resets_at);
+  const said = num(v.remaining_fraction) ?? num(v.remainingFraction);
+  const remaining = said ?? (resetsAt && zeroLeftOut(v, path) ? 0 : null);
   if (remaining !== null) {
     const window = windowOf(v, path);
-    if (window) out.push({ window, used: 1 - remaining, resetsAt: toIso(v.reset_time ?? v.resetTime ?? v.resets_at) });
+    if (window) out.push({ window, used: 1 - remaining, resetsAt, ours, zeroLeftOut: said === null });
   }
-  for (const [k, child] of Object.entries(v)) if (isObj(child) || Array.isArray(child)) collect(child, [...path, k], out);
+  for (const [k, child] of Object.entries(v)) if (isObj(child) || Array.isArray(child)) collect(child, [...path, k], out, ours);
+}
+
+/** The models an object names itself, not in the objects below it, or null when it names none. */
+function groupModels(v: Json): string | null {
+  const names: string[] = [];
+  for (const [k, x] of Object.entries(v)) if (typeof x === "string" || (Array.isArray(x) && x.every((s) => typeof s === "string"))) modelNames(x, k, names);
+  return names.length > 0 ? names.join(" | ") : null;
 }
 
 /** A key whose value names models: "models", "model", "model_names" and the like. */
@@ -120,8 +158,11 @@ function modelNames(v: unknown, key: string, out: string[]): void {
 export function agyModels(json: unknown, catalog: readonly { id: string; label: string }[]): string[] {
   const names: string[] = [];
   modelNames(json, "", names);
-  const text = names.join(" | ").toLowerCase();
-  if (!text) return [];
+  return inCatalog(names.join(" | "), catalog);
+}
+
+function inCatalog(names: string, catalog: readonly { id: string; label: string }[]): string[] {
+  const text = names.toLowerCase();
   return catalog.filter((m) => text.includes(m.label.toLowerCase()) || text.includes(m.id.toLowerCase())).map((m) => m.id);
 }
 
@@ -133,10 +174,15 @@ export function agyUsage(stdout: string, readAt: string, now: Date = new Date())
   } catch {
     return null;
   }
-  const buckets: Bucket[] = [];
-  collect(json, [], buckets);
+  const found: Bucket[] = [];
+  collect(json, [], found);
+  // Only output that does say how much is left somewhere can leave a 0 out.
+  const buckets = found.some((b) => !b.zeroLeftOut) ? found : [];
+  // Groups have limits of their own, and Roundtable uses only its own models: a used-up
+  // group of others (Claude and GPT) says nothing about them.
+  const counted = buckets.some((b) => b.ours) ? buckets.filter((b) => b.ours !== false) : buckets;
   const fullest = (window: Bucket["window"]): UsageWindow | null => {
-    const list = buckets.filter((b) => b.window === window);
+    const list = counted.filter((b) => b.window === window);
     if (list.length === 0) return null;
     const top = list.reduce((a, b) => (b.used > a.used ? b : a));
     return windowFrom(top.used, top.resetsAt, now);
@@ -146,13 +192,6 @@ export function agyUsage(stdout: string, readAt: string, now: Date = new Date())
   if (!fiveHour && !weekly) return null;
   const models = agyModels(json, SEAT_MODELS.agy.models);
   return { fiveHour, weekly, readAt, source: "agy usage", ...(models.length > 0 ? { models } : {}) };
-}
-
-/** The highest % a seat has used in any window that hasn't reset yet. Null when nothing is known. */
-export function highestUse(u: SeatUsage | null): number | null {
-  if (!u) return null;
-  const live = [u.fiveHour, u.weekly].filter((w): w is UsageWindow => w !== null && !w.reset);
-  return live.length > 0 ? Math.max(...live.map((w) => w.pct)) : null;
 }
 
 /**

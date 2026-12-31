@@ -138,7 +138,7 @@
   .check[data-status="ok"] .check__mark { background: var(--color-ok-soft); border-color: color-mix(in oklab, var(--color-ok) 50%, var(--color-rule)); color: var(--color-ok); }
   .check[data-status="missing"] .check__mark { background: var(--color-bad-soft); border-color: color-mix(in oklab, var(--color-bad) 50%, var(--color-rule)); color: var(--color-bad); }
   .check[data-status="missing"][data-optional="true"] .check__mark { background: transparent; border-color: var(--color-rule-2); color: var(--color-muted); }
-  .check[data-status="signed-out"] .check__mark { background: var(--color-accent-soft); border-color: color-mix(in oklab, var(--color-accent) 50%, var(--color-rule)); color: var(--color-accent); }
+  .check[data-status="signed-out"] .check__mark, .check[data-status="setup"] .check__mark { background: var(--color-accent-soft); border-color: color-mix(in oklab, var(--color-accent) 50%, var(--color-rule)); color: var(--color-accent); }
   .check[data-status="unknown"] .check__mark { background: var(--color-cool-soft); border-color: color-mix(in oklab, var(--color-cool) 45%, var(--color-rule)); color: var(--color-cool); }
   .check__body { display: grid; gap: var(--space-2xs); min-width: 0; }
   .check__title { display: flex; align-items: baseline; gap: var(--space-xs); flex-wrap: wrap; font-weight: 500; }

@@ -1,5 +1,5 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import type { CheckItem, ServerEvent, TaskInfo, TasksResponse } from "../../shared/types.js";
+import { handMoves, type CheckItem, type ServerEvent, type TaskInfo, type TasksResponse } from "../../shared/types.js";
 import { createApp } from "../app.js";
 import { openDb } from "../db/index.js";
 import { createTable } from "../db/tables.js";
@@ -58,6 +58,14 @@ describe("tasks API", () => {
     expect((await call("GET", `/tasks/${t.id}`)).status).toBe(404);
   });
 
+  it("keeps the reason for its AI only while it has that AI", async () => {
+    const t = await newTask({ title: "Fix the menu", seat: "codex" });
+    db.prepare("UPDATE tasks SET why_this_seat = 'Codex is best at small fixes' WHERE id = ?").run(t.id);
+    const same = await call<TaskInfo>("PATCH", `/tasks/${t.id}`, { title: "Fix the top menu", seat: "codex" });
+    expect(same.json.whyThisSeat).toBe("Codex is best at small fixes");
+    expect((await call<TaskInfo>("PATCH", `/tasks/${t.id}`, { seat: "claude" })).json).toMatchObject({ seat: "claude", whyThisSeat: null });
+  });
+
   it("marks one-line tasks for the Chair and clears the mark on edit", async () => {
     expect((await newTask({ title: "Plain" })).chairFills).toBe(false);
     const quick = await newTask({ title: "Fix the footer", chairFills: true });
@@ -82,14 +90,27 @@ describe("tasks API", () => {
     const byHand = await call<{ error: string }>("PATCH", `/tasks/${t.id}`, { state: "working", seat: "agy" });
     expect(byHand.status).toBe(400);
     expect(byHand.json.error).toMatch(/Use Start/);
+    // A start does this when the AI is out of usage. By hand, nothing would start the task again.
+    expect(handMoves("todo")).toEqual([]);
+    const parked = await call<{ error: string }>("PATCH", `/tasks/${t.id}`, { state: "waiting_for_limit" });
+    expect(parked.status).toBe(400);
+    expect(parked.json.error).toMatch(/Use Start/);
     updateTask(db, t.id, { state: "working" }); // as the runner would
     // Working can't jump straight to Done.
     const bad = await call<{ error: string }>("PATCH", `/tasks/${t.id}`, { state: "done" });
     expect(bad.status).toBe(400);
     expect(bad.json.error).toBe("A task can't go from Working to Done");
-    for (const s of ["checking", "review", "done"] as const) {
-      expect((await call<TaskInfo>("PATCH", `/tasks/${t.id}`, { state: s })).json.state).toBe(s);
+    expect((await call<TaskInfo>("PATCH", `/tasks/${t.id}`, { state: "checking" })).json.state).toBe("checking");
+    // Review comes with a push and a pull request: from a pass or from Approve, never by hand.
+    for (const s of ["checking", "needs_you"] as const) {
+      updateTask(db, t.id, { state: s });
+      const toReview = await call<{ error: string }>("PATCH", `/tasks/${t.id}`, { state: "review" });
+      expect(toReview.status).toBe(400);
+      expect(toReview.json.error).toMatch(/Use Approve/);
+      expect(handMoves(s)).not.toContain("review");
     }
+    updateTask(db, t.id, { state: "review" });
+    expect((await call<TaskInfo>("PATCH", `/tasks/${t.id}`, { state: "done" })).json.state).toBe("done");
     // Done is the end of the line.
     expect((await call("PATCH", `/tasks/${t.id}`, { state: "todo" })).status).toBe(400);
   });
@@ -157,6 +178,25 @@ describe("tasks API", () => {
     controller.abort();
     await new Promise((r) => setTimeout(r, 20));
     expect(bus.listenerCount()).toBe(before);
+  });
+
+  it("keeps three streams open and tells the oldest page to look by itself", async () => {
+    const before = bus.listenerCount();
+    const open = async () => ((await app.request(`/api/events?tableId=${tableId}`, { headers })).body as ReadableStream<Uint8Array>).getReader();
+    const next = async (r: ReadableStreamDefaultReader<Uint8Array>) => {
+      const late = new Promise<string>((resolve) => setTimeout(() => resolve("nothing"), 200));
+      return Promise.race([late, r.read().then((x) => (x.done ? "ended" : new TextDecoder().decode(x.value).trim()))]);
+    };
+    const tabs = [await open(), await open(), await open()];
+    for (const t of tabs) expect(await next(t)).toContain("event: ready");
+    tabs.push(await open());
+    // The browser has six connections for all its tabs, so the oldest line goes back to it.
+    expect(await next(tabs[0]!)).toContain("event: rest");
+    expect(await next(tabs[0]!)).toBe("ended");
+    await newTask({ title: "For the others" });
+    expect(await next(tabs[1]!)).toContain("event: change");
+    expect(bus.listenerCount()).toBe(before + 3);
+    for (const t of tabs.slice(1)) await t.cancel();
   });
 
   it("needs the token for the stream too", async () => {

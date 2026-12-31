@@ -1,9 +1,8 @@
 import { describe, expect, it } from "vitest";
 import type { SeatId, TableInfo, TaskInfo } from "../../shared/types.js";
-import { assignableSeats } from "./chair.js";
 import { readyToStart } from "./dispatcher.js";
 import { fillPrompt, planPrompt, type ChairContext } from "./prompts.js";
-import { checkFill, checkPlan, extractJson, findLoop, readPlanAnswer } from "./schemas.js";
+import { checkFill, checkPlan, extractJson, findLoop, readCheckAnswer, readFillAnswer, readPlanAnswer } from "./schemas.js";
 
 const ON: SeatId[] = ["claude", "agy"];
 
@@ -44,6 +43,23 @@ describe("reading the Chair's answer", () => {
   });
 });
 
+describe("side details of an answer", () => {
+  it("don't refuse it: null counts as left out, and a long note is cut", () => {
+    for (const extra of [{ feedback_for_seat: null }, { problems: null }, { minor: null }, { minor: ["x".repeat(900)] }, { minor: Array(30).fill("small") }]) {
+      const read = readCheckAnswer(JSON.stringify({ pass: true, ...extra }));
+      expect([Object.keys(extra), read.ok]).toEqual([Object.keys(extra), true]);
+      if (read.ok) expect(read.value).toMatchObject({ pass: true, problems: [], feedback_for_seat: "" });
+      if (read.ok) expect(read.value.minor.every((m) => m.length <= 500) && read.value.minor.length <= 20).toBe(true);
+    }
+    const task = { key: "t1", title: "T", seat: "claude", details: null, acceptance: null, depends_on: null, why_this_seat: "because ".repeat(60) };
+    const plan = readPlanAnswer(JSON.stringify({ summary: null, tasks: [task] }), ON);
+    expect(plan.ok && plan.value.tasks[0]).toMatchObject({ details: "", acceptance: [], depends_on: [] });
+    expect(readFillAnswer(JSON.stringify({ tasks: [{ ...task, id: 4 }] }), ON, [4]).ok).toBe(true);
+    // What the task says is never cut without a word.
+    expect(readPlanAnswer(JSON.stringify({ tasks: [{ ...task, details: "x".repeat(20_001) }] }), ON).ok).toBe(false);
+  });
+});
+
 describe("plan rules", () => {
   const problem = (raw: unknown, enabled = ON) => {
     const r = checkPlan(raw, enabled);
@@ -64,6 +80,34 @@ describe("plan rules", () => {
     expect(problem({ tasks: [task("t1"), task("t2", { depends_on: ["t1"] }), task("t3", { depends_on: ["t1", "t2"] })] })).toBeNull();
   });
 
+  it("reads an answer with a code block inside it", () => {
+    const details = "Change it like this:\n```js\nconst a = { b: 1 };\n```\nand run the tests.";
+    const plan = { summary: "s", tasks: [task("t1", { details })] };
+    for (const answer of [JSON.stringify(plan), `Here it is:\n\`\`\`json\n${JSON.stringify(plan, null, 2)}\n\`\`\``, `The fix for {footer} is small.\n${JSON.stringify(plan)}`]) {
+      const read = readPlanAnswer(answer, ON);
+      expect(read.ok && read.value.tasks[0]?.details).toBe(details);
+    }
+  });
+
+  it("takes the corrected answer when there are two", () => {
+    const a = JSON.stringify({ pass: true });
+    const b = JSON.stringify({ pass: false, problems: ["The link is wrong"] });
+    for (const answer of [`\`\`\`json\n${a}\n\`\`\`\nWait, corrected:\n\`\`\`json\n${b}\n\`\`\``, `${a}\nWait, corrected:\n${b}`]) {
+      const read = readCheckAnswer(answer);
+      expect(read.ok && read.value.pass).toBe(false);
+    }
+  });
+
+  it("has the Chair say it again when a pass follows a fail in one answer", () => {
+    const fail = JSON.stringify({ pass: false, problems: ["The link is wrong"] });
+    for (const answer of [`${fail}\nOnce that is fixed, the answer would be {"pass": true}`, `${fail}\nCorrected:\n\`\`\`json\n{"pass":true}\n\`\`\``]) {
+      const read = readCheckAnswer(answer);
+      expect(read.ok ? read.value.pass : read.error).toMatch(/both a fail and a pass/);
+    }
+    // Its own words may hold one, quoted.
+    expect(readCheckAnswer(JSON.stringify({ pass: true, minor: ['a test expects {"pass": false}'] })).ok).toBe(true);
+  });
+
   it("refuses seats that are turned off at the table", () => {
     expect(problem({ tasks: [task("t1", { seat: "codex" })] })).toMatch(/turned off or out of usage.*codex \(Codex CLI\)/);
   });
@@ -71,6 +115,15 @@ describe("plan rules", () => {
   it("finds loops in longer chains", () => {
     expect(findLoop([{ key: "a", depends_on: ["b"] }, { key: "b", depends_on: ["c"] }, { key: "c", depends_on: ["a"] }])).toEqual(["a", "b", "c", "a"]);
     expect(findLoop([{ key: "a", depends_on: [] }, { key: "b", depends_on: ["a"] }])).toBeNull();
+  });
+
+  it("asks again when the Chair leaves out one of the tasks to fill in", () => {
+    const fill = (ids: number[]) => JSON.stringify({ summary: "", tasks: ids.map((id) => ({ id, title: "T", seat: "claude" })) });
+    expect(readFillAnswer(fill([4, 7]), ON, [4, 7]).ok).toBe(true);
+    const less = readFillAnswer(fill([4]), ON, [4, 7, 8]);
+    expect(less.ok ? null : less.error).toBe("Fill in every task you were given. Missing: #7, #8.");
+    // You can take one out of the plan yourself.
+    expect(checkFill(JSON.parse(fill([4])), ON, [4, 7]).ok).toBe(true);
   });
 
   it("fill answers must cover only the tasks asked about, once each", () => {
@@ -98,6 +151,7 @@ const table: TableInfo = {
   routingMode: "balanced",
   checkCommand: null,
   installFirst: true,
+  claudeProject: false,
   checker: "chair",
   autoMerge: false,
   limitFallback: "ask",
@@ -125,12 +179,15 @@ function taskInfo(id: number, extra: Partial<TaskInfo> = {}): TaskInfo {
     round: 0,
     branch: null,
     prUrl: null,
+    prState: null,
+    result: null,
+    pushHold: null,
     chairFills: false,
     queued: true,
     planId: null,
     checker: null,
     limitFallback: null,
-    issueUrl: null,
+    issueUrl: null, fromIssue: false,
     runId: null,
     running: false,
     kind: null,
@@ -142,6 +199,31 @@ function taskInfo(id: number, extra: Partial<TaskInfo> = {}): TaskInfo {
     ...extra,
   };
 }
+
+describe("problems in a plan you edited", () => {
+  const plan = (...tasks: object[]) => ({ tasks: tasks.map((t, i) => ({ key: `t${i + 2}`, title: `Task called ${i}`, seat: "claude", ...t })) });
+  const said = (raw: unknown, on = ON) => {
+    const r = checkPlan(raw, on, "you");
+    return r.ok ? null : r.error;
+  };
+
+  it("name each task by its number on the page, and each box by its label", () => {
+    expect(said(plan({ depends_on: ["t3"] }, { depends_on: ["t2"] }))).toBe("Tasks wait for each other in a loop: Task 1 → Task 2 → Task 1");
+    expect(said(plan({}, { depends_on: ["t3"] }))).toBe("Task 2 can't wait for itself");
+    expect(said(plan({ title: " " }))).toBe("Task 1: Every task needs a title");
+    expect(said(plan({}, { acceptance: Array.from({ length: 21 }, () => "x") }))).toBe('Task 2: Keep "Done when" under 20 lines');
+    expect(said(plan({ acceptance: ["x".repeat(501)] }))).toBe('Task 1: Keep each line of "Done when" under 500 characters');
+    expect(said(plan({ why_this_seat: "x".repeat(301) }))).toBe('Task 1: Keep "Why this seat" under 300 characters');
+    expect(said(plan({ seat: "codex" }), ["claude"])).toBe("Codex CLI is off at this table. Turn it on, or pick another seat.");
+    const fill = checkFill({ tasks: [{ id: 7, title: "", seat: "claude" }] }, ON, [7], "you");
+    expect(fill.ok ? "" : fill.error).toBe("Task #7: Every task needs a title");
+  });
+
+  it("keep the Chair's own words in what the Chair gets", () => {
+    const r = checkPlan(plan({ depends_on: ["t3"] }, { depends_on: ["t2"] }), ON);
+    expect(r.ok ? "" : r.error).toBe("Tasks wait for each other in a loop: t2 → t3 → t2");
+  });
+});
 
 describe("the Chair's request", () => {
   const ctx: ChairContext = {
@@ -187,6 +269,11 @@ describe("the Chair's request", () => {
     expect(p).toContain("Include every task above exactly once: 7.");
     expect(p).toContain("type Fill = {");
   });
+
+  it("gives the Chair the title and the details when they say different things", () => {
+    const p = fillPrompt(ctx, [taskInfo(7, { title: "Delete the old payment page", details: "Keep the tests green\nand the redirects", seat: "claude", chairFills: true }), taskInfo(8, { title: "Fix the footer", details: "", seat: null })]);
+    expect(p).toContain('- #7 (the user picked "claude"; keep it unless it can\'t do this at all, also when it is marked "never assign it" below)\n  Title: Delete the old payment page\n  Details: Keep the tests green\n  and the redirects\n- #8: Fix the footer\n');
+  });
 });
 
 describe("which queued tasks start", () => {
@@ -213,14 +300,5 @@ describe("which queued tasks start", () => {
   it("skips tasks that aren't in To do or whose seat is off", () => {
     expect(ids(readyToStart([taskInfo(1, { state: "failed" }), taskInfo(2, { seat: null })], on))).toEqual([]);
     expect(ids(readyToStart([taskInfo(1)], ["agy"]))).toEqual([]);
-  });
-});
-
-describe("seats the Chair may pick", () => {
-  const t = { seats: [{ seat: "claude", role: "", enabled: true, model: "auto", effort: "auto" }, { seat: "agy", role: "", enabled: true, model: "auto", effort: "auto" }, { seat: "codex", role: "", enabled: false, model: "auto", effort: "auto" }] } as TableInfo;
-  it("leaves out seats that are off or full, unless every seat is full", () => {
-    expect(assignableSeats(t, [])).toEqual(["claude", "agy"]);
-    expect(assignableSeats(t, ["claude"])).toEqual(["agy"]);
-    expect(assignableSeats(t, ["claude", "agy"])).toEqual(["claude", "agy"]);
   });
 });

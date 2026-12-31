@@ -1,4 +1,5 @@
 /* Roundtable tokens ("Quiet studio"). Every colour and font lives here.
+ * Small text needs a contrast of 4.5 on every ground it is used on: tokens.test.ts checks it.
  * Dark is the default (A6); [data-theme="light"] on <html> switches. The older names
  * (--color-paper, --color-ink, ...) are kept as aliases so the welcome page and the drawer's forms follow too. */
 :root {
@@ -11,7 +12,7 @@
   --line-strong: #3d3a35;
   --ink: #edebe6;
   --ink-2: #b4afa6;
-  --ink-3: #8a857d;
+  --ink-3: #8e8981;
   --invert-bg: #edebe6;
   --invert-ink: #161513;
   --ring: #8fb4ff;
@@ -26,7 +27,7 @@
   --good: #7fc79a;
   --good-soft: color-mix(in oklab, #7fc79a 14%, transparent);
 
-  /* one accent per seat (A6) */
+  /* one accent per seat (A6), and the shade its name is written in */
   --seat-claude: #e08a68;
   --seat-agy: #7fa2f5;
   --seat-codex: #7cc79a;
@@ -35,6 +36,13 @@
   --seat-gemini-app: #b49af2;
   --seat-chatgpt: #7cc79a;
   --seat-chair: #e08a68;
+  --seat-claude-text: var(--seat-claude);
+  --seat-agy-text: var(--seat-agy);
+  --seat-codex-text: var(--seat-codex);
+  --seat-agy-app-text: var(--seat-agy-app);
+  --seat-gemini-app-text: var(--seat-gemini-app);
+  --seat-chatgpt-text: var(--seat-chatgpt);
+  --seat-chair-text: var(--seat-chair);
 
   --shadow: 0 1px 0 rgb(255 255 255 / 0.03) inset, 0 8px 24px -12px rgb(0 0 0 / 0.6);
   --dot: #2a2825;
@@ -75,19 +83,19 @@
   --line-strong: #cfcac1;
   --ink: #1c1b19;
   --ink-2: #57534c;
-  --ink-3: #6f6a63;
+  --ink-3: #6c6760;
   --invert-bg: #1c1b19;
   --invert-ink: #fbfaf8;
   --ring: #3d6fe0;
   --scrim: rgb(40 36 30 / 0.28);
   --scrim-soft: rgb(40 36 30 / 0.18);
 
-  --attention: #9a6109;
+  --attention: #8a5608;
   --attention-ink: #fbfaf8;
   --attention-soft: color-mix(in oklab, #d99a2b 16%, transparent);
-  --danger: #c2412f;
+  --danger: #ae3a2a;
   --danger-soft: color-mix(in oklab, #c2412f 11%, transparent);
-  --good: #2f8a55;
+  --good: #256e44;
   --good-soft: color-mix(in oklab, #2f8a55 12%, transparent);
 
   --seat-claude: #c2592f;
@@ -97,6 +105,13 @@
   --seat-gemini-app: #7c55d6;
   --seat-chatgpt: #2f8a55;
   --seat-chair: #c2592f;
+  --seat-claude-text: #9d4826;
+  --seat-agy-text: #2f59c6;
+  --seat-codex-text: #256e44;
+  --seat-agy-app-text: #186b73;
+  --seat-gemini-app-text: #6d42d1;
+  --seat-chatgpt-text: #256e44;
+  --seat-chair-text: #9d4826;
 
   --shadow: 0 1px 2px rgb(28 27 25 / 0.05), 0 8px 24px -14px rgb(28 27 25 / 0.25);
   --dot: #dcd8d1;

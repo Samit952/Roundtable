@@ -1,18 +1,21 @@
 // The chat bar's words (A6), shared by the server and the page.
 // "What do you want done?" becomes a goal for the Chair, or with "@seat ..." a
 // quick task for one seat. titleFrom also names one-line tasks from New task.
+import { redactSecrets } from "./secrets.js";
+import { cutTo } from "./text.js";
 import type { SeatId } from "./types.js";
 
 export const TITLE_WORDS = 8;
 const TITLE_MAX = 200;
 
-/** The first ~8 words of what was typed, with "…" when there was more. */
+/** The first ~8 words of what was typed, with "…" when there was more. Keys are hidden first: a shortened one isn't recognised. */
 export function titleFrom(text: string): string {
-  const words = text.trim().split(/\s+/).filter(Boolean);
+  const words = redactSecrets(text).trim().split(/\s+/).filter(Boolean);
   let title = words.slice(0, TITLE_WORDS).join(" ");
   const cut = words.length > TITLE_WORDS;
-  if (title.length > TITLE_MAX - 1) title = title.slice(0, TITLE_MAX - 1).trimEnd();
-  title = title.charAt(0).toUpperCase() + title.slice(1);
+  if (title.length > TITLE_MAX - 1) title = cutTo(title, TITLE_MAX - 1).trimEnd();
+  // Only a plain word gets a capital: useCart, index.html and my_file are names.
+  if (/^[a-z]+(?:['\u2019-][a-z]+)*(?![\w./\\(@:-]*[A-Z\d_./\\(@])/.test(title)) title = title.charAt(0).toUpperCase() + title.slice(1);
   return cut || title.length < words.join(" ").length ? `${title.replace(/[\s,;:.]+$/, "")}…` : title;
 }
 
@@ -31,10 +34,11 @@ export type ChatParse = { ok: true; seat: SeatId | null; text: string } | { ok: 
 /** "@claude fix the footer" goes straight to a seat; anything else goes to the Chair. */
 export function parseChat(input: string): ChatParse {
   const trimmed = input.trim();
-  const m = /^@([\w-]+)(?:\s+([\s\S]*))?$/.exec(trimmed);
+  // "@claude, fix it" and "@claude: fix it" too.
+  const m = /^@([\w-]+)(?:\s*[,:;]\s*|\.?\s+|$)([\s\S]*)$/.exec(trimmed);
   if (!m) return trimmed ? { ok: true, seat: null, text: trimmed } : { ok: false, error: "Type what you want done first." };
   const name = (m[1] ?? "").toLowerCase();
-  const seat = SEAT_ALIASES[name];
+  const seat = Object.hasOwn(SEAT_ALIASES, name) ? SEAT_ALIASES[name] : undefined;
   if (!seat) return { ok: false, error: `No seat called @${name}. Try @claude, @agy or @codex.` };
   const text = (m[2] ?? "").trim();
   if (!text) return { ok: false, error: `Say what @${name} should do.` };

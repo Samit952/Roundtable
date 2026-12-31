@@ -11,31 +11,36 @@ import {
   type ChatMessage,
   type RouteInfo,
   type FillPlan,
+  type FillTask,
   type Plan,
   type PlanInfo,
   type SeatId,
   type TableInfo,
   type TaskInfo,
 } from "../../shared/types.js";
-import { addMessage, createPlan, getPlan, movePlan, planningPlans, tasksInOpenFills } from "../db/plans.js";
+import { addMessage, createPlan, getPlan, movePlan, planningPlans, plansFor, tasksInOpenFills } from "../db/plans.js";
 import { latestNotes } from "../db/runs.js";
 import { getTable } from "../db/tables.js";
-import { createTask, getTask, listTasks } from "../db/tasks.js";
+import { cleanTitle, createTask, getTask, listTasks } from "../db/tasks.js";
 import { runsToday } from "../db/usage.js";
+import { saverFor } from "../db/saver.js";
 import type { UsageService } from "../usage/service.js";
 import type { EventBus } from "../events.js";
 import { clip } from "../seats/claude-stream.js";
 import { findClaude } from "../seats/claude.js";
 import { findCodex } from "../seats/codex.js";
-import { CHAIR_SEAT_IDS } from "../../shared/models.js";
+import { assignableSeats, problemText, seatProblem } from "../../shared/usable.js";
+import { CHAIR_SEAT_IDS, findModel } from "../../shared/models.js";
+import { whenText } from "../../shared/when.js";
 import { seatPassRates } from "../db/outcomes.js";
 import { classifyTask } from "../routing/classify.js";
 import { routeContext } from "../routing/context.js";
 import { routePlan } from "../routing/router.js";
 import { redactSecrets } from "../secrets.js";
+import { countedCall } from "./counted.js";
 import { fillPrompt, planPrompt, type ChairContext, type Retry } from "./prompts.js";
 import { seatChairCall, type ChairCall } from "./runner.js";
-import { checkFill, checkPlan, readFillAnswer, readPlanAnswer, type Checked } from "./schemas.js";
+import { MAX_FILL_TASKS, checkFill, checkPlan, readFillAnswer, readPlanAnswer, type Checked } from "./schemas.js";
 
 export class ChairError extends Error {
   constructor(
@@ -53,8 +58,12 @@ export type ChairOptions = {
   timeoutMs?: number;
   /** Live usage, so the Chair picks seats with room left (A8). Without it the Chair sees runs today only. */
   usage?: UsageService;
-  /** Whether a seat's program is on this computer. The router skips seats that aren't (all count as there when not given). */
-  installed?: (seat: SeatId) => boolean;
+  /** Marks the Chair's seat out when its error is a usage limit. */
+  limits?: {
+    markOut: (seat: SeatId, text: string) => string | null;
+    /** Who "Move it" would give a task to. */
+    moveTarget?: (taskId: number, from: SeatId) => SeatId | null;
+  };
 };
 
 const NOW = "strftime('%Y-%m-%dT%H:%M:%fZ', 'now')";
@@ -69,17 +78,6 @@ function enabledSeats(table: TableInfo): SeatId[] {
   return table.seats.filter((s) => s.enabled).map((s) => s.seat);
 }
 
-/**
- * The seats the Chair may give work to (A8 "assigning by usage", enforced in code):
- * turned on, and not at the stop threshold. If every seat is that full, all the
- * turned-on ones stay allowed, so a plan can still be made and waits for you.
- */
-export function assignableSeats(table: TableInfo, full: readonly SeatId[]): SeatId[] {
-  const on = enabledSeats(table);
-  const room = on.filter((s) => !full.includes(s));
-  return room.length > 0 ? room : on;
-}
-
 export class Chair {
   private readonly call: ChairCall;
   private readonly working = new Map<number, { done: Promise<void>; abort: AbortController }>();
@@ -89,7 +87,7 @@ export class Chair {
     private readonly bus: EventBus,
     private readonly opts: ChairOptions,
   ) {
-    this.call = opts.call ?? seatChairCall({ claude: findClaude, codex: findCodex });
+    this.call = countedCall(db, bus, opts.call ?? seatChairCall({ claude: findClaude, codex: findCodex }));
   }
 
   /** Resolves when the plan's background work has ended (tests). */
@@ -116,9 +114,9 @@ export class Chair {
     if (!table) throw new ChairError("No such table", 404);
     this.chairCanPlan(table);
     const busy = tasksInOpenFills(this.db, tableId);
-    const waiting = listTasks(this.db, tableId).filter(
-      (t) => t.chairFills && t.state === "todo" && !t.running && !busy.has(t.id) && (taskIds === undefined || taskIds.includes(t.id)),
-    );
+    const waiting = listTasks(this.db, tableId)
+      .filter((t) => t.chairFills && t.state === "todo" && !t.running && !busy.has(t.id) && (taskIds === undefined || taskIds.includes(t.id)))
+      .slice(0, MAX_FILL_TASKS);
     if (waiting.length === 0) {
       throw new ChairError(taskIds?.length === 1 ? "That task isn't waiting for the Chair (or the Chair is on it already)." : "No one-line tasks are waiting for the Chair.", 400);
     }
@@ -126,14 +124,17 @@ export class Chair {
     const ask = `Fill in ${list(ids)}`;
     const plan = createPlan(this.db, { tableId, kind: "fill", goal: ask, seat: table.chairSeat, model: table.planModel });
     const message = addMessage(this.db, { tableId, role: "user", text: ask, planId: plan.id });
-    const picked = new Map<number, SeatId>();
-    for (const t of waiting) if (t.seat !== null) picked.set(t.id, t.seat);
+    // A seat you picked may be nearly full, but not off.
+    const picked = waiting.flatMap((t) => (t.seat && enabledSeats(table).includes(t.seat) ? [t.seat] : []));
     this.work(
       plan,
       table,
-      (retry) => fillPrompt(this.context(table), waiting, retry),
-      (answer) => readFillAnswer(answer, this.assignable(table), ids),
-      (value) => this.routeFill(table, value, picked),
+      (retry) => fillPrompt(this.context(table, plan.id), waiting, retry),
+      (answer) => readFillAnswer(answer, [...new Set([...this.assignable(table), ...picked])], ids),
+      (value) => {
+        const wrote = new Map(waiting.map((t) => [t.id, t.details.trim() || t.title]));
+        return this.routeFill(table, { ...value, tasks: value.tasks.map((t) => withWas(t, wrote.get(t.id))) });
+      },
     );
     this.chatChanged(tableId);
     return { message, plan };
@@ -154,14 +155,16 @@ export class Chair {
     let ids: number[];
     let skipped: number[] = [];
     if (plan.kind === "goal") {
-      const final = this.checked(draft === undefined ? plan.draft : draft, (raw) => checkPlan(raw, enabledSeats(table)));
+      const final = this.checked(draft === undefined ? plan.draft : draft, (raw) => checkPlan(raw, enabledSeats(table), "you"));
       ids = this.db.transaction(() => {
         if (!movePlan(this.db, planId, "ready", "approved", { draft: final })) throw new ChairError("Someone else approved or cancelled this plan just now.", 409);
         return this.makeTasks(table.id, planId, final);
       })();
     } else {
       const asked = plan.draft?.tasks.map((t) => t.id) ?? [];
-      const final = this.checked(draft === undefined ? plan.draft : draft, (raw) => checkFill(raw, enabledSeats(table), asked));
+      const wrote = new Map(plan.draft?.tasks.map((t) => [t.id, t.was]));
+      const checked = this.checked(draft === undefined ? plan.draft : draft, (raw) => checkFill(raw, enabledSeats(table), asked, "you"));
+      const final: FillPlan = { ...checked, tasks: checked.tasks.map((t) => withWas(t, wrote.get(t.id))) };
       ({ ids, skipped } = this.db.transaction(() => {
         if (!movePlan(this.db, planId, "ready", "approved", { draft: final })) throw new ChairError("Someone else approved or cancelled this plan just now.", 409);
         return this.fillTasks(table.id, planId, final);
@@ -170,7 +173,7 @@ export class Chair {
 
     const verb = plan.kind === "goal" ? "Added" : "Filled in";
     let text = ids.length > 0 ? `Approved. ${verb} ${list(ids)}.` : "Approved, but there was nothing left to change.";
-    if (skipped.length > 0) text += ` Left ${list(skipped)} as they were: they changed or started meanwhile.`;
+    if (skipped.length > 0) text += ` Left ${list(skipped)} as they were: they changed or started meanwhile. Ask the Chair again if you want details for how they are now.`;
     if (ids.length > 0) text += " Tasks start by themselves once what they wait for is done and their seat is free.";
     addMessage(this.db, { tableId: table.id, role: "chair", text, planId });
     this.tasksChanged(table.id);
@@ -215,12 +218,29 @@ export class Chair {
   private quickTask(table: TableInfo, seat: SeatId, text: string): { message: ChatMessage; task: TaskInfo } {
     const config = table.seats.find((s) => s.seat === seat);
     if (!config?.enabled) throw new ChairError(`${SEAT_INFO[seat].name} is turned off at this table. Turn it on in the seats list first.`, 400);
+    const now = this.opts.usage?.snapshot();
+    const problem = seatProblem(seat, table, now);
+    if (problem?.why === "missing") throw new ChairError(problemText(problem), 400);
+    const name = SEAT_INFO[seat].name;
+    const when = (taskId: number) => {
+      if (problem?.why === "signed-out") return `It starts by itself once ${name} is signed in.`;
+      if (problem?.why !== "out") return `It starts as soon as ${name} is free.`;
+      const to = table.limitFallback === "move" ? this.opts.limits?.moveTarget?.(taskId, seat) : null;
+      const then = to
+        ? `${SEAT_INFO[to].name} takes it`
+        : table.limitFallback === "move"
+          ? "it waits until an AI has room"
+          : table.limitFallback === "wait"
+            ? "it waits and starts by itself then"
+            : "it waits in Waiting for limit. Move it to another AI there, or let it wait";
+      return `${name} is out of usage until ${whenText(now?.out[seat]?.until ?? null)}, so ${then}.`;
+    };
     const draft = quickDraft(text, seat);
     const { message, task } = this.db.transaction(() => {
       const created = createTask(this.db, { tableId: table.id, ...draft });
       this.db.prepare(`UPDATE tasks SET queued = 1, updated_at = ${NOW} WHERE id = ?`).run(created.id);
       const message = addMessage(this.db, { tableId: table.id, role: "user", text: `@${seat} ${text}`, taskId: created.id });
-      const reply = `Added #${created.id} for ${SEAT_INFO[seat].name}. It starts as soon as ${SEAT_INFO[seat].name} is free.`;
+      const reply = `Added #${created.id} for ${name}. ${when(created.id)}`;
       addMessage(this.db, { tableId: table.id, role: "chair", text: reply, taskId: created.id });
       return { message, task: created };
     })();
@@ -236,7 +256,7 @@ export class Chair {
     this.work(
       plan,
       table,
-      (retry) => planPrompt(this.context(table), goal, retry),
+      (retry) => planPrompt(this.context(table, plan.id), goal, retry),
       (answer) => readPlanAnswer(answer, this.assignable(table)),
       (value) => this.routeGoal(table, value),
     );
@@ -262,17 +282,37 @@ export class Chair {
     return { ...plan, tasks: tasks.map((t, i) => this.applyRoute(t, routes[i] ?? null)) };
   }
 
-  /** The same for a fill plan, keeping a seat you picked yourself on the one-line task. */
-  private routeFill(table: TableInfo, fill: FillPlan, picked: Map<number, SeatId>): FillPlan {
+  /** The same for a fill plan, keeping what you set yourself on the one-line task: seat, model, effort, kind and difficulty. */
+  private routeFill(table: TableInfo, fill: FillPlan): FillPlan {
+    const yours = new Map(fill.tasks.map((t) => [t.id, getTask(this.db, t.id)]));
+    // A model you set with no seat belongs to the seat that has it.
+    const on = enabledSeats(table);
+    // One you picked that is off by now can't do it, nor can its model.
+    const isOff = (id: number) => {
+      const seat = yours.get(id)?.seat;
+      return seat && !on.includes(seat) ? seat : null;
+    };
+    const seatOf = (id: number) => {
+      const t = yours.get(id);
+      return isOff(id) ? null : (t?.seat ?? on.find((s) => findModel(s, t?.model)) ?? null);
+    };
     const tasks = fill.tasks.map((t) => {
-      const mine = picked.get(t.id);
-      return { ...this.shape(noPins(t)), seat: mine ?? t.seat };
+      const mine = yours.get(t.id);
+      const shaped = this.shape({ ...noPins(t), ...(mine?.kind ? { kind: mine.kind } : {}), ...(mine?.difficulty ? { difficulty: mine.difficulty } : {}) });
+      return { ...shaped, seat: seatOf(t.id) ?? t.seat, ...(mine?.model && !isOff(t.id) ? { model: mine.model } : {}), ...(mine?.effort ? { effort: mine.effort } : {}) };
     });
     const routes = routePlan(
-      tasks.map((t) => ({ ...t, keepSeat: picked.has(t.id) })),
+      tasks.map((t) => ({ ...t, keepSeat: seatOf(t.id) !== null })),
       this.routeContext(table),
     );
-    return { ...fill, tasks: tasks.map((t, i) => this.applyRoute(t, routes[i] ?? null)) };
+    return {
+      ...fill,
+      tasks: tasks.map((t, i) => {
+        const routed = this.applyRoute(t, routes[i] ?? null);
+        const off = isOff(t.id);
+        return off ? { ...routed, why_this_seat: `You picked ${SEAT_INFO[off].name}, which is off at this table.` } : routed;
+      }),
+    };
   }
 
   private shape<T extends { title: string; details: string; acceptance: string[]; kind?: TaskKind; difficulty?: Difficulty }>(t: T): T & { kind: TaskKind; difficulty: Difficulty } {
@@ -284,31 +324,33 @@ export class Chair {
     if (!r) return t;
     if (r.seat === t.seat) return { ...t, route: r };
     const was = SEAT_INFO[t.seat].name;
-    return { ...t, seat: r.seat, why_this_seat: clip(`Picked for usage and past results (the Chair suggested ${was}).`, 300), route: r };
+    const known = Object.values(seatPassRates(this.db)).some((s) => s && s.runs > 0);
+    return { ...t, seat: r.seat, why_this_seat: `${known ? "Picked for usage and past results" : "Picked for usage. There are no past results here yet"} (the Chair suggested ${was}).`, route: r };
   }
 
   private routeContext(table: TableInfo) {
-    const seats = this.assignable(table);
-    const here = this.opts.installed ? seats.filter((s) => this.opts.installed?.(s)) : seats;
-    return routeContext(this.db, table, { seats: here.length > 0 ? here : seats, usage: this.opts.usage?.snapshot().seats ?? null });
+    return routeContext(this.db, table, { seats: this.assignable(table), usage: this.opts.usage?.snapshot().seats ?? null });
   }
 
-  private context(table: TableInfo): ChairContext {
+  private context(table: TableInfo, planId: number): ChairContext {
     const usage = this.opts.usage?.snapshot();
     return {
       table,
       tasks: listTasks(this.db, table.id),
+      plans: plansFor(this.db, table.id, []).filter((p) => p.id !== planId),
       notes: latestNotes(this.db, table.id),
       runsToday: usage?.runsToday ?? runsToday(this.db),
       usage: usage?.seats ?? null,
       stopAt: usage?.stopAt ?? 90,
       out: usage?.out ?? {},
+      ...(usage ? { setup: usage.setup } : {}),
       track: seatPassRates(this.db),
     };
   }
 
+  /** The seats the Chair may give work to (A8 "assigning by usage", enforced in code). */
   private assignable(table: TableInfo): SeatId[] {
-    return assignableSeats(table, this.opts.usage?.full() ?? []);
+    return assignableSeats(table, this.opts.usage?.snapshot());
   }
 
   /**
@@ -331,9 +373,11 @@ export class Chair {
     const done = (async () => {
       let outcome: Checked<T>;
       try {
+        // Also when its seat counts as out: you asked for it now, and that time may be a guess.
         const first = await ask(prompt());
         if (!first.ok) {
-          outcome = first;
+          const limit = this.opts.limits?.markOut(table.chairSeat, first.error);
+          outcome = limit ? { ok: false, error: `${limit} Ask again then, or pick another Chair in the table's settings.` } : first;
         } else {
           outcome = read(first.text);
           if (!outcome.ok) {
@@ -354,22 +398,30 @@ export class Chair {
           console.error("Couldn't route the plan:", err instanceof Error ? err.message : err);
         }
       }
-      if (outcome.ok) {
-        if (movePlan(this.db, plan.id, "planning", "ready", { draft: outcome.value })) {
-          const count = outcome.value.tasks.length;
-          const lead = outcome.value.summary || (plan.kind === "goal" ? "Here's a plan." : "Here are the details.");
-          const tail = plan.kind === "goal" ? `${count === 1 ? "1 task" : `${count} tasks`}, waiting for your approval.` : "Waiting for your approval.";
-          addMessage(this.db, { tableId: table.id, role: "chair", text: `${lead} ${tail}`, planId: plan.id });
-        }
-      } else {
-        const error = clip(redactSecrets(outcome.error), 1500);
-        if (movePlan(this.db, plan.id, "planning", "failed", { error })) {
-          addMessage(this.db, { tableId: table.id, role: "chair", text: `I couldn't make a plan. ${error}`, planId: plan.id });
-        }
-      }
+      const answer = outcome;
+      const saver = saverFor(this.db);
+      saver.save(() => this.db.transaction(() => this.keepAnswer(plan, table, answer))());
+      await saver.idle();
       this.chatChanged(table.id);
     })().finally(() => this.working.delete(plan.id));
     this.working.set(plan.id, { done, abort });
+  }
+
+  /** Saves the Chair's plan, or why there is none, unless it was cancelled meanwhile. */
+  private keepAnswer(plan: PlanInfo, table: TableInfo, outcome: Checked<Plan | FillPlan>): void {
+    if (outcome.ok) {
+      if (movePlan(this.db, plan.id, "planning", "ready", { draft: outcome.value })) {
+        const count = outcome.value.tasks.length;
+        const lead = outcome.value.summary || (plan.kind === "goal" ? "Here's a plan." : "Here are the details.");
+        const tail = plan.kind === "goal" ? `${count === 1 ? "1 task" : `${count} tasks`}, waiting for your approval.` : "Waiting for your approval.";
+        addMessage(this.db, { tableId: table.id, role: "chair", text: `${lead} ${tail}`, planId: plan.id });
+      }
+    } else {
+      const error = clip(redactSecrets(outcome.error), 1500);
+      if (movePlan(this.db, plan.id, "planning", "failed", { error })) {
+        addMessage(this.db, { tableId: table.id, role: "chair", text: `I couldn't make a plan. ${error}`, planId: plan.id });
+      }
+    }
   }
 
   private checked<T>(raw: unknown, check: (raw: unknown) => Checked<T>): T {
@@ -407,18 +459,19 @@ export class Chair {
     return [...idByKey.values()];
   }
 
-  /** Writes the Chair's details into one-line tasks that are still waiting for them. */
+  /** Writes the Chair's details into one-line tasks that still wait for them, as they were when it was asked. */
   private fillTasks(tableId: number, planId: number, fill: FillPlan): { ids: number[]; skipped: number[] } {
     const ids: number[] = [];
     const skipped: number[] = [];
     const update = this.db.prepare(
       `UPDATE tasks SET title = ?, details = ?, seat = ?, why_this_seat = ?, acceptance = ?, kind = ?, difficulty = ?, model = ?, effort = ?,
                         chair_fills = 0, queued = 1, plan_id = ?, updated_at = ${NOW}
-       WHERE id = ? AND table_id = ? AND chair_fills = 1 AND state = 'todo'`,
+       WHERE id = ? AND table_id = ? AND chair_fills = 1 AND state = 'todo'
+         AND updated_at <= (SELECT created_at FROM plans WHERE id = ?)`,
     );
     for (const t of fill.tasks) {
       const shape = this.shape(t);
-      const res = update.run(t.title, t.details, t.seat, t.why_this_seat || null, JSON.stringify(t.acceptance), shape.kind, shape.difficulty, t.model ?? null, t.effort ?? null, planId, t.id, tableId);
+      const res = update.run(cleanTitle(t.title), t.details, t.seat, t.why_this_seat || null, JSON.stringify(t.acceptance), shape.kind, shape.difficulty, t.model ?? null, t.effort ?? null, planId, t.id, tableId, planId);
       (res.changes > 0 ? ids : skipped).push(t.id);
     }
     return { ids, skipped };
@@ -444,6 +497,11 @@ export class Chair {
   private chatChanged(tableId: number): void {
     this.bus.publish({ type: "chat", tableId });
   }
+}
+
+/** Your own line beside the Chair's words: once the plan is approved, the task holds only the latter. */
+function withWas(t: FillTask, was: string | undefined): FillTask {
+  return was ? { ...t, was } : t;
 }
 
 /**

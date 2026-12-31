@@ -8,7 +8,7 @@ Give Claude Code, Codex and Antigravity one project. Roundtable splits the work,
 
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 ![Windows](https://img.shields.io/badge/platform-Windows-0078D6)
-![Node 22+](https://img.shields.io/badge/node-22%2B-339933)
+![Node 22.13+](https://img.shields.io/badge/node-22.13%2B-339933)
 ![Runs locally](https://img.shields.io/badge/runs-100%25%20on%20your%20PC-success)
 
 [Quick start](#quick-start) · [How it works](#how-it-works) · [Features](#what-you-get) · [Cost](#what-it-costs) · [Savings](#how-much-usage-it-saves) · [Demo mode](#try-it-without-spending-any-usage) · [Phone alerts](#get-notifications-on-your-phone) · [FAQ](#faq)
@@ -37,8 +37,8 @@ Roundtable puts all of them at **one table**. You type what you want in plain wo
 
 1. A manager AI called **the Chair** turns it into small tasks.
 2. Each task goes to the AI that fits it best **and** still has usage left.
-3. The AIs work **at the same time**, each in its own copy of your project, so they never step on each other.
-4. When one finishes, the Chair **checks the work** (and runs your tests). If it's not right, it goes back with notes.
+3. The AIs work **at the same time**, each in its own copy of your project, so none of them overwrites another's files.
+4. When one finishes, Roundtable runs your tests (once you name them, see [Quick start](#quick-start)) and the Chair **checks the work**. If it's not right, it goes back with notes.
 5. Good work shows up as a **pull request**. You merge it, even from the GitHub app on your phone.
 
 It all runs on your own computer, with the AI logins you already have. Nothing is hosted, and there's no account to make.
@@ -68,7 +68,7 @@ A few words you'll see everywhere:
 | **Seat** | One AI at the table, with a job. Example: Claude Code, job "website code". |
 | **Chair** | The AI that plans and reviews. You pick which one. |
 | **Task** | One small piece of work for one seat. |
-| **Check** | The Chair's review of a finished task, plus your project's own test command. |
+| **Check** | The Chair's review of a finished task, plus your project's own test command, set as **Check command** in Table settings. |
 | **Notes** | Shared notes every AI reads before it starts and adds to when it's done, so they know what the others did. |
 
 ---
@@ -77,11 +77,11 @@ A few words you'll see everywhere:
 
 - 🖥️ **One screen for everything.** Tasks on the left, a live map of the work in the middle with a chat bar, and each AI's usage on the right.
 - 🪑 **A Chair that plans and double-checks.** It proposes a plan for you to approve, then reviews every finished task and sends it back with feedback until it passes, or until you step in.
-- ⚡ **Real teamwork, not taking turns.** Several AIs work at once in separate copies of your project. If two tasks need the same file, the second one waits for the first to be merged instead of causing a conflict.
+- ⚡ **Real teamwork, not taking turns.** Several AIs work at once in separate copies of your project. Each one hears which files the others are changing, leaves those alone, and finishes that part once the other work is merged. When two tasks still change the same lines, Roundtable sends the later one back to put both together.
 - 💸 **Saves your usage.** Each task gets the cheapest AI, model and effort level that should still pass the check. If a check fails, it steps up the effort, then the model.
 - 📊 **Usage meters and alerts.** See how much of each AI's 5-hour and weekly limit is gone. Get a heads-up at 75% and 90%, and choose what happens when one runs out: wait, move the task to another AI, or ask you.
 - 📱 **Phone notifications** through the free ntfy app: a task is ready to merge, needs you, failed, or an AI is running low. [Set it up in 2 minutes](#get-notifications-on-your-phone).
-- 🐙 **GitHub built in.** Every finished task is a pull request. Label a GitHub issue `roundtable` and it becomes a task, and the issue closes itself when the work is merged.
+- 🐙 **GitHub built in.** Every finished task is a pull request. Give a GitHub issue from you or your team the label `roundtable` and it becomes a task, and the issue closes itself when the work is merged.
 - 😴 **Sleep-proof.** Close the laptop mid-task, or restart Roundtable. Work picks up where it left off.
 - 🧠 **Learns what works.** Every checked run is saved (which AI, which model, how hard the task was, pass or fail), and the next task is routed using it. You can download it as data, too: see [docs/ROUTING-DATA.md](docs/ROUTING-DATA.md).
 
@@ -183,7 +183,7 @@ How many points each limit went up, shown as 5-hour / weekly:
 
 ## Quick start
 
-**You need:** Windows, [Node.js](https://nodejs.org) 22 or newer, [Git](https://git-scm.com/download/win), and **at least one** of the AIs below, signed in once the normal way (see [What it costs](#what-it-costs)).
+**You need:** Windows, [Node.js](https://nodejs.org) 22.13 or newer, [Git](https://git-scm.com/download/win), and **Claude Code or Codex CLI** (Antigravity CLI is an extra), signed in once the normal way (see [What it costs](#what-it-costs)). Git also has to know your name and email, which go into every commit: `git config --global user.name "Your Name"` and `git config --global user.email "you@example.com"`.
 
 | AI | How to sign in once |
 |---|---|
@@ -191,7 +191,7 @@ How many points each limit went up, shown as 5-hour / weekly:
 | Codex CLI | install it, run `codex.cmd login` |
 | Antigravity CLI | install it, run `agy.exe`, sign in |
 
-Optional but recommended: the [GitHub CLI](https://cli.github.com), then run `gh auth login` once. That turns on pull requests and issue sync.
+Optional but recommended: the [GitHub CLI](https://cli.github.com), then run `gh auth login` once. That turns on pull requests, and lets you turn on issue sync in Settings.
 
 Then, in **PowerShell**:
 
@@ -203,6 +203,8 @@ npm.cmd start
 ```
 
 Your browser opens on Roundtable. Pick a project folder (or paste a GitHub link), choose your Chair, and press **Open the table**. Type your first request in the chat bar, approve the plan, and watch it go.
+
+**Turn on your tests:** open the gear at the top right (Table settings) and fill in **Check command**, like `npm.cmd test`. It runs after every task and costs no AI usage. If your project has a test script, the box offers it. Until you set one, no tests run and only the Chair looks at the work. On Windows the command runs in `cmd`, so join two commands with `&&`. A file that git ignores (like `.env`) isn't in the AIs' copies: if your tests need one, start the command with a copy, like `copy "C:\code\site\.env" .env && npm.cmd test`.
 
 > **Why `npm.cmd` and not `npm`?** PowerShell blocks the `npm` script on a lot of Windows machines. `npm.cmd` always works.
 
@@ -240,8 +242,8 @@ These rules are built in:
 2. **Your AI logins stay yours.** Roundtable never reads, copies or sends any AI login. It only starts the official AI programs, unchanged.
 3. **Your main branch is never touched.** AIs work on their own branches. Roundtable only merges a pull request if *you* turn on Auto-merge for that project (it's off by default), and only after one more check.
 4. **Separate copies.** Each AI works in its own copy of your project, never in your actual folder.
-5. **Limited permissions.** The AIs can edit files in their copy and run a short list of safe commands. Codex runs in its own sandbox.
-6. **No secrets in prompts.** `.env` files and anything that looks like a key are kept out of what the AIs see.
+5. **Limited permissions, not a locked box.** The AIs may edit files in their copy and run git, npm, node and your check command without asking you. Claude Code and Antigravity are refused anything else, and Codex runs its commands in its own sandbox. But a script that an AI writes and runs with node can do anything you can do on this computer, and so can the check command, which Roundtable runs on the AI's work. Use Roundtable for projects whose code you would run yourself. Claude Code uses your own settings, not hooks or MCP servers a project brings along, unless you turn those on for a project you trust (Table settings).
+6. **No secrets in prompts.** Roundtable keeps `.env` files and anything that looks like a key out of the prompts, notes and logs it writes. An AI's copy only has the files that git has, so a `.env` that git ignores isn't in it. Every AI is told not to read such files, and Claude Code refuses to open them, but a script it runs still could. Before a branch goes to GitHub, Roundtable looks through its new commits, and asks you first when a file or line looks like a secret.
 7. **One account per AI.** Roundtable never swaps accounts to dodge usage limits.
 
 ---
@@ -257,7 +259,7 @@ Roundtable is free and open source. Each AI uses your existing plan (Claude Pro 
 <details>
 <summary><b>Do I need all three AIs?</b></summary>
 
-No. One is enough to start. Any AI that isn't installed just shows up as missing and gets skipped.
+No. Claude Code or Codex CLI is enough to start; Antigravity CLI is an extra, since it can't be the Chair. Any AI that isn't installed or signed in says so on its card and gets skipped.
 </details>
 
 <details>
@@ -293,7 +295,7 @@ Not officially yet. It's built and tested for Windows first. The code is written
 <details>
 <summary><b>Where does my data go?</b></summary>
 
-It stays on your computer, in `%LOCALAPPDATA%\Roundtable`. The only things that leave are what the AI programs themselves send, your pushes to GitHub, and phone notifications if you turn them on.
+It stays on your computer, in `%LOCALAPPDATA%\Roundtable`. The only things that leave are what the AI programs themselves send, your pushes and pull requests on GitHub, and, only if you turn them on, GitHub issues with your tasks' titles and details and phone notifications.
 </details>
 
 ---
@@ -355,9 +357,10 @@ Yes. Put its address in the **ntfy server** box (for example `https://ntfy.examp
 Open them with the gear icon in the top bar.
 
 - **Models and usage:** choose *Save usage*, *Balanced* or *Best quality*, or pin a model and effort for any AI.
+- **Base branch:** the branch tasks start from and pull requests go into. Roundtable takes your GitHub default, and you can pick another: tasks that already started keep theirs.
 - **Usage:** alert levels and what happens when an AI runs out.
 - **Phone notifications:** see [Get notifications on your phone](#get-notifications-on-your-phone).
-- **GitHub Issues:** turn on sync. Add a `seat:claude`, `seat:codex` or `seat:agy` label to pick which AI takes the issue.
+- **GitHub Issues:** off until you turn on sync. Then each new task gets an issue with its title and details, and issues you label `roundtable` become tasks. Issues written by people outside the project are skipped, so a stranger can't give your AIs work; Settings shows how many. Add a `seat:claude`, `seat:codex` or `seat:agy` label to pick which AI takes the issue; the task then starts by itself. A taken issue gets the `roundtable:taken` label, so a second computer leaves it alone.
 - **Keep awake while working:** stops the PC from sleeping while AIs are busy.
 
 Keyboard shortcuts: **N** new task, **/** chat, **?** help and the tour.

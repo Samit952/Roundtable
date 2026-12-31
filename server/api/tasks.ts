@@ -64,11 +64,21 @@ function firstIssue(err: z.ZodError): string {
 /** How often the stream sends a comment so proxies and the browser keep it open. */
 export const HEARTBEAT_MS = 20_000;
 
+/**
+ * How many pages get live updates over an open line. A browser allows six connections
+ * to one address, shared by all its tabs, and buttons need some of them. The page that
+ * has had its line the longest gives it up ("rest") and looks by itself from time to
+ * time; it gets a line again when you use it.
+ */
+export const MAX_STREAMS = 3;
+
 export type TaskRunHooks = {
   /** Is a seat process working on this task right now? Such a task can't be moved or deleted until it stops. */
   isRunning: (taskId: number) => boolean;
   /** Starts a run; used by POST /tasks with start: true. */
   start: (taskId: number) => { task: TaskInfo } | { error: string };
+  /** The button on its card whose work is still going, if any. */
+  pressed?: (taskId: number) => TaskInfo["pressed"];
 };
 
 const NO_RUNS: TaskRunHooks = { isRunning: () => false, start: () => ({ error: "Runs aren't available here" }) };
@@ -76,6 +86,11 @@ const NO_RUNS: TaskRunHooks = { isRunning: () => false, start: () => ({ error: "
 export function tasksApi(db: Database, bus: EventBus, opts: TaskRunHooks = NO_RUNS): Hono {
   const isRunning = opts.isRunning;
   const api = new Hono();
+
+  const now = (t: TaskInfo): TaskInfo => {
+    const pressed = opts.pressed?.(t.id);
+    return pressed ? { ...t, pressed } : t;
+  };
 
   const changed = (tableId: number) => bus.publish({ type: "tasks", tableId });
 
@@ -97,12 +112,12 @@ export function tasksApi(db: Database, bus: EventBus, opts: TaskRunHooks = NO_RU
     const tableId = id.safeParse(c.req.query("tableId"));
     if (!tableId.success) return c.json({ error: "Say which table: ?tableId=" }, 400);
     if (!getTable(db, tableId.data)) return c.json({ error: "No such table" }, 404);
-    return c.json<TasksResponse>({ tasks: listTasks(db, tableId.data) });
+    return c.json<TasksResponse>({ tasks: listTasks(db, tableId.data).map(now) });
   });
 
   api.get("/tasks/:id", (c) => {
     const task = getTask(db, Number(c.req.param("id")));
-    return task ? c.json(task) : c.json({ error: "No such task" }, 404);
+    return task ? c.json(now(task)) : c.json({ error: "No such task" }, 404);
   });
 
   api.post("/tasks", async (c) => {
@@ -136,6 +151,17 @@ export function tasksApi(db: Database, bus: EventBus, opts: TaskRunHooks = NO_RU
       }
       // Only the runner sets Working, when it starts a seat (POST /tasks/:id/start).
       if (p.state === "working") return c.json({ error: "Use Start to put a seat to work on this task" }, 400);
+      if (p.state === "review") return c.json({ error: "Use Approve to finish this task: it pushes the branch and opens the pull request" }, 400);
+      if (p.state === "waiting_for_limit") return c.json({ error: "Use Start: the task waits by itself when its AI is out of usage" }, 400);
+    }
+    // The AI at work, the Chair's check and the next round all go by these, so they hold until that is over.
+    const reworded =
+      (p.seat !== undefined && p.seat !== current.seat) ||
+      (p.title !== undefined && p.title !== current.title) ||
+      (p.details !== undefined && p.details !== current.details) ||
+      (p.acceptance !== undefined && JSON.stringify(p.acceptance) !== JSON.stringify(current.acceptance));
+    if (reworded && isRunning(taskId)) {
+      return c.json({ error: "This task is being worked on or checked. Change its AI and its text once that's done, or stop it first." }, 409);
     }
     const problem =
       (p.seat !== undefined ? seatProblem(current.tableId, p.seat) : null) ??
@@ -161,6 +187,8 @@ export function tasksApi(db: Database, bus: EventBus, opts: TaskRunHooks = NO_RU
     return c.json({ ok: true });
   });
 
+  const lines = new Set<() => void>();
+
   // Live updates. ?tableId= limits the stream to one table.
   api.get("/events", (c) => {
     const only = id.safeParse(c.req.query("tableId"));
@@ -168,18 +196,36 @@ export function tasksApi(db: Database, bus: EventBus, opts: TaskRunHooks = NO_RU
     return streamSSE(c, async (stream) => {
       const queue: ServerEvent[] = [];
       let wake: (() => void) | null = null;
+      let resting = false;
+      const rest = () => {
+        resting = true;
+        wake?.();
+      };
+      lines.add(rest);
+      if (lines.size > MAX_STREAMS) {
+        const oldest = [...lines][0];
+        if (oldest) {
+          lines.delete(oldest);
+          oldest();
+        }
+      }
       const unsubscribe = bus.subscribe((event) => {
         if (tableId !== null && "tableId" in event && event.tableId !== tableId) return;
         queue.push(event);
         wake?.();
       });
       stream.onAbort(() => {
+        lines.delete(rest);
         unsubscribe();
         wake?.();
       });
 
       await stream.writeSSE({ event: "ready", data: "{}" });
       while (!stream.aborted) {
+        if (resting) {
+          await stream.writeSSE({ event: "rest", data: "{}" });
+          break;
+        }
         const event = queue.shift();
         if (event) {
           await stream.writeSSE({ event: "change", data: JSON.stringify(event) });
@@ -194,8 +240,9 @@ export function tasksApi(db: Database, bus: EventBus, opts: TaskRunHooks = NO_RU
           };
         });
         wake = null;
-        if (!stream.aborted && queue.length === 0) await stream.write(": heartbeat\n\n");
+        if (!stream.aborted && !resting && queue.length === 0) await stream.write(": heartbeat\n\n");
       }
+      lines.delete(rest);
       unsubscribe();
     });
   });

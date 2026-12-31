@@ -92,17 +92,26 @@ export const STATE_ORDER: readonly TaskState[] = [
   "done",
 ];
 
-/** The moves a task may make, edge for edge from the A7 diagram. */
+/** The moves a task may make, from the A7 diagram. Roundtable alone makes Review → Needs you (the check command fails with the latest base) and holds a later round in Waiting for limit. */
 export const TASK_TRANSITIONS: Record<TaskState, readonly TaskState[]> = {
   todo: ["working", "waiting_for_limit"],
   waiting_for_limit: ["todo"],
   working: ["checking", "failed"],
   checking: ["working", "needs_you", "review"],
-  needs_you: ["working", "review"],
+  needs_you: ["working", "review", "done"],
   review: ["done", "working"],
-  failed: ["todo"],
+  failed: ["todo", "done"],
   done: [],
 };
+
+/**
+ * The moves you make by hand. The runner alone puts a task to work (Start), and only a pass or
+ * Approve brings it to Review, because they push the branch and open the pull request. Waiting
+ * for limit is where a start goes when the AI is out of usage.
+ */
+export function handMoves(from: TaskState): TaskState[] {
+  return TASK_TRANSITIONS[from].filter((s) => s !== "working" && s !== "review" && s !== "waiting_for_limit");
+}
 
 export function canMove(from: TaskState, to: TaskState): boolean {
   return TASK_TRANSITIONS[from].includes(to);
@@ -129,12 +138,16 @@ export type DetectResult = {
   version?: string;
   /** One line telling the user how to fix what's missing. */
   fix?: string;
+  /** `fix` is a command to paste into a terminal. */
+  fixIsCommand?: boolean;
+  /** Installed and signed in, but something still has to be set: what to do, in one line. */
+  setup?: string;
 };
 
 export const CHECK_IDS = ["git", "gh", "claude", "agy", "codex"] as const;
 export type CheckId = (typeof CHECK_IDS)[number];
 
-export type CheckStatus = "ok" | "missing" | "signed-out" | "unknown";
+export type CheckStatus = "ok" | "missing" | "signed-out" | "setup" | "unknown";
 
 export type CheckItem = {
   id: CheckId;
@@ -188,8 +201,10 @@ export type TableInfo = {
   routingMode: RoutingMode;
   /** The project's own test command, run in the worktree after every run (A8). Null = none. */
   checkCommand: string | null;
-  /** Run `npm ci` first when the worktree has package.json but no node_modules (A12). */
+  /** Install the project's packages before the check command when they are missing or changed (A12). */
   installFirst: boolean;
+  /** Claude Code loads the project's own settings too: hooks, MCP servers, permissions (opt-in, A14 rule 5). */
+  claudeProject: boolean;
   /** Who checks finished runs by default: the Chair, or the user (A8). */
   checker: Checker;
   /** Merge the PR by itself once the check passed and GitHub's checks are green (opt-in, A12). */
@@ -200,6 +215,12 @@ export type TableInfo = {
   issuesSync: boolean;
   /** The last Issues sync problem, shown as a small warning. Null = working (or off). */
   issuesError: string | null;
+  /** Labeled issues that didn't become tasks, because somebody outside the project wrote them. */
+  issuesSkipped?: number;
+  /** Why the pull requests can't be read on GitHub right now. Null = they can, or nobody looked yet. */
+  githubError?: string | null;
+  /** The project's folder isn't there anymore: moved, renamed or deleted. */
+  folderGone?: boolean;
   createdAt: string;
   seats: SeatConfig[];
 };
@@ -209,6 +230,8 @@ export type TablesResponse = { tables: TableInfo[] };
 export type ConnectRequest = { path: string };
 export type CloneRequest = { url: string; parentDir: string };
 export type UpdateTableRequest = {
+  /** The branch tasks start from and pull requests go into. It has to exist. */
+  baseBranch?: string;
   chairSeat?: ChairSeat;
   seats?: SeatConfigPatch[];
   /** A model of the Chair's seat. Changing the Chair resets both models to its defaults unless given. */
@@ -221,6 +244,7 @@ export type UpdateTableRequest = {
   /** "" or null clears it. */
   checkCommand?: string | null;
   installFirst?: boolean;
+  claudeProject?: boolean;
   checker?: Checker;
   maxRounds?: number;
   autoMerge?: boolean;
@@ -228,19 +252,47 @@ export type UpdateTableRequest = {
   issuesSync?: boolean;
 };
 
-/** POST /tables answers either with the table or with "this folder needs git init first". */
-export type ConnectResponse = { table: TableInfo } | { needsInit: true; path: string };
+/** GET /tables/:id/suggested-check: the project's own test script as a command, or null when it has none. */
+export type SuggestedCheckResponse = { command: string | null };
+
+/**
+ * POST /tables answers either with the table or with "this folder needs git init first"
+ * (`isRepo`: it is a repo, but has no commit a task could start from).
+ * `leftOut`: what the first commit doesn't hold.
+ */
+export type ConnectResponse = { table: TableInfo; leftOut?: string[] } | { needsInit: true; path: string; isRepo?: boolean };
 
 export type PickFolderResponse = { path: string | null };
 
 // ---- Tasks (Step 3) ----
+
+/** One thing the look before a push found. `line` is null when the whole file is meant. "conflict": conflict markers are still in it. "missing": files that would not be in the pull request. */
+export type PushHoldItem = { kind: "secret" | "conflict" | "missing"; file: string; line: number | null; what: string };
+
+/** Why a finished branch wasn't pushed. `key` stands for exactly these items. */
+export type PushHold = { key: string; items: PushHoldItem[] };
+
+/** What a stopped push is mostly about: a secret goes before the rest. */
+export function holdKind(items: readonly Pick<PushHoldItem, "kind">[]): PushHoldItem["kind"] {
+  return (["secret", "conflict"] as const).find((k) => items.some((i) => i.kind === k)) ?? "missing";
+}
+
+/** How finished work left Roundtable: a pull request, a pushed branch without one, a branch only in your project, or no changed files. */
+export type TaskResult = "pr" | "pushed" | "local" | "nothing";
+
+/**
+ * What GitHub last said about a task's pull request. "blocked": something on GitHub keeps it from
+ * merging, like a required review or its draft state. Null = not asked yet.
+ */
+export const PR_STATES = ["open", "checks_running", "checks_failed", "blocked", "conflicts", "closed", "merged"] as const;
+export type PrState = (typeof PR_STATES)[number];
 
 export type TaskInfo = {
   id: number;
   tableId: number;
   title: string;
   details: string;
-  /** null = "let the Chair pick". */
+  /** null = none yet: the Chair picks it for a one-line task (chairFills), else you do at Start. */
   seat: SeatId | null;
   whyThisSeat: string | null;
   /** What kind of work it is and how hard, for routing. Null = not known yet (guessed at start). */
@@ -257,8 +309,21 @@ export type TaskInfo = {
   round: number;
   branch: string | null;
   prUrl: string | null;
+  /** The branch this task's branch was made from, where its pull request goes. Null until it has one: then it's the table's base branch. */
+  baseBranch?: string | null;
+  prState: PrState | null;
+  /** The branch its pull request goes into, or was merged into, when that isn't the task's base branch. */
+  prBase?: string | null;
+  /** Null until the task is in Review or Done. */
+  result: TaskResult | null;
+  /** Set while a push waits for your word, because of what the look before it found. */
+  pushHold: PushHold | null;
+  /** Git refused to commit the last run's work, so it is only in the task's folder. */
+  uncommitted?: boolean;
   /** The task's GitHub issue (A12 Issues sync), when it has one. */
   issueUrl: string | null;
+  /** Made from an issue somebody opened on GitHub. */
+  fromIssue: boolean;
   /** A one-line task: the Chair fills in the title, details, seat and done-when later. */
   chairFills: boolean;
   /** Starts by itself once what it waits for is Done and its seat is free (approved plans, "@seat ..."). */
@@ -273,6 +338,8 @@ export type TaskInfo = {
   runId: number | null;
   /** True while a seat process is working on it (Stop is possible). */
   running: boolean;
+  /** What you pressed on its card that is still going. */
+  pressed?: "approve" | "commit";
   createdAt: string;
   updatedAt: string;
 };
@@ -370,10 +437,20 @@ export type CheckInfo = {
   pass: boolean | null;
   problems: string[];
   feedback: string | null;
-  /** Why no verdict came (the Chair failed, ...). */
+  /** Why no verdict came: the Chair failed, or the check command couldn't say anything about the work (then `commandPassed` is false). */
   error: string | null;
+  /** The commit it was made on. Auto-merge merges no other. Null = not known (an older check, your feedback). */
+  commitSha: string | null;
+  /** Files whose changes were too long for the Chair to see in full. */
+  unseen: string[];
+  kind: CheckKind;
+  /** A run was given its feedback. */
+  sent: boolean;
   createdAt: string;
 };
+
+/** What a check's row holds: your feedback, the Chair's verdict, a conflict to fix, files it waits for, or a folder with its own .git. */
+export type CheckKind = "user" | "chair" | "conflict" | "wait" | "nested";
 
 export type TaskChecksResponse = { checks: CheckInfo[] };
 export type FeedbackRequest = { text: string };
@@ -401,10 +478,14 @@ export type RunInfo = {
   routeWhy: string | null;
   /** What it used, as the seat reported it. Null = not reported. */
   tokens: TokenUsage | null;
-  /** Files the run changed (from its first to its last commit). */
+  /** Files the run changed (from its first to its last commit), at most 200 of them. */
   files: ChangedFile[];
+  /** How many more it changed than `files` lists. */
+  moreFiles: number;
   /** Why it failed or what went wrong, in plain words. Null when all went fine. */
   error: string | null;
+  /** Git refused to commit what the run left (git's reason); that work is only in the task's folder. Null = all committed. */
+  commitError: string | null;
   /** The "## For the team" note it left, if any. */
   note: string | null;
   startedAt: string;
@@ -419,7 +500,7 @@ export type TokenUsage = {
   cached: number | null;
   /** Thinking or reasoning tokens, when counted apart from output. */
   reasoning: number | null;
-  /** What the run would cost at API prices, when the seat says (Claude Code does). */
+  /** What this run would cost at API prices, when the seat says (Claude Code does). */
   costUsd: number | null;
 };
 
@@ -445,6 +526,8 @@ export type RunEventData =
       durationMs: number | null;
       /** Tools the seat tried but wasn't allowed to use. */
       denied: string[];
+      /** Files in its own folder the seat's program didn't let it write (Claude Code protects .husky, .vscode, .npmrc and others). */
+      refusedFiles?: string[];
       /** Tokens used, when the seat reports them. */
       usage?: TokenUsage | null;
     }
@@ -468,6 +551,16 @@ export type RunEventsResponse = { events: RunEvent[] };
 /** git's name-status letter: A added, M modified, D deleted, R renamed, ... */
 export type ChangedFile = { status: string; path: string };
 
+/** GET /tasks/:id/changes: every file the task's branch changes, over all its rounds. */
+export type TaskChanges = {
+  files: ChangedFile[];
+  /** How many more there are than `files` lists. */
+  more: number;
+  /** Compared with the base branch. False: that isn't possible (any more), so these are the files of its runs. */
+  compared: boolean;
+  branch: string | null;
+};
+
 // ---- Shared notes (A9) ----
 
 export type NoteInfo = {
@@ -481,7 +574,8 @@ export type NoteInfo = {
   createdAt: string;
 };
 
-export type NotesResponse = { notes: NoteInfo[] };
+/** `total`: how many notes the table has. Without ?all=1, `notes` holds all of yours and the seats' latest. */
+export type NotesResponse = { notes: NoteInfo[]; total: number };
 
 /** POST /notes: a note from the user (seat null). Secrets are hidden before it is saved. */
 export type CreateNoteRequest = { tableId: number; text: string };
@@ -501,6 +595,11 @@ export type UsageWindow = {
   reset: boolean;
 };
 
+/** A used % as people read it. Rounded down, since the limits go by the exact number: 100% is only shown when it is used up. */
+export function shownPct(pct: number): number {
+  return Math.floor(pct);
+}
+
 export type SeatUsage = {
   fiveHour: UsageWindow | null;
   weekly: UsageWindow | null;
@@ -508,9 +607,14 @@ export type SeatUsage = {
   readAt: string;
   /** Where they came from, in plain words ("Claude Code's last run", "agy usage"). */
   source: string;
+  /** The plan's limit is used up, but paid extra usage is on (Claude Code): runs still work. */
+  extra?: boolean;
   /** The catalog models this account can use, when the CLI lists them (agy usage names its model groups). */
   models?: string[];
 };
+
+/** Whether a seat's program is on this computer and signed in, from the same look as the setup list. "unknown" counts as usable. */
+export type SeatSetup = Pick<CheckItem, "status" | "fix" | "fixIsCommand">;
 
 /**
  * GET /usage: runs today (from local midnight, across all tables) and, where a seat
@@ -518,9 +622,12 @@ export type SeatUsage = {
  */
 export type UsageResponse = {
   runsToday: Record<SeatId, number>;
+  /** Calls to the Chair today (planning, checking), by the AI that answered. */
+  chairToday: Record<SeatId, number>;
   seats: Record<SeatId, SeatUsage | null>;
   /** Seats out of usage right now (A10), and until when. null = it has usage. */
   out: Record<SeatId, SeatOut | null>;
+  setup: Record<SeatId, SeatSetup>;
   /** Assign nothing new to a seat at or above this % (A10 "stop assigning at"). */
   stopAt: number;
   /** The alert levels per seat, in %, lowest first (A10, default 75 and 90). */
@@ -537,7 +644,7 @@ export type SeatOut = {
   until: string | null;
   /** In plain words: "You said so", "A run hit its limit", "Weekly at 100%". */
   reason: string;
-  /** You ("I hit the limit") or a run's limit message set it, so "It's back" clears it. A full meter clears when its window resets. */
+  /** You ("I hit the limit") or a run's limit message set it, not a meter at 100%. "It's back" clears both. */
   manual: boolean;
 };
 
@@ -555,6 +662,8 @@ export type HitLimitRequest = { until: string | null };
 export type UsageAlert = {
   id: number;
   seat: SeatId;
+  /** Which limit it is about; "out" = the seat is out of usage. */
+  period: "five_hour" | "seven_day" | "out";
   /** The level in % it passed; 100 for "out of usage". */
   level: number;
   text: string;
@@ -608,6 +717,8 @@ export type PlanTask = {
   /** What kind of work and how hard (the Chair says; Roundtable guesses if it doesn't). */
   kind?: TaskKind;
   difficulty?: Difficulty;
+  /** Seats whose role rules this task out (the Chair says): the router leaves them out. */
+  not_for?: SeatId[];
   /** A model or effort you pinned in plan review. Null or missing = picked per task. */
   model?: string | null;
   effort?: Effort | null;
@@ -622,6 +733,8 @@ export type Plan = { summary: string; tasks: PlanTask[] };
 export type FillTask = {
   /** The existing task's id. */
   id: number;
+  /** What you wrote. Missing on plans from older versions. */
+  was?: string;
   title: string;
   details: string;
   seat: SeatId;
@@ -629,6 +742,7 @@ export type FillTask = {
   acceptance: string[];
   kind?: TaskKind;
   difficulty?: Difficulty;
+  not_for?: SeatId[];
   model?: string | null;
   effort?: Effort | null;
   route?: RouteInfo;
@@ -707,6 +821,8 @@ export type PowerSettings = {
   active: boolean;
   /** This computer can be kept awake (Windows, macOS). */
   supported: boolean;
+  /** The helper program didn't stay, so nothing holds the computer awake. */
+  failed?: true;
 };
 
 export type UpdatePowerRequest = { keepAwake: boolean };

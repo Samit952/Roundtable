@@ -42,6 +42,7 @@ type Joined = {
   turns: number | null;
   usage: string | null;
   files: string;
+  more_files: number;
   lines_added: number | null;
   lines_removed: number | null;
   title: string;
@@ -64,7 +65,7 @@ export function recordOutcome(db: Database, runId: number, result: OutcomeResult
     const r = db
       .prepare(
         `SELECT r.id AS run_id, r.task_id, t.table_id, r.seat, r.model, r.effort, t.kind, t.difficulty, r.round,
-                tb.routing_mode, tb.chair_seat, tb.check_model, r.duration_ms, r.turns, r.usage, r.files,
+                tb.routing_mode, tb.chair_seat, tb.check_model, r.duration_ms, r.turns, r.usage, r.files, r.more_files,
                 r.lines_added, r.lines_removed, t.title, t.details, t.acceptance, r.started_at, r.ended_at
            FROM runs r JOIN tasks t ON t.id = r.task_id JOIN tables tb ON tb.id = t.table_id
           WHERE r.id = ?`,
@@ -84,7 +85,7 @@ export function recordOutcome(db: Database, runId: number, result: OutcomeResult
     let files = 0;
     try {
       const f: unknown = JSON.parse(r.files);
-      files = Array.isArray(f) ? f.length : 0;
+      files = (Array.isArray(f) ? f.length : 0) + r.more_files;
     } catch {
       files = 0;
     }

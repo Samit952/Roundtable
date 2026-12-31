@@ -9,7 +9,10 @@ import { CHAIR_SEAT_IDS, SEAT_MODELS } from "../../../shared/models.ts";
 import { type ChatMessage, type PlanInfo, type SeatId, type TableInfo } from "../../../shared/types.ts";
 import { api } from "../api.ts";
 import { useCancelPlan, useChat, useSendChat } from "../chairMutations.ts";
-import { cx, errorText, seatColor } from "../lib/meta.ts";
+import { sendDraft, useTextDraft } from "../lib/drafts.ts";
+import { useUsage } from "../lib/hooks.ts";
+import { cx, errorText, seatColor, tooLong } from "../lib/meta.ts";
+import { seatChoices } from "../lib/seats.ts";
 import { navigate, planUrl, tableUrl } from "../router.ts";
 import { keys } from "../useTableEvents.ts";
 import { Kbd } from "./ui.tsx";
@@ -27,6 +30,22 @@ const mentions: { tag: string; seat: SeatId }[] = [
   { tag: "@agy", seat: "agy" },
   { tag: "@codex", seat: "codex" },
 ];
+
+/** The longest message the server takes (server/api/chat.ts). */
+const MAX_CHAT = 20_000;
+
+/** As high as its text, up to a few lines. A hidden box has nothing to measure. */
+function fitHeight(el: HTMLTextAreaElement): void {
+  if (el.clientWidth === 0) return;
+  el.style.height = "0px";
+  el.style.height = `${Math.min(el.scrollHeight, 140)}px`;
+}
+
+/** A message on its way to the server, or null once the thread has it. */
+export function notInThread(sent: string, messages: Pick<ChatMessage, "role" | "text">[]): string | null {
+  const words = sent.trim();
+  return messages.filter((m) => m.role === "user").at(-1)?.text === words ? null : words;
+}
 
 export function ChatBar({ table, inputRef }: { table: TableInfo | undefined; inputRef: RefObject<HTMLTextAreaElement | null> }) {
   if (!table) {
@@ -55,8 +74,8 @@ function ModelPicker({ table }: { table: TableInfo }) {
         <select
           aria-label="Planning model"
           value={value}
-          disabled={save.isPending}
-          onChange={(e) => save.mutate(e.target.value)}
+          aria-disabled={save.isPending || undefined}
+          onChange={(e) => !save.isPending && save.mutate(e.target.value)}
           className="h-7 appearance-none rounded border border-line bg-raised pr-6 pl-2 text-xs text-ink-2"
         >
           {!models.some((m) => m.id === value) && <option value={value}>{value}</option>}
@@ -81,45 +100,57 @@ function ChatBarReady({ table, inputRef }: { table: TableInfo; inputRef: RefObje
   const chat = useChat(table.id);
   const cancel = useCancelPlan(table.id);
   const send = useSendChat(table);
-  const [text, setText] = useState("");
-  const [problem, setProblem] = useState<string | null>(null);
+  // What you typed follows the table: it stays when the page around it is drawn anew.
+  const key = `chat:${table.id}`;
+  const { text, sending, error, set: setText } = useTextDraft(key);
+  const [wrong, setWrong] = useState<string | null>(null);
+  const tooMuch = tooLong(text, MAX_CHAT);
+  const problem = tooMuch ?? wrong ?? error;
   const [threadOpen, setThreadOpen] = useState(false);
   const threadBox = useRef<HTMLDivElement>(null);
   const messages = chat.data?.messages ?? [];
   const plans = new Map((chat.data?.plans ?? []).map((p) => [p.id, p]));
   const planning = (chat.data?.plans ?? []).filter((p) => p.status === "planning");
-  const count = messages.length + planning.length;
+  // Not their sum: an answer takes the place of a plan that is being made.
+  const newest = `${messages.length}/${planning.length}`;
+  const onItsWay = send.isPending ? notInThread(send.variables, messages) : null;
 
   useEffect(() => {
     if (threadBox.current) threadBox.current.scrollTop = threadBox.current.scrollHeight;
-  }, [count, threadOpen]);
+  }, [newest, onItsWay, threadOpen]);
 
-  // Grow the box with its text, up to a few lines.
+  // Grow the box with its text, up to a few lines. A new width wraps the lines
+  // differently, and a box that comes back into view has no size of its own yet.
+  useEffect(() => {
+    if (inputRef.current) fitHeight(inputRef.current);
+  }, [text, inputRef]);
   useEffect(() => {
     const el = inputRef.current;
     if (!el) return;
-    el.style.height = "0px";
-    el.style.height = `${Math.min(el.scrollHeight, 140)}px`;
-  }, [text, inputRef]);
+    let width = el.clientWidth;
+    const watch = new ResizeObserver(() => {
+      if (el.clientWidth === width) return;
+      width = el.clientWidth;
+      fitHeight(el);
+    });
+    watch.observe(el);
+    return () => watch.disconnect();
+  }, [inputRef]);
 
   const submit = () => {
+    if (sending || tooMuch || !text.trim()) return; // Enter works even while the button is off
     const parsed = parseChat(text);
     if (!parsed.ok) {
-      setProblem(parsed.error);
+      setWrong(parsed.error);
       return;
     }
-    const typed = text;
-    setText(""); // the message shows in the thread at once
-    setProblem(null);
+    setWrong(null);
     setThreadOpen(true);
-    send.mutate(typed, {
-      onError: (err) => {
-        setText(typed); // give the words back
-        setProblem(err.message);
-      },
-    });
+    // The message shows in the thread at once; the words come back if it's refused.
+    void sendDraft(key, text, (words) => send.mutateAsync(words), { emptyFirst: true });
   };
 
+  const here = new Set(seatChoices(table, useUsage()).map((s) => s.seat));
   const showMentions = /(^|\s)@\w*$/.test(text);
   const last = messages.at(-1);
   const shown = new Set<number>();
@@ -136,18 +167,18 @@ function ChatBarReady({ table, inputRef }: { table: TableInfo; inputRef: RefObje
         >
           <ChevronDown size={14} className={cx("shrink-0 transition-transform", !threadOpen && "-rotate-90")} aria-hidden="true" />
           <span className="shrink-0 font-medium text-ink-2">Chair thread</span>
-          {!threadOpen && <span className="truncate">{planning.length > 0 ? "Planning…" : last ? last.text : "Tell the Chair what you want done"}</span>}
+          {!threadOpen && <span dir="auto" className="truncate">{planning.length > 0 ? "Planning…" : last ? last.text : "Tell the Chair what you want done"}</span>}
         </button>
         {(CHAIR_SEAT_IDS as readonly SeatId[]).includes(table.chairSeat) && <ModelPicker table={table} />}
       </div>
 
       {threadOpen && (
-        <div id="chair-thread" ref={threadBox} className="scroll-quiet anim-fade-up mb-2 max-h-56 space-y-2 overflow-y-auto rounded-lg border border-line bg-surface p-3" aria-live="polite">
-          {chat.error ? (
+        <div id="chair-thread" ref={threadBox} className="scroll-quiet anim-fade-up mb-2 max-h-[min(14rem,max(3rem,100dvh-17rem))] space-y-2 overflow-y-auto rounded-lg border border-line bg-surface p-3" aria-live="polite">
+          {chat.error && !chat.data ? (
             <p className="text-sm text-danger" role="alert">
               {errorText(chat.error)}
             </p>
-          ) : messages.length === 0 && planning.length === 0 ? (
+          ) : messages.length === 0 && planning.length === 0 && onItsWay === null ? (
             <p className="text-sm text-ink-3">Tell the Chair what you want done. It answers with a plan of tasks, and nothing starts until you approve it.</p>
           ) : (
             messages.map((m) => {
@@ -156,6 +187,13 @@ function ChatBarReady({ table, inputRef }: { table: TableInfo; inputRef: RefObje
               if (plan?.draft) shown.add(plan.id);
               return <Message key={m.id} message={m} plan={plan?.draft ? plan : undefined} table={table} />;
             })
+          )}
+          {onItsWay !== null && (
+            <div className="flex justify-end opacity-60" aria-busy="true">
+              <span dir="auto" className="block max-w-[85%] rounded-lg bg-raised px-3 py-2 text-sm whitespace-pre-wrap text-ink [overflow-wrap:anywhere]">
+                {onItsWay}
+              </span>
+            </div>
           )}
           {planning.map((p) => (
             <p key={p.id} className="flex items-center gap-2 text-xs text-ink-3">
@@ -171,12 +209,12 @@ function ChatBarReady({ table, inputRef }: { table: TableInfo; inputRef: RefObje
 
       {showMentions && (
         <div className="mb-2 flex flex-wrap gap-1.5" aria-label="Send straight to a seat">
-          {mentions.map((m) => (
+          {mentions.filter((m) => here.has(m.seat)).map((m) => (
             <button
               key={m.tag}
               type="button"
               onClick={() => {
-                setText((v) => v.replace(/@\w*$/, `${m.tag} `));
+                setText(text.replace(/@\w*$/, `${m.tag} `));
                 inputRef.current?.focus();
               }}
               className="inline-flex items-center gap-1.5 rounded-full border border-line bg-raised px-2.5 py-1 text-xs hover:border-line-strong"
@@ -203,13 +241,12 @@ function ChatBarReady({ table, inputRef }: { table: TableInfo; inputRef: RefObje
           id="chat-input"
           ref={inputRef}
           rows={1}
-          maxLength={20_000}
           value={text}
           aria-invalid={problem ? "true" : undefined}
           aria-describedby={problem ? "chat-problem" : undefined}
           onChange={(e) => {
             setText(e.target.value);
-            setProblem(null);
+            setWrong(null);
           }}
           onKeyDown={(e) => {
             if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
@@ -219,15 +256,15 @@ function ChatBarReady({ table, inputRef }: { table: TableInfo; inputRef: RefObje
             if (e.key === "Escape") e.currentTarget.blur();
           }}
           placeholder="Ask the Chair, or @claude @agy …"
-          className="max-h-36 flex-1 resize-none bg-transparent py-2 text-base text-ink outline-none placeholder:text-ink-3 focus-visible:outline-none"
+          className="max-h-36 min-w-0 flex-1 resize-none bg-transparent py-2 text-base text-ink outline-none placeholder:text-ink-3 focus-visible:outline-none"
         />
         <span className="mb-2.5 hidden sm:inline">
           <Kbd>/</Kbd>
         </span>
         <button
           type="submit"
-          disabled={!text.trim() || send.isPending}
-          aria-busy={send.isPending ? "true" : undefined}
+          disabled={!text.trim() || sending || tooMuch !== null}
+          aria-busy={sending ? "true" : undefined}
           aria-label="Send"
           className="grid size-9 shrink-0 place-items-center rounded-md bg-invert text-invert-ink transition-opacity disabled:opacity-30"
         >
@@ -249,11 +286,13 @@ function Message({ message: m, plan, table }: { message: ChatMessage; plan: Plan
     <div className={cx("flex", isChair ? "justify-start" : "justify-end")}>
       <div className={cx("max-w-[85%] rounded-lg px-3 py-2 text-sm whitespace-pre-wrap [overflow-wrap:anywhere]", isChair ? "border border-line text-ink-2" : "bg-raised text-ink")}>
         {isChair && (
-          <span className="mb-0.5 flex items-center gap-1 text-xs font-medium" style={{ color: "var(--seat-chair)" }}>
+          <span className="mb-0.5 flex items-center gap-1 text-xs font-medium" style={{ color: "var(--seat-chair-text)" }}>
             <Crown size={12} aria-hidden="true" /> Chair
           </span>
         )}
-        {m.text}
+        <span dir="auto" className="block">
+          {m.text}
+        </span>
         {plan && (
           <span className="mt-1 flex flex-wrap items-center gap-2 whitespace-normal">
             <span className="text-xs text-ink-3">{PLAN_STATUS[plan.status]}</span>

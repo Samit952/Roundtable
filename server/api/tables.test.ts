@@ -1,12 +1,15 @@
 import { spawnSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { afterAll, describe, expect, it } from "vitest";
+import { afterAll, describe, expect, it, vi } from "vitest";
 import type { CheckItem, ConnectResponse, TableInfo, TablesResponse } from "../../shared/types.js";
 import { createApp } from "../app.js";
 import { openDb } from "../db/index.js";
+import { listTables } from "../db/tables.js";
+import { parsePrUrl } from "../git/github.js";
 import { parseGithubRepo, githubRepoFromRemote } from "../git/repo.js";
+import { prepareWorktree } from "../git/worktrees.js";
 import { TOKEN_HEADER, allowedHosts, generateToken } from "../security.js";
 
 const token = generateToken();
@@ -68,6 +71,30 @@ describe("GitHub URL parsing", () => {
     expect(githubRepoFromRemote("git@github.com:a/b.git")).toBe("a/b");
     expect(githubRepoFromRemote("https://gitlab.com/a/b.git")).toBeNull();
   });
+
+  it("reads every form of address git takes for GitHub", () => {
+    for (const url of [
+      "https://you@github.com/me/demo.git",
+      "https://you:x@github.com/me/demo",
+      "http://github.com/me/demo.git",
+      "https://GitHub.com/me/demo.git/",
+      "https://www.github.com/me/demo",
+      "ssh://git@github.com/me/demo.git",
+      "ssh://git@ssh.github.com:443/me/demo.git",
+      "git@GitHub.com:me/demo.git",
+      "github.com:me/demo.git",
+      "git@github.com:/me/demo.git",
+      "git@github.com-work:me/demo.git",
+      "git://github.com/me/demo.git",
+    ]) {
+      expect(githubRepoFromRemote(url), url).toBe("me/demo");
+    }
+    expect(githubRepoFromRemote("https://github.com/me_corp/demo.git")).toBe("me_corp/demo");
+    expect(parsePrUrl("https://github.com/me_corp/demo/pull/7")).toEqual({ repo: "me_corp/demo", number: 7 });
+    for (const url of ["me/demo", "C:\\Code\\me\\demo", "C:/me/demo", "/srv/github.com/me/demo", "../github.com/me/demo", "https://notgithub.com/me/demo", "https://github.com.example.org/me/demo", "https://example.org/github.com/me/demo", "git@example.org:github.com/me/demo", "https://github.com/me", "https://github.com/me/demo/tree/main"]) {
+      expect(githubRepoFromRemote(url), url).toBeNull();
+    }
+  });
 });
 
 describe("tables API", () => {
@@ -110,6 +137,57 @@ describe("tables API", () => {
     expect(init.status).toBe(200);
     if (!("table" in init.json)) throw new Error("expected a table");
     expect(init.json.table).toMatchObject({ name: "Plain Folder", githubRepo: null, baseBranch: "main" });
+  });
+
+  it("makes a folder a repo that tasks can start in, without its secrets and tool folders", async () => {
+    const dir = path.join(root, "Plain Site");
+    for (const [f, text] of Object.entries({ "index.html": "<h1>Hi</h1>", ".env": "KEY=x", ".env.example": "KEY=", "certs/my key [1].pem": "x", ".npmrc": "legacy-peer-deps=true\n", "api/.npmrc": "//registry.npmjs.org/:_authToken=x", "node_modules/a/index.js": "1", "lib/tool/README.md": "x" })) {
+      mkdirSync(path.dirname(path.join(dir, f)), { recursive: true });
+      writeFileSync(path.join(dir, f), text);
+    }
+    spawnSync("git", ["init", "-q", path.join(dir, "lib", "tool")]);
+    const r = await call<ConnectResponse>("POST", "/tables/init", { path: dir });
+    expect(r.json).toMatchObject({ table: { name: "Plain Site", baseBranch: "main" }, leftOut: [".env", "api/.npmrc", "certs/my key [1].pem", "lib/tool"] });
+    const git = (...args: string[]) => spawnSync("git", ["-C", dir, ...args], { encoding: "utf8" }).stdout.trim();
+    expect(git("ls-tree", "-r", "--name-only", "HEAD").split("\n")).toEqual([".env.example", ".npmrc", "index.html"]);
+    // The folder looks the same: nothing new in it, nothing waiting to be added.
+    expect(git("status", "--porcelain")).toBe("");
+    expect(readdirSync(dir).sort()).toEqual([".env", ".env.example", ".git", ".npmrc", "api", "certs", "index.html", "lib", "node_modules"]);
+    if (!("table" in r.json)) throw new Error("expected a table");
+    const wt = await prepareWorktree({ repoPath: r.json.table.path, baseBranch: "main", dataDir: path.join(root, "data"), tableId: r.json.table.id, taskId: 1, title: "Footer" });
+    expect(existsSync(path.join(wt.path, "index.html"))).toBe(true);
+  });
+
+  it("offers the first commit for a repo that has none", async () => {
+    const dir = path.join(root, "Only git init");
+    gitInit(dir);
+    expect((await call<ConnectResponse>("POST", "/tables", { path: dir })).json).toMatchObject({ needsInit: true, isRepo: true });
+    expect((await call<ConnectResponse>("POST", "/tables/init", { path: dir })).json).toMatchObject({ table: { name: "Only git init" } });
+    expect((await call<ConnectResponse>("POST", "/tables", { path: dir })).json).toMatchObject({ table: { name: "Only git init" } });
+  });
+
+  it("leaves secrets out of it that you had added already", async () => {
+    const dir = path.join(root, "Added");
+    mkdirSync(path.join(dir, "node_modules", "a"), { recursive: true });
+    for (const f of ["index.html", ".env", "node_modules/a/i.js", "node_modules/a/ca.pem"]) writeFileSync(path.join(dir, f), "KEY=x");
+    const git = (...args: string[]) => spawnSync("git", ["-C", dir, ...args], { encoding: "utf8" }).stdout.trim();
+    gitInit(dir);
+    git("add", "-A");
+    expect((await call<ConnectResponse>("POST", "/tables/init", { path: dir })).json).toMatchObject({ leftOut: [".env"] });
+    expect(git("ls-tree", "-r", "--name-only", "HEAD")).toBe("index.html");
+    expect([existsSync(path.join(dir, ".env")), existsSync(path.join(dir, "node_modules", "a", "i.js")), git("status", "--porcelain")]).toEqual([true, true, ""]);
+  });
+
+  it("says what to do when git doesn't know you, and the click works after that", async () => {
+    const dir = path.join(root, "Nameless");
+    mkdirSync(dir);
+    vi.stubEnv("GIT_CONFIG_PARAMETERS", "'user.useConfigOnly=true' 'user.email='");
+    vi.stubEnv("GIT_CONFIG_GLOBAL", path.join(root, "no-settings"));
+    const r = await call<{ error: string }>("POST", "/tables/init", { path: dir });
+    vi.unstubAllEnvs();
+    expect([r.status, r.json.error]).toEqual([400, expect.stringMatching(/doesn't know your name and email yet/)]);
+    expect(existsSync(path.join(dir, ".git"))).toBe(false);
+    expect((await call("POST", "/tables/init", { path: dir })).status).toBe(200);
   });
 
   it("rejects a missing folder and a relative path", async () => {
@@ -156,5 +234,23 @@ describe("tables API", () => {
     const r = await call<{ checks: CheckItem[] }>("GET", "/checks");
     expect(r.json.checks).toEqual([fakeCheck]);
     expect((await call("GET", "/checks/nope")).status).toBe(404);
+  });
+});
+
+describe("demo mode", () => {
+  it("connects, makes and clones no project of yours", async () => {
+    const demoDb = openDb(":memory:");
+    const demo = createApp({ token, hosts: allowedHosts(4545), version: "0.0.0-test", db: demoDb, demo: true });
+    const mine = path.join(root, "Mine");
+    const plain = path.join(root, "Mine, no git");
+    gitInit(mine);
+    mkdirSync(plain);
+    for (const [url, body] of [["/tables", { path: mine }], ["/tables/init", { path: plain }], ["/tables/clone", { url: "a/b", parentDir: root }]] as const) {
+      const r = await demo.request(`/api${url}`, { method: "POST", headers, body: JSON.stringify(body) });
+      expect([url, r.status, ((await r.json()) as { error: string }).error]).toEqual([url, 403, expect.stringContaining("Demo mode has one made-up project")]);
+    }
+    expect(listTables(demoDb)).toHaveLength(0);
+    expect(existsSync(path.join(plain, ".git"))).toBe(false);
+    demoDb.close();
   });
 });

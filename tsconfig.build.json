@@ -7,5 +7,5 @@
     "sourceMap": true
   },
   "include": ["server", "shared"],
-  "exclude": ["**/*.test.ts"]
+  "exclude": ["**/*.test.ts", "**/*.kit.ts"]
 }

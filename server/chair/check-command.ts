@@ -3,80 +3,89 @@
 // table's settings (like `npm.cmd run check`), so it goes through the shell:
 // `cmd.exe /d /s /c "<line>"` on Windows. Never task text, never from a seat.
 import { spawn, type ChildProcess } from "node:child_process";
-import { existsSync } from "node:fs";
-import path from "node:path";
+import { randomUUID } from "node:crypto";
+import { configParameters, copySettings } from "../git/repo.js";
 import { redactSecrets } from "../secrets.js";
-import { freshEnv, killTree, runProgram, which } from "../system/which.js";
+import { awakeTimeout } from "../system/awake.js";
+import { OutputEnd } from "../system/output-end.js";
+import { OWN_GROUP, trackGroup, watchEnd } from "../system/ending.js";
+import { RUN_MARK, endLeftRunning } from "../system/processes.js";
+import { LOOK_EVERY, watchFamily } from "../system/tree-watch.js";
+import { freshEnv } from "../system/which.js";
+import type { NoteGoing } from "./going.js";
 
 const isWin = process.platform === "win32";
 
 /** The most output kept per command: the end, where the failures are. */
 export const MAX_CHECK_OUTPUT = 8000;
 
-export type CommandResult = { passed: boolean; code: number | null; output: string; timedOut: boolean };
+export type CommandResult = { passed: boolean; code: number | null; output: string; timedOut: boolean; /** The computer slept while it ran. */ slept?: boolean };
 
-/** Keeps the end of long output, with a line saying what was cut. */
-export function tailOf(text: string, max = MAX_CHECK_OUTPUT): string {
+/** Keeps the end of long output, with a line saying what was cut. `dropped`: what is missing before `text` already. */
+export function tailOf(text: string, dropped = 0, max = MAX_CHECK_OUTPUT): string {
   const clean = text.replace(/\r\n/g, "\n").trim();
-  if (clean.length <= max) return clean;
-  return `[... ${clean.length - max} characters cut ...]\n${clean.slice(clean.length - max)}`;
+  const cut = Math.max(0, clean.length - max);
+  if (cut + dropped === 0) return clean;
+  return `[... ${cut + dropped} characters cut ...]\n${clean.slice(cut)}`;
 }
 
 /** Runs one command line through the shell in `cwd`. The whole process tree is killed on timeout or abort. */
-export function runShell(line: string, cwd: string, opts: { timeoutMs: number; signal?: AbortSignal }): Promise<CommandResult> {
+export function runShell(line: string, cwd: string, opts: { timeoutMs: number; signal?: AbortSignal; going?: NoteGoing }): Promise<CommandResult> {
   return new Promise((resolve) => {
     let child: ChildProcess;
+    const from = Date.now();
+    const mark = `check ${randomUUID()}`;
+    const env = { ...freshEnv(configParameters(copySettings(cwd))), [RUN_MARK]: mark };
     try {
       child = isWin
-        ? spawn(process.env.ComSpec ?? "cmd.exe", ["/d", "/s", "/c", `"${line}"`], { cwd, env: freshEnv(), windowsHide: true, windowsVerbatimArguments: true, stdio: ["ignore", "pipe", "pipe"] })
-        : spawn("/bin/sh", ["-c", line], { cwd, env: freshEnv(), stdio: ["ignore", "pipe", "pipe"] });
+        ? spawn(process.env.ComSpec ?? "cmd.exe", ["/d", "/s", "/c", `"${line}"`], { cwd, env, windowsHide: true, windowsVerbatimArguments: true, stdio: ["ignore", "pipe", "pipe"] })
+        : spawn("/bin/sh", ["-c", line], { cwd, env, stdio: ["ignore", "pipe", "pipe"], ...OWN_GROUP });
+      trackGroup(child);
     } catch (err) {
       resolve({ passed: false, code: null, output: `Couldn't start it: ${(err as Error).message}`, timedOut: false });
       return;
     }
-    let out = "";
-    const take = (d: string) => {
-      out += d;
-      // Keep memory bounded on chatty commands: only the end matters.
-      if (out.length > MAX_CHECK_OUTPUT * 4) out = out.slice(out.length - MAX_CHECK_OUTPUT * 2);
-    };
+    const gone = child.pid === undefined ? undefined : opts.going?.({ pid: child.pid, from, folder: cwd, mark });
+    const family = watchFamily(child.pid, from, LOOK_EVERY.check);
+    const out = new OutputEnd(MAX_CHECK_OUTPUT * 2);
+    const take = (d: string) => out.add(d);
     child.stdout?.setEncoding("utf8").on("data", take);
     child.stderr?.setEncoding("utf8").on("data", take);
     let timedOut = false;
     let settled = false;
-    const kill = () => {
-      if (child.pid !== undefined) killTree(child.pid);
-    };
-    const timer = setTimeout(() => {
+    const kill = () => ending.stop();
+    const timer = awakeTimeout(opts.timeoutMs, () => {
       timedOut = true;
       kill();
-    }, opts.timeoutMs);
-    opts.signal?.addEventListener("abort", kill);
+    });
     const finish = (code: number | null, extra = "") => {
       if (settled) return;
       settled = true;
-      clearTimeout(timer);
+      timer.clear();
+      gone?.();
       opts.signal?.removeEventListener("abort", kill);
       const note = timedOut ? `\n[Stopped after ${Math.round(opts.timeoutMs / 60_000)} minutes.]` : "";
-      resolve({ passed: code === 0 && !timedOut, code, output: tailOf(redactSecrets(out + extra + note)), timedOut });
+      resolve({ passed: code === 0 && !timedOut, code, output: tailOf(redactSecrets(out.text + extra + note), out.dropped), timedOut, ...(timer.slept() ? { slept: true } : {}) });
     };
     child.on("error", (err) => finish(null, `\n${err.message}`));
-    child.on("close", (code) => finish(code));
+    const ending = watchEnd(child, (code, leftBehind) => {
+      timer.clear();
+      const done = () => finish(code, leftBehind && !timedOut && !opts.signal?.aborted ? "\n[A program it started was still running. Roundtable ended that program and went on.]" : "");
+      const ended = endLeftRunning({ pid: child.pid ?? 0, from, to: Date.now(), folder: cwd, mark, known: family() });
+      // What is left can still write in the folder, which is put back next. A stop doesn't wait for it.
+      if (opts.signal?.aborted) return done();
+      opts.signal?.addEventListener("abort", done, { once: true });
+      void ended.then(done);
+    });
+    if (opts.signal?.aborted) kill();
+    else opts.signal?.addEventListener("abort", kill);
   });
 }
 
-/**
- * A worktree has no node_modules (A12). When package.json is there and
- * node_modules isn't, install first: `npm ci` with a lockfile, else `npm install`.
- * Returns null when nothing needed installing.
- */
-export async function installIfNeeded(worktree: string, timeoutMs: number): Promise<(CommandResult & { command: string }) | null> {
-  if (!existsSync(path.join(worktree, "package.json")) || existsSync(path.join(worktree, "node_modules"))) return null;
-  const npm = which("npm");
-  const verb = existsSync(path.join(worktree, "package-lock.json")) ? "ci" : "install";
-  const command = `npm ${verb}`;
-  if (!npm) return { command, passed: false, code: null, output: "npm isn't installed, or Roundtable can't find it.", timedOut: false };
-  const r = await runProgram(npm, [verb, "--no-audit", "--no-fund"], { cwd: worktree, timeoutMs, maxOutput: MAX_CHECK_OUTPUT * 4 });
-  const output = tailOf(redactSecrets(`${r.stdout}\n${r.stderr}${r.error ? `\n${r.error}` : ""}`));
-  return { command, passed: r.code === 0 && !r.timedOut, code: r.code, output, timedOut: r.timedOut };
+/** The check command. After a sleep a failure may come from cut connections and late timers, so then it runs once more. */
+export async function runCheckCommand(line: string, cwd: string, opts: { timeoutMs: number; signal?: AbortSignal; going?: NoteGoing; onAgain?: () => void }): Promise<CommandResult> {
+  const r = await runShell(line, cwd, opts);
+  if (r.passed || !r.slept || opts.signal?.aborted) return r;
+  opts.onAgain?.();
+  return runShell(line, cwd, opts);
 }

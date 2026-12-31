@@ -5,9 +5,10 @@
 import type { ChildProcess } from "node:child_process";
 import { existsSync } from "node:fs";
 import path from "node:path";
-import { isEffort, isModelName, type Effort } from "../../shared/models.js";
+import { effortSent, isEffort, isModelName, type Effort } from "../../shared/models.js";
 import { FIXED_PROMPT } from "../runs/task-files.js";
 import { freshEnv, spawnProgram, which } from "../system/which.js";
+import { OWN_GROUP } from "../system/ending.js";
 import type { SeatCommand } from "./claude.js";
 
 export function findCodex(): SeatCommand | null {
@@ -41,12 +42,13 @@ export function codexArgs(opts: { resumeSessionId?: string | null; skipPermissio
 
 /**
  * `-m <model>` and `-c model_reasoning_effort=<level>` (learn.chatgpt.com/docs/models).
- * Codex has no "max" level; only checked names reach the command line. null = no flag.
+ * Codex's highest level here is xhigh, so that is what "max" gets; only checked names reach the command line. null = no flag.
  */
 export function codexModelFlags(model: string | null | undefined, effort: Effort | null | undefined): string[] {
+  const level = effortSent("codex", model, isEffort(effort) ? effort : null);
   return [
     ...(model && isModelName(model) ? ["-m", model] : []),
-    ...(effort && isEffort(effort) && effort !== "max" ? ["-c", `model_reasoning_effort=${effort}`] : []),
+    ...(level ? ["-c", `model_reasoning_effort=${level}`] : []),
   ];
 }
 
@@ -83,7 +85,7 @@ export function sandboxNpmEnv(
  * Starts codex. stdin is closed unless `stdin` is set: with a prompt argument and
  * stdin open it would wait for piped input. The Chair sends its request on stdin.
  */
-export function spawnCodex(cmd: SeatCommand, args: string[], cwd: string, opts: { stdin?: boolean } = {}): ChildProcess {
-  const env = freshEnv(sandboxNpmEnv(args, process.platform === "win32" ? which("node") : null));
-  return spawnProgram(cmd.file, [...cmd.prefixArgs, ...args], { cwd, env, stdio: [opts.stdin ? "pipe" : "ignore", "pipe", "pipe"] });
+export function spawnCodex(cmd: SeatCommand, args: string[], cwd: string, opts: { stdin?: boolean; env?: NodeJS.ProcessEnv } = {}): ChildProcess {
+  const env = freshEnv({ ...opts.env, ...sandboxNpmEnv(args, process.platform === "win32" ? which("node") : null) });
+  return spawnProgram(cmd.file, [...cmd.prefixArgs, ...args], { cwd, env, stdio: [opts.stdin ? "pipe" : "ignore", "pipe", "pipe"], ...OWN_GROUP });
 }

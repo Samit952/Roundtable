@@ -1,6 +1,7 @@
 // Every run of a task, newest first: what happened, the branch, the files it
 // changed, its "For the team" note, any error, and the full saved log.
 import { useQuery } from "@tanstack/react-query";
+import { useState } from "react";
 import { EFFORT_NAMES, modelLabel } from "../../../shared/models.ts";
 import { seatLabel, type RunInfo, type RunStatus, type TokenUsage } from "../../../shared/types.ts";
 import { api } from "../api.ts";
@@ -42,8 +43,10 @@ function took(run: RunInfo): string | null {
 
 function RunDetail({ run, number, open }: { run: RunInfo; number: number; open: boolean }) {
   const duration = took(run);
+  // A log is loaded and drawn only while its run is open.
+  const [showLog, setShowLog] = useState(open);
   return (
-    <details className="run" open={open} data-status={run.status}>
+    <details className="run" open={open} data-status={run.status} onToggle={(e) => setShowLog(e.currentTarget.open)}>
       <summary className="run__head">
         <span className="run__title">Run {number}</span>
         <span className="run-status" data-status={run.status}>
@@ -86,6 +89,7 @@ function RunDetail({ run, number, open }: { run: RunInfo; number: number; open: 
                     <code className="run__code">{f.path}</code> <span className="run__file-status">{FILE_STATUS[f.status] ?? f.status}</span>
                   </li>
                 ))}
+                {run.moreFiles > 0 && <li className="drawer__empty">and {run.moreFiles} more</li>}
               </ul>
             ) : (
               <span className="drawer__empty">{run.status === "running" ? "Counted when the run ends" : "No files changed"}</span>
@@ -95,10 +99,10 @@ function RunDetail({ run, number, open }: { run: RunInfo; number: number; open: 
         {run.note && (
           <div className="runlog__note">
             <span className="runlog__note-head">For the team</span>
-            {run.note}
+            <p>{run.note}</p>
           </div>
         )}
-        <RunLog runId={run.id} running={run.status === "running"} label={`Log of run ${number}`} />
+        {showLog && <RunLog runId={run.id} running={run.status === "running"} label={`Log of run ${number}`} />}
       </div>
     </details>
   );
@@ -107,7 +111,8 @@ function RunDetail({ run, number, open }: { run: RunInfo; number: number; open: 
 export function RunHistory({ taskId, hasRuns }: { taskId: number; hasRuns: boolean }) {
   const runs = useTaskRuns(taskId, hasRuns);
   if (!hasRuns) return <p className="drawer__empty">Nothing has run yet. Press Start and the live log shows here.</p>;
-  if (runs.error) {
+  // The runs that are here already stay on the screen when a refresh fails.
+  if (runs.error && !runs.data) {
     return (
       <p className="inline-error" role="alert">
         {runs.error instanceof Error ? runs.error.message : "Couldn't load the runs"}
