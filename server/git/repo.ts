@@ -1,5 +1,6 @@
 // Plain git operations for connecting a table (A12): is it a repo, init, clone.
-import { existsSync, readdirSync, realpathSync, renameSync, rmSync, rmdirSync, statSync } from "node:fs";
+import { existsSync, readdirSync, realpathSync, renameSync, rmdirSync, statSync } from "node:fs";
+import { rm } from "node:fs/promises";
 import path from "node:path";
 import { redactSecrets } from "../secrets.js";
 import { outsideEnv, runProgram, which, type RunResult } from "../system/which.js";
@@ -341,7 +342,7 @@ export async function cloneRepo(url: string, parentDir: string): Promise<string>
   const cloneUrl = `https://github.com/${gh.owner}/${gh.repo.replace(/\.git$/, "")}.git`;
   cloning.add(partial);
   try {
-    discard(partial);
+    await discard(partial);
     const r = await git(["clone", "--", cloneUrl, partial], { timeoutMs: 15 * 60_000 });
     if (r.timedOut) throw new GitError("The clone took too long and was stopped.");
     if (r.code !== 0) throw new GitError(`git clone failed: ${gitReason(r)}`);
@@ -349,7 +350,7 @@ export async function cloneRepo(url: string, parentDir: string): Promise<string>
     await renameSoon(partial, target);
     return target;
   } finally {
-    discard(partial);
+    await discard(partial);
     cloning.delete(partial);
   }
 }
@@ -357,12 +358,9 @@ export async function cloneRepo(url: string, parentDir: string): Promise<string>
 /** Clones that are going on right now. */
 const cloning = new Set<string>();
 
-function discard(folder: string): void {
-  try {
-    rmSync(folder, { recursive: true, force: true, maxRetries: 3 });
-  } catch {
-    // still open in a program: the next try removes it
-  }
+async function discard(folder: string): Promise<void> {
+  // Still open in a program: the next try removes it. Not rmSync, which doesn't wait between its tries on Windows.
+  await rm(folder, { recursive: true, force: true, maxRetries: 3 }).catch(() => undefined);
 }
 
 /** Windows refuses to rename a folder while a virus scanner looks through it. */

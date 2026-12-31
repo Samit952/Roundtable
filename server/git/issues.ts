@@ -4,7 +4,8 @@
 // a problem is saved on the table as a small warning and never blocks a task.
 // Issue text goes to `gh api --input <file>`, never on a command line (A15).
 import { randomBytes } from "node:crypto";
-import { mkdirSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, writeFileSync } from "node:fs";
+import { rm } from "node:fs/promises";
 import path from "node:path";
 import type { Database } from "better-sqlite3";
 import { SEAT_IDS, type SeatId, type TableInfo, type TaskInfo } from "../../shared/types.js";
@@ -230,7 +231,8 @@ export class IssueSync {
     try {
       return await this.gh_(table, ["api", "-X", method, endpoint, "--input", file]);
     } finally {
-      rmSync(file, { force: true });
+      // A virus scanner can still have it open. GitHub has the answer by then, so that is no failure.
+      await rm(file, { force: true, maxRetries: 3 }).catch(() => undefined);
     }
   }
 
