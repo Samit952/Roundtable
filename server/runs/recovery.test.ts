@@ -275,6 +275,29 @@ describe("a run that was cut off goes on where it was", () => {
     expect(w.log(id)).toMatch(/maybe because the internet isn't back yet/);
   });
 
+  it("tries once more after a restart too, when Roundtable was closed while it waited", async () => {
+    w = world({ runs: { pickupWaitMs: 60_000 } });
+    const ids = ["Sleepy", "Taken back"].map((t) => w.task(t).id);
+    w.seat(noted(`await new Promise((r) => setTimeout(r, 300)); ${fails("API Error: Connection error.")}`));
+    for (const id of ids) {
+      w.starter.start(id);
+      await until(() => listRuns(w.db, id)[0]?.sessionId === "s1");
+      w.runs.noteWake();
+      await until(() => w.log(id).includes("tries once more"));
+      await w.settle(id);
+    }
+    const [id = 0, moved = 0] = ids;
+    w.db.prepare("UPDATE tasks SET state = 'todo' WHERE id = ?").run(moved);
+    w.runs.shutdown();
+    w.seat(noted(""));
+    const recovered = w.runs.recover();
+    expect(recovered.map((r) => r.taskId)).toEqual([id]);
+    expect(w.runs.resumeAfterRestart(recovered)).toBe(1);
+    await until(() => listRuns(w.db, id).length === 3 && w.get(id).state === "review");
+    expect(w.get(moved).state).toBe("todo");
+    expect(w.runs.recover()).toEqual([]);
+  });
+
   it("uses the model you set before you sent feedback", async () => {
     w = world();
     const id = w.task("Better model").id;

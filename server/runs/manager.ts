@@ -57,6 +57,7 @@ import { noteRows, tellRun } from "../db/checks.js";
 import { clearLimitStops } from "../db/limits.js";
 import { saverFor, savingProblem, type Saver } from "../db/saver.js";
 import { followDefaultBranch, getTable, moveTaskBases, tableFor } from "../db/tables.js";
+import { LastSaid } from "../db/said.js";
 import { getTask } from "../db/tasks.js";
 import type { EventBus } from "../events.js";
 import { refreshGithubRepo } from "../git/address.js";
@@ -324,6 +325,7 @@ export class RunManager {
     private readonly opts: RunManagerOptions,
   ) {
     this.saver = saverFor(db);
+    this.waiting = new LastSaid(db, "pickup");
     this.drivers = {
       claude: {
         name: SEAT_INFO.claude.name,
@@ -366,6 +368,8 @@ export class RunManager {
   private readonly timers = new Set<NodeJS.Timeout>();
   /** Tasks in Failed for a moment only: Roundtable picks them up again by itself. */
   private readonly pickups = new Set<number>();
+  /** The run a task waits a minute after, before its next pickup. Saved, so a restart in that minute keeps to it. */
+  private readonly waiting: LastSaid;
 
   isActive(taskId: number): boolean {
     return this.active.has(taskId);
@@ -542,6 +546,13 @@ export class RunManager {
         recovered.push({ taskId: run.taskId, tableId: run.tableId, runId: run.id, seat: run.seat, ...(blocked ? { blocked } : {}) });
       }
       moveTaskIf(this.db, run.taskId, "working", "failed");
+    }
+    // Closed in the minute before a pickup after a wake.
+    const waited = this.db.prepare("SELECT task_id AS taskId, CAST(text AS INTEGER) AS runId FROM task_said WHERE about = 'pickup' ORDER BY task_id").all() as { taskId: number; runId: number }[];
+    for (const { taskId, runId } of waited) {
+      this.waiting.delete(taskId);
+      const task = getTask(this.db, taskId);
+      if (task?.state === "failed" && task.runId === runId && task.seat) recovered.push({ taskId, tableId: task.tableId, runId, seat: task.seat });
     }
     return recovered;
   }
@@ -884,6 +895,7 @@ export class RunManager {
       this.timers.delete(timer);
       this.pickups.delete(entry.taskId);
       try {
+        this.waiting.delete(entry.taskId);
         if (o.waitMs > 0 && (getTask(this.db, entry.taskId)?.runId !== entry.runId || !this.resumable(entry.taskId, "restart").resume)) return;
         this.resumer(entry.taskId, o.why);
       } catch (err) {
@@ -995,6 +1007,7 @@ export class RunManager {
         const waitMs = sleptThrough || entry.wakeStalled ? 0 : (this.opts.pickupWaitMs ?? DEFAULT_PICKUP_WAIT_MS);
         entry.resumeAfter = { why: "wake", waitMs };
         this.pickups.add(entry.taskId);
+        if (waitMs > 0) this.waiting.set(entry.taskId, String(entry.runId));
         const text = waitMs === 0 ? "The computer slept during this run, so Roundtable picks it back up in a new run." : "This failed soon after the computer woke up, maybe because the internet isn't back yet. Roundtable waits a minute and tries once more.";
         this.log(entry, { kind: "status", text });
       } else {
