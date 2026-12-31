@@ -66,8 +66,13 @@ export function runShell(line: string, cwd: string, opts: { timeoutMs: number; s
     };
     child.on("error", (err) => finish(null, `\n${err.message}`));
     const ending = watchEnd(child, (code, leftBehind) => {
-      void endLeftRunning({ pid: child.pid ?? 0, from, to: Date.now(), folder: cwd, mark, known: family() });
-      finish(code, leftBehind && !timedOut && !opts.signal?.aborted ? "\n[A program it started was still running. Roundtable ended that program and went on.]" : "");
+      timer.clear();
+      const done = () => finish(code, leftBehind && !timedOut && !opts.signal?.aborted ? "\n[A program it started was still running. Roundtable ended that program and went on.]" : "");
+      const ended = endLeftRunning({ pid: child.pid ?? 0, from, to: Date.now(), folder: cwd, mark, known: family() });
+      // What is left can still write in the folder, which is put back next. A stop doesn't wait for it.
+      if (opts.signal?.aborted) return done();
+      opts.signal?.addEventListener("abort", done, { once: true });
+      void ended.then(done);
     });
     if (opts.signal?.aborted) kill();
     else opts.signal?.addEventListener("abort", kill);

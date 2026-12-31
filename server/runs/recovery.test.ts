@@ -175,10 +175,12 @@ describe("a server an AI started", () => {
   it("is ended after a check command that left one", async () => {
     const root = mkdtempSync(path.join(tmpdir(), "rt left "));
     const files = ["a.pid", "b.pid"].map((f) => path.join(root, f));
-    writeFileSync(path.join(root, "check.mjs"), `import fs from "node:fs"; ${files.map((f, i) => `{ ${server(f, i === 1)} }`).join(" ")} console.log("ok");${process.platform === "win32" ? " setTimeout(() => {}, 7000);" : ""}`);
-    expect(await runShell(`"${process.execPath}" check.mjs`, root, { timeoutMs: 60_000 })).toMatchObject({ passed: true });
-    for (const f of files) await gone(Number(readFileSync(f, "utf8")));
-    rmSync(root, { recursive: true, force: true, maxRetries: 5 });
+    writeFileSync(path.join(root, "check.mjs"), `import fs from "node:fs"; ${files.map((f, i) => `{ ${server(f, i === 1)} }`).join(" ")} console.log("ok");${process.platform === "win32" ? " setTimeout(() => {}, 15000);" : ""}`);
+    expect(await runShell(`"${process.execPath}" check.mjs`, root, { timeoutMs: 120_000 })).toMatchObject({ passed: true });
+    // Soon after, not some time later: they could still write in the folder, which is put back next.
+    await sleep(500);
+    for (const f of files) expect(exists(Number(readFileSync(f, "utf8")))).toBe(false);
+    rmSync(root, { recursive: true, force: true });
     w = world();
   });
 });
