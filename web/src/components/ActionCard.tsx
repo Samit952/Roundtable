@@ -11,7 +11,7 @@ import { api } from "../api.ts";
 import { useChat, useFill } from "../chairMutations.ts";
 import { feedbackKey, getDraft, sendDraft, useTextDraft } from "../lib/drafts.ts";
 import { finishedText, onBranch, reviewText, doneText } from "../lib/finished.ts";
-import { callTitle, stoppedText, youCheck } from "../lib/calls.ts";
+import { callText, callTitle, stoppedText, youCheck } from "../lib/calls.ts";
 import { useUsage } from "../lib/hooks.ts";
 import { cx, errorText, tooLong } from "../lib/meta.ts";
 import { heldBack, seatChoices, suggestedSeat } from "../lib/seats.ts";
@@ -188,7 +188,7 @@ function ApprovalCard({ table, task: t }: { table: TableInfo; task: TaskInfo }) 
         <CommitRefused run={refused} />
       ) : (
         <p className="mt-1 text-sm text-ink-2">
-          {held ? held.text : mine ? "The Checker for this task is you." : last?.pass === false && t.round >= table.maxRounds ? "That was the last round, so nothing runs until you choose." : "Nothing runs until you choose."}
+          {callText(busy, held?.text ?? null, mine, last, t.round >= table.maxRounds)}
         </p>
       )}
       {!refused && last && (last.command || last.problems.length > 0 || last.feedback || last.error) && (

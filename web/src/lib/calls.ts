@@ -24,6 +24,14 @@ export function callTitle(t: Pick<TaskInfo, "round" | "runId" | "checker">, tabl
   return last?.pass === false && last.kind !== "wait" && last.kind !== "conflict" ? `${done} The Chair wants your call.` : `${done} Your call.`;
 }
 
+/** The line under the title of the card in Needs you. `busy`: you pressed one of its buttons. */
+export function callText(busy: boolean, held: string | null, mine: boolean, last: Pick<CheckInfo, "pass"> | undefined, lastRound: boolean): string {
+  if (busy) return "Roundtable is on it.";
+  if (held) return held;
+  if (mine) return "The Checker for this task is you.";
+  return last?.pass === false && lastRound ? "That was the last round, so nothing runs until you choose." : "Nothing runs until you choose.";
+}
+
 /** Why a task is in Failed: what went wrong, or what you stopped. A run that finished leads there only when you stop its check. */
 export function stoppedText(last: Pick<RunInfo, "status" | "error"> | undefined): string {
   if (last?.status === "finished") return "You stopped the check.";

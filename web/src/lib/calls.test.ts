@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { CheckInfo } from "../../../shared/types.ts";
-import { callTitle } from "./calls.ts";
+import { callText, callTitle } from "./calls.ts";
 
 const table = { checker: "chair" as const, maxRounds: 3 };
 const task = { round: 1, runId: 7, checker: null };
@@ -22,5 +22,15 @@ describe("callTitle", () => {
 
   it("asks you to check when you are the Checker", () => {
     expect(callTitle(task, { ...table, checker: "me" }, [check({ checker: "me" })])).toBe("Round 1 is ready for you to check.");
+  });
+});
+
+describe("callText", () => {
+  it("doesn't ask you to choose once you did", () => {
+    expect(callText(true, "Nothing left your computer.", false, check({ pass: false }), true)).toBe("Roundtable is on it.");
+    expect(callText(false, "Nothing left your computer.", false, undefined, false)).toBe("Nothing left your computer.");
+    expect(callText(false, null, true, undefined, false)).toBe("The Checker for this task is you.");
+    expect(callText(false, null, false, check({ pass: false }), true)).toBe("That was the last round, so nothing runs until you choose.");
+    expect(callText(false, null, false, check({ pass: false }), false)).toBe("Nothing runs until you choose.");
   });
 });
