@@ -155,6 +155,7 @@ class GitHub {
         return this.merge(pr.number) ? ok({ merged: true }) : bad("Pull Request is not mergeable");
       };
     }
+    if (/\/reviews\?/.test(ep)) return now(ok([]));
     const runs = /^repos\/me\/demo\/commits\/([0-9a-f]+)\/check-runs/.exec(ep);
     if (runs) return now(ok({ check_runs: this.ci(runs[1] ?? "") }));
     if (/\/status\b/.test(ep)) return now(ok({ statuses: [] }));

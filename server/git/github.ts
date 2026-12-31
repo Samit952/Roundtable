@@ -550,6 +550,28 @@ export async function ciState(gh: GhRunner, repo: string, sha: string, cwd: stri
   return runs && statuses ? summarizeCi({ check_runs: runs }, { statuses }) : null;
 }
 
+/** People with a say in the project. Anybody can review a public one. */
+const HAS_A_SAY = new Set(["OWNER", "MEMBER", "COLLABORATOR"]);
+
+/** Who asked for changes in a review and hasn't approved since. GitHub only holds a merge back for it with a branch rule. Null when gh couldn't tell. */
+export async function changesAskedBy(gh: GhRunner, url: string, cwd: string): Promise<string[] | null> {
+  const pr = parsePrUrl(url);
+  if (!pr || !gh) return null;
+  const last = new Map<string, string>();
+  for (let page = 1; page <= CI_PAGES; page++) {
+    const r = await gh(["api", `repos/${pr.repo}/pulls/${pr.number}/reviews?per_page=100${page > 1 ? `&page=${page}` : ""}`], cwd);
+    const list = r.code === 0 ? parseJson(r.stdout) : null;
+    if (!Array.isArray(list)) return null;
+    // Oldest first. A comment changes nothing about what somebody said before.
+    for (const review of list as Json[]) {
+      const login = (review.user as Json | null)?.login;
+      if (typeof login === "string" && HAS_A_SAY.has(String(review.author_association)) && ["APPROVED", "CHANGES_REQUESTED", "DISMISSED"].includes(String(review.state))) last.set(login, String(review.state));
+    }
+    if (list.length < 100) return [...last].filter(([, state]) => state === "CHANGES_REQUESTED").map(([login]) => login);
+  }
+  return null;
+}
+
 export type MergeMethod = "squash" | "merge" | "rebase";
 
 /** How the repo lets pull requests be merged: squash when it may be, else what it allows. */
@@ -575,7 +597,7 @@ export async function mergePr(gh: GhRunner, url: string, sha: string, cwd: strin
   if (data?.merged === true) return { merged: true, message: `Merged the pull request (${method === "merge" ? "merge commit" : method}).` };
   // 403 and "not allowed" are settings; "modified" and "not mergeable" can be over in a moment.
   const final = /HTTP 40[35]/.test(r.stderr) && !/modified|not mergeable|try .*again|rate limit/i.test(`${r.stderr} ${r.stdout}`);
-  return { merged: false, message: `GitHub didn't merge it: ${ghSaid(r)}`, final, down: r.code !== 0 && !/HTTP 4\d\d/.test(r.stderr) };
+  return { merged: false, message: `GitHub didn't merge it: ${ghSaid(r)}`, final, down: r.code !== 0 && (!/HTTP 4\d\d/.test(r.stderr) || rateLimited(r)) };
 }
 
 /**

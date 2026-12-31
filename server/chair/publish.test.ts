@@ -465,6 +465,33 @@ describe("auto-merge in a repo with its own rules", () => {
     expect(w.log(id).match(/Auto-merge failed\..*Roundtable tries again\./g)).toHaveLength(1);
   });
 
+  it("goes on trying while GitHub asks for a break", async () => {
+    const { w, id, told } = await ready();
+    let left = 7;
+    w.github.answer = (call) => (call.endsWith("/merge") ? (left-- > 0 ? "gh: You have exceeded a secondary rate limit. Please wait a few minutes before you try again. (HTTP 403)" : { merged: true }) : call.includes("/commits/") ? { check_runs: [], statuses: [] } : undefined);
+    for (let i = 0; i < 8; i++) await w.checks.tick();
+    expect(w.get(id).state).toBe("done");
+    expect(told).toEqual([]);
+  });
+
+  it("leaves a pull request to you while somebody with a say in the project asks for changes", async () => {
+    const { w, id, told } = await ready();
+    const said = (login: string, state: string, who = "COLLABORATOR") => ({ user: { login }, state, author_association: who });
+    let reviews: object[] | string = "gh: Bad Gateway (HTTP 502)";
+    let merges = 0;
+    w.github.answer = (call) => (call.includes("/reviews") ? reviews : call.endsWith("/merge") ? (merges++, { merged: true }) : call.includes("/commits/") ? { check_runs: [], statuses: [] } : undefined);
+    await w.checks.tick();
+    reviews = [said("ann", "APPROVED"), said("bob", "CHANGES_REQUESTED"), said("bob", "COMMENTED")];
+    for (let i = 0; i < 2; i++) await w.checks.tick();
+    expect(merges).toBe(0);
+    expect(told).toEqual([expect.stringContaining("bob asks for changes on GitHub")]);
+    expect(w.log(id).match(/bob asks for changes/g)).toHaveLength(1);
+    reviews = [said("bob", "CHANGES_REQUESTED"), said("stranger", "CHANGES_REQUESTED", "NONE"), said("bob", "DISMISSED")];
+    await w.checks.tick();
+    expect(merges).toBe(1);
+    expect(w.get(id).state).toBe("done");
+  });
+
   it("asks once when GitHub says no for good, tells you, and stops for that commit", async () => {
     const { w, id, told } = await ready();
     let asked = 0;

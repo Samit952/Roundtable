@@ -97,6 +97,7 @@ export function world(o: { checkCommand?: string; files?: Record<string, string>
       prs.push({ number, title: body.title, body: body.body, head: body.head, base: body.base, html_url: `https://github.com/me/demo/pull/${number}`, state: "open", merged: false });
       return said(prs.at(-1));
     }
+    if (/\/pulls\/\d+\/reviews\?/.test(at)) return said([]);
     const one = prs[Number(/\/pulls\/(\d+)$/.exec(at)?.[1] ?? 0) - 1];
     if (one && call_.startsWith("PATCH")) Object.assign(one, JSON.parse(readFileSync(args.at(-1) ?? "", "utf8")));
     if (one) return said({ ...view(one), mergeable_state: github.mergeable });

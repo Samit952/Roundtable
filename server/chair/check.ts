@@ -19,7 +19,7 @@ import { saverFor, savingProblem, type Saver } from "../db/saver.js";
 import type { EventBus } from "../events.js";
 import { abortMerge, baseRef, commitsNotIn, containsCommit, fetchBase, fetchPrHead, filesOnBase, onlyBaseMerges, resetTracked, sameFiles } from "../git/base.js";
 import { PUSHED_ANYWAY, holdFeedback, holdLine, secretsInMerge } from "../git/before-push.js";
-import { branchDiff, ciState, mergeBaseIntoBranch, mergePr, openMerge, parsePrUrl, prDetails, publishBranch, realGh, removeWorktree, findPullRequest, openPullRequest, mergeMethod, type GhRunner, type PrDetails, type CiState } from "../git/github.js";
+import { branchDiff, changesAskedBy, ciState, mergeBaseIntoBranch, mergePr, openMerge, parsePrUrl, prDetails, publishBranch, realGh, removeWorktree, findPullRequest, openPullRequest, mergeMethod, type GhRunner, type PrDetails, type CiState } from "../git/github.js";
 import { githubText } from "../git/github-text.js";
 import { commitHandEdits, folderLeft, handEdits } from "../git/hand-edits.js";
 import { fileList, keepLeftOut, leftOutFiles } from "../git/left-out.js";
@@ -1143,6 +1143,10 @@ export class CheckLoop {
         if (taken.outcome !== "ready") this.endTurn(table.id, task.id);
         return;
       }
+
+      const asking = await changesAskedBy(this.gh, task.prUrl ?? "", table.path);
+      if (!asking) return say("Auto-merge: GitHub didn't say whether somebody asked for changes. Roundtable asks again.");
+      if (asking.length > 0) return void leave(`Auto-merge is on, but ${asking.slice(0, 5).join(", ")} ${asking.length === 1 ? "asks" : "ask"} for changes on GitHub. It waits for you: send feedback for another round, or merge it yourself.`);
 
       const method = await mergeMethod(this.gh, task.prUrl ?? "", table.path);
       // The last look: nothing between here and the merge waits for anything.
