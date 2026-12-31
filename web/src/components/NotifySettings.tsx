@@ -50,6 +50,11 @@ function NotifyForm({ saved }: { saved: NotifySettings }) {
     },
   });
   const test = useMutation({
+  const saveServer = useMutation({ mutationFn: api.saveNotify, onSuccess: (s) => (qc.setQueryData(keys.notify, s), setTested(false)) }); // its error shows under the box itself
+  const askTopic = (on: boolean) => {
+    setConfirmTopic(on);
+    focusNext(on ? "#new-topic-cancel" : "#new-topic");
+  };
     mutationFn: api.testNotify,
     onSuccess: (s) => {
       qc.setQueryData(keys.notify, s);
@@ -158,7 +163,7 @@ function NotifyForm({ saved }: { saved: NotifySettings }) {
         className="grid items-center gap-2 sm:grid-cols-[1fr_auto]"
         onSubmit={(e) => {
           e.preventDefault();
-          if (server.value && typed.trim() !== saved.server) void sendDraft("ntfy-server", server.value, (s) => save.mutateAsync({ server: s.url.trim() }));
+          if (server.value && typed.trim() !== saved.server) void sendDraft("ntfy-server", server.value, (s) => saveServer.mutateAsync({ server: s.url.trim() }));
         }}
       >
         <label htmlFor="ntfy-server" className="text-ink-2">
@@ -166,12 +171,13 @@ function NotifyForm({ saved }: { saved: NotifySettings }) {
         </label>
         <div className="flex gap-2">
           <input id="ntfy-server" value={typed} spellCheck={false} onChange={(e) => server.set(e.target.value === saved.server ? undefined : { url: e.target.value })} className={`${inputClass} sm:w-56`} />
-          <Button type="submit" size="sm" disabled={typed.trim() === saved.server || server.sending || save.isPending}>
+          <Button type="submit" size="sm" disabled={typed.trim() === saved.server || server.sending}>
             Save
           </Button>
         </div>
         {typed.trim() !== saved.server && !server.sending && <Unsaved onUndo={() => server.set(undefined)} />}
       </form>
+        {server.error && <InlineError>{server.error}</InlineError>}
       {save.error && <InlineError>{errorText(save.error)}</InlineError>}
     </div>
   );
