@@ -84,6 +84,7 @@ import { heldRound, noteKind, notesForRun, notesText } from "./notes.js";
 import { taskMarkdown } from "./task-files.js";
 import { endOldPrograms, runMark } from "./old-programs.js";
 import { RUN_MARK, endLeftRunning, endLeftRunningNow, type Proc } from "../system/processes.js";
+import { LOOK_EVERY, watchFamily, type Known } from "../system/tree-watch.js";
 import { goesOn, resumeDecision, sessionGone, type ResumeDecision, type ResumeReason } from "./resume.js";
 import { isLimitText } from "../usage/limit-rules.js";
 
@@ -200,7 +201,7 @@ type Active = {
   runId: number;
   child: ChildProcess | null;
   /** The program going now, to find what it leaves running. */
-  program: { pid: number; from: number; folder: string; mark: string } | null;
+  program: { pid: number; from: number; folder: string; mark: string; /** Ends the look at what it starts, and says what was seen. */ family: () => Known[] } | null;
   /** Stops the program and hears when it is done. */
   ending: Ending | null;
   stopped: boolean;
@@ -632,7 +633,7 @@ export class RunManager {
       entry.ending?.stop();
     }
     const to = Date.now();
-    endLeftRunningNow([...this.active.values()].flatMap((e) => (e.program ? [{ ...e.program, to }] : [])));
+    endLeftRunningNow([...this.active.values()].flatMap((e) => (e.program ? [{ ...e.program, known: e.program.family(), to }] : [])));
   }
 
   // ---- internals ----
@@ -1053,9 +1054,9 @@ export class RunManager {
 
   /** Runs the seat's program to its end, ends what it left running, and waits until all it said is saved. */
   private async runSeat(entry: Active, driver: SeatDriver, cmd: SeatCommand, cwd: string, settings: RunArgs): Promise<SeatOutcome> {
-    entry.program = { pid: 0, from: Date.now(), folder: cwd, mark: runMark(entry.runId, cwd) };
+    entry.program = { pid: 0, from: Date.now(), folder: cwd, mark: runMark(entry.runId, cwd), family: () => [] };
     const outcome = await this.startSeat(entry, driver, cmd, cwd, settings);
-    const left = await endLeftRunning({ ...entry.program, to: Date.now() });
+    const left = await endLeftRunning({ ...entry.program, known: entry.program.family(), to: Date.now() });
     if (left.length > 0) this.log(entry, { kind: "status", text: `Ended what ${driver.name} left running: ${left.slice(0, 3).map((p) => clip(p.command ?? `process ${p.pid}`, 120)).join(", ")}${left.length > 3 ? `, and ${left.length - 3} more` : ""}.` });
     entry.program = null;
     await this.saver.idle();
@@ -1092,7 +1093,7 @@ export class RunManager {
       entry.wakeStalled = false;
       const { pid } = child;
       if (pid !== undefined) {
-        if (entry.program) entry.program.pid = pid;
+        if (entry.program) Object.assign(entry.program, { pid, family: watchFamily(pid, entry.program.from, LOOK_EVERY.seat) });
         const at = new Date().toISOString();
         this.saver.save(() => setRunPid(this.db, entry.runId, pid, at));
       }

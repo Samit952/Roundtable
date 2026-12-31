@@ -69,6 +69,8 @@ export function leftoversScript(pid: number, from: number, to: number): string {
   ].join("\n");
 }
 
+export const POWERSHELL_ARGS = ["-NoLogo", "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass"];
+
 /** The PowerShell that comes with Windows, by its full path. */
 export function powershell(): string {
   const root = process.env.SystemRoot ?? process.env.windir;
@@ -82,7 +84,7 @@ function endLeftovers(pid: number, from: number, to: number): void {
     return;
   }
   const script = Buffer.from(leftoversScript(pid, from, to), "utf16le").toString("base64");
-  const helper = spawn(powershell(), ["-NoLogo", "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-EncodedCommand", script], { stdio: "ignore", windowsHide: true });
+  const helper = spawn(powershell(), [...POWERSHELL_ARGS, "-EncodedCommand", script], { stdio: "ignore", windowsHide: true });
   helper.on("error", () => undefined);
   helper.unref();
 }

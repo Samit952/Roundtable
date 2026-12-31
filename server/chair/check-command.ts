@@ -10,6 +10,7 @@ import { awakeTimeout } from "../system/awake.js";
 import { OutputEnd } from "../system/output-end.js";
 import { OWN_GROUP, trackGroup, watchEnd } from "../system/ending.js";
 import { RUN_MARK, endLeftRunning } from "../system/processes.js";
+import { LOOK_EVERY, watchFamily } from "../system/tree-watch.js";
 import { freshEnv } from "../system/which.js";
 
 const isWin = process.platform === "win32";
@@ -43,6 +44,7 @@ export function runShell(line: string, cwd: string, opts: { timeoutMs: number; s
       resolve({ passed: false, code: null, output: `Couldn't start it: ${(err as Error).message}`, timedOut: false });
       return;
     }
+    const family = watchFamily(child.pid, from, LOOK_EVERY.check);
     const out = new OutputEnd(MAX_CHECK_OUTPUT * 2);
     const take = (d: string) => out.add(d);
     child.stdout?.setEncoding("utf8").on("data", take);
@@ -64,7 +66,7 @@ export function runShell(line: string, cwd: string, opts: { timeoutMs: number; s
     };
     child.on("error", (err) => finish(null, `\n${err.message}`));
     const ending = watchEnd(child, (code, leftBehind) => {
-      void endLeftRunning({ pid: child.pid ?? 0, from, to: Date.now(), folder: cwd, mark });
+      void endLeftRunning({ pid: child.pid ?? 0, from, to: Date.now(), folder: cwd, mark, known: family() });
       finish(code, leftBehind && !timedOut && !opts.signal?.aborted ? "\n[A program it started was still running. Roundtable ended that program and went on.]" : "");
     });
     if (opts.signal?.aborted) kill();

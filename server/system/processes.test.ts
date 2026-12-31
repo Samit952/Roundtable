@@ -69,8 +69,26 @@ describe("the list of programs", () => {
   });
 
   it("tells a browser or editor with a window from one a test drives", () => {
-    for (const c of ["/usr/lib/firefox/firefox http://localhost:5173", "/opt/google/chrome/chrome", "/usr/lib/chromium/chromium --type=renderer", "/usr/share/code/code ."]) expect(hasYourWindow(c), c).toBe(true);
-    for (const c of ["/pw/chrome-linux/chrome --headless=new --no-sandbox", "/pw/firefox -headless -juggler-pipe", "chrome --remote-debugging-port=0", "node vite", "/usr/bin/code-server.js", "python code", null]) expect(hasYourWindow(c), String(c)).toBe(false);
+    for (const c of ["/usr/lib/firefox/firefox http://localhost:5173", "/opt/google/chrome/chrome", "/usr/lib/chromium/chromium --type=renderer", "/usr/share/code/code .", '"C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe" http://localhost:5173', "C:\\Windows\\explorer.exe .", "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"]) expect(hasYourWindow(c), c).toBe(true);
+    for (const c of ["/pw/chrome-linux/chrome --headless=new --no-sandbox", "/pw/firefox -headless -juggler-pipe", "chrome --remote-debugging-port=0", "node vite", "/usr/bin/code-server.js", "python code", '"C:\\pw\\chrome.exe" --headless', null]) expect(hasYourWindow(c), String(c)).toBe(false);
+  });
+
+  it("finds a server whose starter was seen to belong to the command, but not a browser it opened", () => {
+    // npm (110) and the test program (111) were seen while they ran, and are gone.
+    const known = [{ pid: 110, from: T + 200, to: T + 9_000 }, { pid: 111, from: T + 400, to: T + 9_000 }];
+    const list = [
+      p(120, 111, 5_000, "node server.js"),
+      p(121, 120, 5_100, "server-worker.exe"),
+      p(122, 111, 5_200, `"C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe" http://localhost:3000`),
+      p(123, 122, 5_300, `"C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe" --type=renderer`),
+      p(124, 111, 5_400, "C:\\Git\\cmd\\git.exe maintenance run --auto"),
+      // Started by whoever had that number later, and by somebody nobody saw.
+      p(125, 111, 12_500, "node yours.js"),
+      p(126, 95, 5_500, "node yours.js"),
+    ];
+    const o = { pid: 100, from: T, to: T + 20_000, folder: "C:\\x" };
+    expect(leftBehind(list, { ...o, known }).map((x) => x.pid)).toEqual([120, 121]);
+    expect(leftBehind(list, o)).toEqual([]);
   });
 
   it("knows task-1 from task-12", () => {
