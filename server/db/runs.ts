@@ -108,6 +108,8 @@ export function createRun(
     .run(r.taskId, r.seat, r.round, r.resumedAfter ?? null, r.model ?? null, r.effort ?? null, r.routeWhy ?? null);
   const run = getRun(db, Number(res.lastInsertRowid));
   if (!run) throw new Error("Run vanished right after insert");
+  // Its own check notes what it leaves in the folder.
+  setFolderLeft(db, r.taskId, null);
   return run;
 }
 
@@ -310,6 +312,16 @@ export function setTaskWorktree(db: Database, taskId: number, worktreePath: stri
 /** This run is checked once the Chair is back. null: it isn't waiting for that. */
 export function setCheckLater(db: Database, taskId: number, runId: number | null): void {
   db.prepare("UPDATE tasks SET check_later = ? WHERE id = ?").run(runId, taskId);
+}
+
+/** What lay uncommitted in the task's folder at its last check, or null when that isn't known (git/hand-edits.ts). */
+export function getFolderLeft(db: Database, taskId: number): Record<string, string> | null {
+  const row = db.prepare("SELECT folder_left FROM tasks WHERE id = ?").get(taskId) as { folder_left: string | null } | undefined;
+  return row?.folder_left ? (JSON.parse(row.folder_left) as Record<string, string>) : null;
+}
+
+export function setFolderLeft(db: Database, taskId: number, left: Record<string, string> | null): void {
+  db.prepare("UPDATE tasks SET folder_left = ? WHERE id = ?").run(left && JSON.stringify(left), taskId);
 }
 
 /** Tasks in Needs you whose latest run waits for the Chair. */

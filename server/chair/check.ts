@@ -10,7 +10,7 @@ import path from "node:path";
 import type { Database } from "better-sqlite3";
 import { SEAT_INFO, holdKind, isAutomaticSeat, seatLabel, type CheckInfo, type PushHold, type RunEventData, type RunInfo, type SeatId, type SeatOut, type TableInfo, type TaskInfo, type PrState } from "../../shared/types.js";
 import { createCheck, failedRounds, firstTry, getCheck, listChecks, noteRows, outdateChecks, setCheckedCommit, setVerdict, untellRun, setUnseen } from "../db/checks.js";
-import { addRunEvent, checkCutOff, checksWaiting, getRun, setCheckLater, setRunStopping, latestNotes, listRunEvents, listRuns, moveTaskIf, runBaseSha, setPushHold, setTaskResult, taskWorktree, uncommittedRun, setPr, setPrBase, setPrState } from "../db/runs.js";
+import { addRunEvent, checkCutOff, checksWaiting, getFolderLeft, getRun, setCheckLater, setFolderLeft, setRunStopping, latestNotes, listRunEvents, listRuns, moveTaskIf, runBaseSha, setPushHold, setTaskResult, taskWorktree, uncommittedRun, setPr, setPrBase, setPrState } from "../db/runs.js";
 import { getTable, listTables, setGithubError, tableFor } from "../db/tables.js";
 import { isGenerated } from "../../shared/generated.js";
 import { getTask, listTasks, wouldCycle } from "../db/tasks.js";
@@ -21,7 +21,7 @@ import { abortMerge, baseRef, commitsNotIn, containsCommit, fetchBase, fetchPrHe
 import { PUSHED_ANYWAY, holdFeedback, holdLine, secretsInMerge } from "../git/before-push.js";
 import { branchDiff, ciState, mergeBaseIntoBranch, mergePr, openMerge, parsePrUrl, prDetails, publishBranch, realGh, removeWorktree, findPullRequest, openPullRequest, mergeMethod, type GhRunner, type PrDetails, type CiState } from "../git/github.js";
 import { githubText } from "../git/github-text.js";
-import { commitHandEdits, handEdits } from "../git/hand-edits.js";
+import { commitHandEdits, folderLeft, handEdits } from "../git/hand-edits.js";
 import { fileList, keepLeftOut, leftOutFiles } from "../git/left-out.js";
 import { clearMerged, noteMerged } from "../git/done-branches.js";
 import { nestedFeedback, nestedRepos } from "../git/nested.js";
@@ -452,7 +452,8 @@ export class CheckLoop {
     const { path: folder, branch } = taskWorktree(this.db, task.id);
     if (!folder || !branch || !existsSync(folder)) return null;
     const run = task.runId ? getRun(this.db, task.runId) : null;
-    const edits = await handEdits(folder, Date.parse(latest?.createdAt ?? run?.endedAt ?? "") || 0);
+    const edits = await handEdits(folder, getFolderLeft(this.db, task.id), Date.parse(latest?.createdAt ?? run?.endedAt ?? "") || 0);
+    if (edits) setFolderLeft(this.db, task.id, edits.left);
     if (edits && edits.others.length > 0) this.note(task, `Not committed, so not in the pull request: ${fileList(edits.others)}. They were in the task's folder already when the last check ran.`);
     if (!edits || edits.yours.length === 0) return null;
     const commit = await commitHandEdits(folder, edits.yours, `rt: ${task.title}`);
@@ -1659,6 +1660,7 @@ export class CheckLoop {
       if (command.kind === "blocked" && !signal.aborted) {
         // Nothing here says the work is wrong, so it costs no round and no Chair call.
         const why = clip(redactSecrets(command.why), 3000);
+        setFolderLeft(this.db, taskId, worktree ? await folderLeft(worktree) : null);
         createCheck(this.db, { taskId, runId, round, checker: "me", command: command.line, commandPassed: false, commandOutput: command.output || null, error: why, commitSha });
         moveTaskIf(this.db, taskId, "checking", "needs_you");
         this.log(taskId, runId, { kind: "error", text: why });
@@ -1674,6 +1676,9 @@ export class CheckLoop {
       say(`The ${SEAT_INFO[table.chairSeat].name} can't check work yet, so you are the Checker for this one.`);
       checker = "me";
     }
+    const left = worktree ? await folderLeft(worktree) : null;
+    if (stopped()) return;
+    setFolderLeft(this.db, taskId, left);
     const check = createCheck(this.db, {
       taskId,
       runId,
