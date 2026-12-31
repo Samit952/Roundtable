@@ -68,11 +68,12 @@ export type HandEdits = {
 export async function handEdits(worktree: string, left: FolderLeft | null, since: number): Promise<HandEdits | null> {
   const files = await uncommitted(worktree);
   if (!files) return null;
-  const packages = await newPackages(worktree, files);
-  const kept = files.filter((f) => !packages.includes(packageFolder(f) ?? ""));
+  const packages = new Set(await newPackages(worktree, files));
+  const kept = files.filter((f) => !packages.has(packageFolder(f) ?? ""));
   const isYours = (f: string) => (left ? !Object.hasOwn(left, f) || left[f] !== stamp(worktree, f) : changedAt(worktree, f) > since);
   const yours = kept.filter(isYours);
-  const others = kept.filter((f) => !yours.includes(f));
+  const mine = new Set(yours);
+  const others = kept.filter((f) => !mine.has(f));
   return { yours, others, left: stamps(worktree, others) };
 }
 

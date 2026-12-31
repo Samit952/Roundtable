@@ -1660,7 +1660,9 @@ export class CheckLoop {
       if (command.kind === "blocked" && !signal.aborted) {
         // Nothing here says the work is wrong, so it costs no round and no Chair call.
         const why = clip(redactSecrets(command.why), 3000);
-        setFolderLeft(this.db, taskId, worktree ? await folderLeft(worktree) : null);
+        const left = worktree ? await folderLeft(worktree) : null;
+        if (stopped()) return;
+        setFolderLeft(this.db, taskId, left);
         createCheck(this.db, { taskId, runId, round, checker: "me", command: command.line, commandPassed: false, commandOutput: command.output || null, error: why, commitSha });
         moveTaskIf(this.db, taskId, "checking", "needs_you");
         this.log(taskId, runId, { kind: "error", text: why });
