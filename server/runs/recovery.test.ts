@@ -147,7 +147,8 @@ describe("a server an AI started", () => {
   const gone = (pid: number) => until(() => !exists(pid));
 
   it("is ended with its run, before the work is checked", async () => {
-    for (const detached of [false, true]) {
+    // On Windows one that isn't on its own ends with the program that started it, when that is made in Node.
+    for (const detached of process.platform === "win32" ? [true] : [false, true]) {
       w = world();
       const file = path.join(w.root, "server.pid");
       const mine = program("my own server");
@@ -174,10 +175,10 @@ describe("a server an AI started", () => {
   it("is ended after a check command that left one", async () => {
     const root = mkdtempSync(path.join(tmpdir(), "rt left "));
     const files = ["a.pid", "b.pid"].map((f) => path.join(root, f));
-    writeFileSync(path.join(root, "check.mjs"), `import fs from "node:fs"; ${files.map((f, i) => `{ ${server(f, i === 1)} }`).join(" ")} console.log("ok");`);
-    expect(await runShell(`"${process.execPath}" check.mjs`, root, { timeoutMs: 20_000 })).toMatchObject({ passed: true });
+    writeFileSync(path.join(root, "check.mjs"), `import fs from "node:fs"; ${files.map((f, i) => `{ ${server(f, i === 1)} }`).join(" ")} console.log("ok");${process.platform === "win32" ? " setTimeout(() => {}, 7000);" : ""}`);
+    expect(await runShell(`"${process.execPath}" check.mjs`, root, { timeoutMs: 60_000 })).toMatchObject({ passed: true });
     for (const f of files) await gone(Number(readFileSync(f, "utf8")));
-    rmSync(root, { recursive: true, force: true });
+    rmSync(root, { recursive: true, force: true, maxRetries: 5 });
     w = world();
   });
 });

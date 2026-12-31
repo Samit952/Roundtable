@@ -13,9 +13,14 @@ import { LOCK_FILE, lockDataDir } from "./data-lock.js";
 
 const root = mkdtempSync(path.join(tmpdir(), "rt lock "));
 const started: ChildProcess[] = [];
-afterAll(() => {
-  for (const c of started) c.kill("SIGKILL");
-  rmSync(root, { recursive: true, force: true });
+/** Ends a program and waits until it has: Windows deletes no file that one still has open. */
+async function end(c: ChildProcess): Promise<void> {
+  c.kill("SIGKILL");
+  if (c.exitCode === null && c.signalCode === null) await new Promise((r) => c.once("exit", r));
+}
+afterAll(async () => {
+  await Promise.all(started.map(end));
+  rmSync(root, { recursive: true, force: true, maxRetries: 5 });
 });
 
 describe("the lock on a data folder", () => {
@@ -24,7 +29,9 @@ describe("the lock on a data folder", () => {
     const first = lockDataDir(dir, 50);
     expect(first).not.toBeNull();
     expect(lockDataDir(dir, 50)).toBeNull();
-    expect(lockDataDir(path.join(root, "two"), 50)).not.toBeNull();
+    const elsewhere = lockDataDir(path.join(root, "two"), 50);
+    expect(elsewhere).not.toBeNull();
+    elsewhere?.release();
     first?.release();
     const again = lockDataDir(dir, 50);
     expect(again).not.toBeNull();
@@ -108,9 +115,7 @@ describe("starting Roundtable twice", () => {
   });
 
   it("starts again after a crash, but changes nothing while another program has the port", async () => {
-    const first = started[0] as ChildProcess;
-    first.kill("SIGKILL");
-    await new Promise((r) => (first.exitCode !== null || first.signalCode !== null ? r(null) : first.once("exit", r)));
+    await end(started[0] as ChildProcess);
 
     const taken = await freePort();
     other = createServer();

@@ -63,10 +63,10 @@ class GitHub {
 
   clone(): string {
     const dir = path.join(this.root, `clone ${this.clones++}`);
-    git(this.root, "clone", "-q", this.origin, dir);
+    // In the clone itself, not after it: Git for Windows changes the line ends of the files as it makes them.
+    git(this.root, "clone", "-q", "-c", "core.autocrlf=false", this.origin, dir);
     git(dir, "config", "user.name", "Someone");
     git(dir, "config", "user.email", "someone@example.com");
-    git(dir, "config", "core.autocrlf", "false");
     return dir;
   }
 

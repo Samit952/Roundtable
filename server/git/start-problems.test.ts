@@ -89,7 +89,8 @@ describe("cloning a project", () => {
     mkdirSync(path.join(root, "demo"));
     const both = await Promise.allSettled([cloneRepo("me/demo", root), cloneRepo("me/demo", root)]);
     expect(both.map((r) => r.status)).toEqual(["fulfilled", "rejected"]);
-    expect(readFileSync(path.join(root, "demo", "README.md"), "utf8")).toBe("# Demo\n");
+    // With Git for Windows' own setting the file gets Windows line ends.
+    expect(readFileSync(path.join(root, "demo", "README.md"), "utf8")).toMatch(/^# Demo\r?\n$/);
     rmSync(path.join(root, "demo"), { recursive: true, force: true });
     github(path.join(root, "nowhere.git"));
     await expect(cloneRepo("me/demo", root)).rejects.toThrow(GitError);

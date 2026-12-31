@@ -64,6 +64,8 @@ describe("a task whose folder was deleted", () => {
     const t = w.task("Footer");
     w.db.prepare("UPDATE tables SET max_rounds = 1").run();
     await w.run(t.id, `put("footer.html", "1");`);
+    // Made anew: on Windows the one git made is hidden, and Node can't write over a hidden file.
+    rmSync(path.join(w.folder(t.id), ".git"));
     writeFileSync(path.join(w.folder(t.id), ".git"), "gitdir: nowhere\n");
     await w.checks.approve(t.id).catch(() => undefined);
     expect(w.get(t.id)).toMatchObject({ state: "needs_you", prUrl: null });

@@ -20,11 +20,17 @@ const root = mkdtempSync(path.join(tmpdir(), "rt ending "));
 const repo = path.join(root, "Demo Site");
 const script = path.join(root, "starts.mjs");
 let n = 0;
+const isWin = process.platform === "win32";
 
-/** Arguments for a program that says `answer`, leaves a server running with its output, and ends. The server's id is in `pidFile`. */
-function leaves(answer: string, own = false): { args: string[]; pidFile: string } {
+/**
+ * Arguments for a program that says `answer`, leaves a server running with its output, and
+ * ends. The server's id is in `pidFile`. On Windows a server that isn't on its own ends by
+ * itself with a program made in Node, so there it always is. `stays`: how long the program
+ * goes on after that (ms).
+ */
+function leaves(answer: string, own = false, stays = 0): { args: string[]; pidFile: string } {
   const pidFile = path.join(root, `left-${n++}`);
-  return { args: [script, pidFile, answer, own ? "own" : ""], pidFile };
+  return { args: [script, pidFile, answer, own || isWin ? "own" : "", String(stays)], pidFile };
 }
 const pidIn = (file: string) => Number(readFileSync(file, "utf8"));
 function alive(pid: number): boolean {
@@ -37,7 +43,7 @@ function alive(pid: number): boolean {
   return process.platform !== "linux" || !/\) [ZX] /.test(readFileSync(`/proc/${pid}/stat`, "utf8"));
 }
 async function gone(pid: number): Promise<boolean> {
-  for (let i = 0; i < 100 && alive(pid); i++) await new Promise((r) => setTimeout(r, 50));
+  for (let i = 0; i < 400 && alive(pid); i++) await new Promise((r) => setTimeout(r, 50));
   return !alive(pid);
 }
 async function timed<T>(p: Promise<T>): Promise<{ value: T; ms: number }> {
@@ -52,12 +58,12 @@ beforeAll(() => {
   writeFileSync(
     script,
     `import { spawn } from "node:child_process"; import { writeFileSync } from "node:fs";
-const [, , pidFile, answer, own] = process.argv;
+const [, , pidFile, answer, own, stays] = process.argv;
 const left = spawn(process.execPath, ["-e", "setInterval(() => {}, 1000)"], { stdio: ["ignore", "inherit", "inherit"], detached: own === "own" });
 writeFileSync(pidFile, String(left.pid));
 console.log(answer);
 if (answer === "wait") setInterval(() => {}, 1000);
-else process.exit(0);`,
+else setTimeout(() => process.exit(0), Number(stays));`,
   );
   for (const args of [["init", "-q", "-b", "main", repo], ["-C", repo, "-c", "user.name=T", "-c", "user.email=t@example.com", "commit", "-q", "--allow-empty", "-m", "init"]]) spawnSync("git", args);
 });
@@ -65,12 +71,13 @@ afterAll(() => rmSync(root, { recursive: true, force: true }));
 
 describe.concurrent("a program that leaves something running", () => {
   it("is done: a check command, with its result kept and the leftover ended", async () => {
-    const { args, pidFile } = leaves("3 tests passed");
+    // Long enough for a look at who started whom: on Windows nothing else says so afterwards.
+    const { args, pidFile } = leaves("3 tests passed", false, isWin ? 7000 : 0);
     const { value, ms } = await timed(runShell(quoted(args), root, { timeoutMs: 60_000 }));
     expect(value).toMatchObject({ passed: true, code: 0, timedOut: false });
     expect(value.output).toContain("3 tests passed");
     expect(value.output).toContain("still running");
-    expect(ms).toBeLessThan(15_000);
+    expect(ms).toBeLessThan(isWin ? 30_000 : 15_000);
     expect(await gone(pidIn(pidFile))).toBe(true);
   });
 
