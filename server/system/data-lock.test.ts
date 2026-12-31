@@ -20,7 +20,7 @@ async function end(c: ChildProcess): Promise<void> {
 }
 afterAll(async () => {
   await Promise.all(started.map(end));
-  rmSync(root, { recursive: true, force: true, maxRetries: 5 });
+  rmSync(root, { recursive: true, force: true });
 });
 
 describe("the lock on a data folder", () => {

@@ -265,7 +265,7 @@ async function world(o: { files?: Record<string, string>; seat: string; table?: 
       checks.shutdown();
       runs.shutdown();
       db.close();
-      rmSync(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+      rmSync(root, { recursive: true, force: true });
     },
   };
   open.push(w);

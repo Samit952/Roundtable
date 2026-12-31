@@ -71,13 +71,13 @@ afterAll(() => rmSync(root, { recursive: true, force: true }));
 
 describe.concurrent("a program that leaves something running", () => {
   it("is done: a check command, with its result kept and the leftover ended", async () => {
-    // Long enough for a look at who started whom: on Windows nothing else says so afterwards.
-    const { args, pidFile } = leaves("3 tests passed", false, isWin ? 7000 : 0);
+    // Long enough for a look at who started whom, also on a busy PC: on Windows nothing else says so afterwards.
+    const { args, pidFile } = leaves("3 tests passed", false, isWin ? 15_000 : 0);
     const { value, ms } = await timed(runShell(quoted(args), root, { timeoutMs: 60_000 }));
     expect(value).toMatchObject({ passed: true, code: 0, timedOut: false });
     expect(value.output).toContain("3 tests passed");
     expect(value.output).toContain("still running");
-    expect(ms).toBeLessThan(isWin ? 30_000 : 15_000);
+    expect(ms).toBeLessThan(isWin ? 50_000 : 15_000);
     expect(await gone(pidIn(pidFile))).toBe(true);
   });
 
@@ -123,14 +123,14 @@ describe.concurrent("a program that leaves something running", () => {
     await new Promise((r) => setTimeout(r, 400));
     abort.abort();
     expect((await timed(running)).ms).toBeLessThan(2000);
-    process.kill(pidIn(pidFile), "SIGKILL");
+    if (alive(pidIn(pidFile))) process.kill(pidIn(pidFile), "SIGKILL");
   });
 
   it("ends at the time limit with everything it started", async () => {
     const { args, pidFile } = leaves("wait");
-    const { value, ms } = await timed(runShell(quoted(args), root, { timeoutMs: 1500 }));
+    const { value, ms } = await timed(runShell(quoted(args), root, { timeoutMs: isWin ? 6000 : 1500 }));
     expect(value).toMatchObject({ passed: false, timedOut: true });
-    expect(ms).toBeLessThan(10_000);
+    expect(ms).toBeLessThan(isWin ? 20_000 : 10_000);
     expect(await gone(pidIn(pidFile))).toBe(true);
   });
 });

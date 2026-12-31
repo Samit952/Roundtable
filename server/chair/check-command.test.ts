@@ -12,7 +12,7 @@ beforeEach(() => {
   dir = mkdtempSync(path.join(tmpdir(), "rt output "));
   git(dir, "init", "-q");
 });
-afterEach(() => rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }));
+afterEach(() => rmSync(dir, { recursive: true, force: true }));
 
 const NOISY = 'const line = "npm warn deprecated something\\n"; process.stderr.write(line.repeat(20000), () => { process.stderr.write("THE REASON\\n", () => process.exit(1)); });\n';
 
