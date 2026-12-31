@@ -3,7 +3,7 @@ import { CHAIR_DEFAULTS, modelLabel } from "../../../shared/models.ts";
 import { CHAIR_SEATS, SEAT_INFO, type ChairSeat, type CheckId, type ConnectResponse, type SeatConfig, type TableInfo } from "../../../shared/types.ts";
 import { api, ApiError } from "../api.ts";
 import { Checklist, type ChecksState } from "../components/Checklist.tsx";
-import { moveIn } from "../lib/focus.ts";
+import { focusNext, moveIn } from "../lib/focus.ts";
 import { startingChair } from "../lib/seats.ts";
 import { navigate } from "../router.ts";
 
@@ -13,6 +13,13 @@ type Mode = (typeof MODES)[number];
 function message(err: unknown): string {
   return err instanceof ApiError || err instanceof Error ? err.message : "Something went wrong";
 }
+
+/** Does the server's answer to a clone speak of "Clone into"? Else it is about the link. */
+export function aboutFolder(problem: string): boolean {
+  return /^(?:Enter a folder path|Use a full path|No folder at )| already exists and isn't empty/.test(problem);
+}
+
+const FIRST_BOX = "#repo-url, input[name=folder]";
 
 /** A path field with a Browse button that opens the Windows folder dialog. */
 function FolderField({
@@ -94,8 +101,10 @@ function ConnectStep({ onConnected }: { onConnected: (t: TableInfo, leftOut: str
     setError(null);
     try {
       const res = await call();
-      if ("needsInit" in res) setNeedsInit(res);
-      else onConnected(res.table, res.leftOut ?? []);
+      if ("needsInit" in res) {
+        setNeedsInit(res);
+        focusNext("#other-folder"); // the one that changes nothing, so a second Enter doesn't either
+      } else onConnected(res.table, res.leftOut ?? []);
     } catch (err) {
       setError(message(err));
     } finally {
@@ -105,8 +114,8 @@ function ConnectStep({ onConnected }: { onConnected: (t: TableInfo, leftOut: str
 
   // A box that is switched off can't take the focus, so this waits for the answer to be in.
   useEffect(() => {
-    if (error !== null && busy === null) formRef.current?.querySelector("input")?.focus();
-  }, [error, busy]);
+    if (error !== null && busy === null) formRef.current?.querySelector<HTMLElement>(mode === "github" && aboutFolder(error) ? "[name=parent]" : "input")?.focus();
+  }, [error, busy, mode]);
 
   const pick = (m: Mode) => {
     setMode(m);
@@ -141,7 +150,16 @@ function ConnectStep({ onConnected }: { onConnected: (t: TableInfo, leftOut: str
           >
             {busy === "init" ? "Setting it up" : needsInit.isRepo ? "Make the first commit" : "Make this a git repo"}
           </button>
-          <button type="button" className="btn btn--text" onClick={() => setNeedsInit(null)} disabled={busy !== null}>
+          <button
+            type="button"
+            id="other-folder"
+            className="btn btn--text"
+            onClick={() => {
+              setNeedsInit(null);
+              focusNext(FIRST_BOX);
+            }}
+            disabled={busy !== null}
+          >
             Choose another folder
           </button>
         </div>
@@ -209,7 +227,7 @@ function ConnectStep({ onConnected }: { onConnected: (t: TableInfo, leftOut: str
               autoComplete="off"
               spellCheck={false}
               disabled={busy !== null}
-              aria-invalid={error !== null}
+              aria-invalid={error !== null && !aboutFolder(error)}
             />
             <p className="field__help">Private repos work too, through your own git sign-in.</p>
           </div>
@@ -220,7 +238,7 @@ function ConnectStep({ onConnected }: { onConnected: (t: TableInfo, leftOut: str
             onChange={setParent}
             help="Roundtable makes a folder named after the repo inside this one."
             disabled={busy !== null}
-            invalid={false}
+            invalid={error !== null && aboutFolder(error)}
           />
         </>
       )}
@@ -257,7 +275,7 @@ function ConnectedTable({ table, leftOut, onChange }: { table: TableInfo; leftOu
           </span>
         )}
       </div>
-      <button type="button" className="btn" onClick={onChange}>
+      <button type="button" id="other-table" className="btn" onClick={onChange}>
         Connect a different one
       </button>
     </div>
@@ -385,6 +403,7 @@ export function Welcome() {
     setChair(t.chairSeat);
     setSeats(t.seats);
     setExisting((list) => (list.some((x) => x.id === t.id) ? list : [...list, t]));
+    focusNext("#other-table");
   };
 
   // If the Chair's seat is missing, signed out or turned off, use one that works.
@@ -447,7 +466,7 @@ export function Welcome() {
           <span className="step__num" aria-hidden="true">01</span>
           <h2 id="step-connect">Pick the project</h2>
         </div>
-        {table ? <ConnectedTable table={table} leftOut={leftOut} onChange={() => setTable(null)} /> : <ConnectStep onConnected={connected} />}
+        {table ? <ConnectedTable table={table} leftOut={leftOut} onChange={() => (setTable(null), focusNext(FIRST_BOX))} /> : <ConnectStep onConnected={connected} />}
       </section>
 
       <section className="step" aria-labelledby="step-checks">
