@@ -36,6 +36,14 @@ export function trustOwnCopy(dir: string): string[] {
   return [...new Set(names)].map((p) => `safe.directory=${p}`);
 }
 
+/** Git for Windows stops at 260 characters unless it is told otherwise, and a task's folder is deeper than yours. */
+const longPaths = (platform: NodeJS.Platform) => (platform === "win32" ? ["core.longpaths=true"] : []);
+
+/** The settings for every git in a task's folder: the AI's, the check command's and Roundtable's own. */
+export function copySettings(dir: string, platform: NodeJS.Platform = process.platform): string[] {
+  return [...longPaths(platform), ...trustOwnCopy(dir)];
+}
+
 /** One path for every way to write it: a link, a drive letter for a folder, a short Windows name. */
 export function realPath(p: string): string {
   try {
@@ -56,7 +64,7 @@ export function configParameters(settings: string[], env: NodeJS.ProcessEnv = pr
 /** What Roundtable's own git commands run with in this folder. */
 export function gitEnv(dir?: string): NodeJS.ProcessEnv {
   // Never hang waiting for a username on a terminal nobody sees. Git Credential Manager still shows its window.
-  return { ...outsideEnv(), GIT_TERMINAL_PROMPT: "0", ...(dir ? configParameters(trustOwnCopy(dir)) : {}) };
+  return { ...outsideEnv(), GIT_TERMINAL_PROMPT: "0", ...configParameters(dir ? copySettings(dir) : longPaths(process.platform)) };
 }
 
 /** Why a git command failed, in its own words: the first fatal line, with what git said right before it. */

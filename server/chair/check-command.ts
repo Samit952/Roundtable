@@ -4,7 +4,7 @@
 // `cmd.exe /d /s /c "<line>"` on Windows. Never task text, never from a seat.
 import { spawn, type ChildProcess } from "node:child_process";
 import { randomUUID } from "node:crypto";
-import { configParameters, trustOwnCopy } from "../git/repo.js";
+import { configParameters, copySettings } from "../git/repo.js";
 import { redactSecrets } from "../secrets.js";
 import { awakeTimeout } from "../system/awake.js";
 import { OutputEnd } from "../system/output-end.js";
@@ -34,7 +34,7 @@ export function runShell(line: string, cwd: string, opts: { timeoutMs: number; s
     let child: ChildProcess;
     const from = Date.now();
     const mark = `check ${randomUUID()}`;
-    const env = { ...freshEnv(configParameters(trustOwnCopy(cwd))), [RUN_MARK]: mark };
+    const env = { ...freshEnv(configParameters(copySettings(cwd))), [RUN_MARK]: mark };
     try {
       child = isWin
         ? spawn(process.env.ComSpec ?? "cmd.exe", ["/d", "/s", "/c", `"${line}"`], { cwd, env, windowsHide: true, windowsVerbatimArguments: true, stdio: ["ignore", "pipe", "pipe"] })

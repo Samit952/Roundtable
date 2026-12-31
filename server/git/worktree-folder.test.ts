@@ -4,7 +4,7 @@ import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { git, world } from "../world.kit.js";
 import { seatGitEnv } from "../seats/git-env.js";
-import { git as run, gitSaid } from "./repo.js";
+import { copySettings, git as run, gitSaid } from "./repo.js";
 import { prepareWorktree, reservedOnWindows } from "./worktrees.js";
 
 let w: ReturnType<typeof world>;
@@ -140,6 +140,22 @@ describe("new files", () => {
   it("with a name Windows reserves are told apart", () => {
     expect(reservedOnWindows(["nul", "src/NUL", "a/con.txt", "aux.c", "com1", "nullable.ts", "src/console.ts", "com10", "con/x.ts", "lpt9.log"], "win32")).toEqual(["nul", "src/NUL", "a/con.txt", "aux.c", "com1", "con/x.ts", "lpt9.log"]);
     expect(reservedOnWindows(["nul", "aux.c"], "linux")).toEqual([]);
+  });
+});
+
+describe("a project with long paths", () => {
+  it("fits in a task's folder on Windows, for every git there", async () => {
+    w = world();
+    expect(copySettings(w.repo, "win32")).toEqual(["core.longpaths=true"]);
+    expect(copySettings(w.repo, "linux")).toEqual([]);
+    // Longer than Windows' 260 characters: the AI makes it, and the next task gets it in its own copy.
+    const file = `${"a folder with a long name/".repeat(9)}page.txt`;
+    const t = await w.run(w.task("Work").id, `fs.mkdirSync(path.resolve(path.dirname(${JSON.stringify(file)})), { recursive: true }); fs.writeFileSync(path.resolve(${JSON.stringify(file)}), "1");`);
+    expect(w.published(t.branch ?? "")).toContain(file);
+    git(w.repo, "push", "-q", "origin", `origin/${t.branch}:refs/heads/main`);
+    const next = await w.run(w.task("More").id, `put("b.txt", "b");`);
+    expect(next.state).toBe("review");
+    expect(existsSync(path.join(w.folder(next.id), file))).toBe(true);
   });
 });
 
