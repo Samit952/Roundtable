@@ -1,5 +1,9 @@
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import path from "node:path";
 import { describe, expect, it } from "vitest";
-import { hasYourWindow, isSavedSeat, leftBehind, parsePs, parseWindows, type Proc } from "./processes.js";
+import { isSavedSeat, leftBehind, parsePs, parseWindows, type Proc } from "./processes.js";
+import { hasYourWindow, isShared } from "./yours.js";
 
 const T = 1_800_000_000_000;
 const p = (pid: number, parent: number, at: number, command: string | null): Proc => ({ pid, parent, startedAt: T + at, command });
@@ -69,13 +73,40 @@ describe("the list of programs", () => {
   });
 
   it("tells a browser or editor with a window from one a test drives", () => {
-    for (const c of ["/usr/lib/firefox/firefox http://localhost:5173", "/opt/google/chrome/chrome", "/usr/lib/chromium/chromium --type=renderer", "/usr/share/code/code .", '"C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe" http://localhost:5173', "C:\\Windows\\explorer.exe .", "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"]) expect(hasYourWindow(c), c).toBe(true);
-    for (const c of ["/pw/chrome-linux/chrome --headless=new --no-sandbox", "/pw/firefox -headless -juggler-pipe", "chrome --remote-debugging-port=0", "node vite", "/usr/bin/code-server.js", "python code", '"C:\\pw\\chrome.exe" --headless', null]) expect(hasYourWindow(c), String(c)).toBe(false);
+    for (const c of ["/usr/lib/firefox/firefox http://localhost:5173", "/opt/google/chrome/chrome", "/usr/lib/chromium/chromium --type=renderer", "/usr/share/code/code .", '"C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe" http://localhost:5173', "C:\\Windows\\explorer.exe .", "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"]) expect(hasYourWindow({ command: c }), c).toBe(true);
+    for (const c of ["/pw/chrome-linux/chrome --headless=new --no-sandbox", "/pw/firefox -headless -juggler-pipe", "chrome --remote-debugging-port=0", "node vite", "/usr/bin/code-server.js", "python code", '"C:\\pw\\chrome.exe" --headless', null]) expect(hasYourWindow({ command: c }), String(c)).toBe(false);
+    // Without quotes the folder's space cuts the command line's name short. The file says more.
+    expect(hasYourWindow({ command: "C:\\Program Files\\Mozilla Firefox\\firefox.exe -url x", file: "C:\\Program Files\\Mozilla Firefox\\firefox.exe" })).toBe(true);
+  });
+
+  it("knows any Windows program with a window by its file, except the task's own", () => {
+    const dir = mkdtempSync(path.join(tmpdir(), "rt exe "));
+    const exe = (name: string, subsystem: number) => {
+      const b = Buffer.alloc(300);
+      b.write("MZ", 0, "latin1");
+      b.writeUInt32LE(128, 60);
+      b.write("PE\0\0", 128, "latin1");
+      b.writeUInt16LE(subsystem, 128 + 92);
+      writeFileSync(path.join(dir, name), b);
+      return path.join(dir, name);
+    };
+    const [app, server] = [exe("Chat.exe", 2), exe("server.exe", 3)];
+    writeFileSync(path.join(dir, "short.exe"), "MZ");
+    expect(hasYourWindow({ command: app, file: app }, "C:\\x")).toBe(true);
+    expect(hasYourWindow({ command: `${app} --headless`, file: app })).toBe(false);
+    for (const file of [server, path.join(dir, "short.exe"), path.join(dir, "gone.exe")]) expect(hasYourWindow({ command: file, file }), file).toBe(false);
+    expect(hasYourWindow({ command: "x", file: "C:\\Data\\task-1\\dist\\App.exe" }, "c:\\data\\task-1")).toBe(false);
+    rmSync(dir, { recursive: true, force: true });
+  });
+
+  it("knows the programs that every project shares", () => {
+    for (const c of ["git.exe gc --auto", '"C:\\Program Files\\Docker\\Docker\\Docker Desktop.exe"', "com.docker.backend.exe", "/usr/bin/ssh-agent -s", "java.exe -cp x org.gradle.launcher.daemon.bootstrap.GradleDaemon 9.1", "adb -L tcp:5037 fork-server server", "dotnet.exe MSBuild.dll /nologo /nodemode:1 /nodeReuse:true", "\\??\\C:\\WINDOWS\\system32\\conhost.exe 0x4"]) expect(isShared({ command: c }), c).toBe(true);
+    for (const c of ["node git.js", "docker.exe compose up", "java -jar app.jar", "gradle.bat run", null]) expect(isShared({ command: c }), String(c)).toBe(false);
   });
 
   it("finds a server whose starter was seen to belong to the command, but not a browser it opened", () => {
     // npm (110) and the test program (111) were seen while they ran, and are gone.
-    const known = [{ pid: 110, from: T + 200, to: T + 9_000 }, { pid: 111, from: T + 400, to: T + 9_000 }];
+    const known = [{ pid: 110, startedAt: T + 200, from: T + 200, to: T + 9_000 }, { pid: 111, startedAt: T + 400, from: T + 400, to: T + 9_000 }];
     const list = [
       p(120, 111, 5_000, "node server.js"),
       p(121, 120, 5_100, "server-worker.exe"),
@@ -89,6 +120,24 @@ describe("the list of programs", () => {
     const o = { pid: 100, from: T, to: T + 20_000, folder: "C:\\x" };
     expect(leftBehind(list, { ...o, known }).map((x) => x.pid)).toEqual([120, 121]);
     expect(leftBehind(list, o)).toEqual([]);
+  });
+
+  it("leaves a program alone that got the number of one that was seen, and what it starts", () => {
+    const known = [{ pid: 110, startedAt: T + 200, from: T + 200, to: T + 9_000 }, { pid: 111, startedAt: T + 400, from: T + 400, to: T + 20_000 }];
+    const list = [
+      // 110 and the command's own number belong to others since a while, still within what was noted.
+      p(110, 60, 6_000, "node yours.js"),
+      p(130, 110, 7_000, "node its-worker.js"),
+      p(100, 60, 5_000, "node yours.js"),
+      p(131, 100, 6_000, "node its-worker.js"),
+      // From before that, so its starter was the one that was seen.
+      p(132, 110, 3_000, "node server.js"),
+      // 111 still runs, and what it started just now is its own too.
+      p(111, 110, 400, "node runner.js"),
+      p(133, 111, 20_500, "node server.js"),
+      p(134, 111, 5_000, null),
+    ];
+    expect(leftBehind(list, { pid: 100, from: T, to: T + 20_000, folder: "C:\\x", known }).map((x) => x.pid)).toEqual([132, 111, 133]);
   });
 
   it("knows task-1 from task-12", () => {

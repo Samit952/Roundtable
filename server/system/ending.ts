@@ -4,6 +4,7 @@
 // output, then go on, and end what the program left behind.
 import { spawn, spawnSync, type ChildProcess } from "node:child_process";
 import path from "node:path";
+import { LEAVE_ALONE } from "./yours.js";
 
 const isWin = process.platform === "win32";
 
@@ -55,16 +56,29 @@ export function killTree(pid: number): void {
   kill(pid);
 }
 
+/** How many numbers fit well in one command. */
+const AT_ONCE = 100;
+
+/**
+ * Ends these programs. On Windows only them: what they started and isn't in the list, like
+ * a browser with your tabs, stays.
+ */
+export function endOnly(pids: number[]): void {
+  if (!isWin) return pids.forEach(killTree);
+  for (let i = 0; i < pids.length; i += AT_ONCE) spawnSync("taskkill", ["/F", ...pids.slice(i, i + AT_ONCE).flatMap((pid) => ["/pid", String(pid)])], { stdio: "ignore", windowsHide: true });
+}
+
 /**
  * The PowerShell line that ends what a program left behind on Windows: processes
  * whose parent it was, made while it ran (times in ms since 1970), each with its
- * own children. A later process that got the same number for its parent isn't touched.
+ * own children. A later process that got the same number for its parent isn't touched,
+ * nor are the programs to leave alone (yours.ts).
  */
 export function leftoversScript(pid: number, from: number, to: number): string {
   return [
     `Get-CimInstance Win32_Process -Filter "ParentProcessId=${Math.trunc(pid)}" | ForEach-Object {`,
     "$t = ([DateTimeOffset]$_.CreationDate).ToUnixTimeMilliseconds()",
-    `if ($t -ge ${Math.trunc(from) - 1000} -and $t -le ${Math.trunc(to) + 50}) { & taskkill.exe /pid $_.ProcessId /T /F | Out-Null }`,
+    `if ($t -ge ${Math.trunc(from) - 1000} -and $t -le ${Math.trunc(to) + 50} -and $_.Name -notmatch '${LEAVE_ALONE}') { & taskkill.exe /pid $_.ProcessId /T /F | Out-Null }`,
     "}",
   ].join("\n");
 }
@@ -84,9 +98,13 @@ function endLeftovers(pid: number, from: number, to: number): void {
     return;
   }
   const script = Buffer.from(leftoversScript(pid, from, to), "utf16le").toString("base64");
-  const helper = spawn(powershell(), [...POWERSHELL_ARGS, "-EncodedCommand", script], { stdio: "ignore", windowsHide: true });
-  helper.on("error", () => undefined);
-  helper.unref();
+  try {
+    const helper = spawn(powershell(), [...POWERSHELL_ARGS, "-EncodedCommand", script], { stdio: "ignore", windowsHide: true });
+    helper.on("error", () => undefined);
+    helper.unref();
+  } catch {
+    // A company's rules can forbid PowerShell: then what is left stays.
+  }
 }
 
 // ---- The end of a program ----

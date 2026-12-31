@@ -3,9 +3,10 @@
 // so a number alone never decides: nothing is ended without more to go by.
 import { spawnSync } from "node:child_process";
 import { readFileSync } from "node:fs";
-import { POWERSHELL_ARGS, killTree, powershell } from "./ending.js";
-import { isKnown, type Known } from "./tree-watch.js";
+import { POWERSHELL_ARGS, endOnly, powershell } from "./ending.js";
+import { isMember, startedByMember, type Known } from "./tree-watch.js";
 import { runProgram } from "./which.js";
+import { hasYourWindow, isShared, programName } from "./yours.js";
 
 const isWin = process.platform === "win32";
 
@@ -16,6 +17,8 @@ export type Proc = {
   startedAt: number | null;
   /** The whole command line; null when the system doesn't show it. */
   command: string | null;
+  /** Windows: the program's own file. */
+  file?: string;
 };
 
 /** Set for every program an AI starts, so on Linux it can be told apart for sure. */
@@ -27,7 +30,7 @@ const LIST_WINDOWS = [
   "$ErrorActionPreference = 'Stop'",
   "try { [Console]::OutputEncoding = [Text.Encoding]::UTF8 } catch { }",
   "Get-CimInstance Win32_Process | ForEach-Object {",
-  "  [PSCustomObject]@{ pid = $_.ProcessId; parent = $_.ParentProcessId; startedAt = $(if ($_.CreationDate) { ([DateTimeOffset]$_.CreationDate).ToUnixTimeMilliseconds() } else { $null }); command = $_.CommandLine }",
+  "  [PSCustomObject]@{ pid = $_.ProcessId; parent = $_.ParentProcessId; startedAt = $(if ($_.CreationDate) { ([DateTimeOffset]$_.CreationDate).ToUnixTimeMilliseconds() } else { $null }); command = $_.CommandLine; file = $_.ExecutablePath }",
   "} | ConvertTo-Json -Compress",
 ].join("\n");
 
@@ -48,7 +51,7 @@ export function parsePs(text: string): Proc[] {
 export function parseWindows(text: string): Proc[] {
   const raw = JSON.parse(text.replace(/^\uFEFF/, "")) as unknown;
   return (Array.isArray(raw) ? raw : [raw]).flatMap((r: Partial<Proc>) =>
-    typeof r.pid === "number" ? [{ pid: r.pid, parent: Number(r.parent ?? 0), startedAt: typeof r.startedAt === "number" ? r.startedAt : null, command: typeof r.command === "string" ? r.command : null }] : [],
+    typeof r.pid === "number" ? [{ pid: r.pid, parent: Number(r.parent ?? 0), startedAt: typeof r.startedAt === "number" ? r.startedAt : null, command: typeof r.command === "string" ? r.command : null, ...(typeof r.file === "string" ? { file: r.file } : {}) }] : [],
   );
 }
 
@@ -116,18 +119,10 @@ export function isSavedSeat(p: Proc | undefined, savedAt: number): "yes" | "no" 
   return p.startedAt === null ? "unknown" : "yes";
 }
 
-/** The program of a command line: the first word, without its folder. */
-function programName(command: string | null): string {
-  const m = /^\s*(?:"([^"]+)"|(\S+))/.exec(command ?? "");
-  return (m?.[1] ?? m?.[2] ?? "").split(/[\\/]/).pop() ?? "";
-}
-
 /** Programs that run servers and watchers. Anything else in the task's folder may be your own editor. */
 const RUNTIME = /^(?:node|bun|deno|npm|npx|python[\d.]*|py|ruby|php|java|go|cargo|dotnet|esbuild|cmd|powershell|pwsh|bash|sh)(?:\.exe|\.cmd)?$/i;
 
-const isRuntime = (command: string | null) => RUNTIME.test(programName(command));
-/** git's own upkeep in the background ends by itself, and is better not cut off. */
-const isGit = (command: string | null) => /^git(?:\.exe)?$/i.test(programName(command));
+const isRuntime = (p: Proc) => RUNTIME.test(programName(p));
 
 const sameSlashes = (s: string) => s.replace(/\\/g, "/").toLowerCase();
 
@@ -147,11 +142,12 @@ function namesFolder(command: string | null, folder: string): boolean {
  * terminal or editor above it, so it isn't one.
  */
 export function leftBehind(list: Proc[], o: { pid: number; from: number; to: number; folder: string; known?: Known[] }): Proc[] {
-  const known = [...(o.known ?? []), { pid: o.pid, from: o.from, to: o.to }];
+  const known = [...(o.known ?? []), { pid: o.pid, startedAt: null, from: o.from, to: o.to }];
   const byPid = new Map(list.map((p) => [p.pid, p]));
-  const during = (p: Proc) => p.startedAt !== null && p.startedAt >= o.from - 1000 && p.startedAt <= o.to + 1000;
+  const early = (p: Proc) => p.startedAt === null || p.startedAt < o.from - 1000;
   return list.filter((p) => {
-    if (p.pid === o.pid || !during(p) || isGit(p.command)) return false;
+    // Without a command line nothing says what it is.
+    if (p.pid === o.pid || early(p) || p.command === null) return false;
     let top = p;
     let named = false;
     // On a Mac a terminal or editor you opened ends the line too: only runtimes may be in it.
@@ -159,36 +155,25 @@ export function leftBehind(list: Proc[], o: { pid: number; from: number; to: num
     const seen = new Set<number>();
     for (;;) {
       seen.add(top.pid);
-      if (hasYourWindow(top.command)) return false;
-      onlyRuntimes &&= isRuntime(top.command);
+      if (isShared(top) || hasYourWindow(top, o.folder)) return false;
+      onlyRuntimes &&= isRuntime(top);
       named ||= namesFolder(top.command, o.folder);
-      if (isKnown(known, top.pid, top.startedAt) || isKnown(known, top.parent, top.startedAt)) return true;
       const above = byPid.get(top.parent);
-      // Off Windows, a program whose parent is gone moves to number 1.
-      if (!above || (!isWin && above.pid === 1)) return named && onlyRuntimes;
-      // A later program that got the parent's number isn't the parent.
-      if ((above.startedAt ?? 0) > (top.startedAt ?? 0)) return named && onlyRuntimes;
-      if (!during(above) || seen.has(above.pid)) return false;
+      if (isMember(known, top) || startedByMember(known, top, above)) return true;
+      // Off Windows, a program whose parent is gone moves to number 1. A later program that got the parent's number isn't the parent.
+      const alone = !above || (!isWin && above.pid === 1) || (above.startedAt ?? 0) > (top.startedAt ?? 0);
+      if (alone) return named && onlyRuntimes && (top.startedAt ?? 0) <= o.to + 1000;
+      if (early(above) || seen.has(above.pid)) return false;
       top = above;
     }
   });
 }
 
-/** Browsers and editors with a window. One that a dev server opened ("open": true) may be the only one you have, with your own tabs in it. */
-const DESKTOP = /^(?:(?:google-)?chrome|chromium|brave|msedge|microsoft-edge|firefox|opera|vivaldi|epiphany|falkon|code|codium|cursor|windsurf|zed|subl|sublime_text|gedit|kate|idea|webstorm|pycharm|explorer|notepad|windowsterminal)(?:-[\w-]+|64)?(?:\.exe)?$/i;
-/** On a Mac what has a window is an app, whatever its name. */
-const MAC_APP = /^\s*"?\/[^"]*\.app\/Contents\/MacOS\//;
-const NO_WINDOW = /\s(?:--?headless|--remote-debugging-|-juggler)/;
-
-export function hasYourWindow(command: string | null): boolean {
-  return (DESKTOP.test(programName(command)) || MAC_APP.test(command ?? "")) && !NO_WINDOW.test(command ?? "");
-}
-
-/** Linux only: the programs that carry a run's mark. git's own upkeep and what has a window are left alone. */
+/** Linux only: the programs that carry a run's mark, except those to leave alone. */
 export function marked(list: Proc[], mark: string, from: number): Proc[] {
   if (process.platform !== "linux") return [];
   return list.filter((p) => {
-    if (p.pid === process.pid || (p.startedAt ?? 0) < from - CLOCK_SLACK || isGit(p.command) || hasYourWindow(p.command)) return false;
+    if (p.pid === process.pid || (p.startedAt ?? 0) < from - CLOCK_SLACK || isShared(p) || hasYourWindow(p)) return false;
     try {
       return readFileSync(`/proc/${p.pid}/environ`, "utf8").split("\0").includes(`${RUN_MARK}=${mark}`);
     } catch {
@@ -202,7 +187,8 @@ type Ended = { pid: number; from: number; to: number; folder: string; mark: stri
 function leftOf(list: Proc[] | null, o: Ended): Proc[] {
   if (o.pid === 0) return [];
   const left = list ? (process.platform === "linux" ? marked(list, o.mark, o.from) : leftBehind(list, o)) : [];
-  for (const p of left) killTree(p.pid);
+  // The one that started the others first, so it doesn't start them again.
+  endOnly(left.sort((a, b) => (a.startedAt ?? 0) - (b.startedAt ?? 0)).map((p) => p.pid));
   return left;
 }
 
